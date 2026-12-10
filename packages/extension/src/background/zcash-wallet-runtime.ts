@@ -407,6 +407,8 @@ function wasmEntryToTransaction(
   }
 }
 
+class UnusableSyncCheckpointError extends Error {}
+
 export class BackgroundZcashWalletRuntime {
   private nu8NativeQuotes?: Nu8NativeQuoteRegistry
 
@@ -430,7 +432,7 @@ export class BackgroundZcashWalletRuntime {
   private syncPreflightWalletIds = new Set<string>()
   private walletRuntimeGeneration = new Map<string, number>()
   private automaticResyncAttemptedWalletIds = new Set<string>()
-  private failedJournalRecoveries = new WeakMap<ZcashWalletCore, number>()
+  private unusableJournalCheckpoints = new WeakMap<ZcashWalletCore, number>()
   private spendabilityRecoveryAttemptedWalletIds = new Set<string>()
   private spendabilityRecoveryByWallet = new Map<string, Promise<void>>()
   private purgingWalletIds = new Set<string>()
@@ -4195,7 +4197,7 @@ export class BackgroundZcashWalletRuntime {
     walletId: string,
     accountId: string,
     birthdayHeight: number,
-    options?: { automatic?: boolean }
+    options?: { automatic?: boolean; shouldRebuild?: () => Promise<boolean> }
   ): Promise<void> {
     if (!this.password) {
       throw new Error('Wallet not unlocked')
@@ -4215,6 +4217,7 @@ export class BackgroundZcashWalletRuntime {
 
     const credential = await this.loadWalletCredential(walletId, this.password)
     if (!credential) throw new Error('Failed to load wallet credential')
+    if (options?.shouldRebuild && !(await options.shouldRebuild())) return
 
     if (!options?.automatic) {
       this.automaticResyncAttemptedWalletIds.delete(walletId)
@@ -4223,6 +4226,7 @@ export class BackgroundZcashWalletRuntime {
     logger.log('Zcash resync: aborting ongoing sync and resetting worker...', walletId, accountId)
     this.cancelActiveRestore(walletId)
     await this.ensureSingleWalletSyncTarget(walletId)
+    if (options?.shouldRebuild && !(await options.shouldRebuild())) return
     this.clearRuntimeCaches(walletId)
 
     this.clearPersistedScanHeight(walletId, this.network)
@@ -4866,7 +4870,31 @@ export class BackgroundZcashWalletRuntime {
   canRecoverSyncJournal(record: WalletPersistenceQuarantineRecord | null): boolean {
     if (!isRecoverableSyncJournal(record)) return false
     const core = this.walletCores.get(record.walletId)
-    return !core || this.failedJournalRecoveries.get(core) !== record.detectedAt
+    return !core || this.unusableJournalCheckpoints.get(core) !== record.detectedAt
+  }
+
+  async isManualResyncRequired(
+    network: Network,
+    walletId: string,
+    quarantine?: WalletPersistenceQuarantineRecord
+  ): Promise<boolean> {
+    if (network !== this.network || this.isWalletSyncing(walletId)) return false
+    const key = `${network}_${walletId}`
+    const initial = quarantine ?? (await getWalletPersistenceQuarantine(key))
+    if (!initial || this.canRecoverSyncJournal(initial)) return false
+    if (await hasPendingZcashTxForWallet(walletId, { requireReadable: true })) return false
+    const record = await getWalletPersistenceQuarantine(key)
+    if (
+      network !== this.network ||
+      this.isWalletSyncing(walletId) ||
+      !record ||
+      record.key !== key ||
+      record.network !== network ||
+      record.walletId !== walletId
+    ) {
+      return false
+    }
+    return !this.canRecoverSyncJournal(record)
   }
 
   private async recoverSyncJournal(
@@ -4909,13 +4937,17 @@ export class BackgroundZcashWalletRuntime {
           if (
             isAccountNetworkEnabled(existing, network, 'zcash') &&
             existing.derivationIndex !== account.derivationIndex &&
-            !(await core.restoreFromDB(existing.derivationIndex))
+            !(await core.restoreFromDB(existing.derivationIndex, { requireReadable: true }))
           ) {
-            throw new Error('Saved Zcash checkpoint does not contain every enabled account')
+            throw new UnusableSyncCheckpointError(
+              'Saved Zcash checkpoint does not contain every enabled account'
+            )
           }
         }
-        if (!(await core.restoreFromDB(account.derivationIndex))) {
-          throw new Error('Saved Zcash checkpoint does not contain the sync account')
+        if (!(await core.restoreFromDB(account.derivationIndex, { requireReadable: true }))) {
+          throw new UnusableSyncCheckpointError(
+            'Saved Zcash checkpoint does not contain the sync account'
+          )
         }
         assertActive()
         if (!this.isLocked()) {
@@ -4926,9 +4958,10 @@ export class BackgroundZcashWalletRuntime {
       this.clearWalletSummaryCache(walletId)
       const summary = await core.getWalletSummary({ allowDuringSync: true })
       assertActive()
-      const height = summary?.fully_scanned_height ?? 0
+      const height = summary?.fully_scanned_height
+      if (height == null) throw new Error('Saved Zcash checkpoint scan height is unavailable')
       if (!Number.isSafeInteger(height) || height <= 0) {
-        throw new Error('Saved Zcash checkpoint has no verified scan height')
+        throw new UnusableSyncCheckpointError('Saved Zcash checkpoint has no verified scan height')
       }
       await clearSyncAbort(walletId)
       assertActive()
@@ -5149,7 +5182,9 @@ export class BackgroundZcashWalletRuntime {
           )
         } catch (error) {
           if (isCancelled()) return false
-          this.failedJournalRecoveries.set(core, record.detectedAt)
+          if (error instanceof UnusableSyncCheckpointError) {
+            this.unusableJournalCheckpoints.set(core, record.detectedAt)
+          }
           throw error
         }
         snapshotFailed = false

@@ -20,7 +20,7 @@ import { useDAppConnection } from '../hooks/useDAppConnection'
 import { useLocation, useNavigate } from '../provider/Router'
 import { useWalletStore } from '@/store/wallet-store'
 import { buildAccountKey, useAccountDataStore } from '@/store/account-data-store'
-import { useZcashBalances } from '@/popup/hooks/usePortfolioSnapshot'
+import { useZcashBalances, useZcashManualResyncRequired } from '@/popup/hooks/usePortfolioSnapshot'
 import { getFundingBalance } from '@/core/wallet/funding-balance'
 import {
   migrationAddresses,
@@ -28,6 +28,8 @@ import {
   migrationPath
 } from '@/popup/services/quantum-safe-migration'
 import { getPortfolioSwitchPreview } from '@/store/balance'
+import { useResyncZcash } from '../hooks/useResyncZcash'
+import { getWalletResyncBirthdayHeight } from '../services/zcash-settings-client'
 import { getAccountDisplayName } from '@/lib/format'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { useSpeedUp } from '../hooks/useSpeedUp'
@@ -322,6 +324,20 @@ export function Home({
   const supportsZcash =
     storageV2Account?.networks.some(network => network.chain.family === 'zcash') ??
     (currentAccount ? isAccountNetworkEnabled(currentAccount, currentNetwork, 'zcash') : false)
+  const manualResyncRequired = useZcashManualResyncRequired(
+    currentNetwork,
+    currentWalletId,
+    currentAccountId
+  )
+  const openResyncZcash = useResyncZcash()
+  const resyncWallet =
+    !accountContextChanging &&
+    supportsZcash &&
+    manualResyncRequired &&
+    currentWallet?.keySource !== 'private-key' &&
+    currentWallet?.id === currentWalletId
+      ? currentWallet
+      : null
   useHomeZcashTipProbe(
     storageV2Account?.active &&
       supportsZcash &&
@@ -730,6 +746,7 @@ export function Home({
       latestHeight - currentHeight > WALLET_CONFIG.SYNC.SILENT_SYNC_THRESHOLD_BLOCKS)
   const showInlineSyncProgress =
     supportsZcash &&
+    !resyncWallet &&
     walletMode === 'public' &&
     (isSyncing || (syncReason !== 'wallet_state_error' && syncIncomplete))
   const quickShield = useHomeQuickShield({
@@ -984,6 +1001,29 @@ export function Home({
               onClick={openSwap}
             />
           </div>
+
+          {resyncWallet && currentAccountId && (
+            <div className="mx-5 mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs text-muted" role="status">
+                Zcash sync is paused.
+              </span>
+              <Button
+                variant="link"
+                size="sm"
+                className="px-0 text-xs"
+                onClick={() =>
+                  void openResyncZcash(
+                    resyncWallet.id,
+                    currentAccountId,
+                    getWalletResyncBirthdayHeight(resyncWallet, currentNetwork),
+                    currentNetwork
+                  )
+                }
+              >
+                Resync Zcash
+              </Button>
+            </div>
+          )}
 
           <HomeAdBanner />
 

@@ -673,7 +673,8 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
       walletId: isShortString,
       accountId: isShortString,
       birthdayHeight: isPositiveBirthdayHeight
-    }
+    },
+    optional: { requiredOnNetwork: isNetworkMode }
   },
   GET_ZCASH_SEED_PHRASE: {
     required: { password: isLegacyPasswordString },
