@@ -26,11 +26,8 @@ import { Tabs, TabsContent } from '../ui/tabs'
 import { PageTabsList, PageTabsTrigger } from '../common/PageTabs'
 import { Tooltip } from '../ui/tooltip'
 import { ExecutionAccountBadge } from '../account/ExecutionAccountSelector'
-import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
-import {
-  zcashAddressSource,
-  zcashFundingLabels
-} from '@/popup/services/account-network-presentation'
+import { useZcashFundingLabels, ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
+import { zcashAddressSource } from '@/popup/services/account-network-presentation'
 import { buildAccountSwitcherGroups } from '@/popup/services/account-list-model'
 import {
   buildMyAccountRecipientGroups,
@@ -95,6 +92,7 @@ export function RecipientSelector({
   readonly onSelect: (address: string, displayName?: string) => void
 }) {
   const contacts = useAddressBookStore(state => state.contacts)
+  const zcashFundingLabels = useZcashFundingLabels()
   const wallets = useWalletStore(state => state.wallets)
   const importedAccountPreferences = useSettingsStore(state => state.importedAccountPreferences)
   const accountDisplayNames = useWalletStore(state => state.accountDisplayNames)

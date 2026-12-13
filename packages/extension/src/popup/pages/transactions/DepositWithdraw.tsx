@@ -2797,14 +2797,13 @@ function DepositWithdrawForm({
         label="From"
         accountName={accountName}
         domain={shieldedZecReceive ? 'shield' : receiveSource === 'private' ? 'private' : 'public'}
-        transparent={receiveZec && !shieldedZecReceive}
         address={
           receiveZec
             ? ((shieldedZecReceive ? zcashReceiveAddress : zcashPublicAddress) ?? '')
             : addressFor(from)
         }
         networkName=""
-        network={networkIcon}
+        network={receiveZec ? 'zec' : networkIcon}
         onNetworkClick={() => setAssetPickerOpen(true)}
         onAccountClick={() => openDomainPicker('from')}
         external={externalReceive}
@@ -2861,12 +2860,11 @@ function DepositWithdrawForm({
           label="From"
           accountName={accountName}
           domain={from}
-          transparent={from === 'public'}
           address={
             fixedZcashSelfTransfer?.fromAddress ??
             (from === 'public' ? (zcashPublicAddress ?? '') : '')
           }
-          network="zcash"
+          network="zec"
           provider={from === 'shield' ? 'zcash-shield' : null}
           onAccountClick={from === 'shield' ? openFixedProvider : undefined}
         />
@@ -2878,11 +2876,10 @@ function DepositWithdrawForm({
           label="To"
           accountName={accountName}
           domain={to}
-          transparent={to === 'public'}
           address={
             fixedProvider === 'near-confidential' ? '' : (fixedZcashSelfTransfer?.toAddress ?? '')
           }
-          network={fixedProvider === 'near-confidential' ? 'near' : 'zcash'}
+          network={fixedProvider === 'near-confidential' ? 'near' : 'zec'}
           provider={to === 'shield' ? fixedProvider : null}
           onAccountClick={to === 'shield' ? openFixedProvider : undefined}
           disabled={nativeReceiveState.reviewing || nativeReceiveState.busy}

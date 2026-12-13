@@ -80,14 +80,11 @@ import { MultichainActivityDetail } from '@/popup/components/transaction/Multich
 import { openModal } from '@/popup/provider/ModalManager'
 import { MarketPriceChart } from '@/popup/components/portfolio/MarketPriceChart'
 import { WalletActionButton } from '@/popup/components/portfolio/WalletActionButton'
-import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
+import { useZcashFundingLabels } from '@/popup/components/zcash/ZcashFundingBadge'
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import { BitcoinAccountTypeSelector } from '@/popup/components/bitcoin/BitcoinAccountTypeSelector'
 import { resolveEffectiveActiveAccountIdentity } from '@/popup/lib/effective-active-account'
-import {
-  publicZcashSource,
-  zcashFundingLabels
-} from '@/popup/services/account-network-presentation'
+import { publicZcashSource } from '@/popup/services/account-network-presentation'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { buildShieldActionPath, SHIELD_ACTIONS } from '@/popup/services/shield-action-selection'
 import { shieldFundsPath, type ShieldFundsDirection } from '@/popup/services/shield-funds-route'
@@ -138,6 +135,7 @@ export function AssetDetail() {
   const effectiveWalletId = effectiveAccount?.walletId ?? null
   const effectiveAccountId = effectiveAccount?.accountId ?? null
   const bonsaiAddress = useBonsaiAddress(effectiveWalletId, effectiveAccountId)
+  const zcashFundingLabels = useZcashFundingLabels()
   const modeScopeKey = JSON.stringify([currentNetwork, effectiveWalletId, effectiveAccountId])
   const detailScopeKey = JSON.stringify([modeScopeKey, requestedAssetId])
   const sendOriginHistory = effectiveAccount
@@ -609,7 +607,7 @@ export function AssetDetail() {
         ? [
             {
               action: 'shield' as const,
-              label: 'Shield Legacy',
+              label: `Shield ${zcashFundingLabels.transparent}`,
               disabled: !canSend,
               onClick: () => handleShieldFunds('shield')
             },
@@ -875,9 +873,6 @@ export function AssetDetail() {
         <AssetDetailBalanceRow
           key={source}
           label={label}
-          labelContent={
-            <ZcashFundingBadge address={address} source={source} className="align-middle" />
-          }
           subtitle={renderBalanceAddress(address, label)}
           balance={amount === null ? '—' : `${amount} ZEC`}
           fiat={formatBalanceFiat(fiat)}
@@ -1334,7 +1329,6 @@ export function AssetDetail() {
             {!confidentialOnlyDetail && (
               <AssetDetailBalanceRow
                 label="Zcash Shield"
-                labelContent={<ZcashFundingBadge source="shielded" className="align-middle" />}
                 shielded
                 onSelect={isTotalDetail ? () => selectDetailMode('shield') : undefined}
                 actions={[
@@ -1388,10 +1382,10 @@ export function AssetDetail() {
                 renderPublicZcashBalanceRows()
               ) : (
                 <AssetDetailBalanceRow
-                  label="Public"
+                  label={zcashFundingLabels.transparent}
                   onSelect={() => selectDetailMode('public')}
                   actions={publicZcashActions('transparent', publicAddress)}
-                  subtitle={renderBalanceAddress(publicAddress, 'Legacy')}
+                  subtitle={renderBalanceAddress(publicAddress, zcashFundingLabels.transparent)}
                   balance={
                     categories?.raw.public == null
                       ? '—'

@@ -17,7 +17,7 @@ import { toast } from '@/store/toast-store'
 import { useTransactionResultStore } from '@/store/transaction-result-store'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { Icon } from '@iconify/react'
-import { AddressTypeLabel } from '@/popup/components/account/AddressType'
+import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
 import { ExecutionAccountBadge } from '@/popup/components/account/ExecutionAccountSelector'
 import { formatAccountName, getAccountDisplayName, formatSortAddress } from '@/lib/format'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
@@ -1207,7 +1207,7 @@ export function Approval() {
           <div className="mt-1.5 space-y-1">
             {(['shielded', 'transparent'] as const).map(type => (
               <div key={type} className="flex items-center gap-2">
-                <AddressTypeLabel type={type} size="sm" />
+                <ZcashFundingBadge address={addrs[type]} />
                 <span className="text-[11px] text-muted-foreground font-mono truncate flex-1">
                   {formatSortAddress(addrs[type])}
                 </span>
@@ -1234,17 +1234,7 @@ export function Approval() {
                     <div className="text-xs text-muted-foreground">Connected Account</div>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  {currentAccount &&
-                    (['shielded', 'transparent'] as AddressType[]).map(type => (
-                      <div key={type} className="flex items-center gap-2">
-                        <AddressTypeLabel type={type} size="sm" />
-                        <div className="text-xs text-muted-foreground font-mono truncate flex-1">
-                          {formatSortAddress(currentAccount.addresses[type])}
-                        </div>
-                      </div>
-                    ))}
-                </div>
+                {currentAccount && renderAddresses(currentAccount.addresses)}
               </div>
             ) : editingAccounts ? (
               <div className="space-y-3">
@@ -1383,8 +1373,7 @@ export function Approval() {
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
                   <span className="text-xs text-muted">Funding source</span>
                   <span className="flex items-center justify-end gap-2 text-xs text-foreground/90">
-                    <AddressTypeLabel type={fundingSource} size="sm" />
-                    {fundingSource === 'transparent' ? 'Transparent' : 'Shield'}
+                    <ZcashFundingBadge source={fundingSource} />
                   </span>
                 </div>
               </div>

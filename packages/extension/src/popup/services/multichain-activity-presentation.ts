@@ -10,6 +10,7 @@ import type {
 import { hasDestinationSettlementEvidence, isRheaIntentsRoute } from '@/core/transactions/domain'
 import { formatSortAddress, formatSymbol } from '@/lib/format'
 import { detectZcashAddressType } from '@/lib/zcash-memo'
+import { zcashFundingLabels } from './account-network-presentation'
 import type { FundingSource } from '@/types/wallet'
 import { parseAssetId } from '@/core/chains/registry'
 import { ZCASH_CHAIN_IDS } from '@/core/chains/registry/chain-ids'
@@ -160,20 +161,21 @@ export function isDirectAccountMove(item: ActivityItem, route: ActivitySwapPrese
   )
 }
 
-const activityFundingSourceLabels: Record<FundingSource, string> = {
-  transparent: 'Transparent',
-  shielded: 'Zcash Shield',
-  bonsai: 'Quantum-Safe'
+export function activityFundingLabel(source: FundingSource, labels: typeof zcashFundingLabels) {
+  return source === 'shielded' ? 'Zcash Shield' : labels[source]
 }
 
-export function getActivityAccountRouteLabel(route: ActivitySwapPresentation): string {
+export function getActivityAccountRouteLabel(
+  route: ActivitySwapPresentation,
+  labels = zcashFundingLabels
+): string {
   if (route.destinationFundingSource) {
-    return `NEAR Confidential → ${activityFundingSourceLabels[route.destinationFundingSource]}`
+    return `NEAR Confidential → ${activityFundingLabel(route.destinationFundingSource, labels)}`
   }
   const label = (mode: ActivitySwapPresentation['sourceAccountMode']) =>
     mode === 'Confidential' ? 'Incognito' : (mode ?? '')
   const source = route.sourceFundingSource
-    ? activityFundingSourceLabels[route.sourceFundingSource]
+    ? activityFundingLabel(route.sourceFundingSource, labels)
     : label(route.sourceAccountMode)
   return `${source} → ${route.sourceFundingSource ? 'NEAR Confidential' : label(route.destinationAccountMode)}`
 }
@@ -1265,7 +1267,8 @@ export function getActivityRowTextPresentation(
   chainId?: string,
   perspective: ActivityPerspective = {},
   route?: ActivitySwapPresentation | null,
-  chainMetadata?: ReadonlyMap<string, ActivityChainMetadata>
+  chainMetadata?: ReadonlyMap<string, ActivityChainMetadata>,
+  labels = zcashFundingLabels
 ): ActivityRowTextPresentation {
   const interaction = getActivityInteractionPresentation(item, chainId)
   const title = interaction?.title ?? getActivityTitle(item, chainId, perspective, route)
@@ -1287,7 +1290,7 @@ export function getActivityRowTextPresentation(
         : symbol
           ? `Shielded ${symbol}`
           : 'Shielded',
-      subtitle: 'Transparent → Shielded'
+      subtitle: `${labels[sender ? detectZcashAddressType(sender) : 'transparent']} → Shielded`
     }
   }
 

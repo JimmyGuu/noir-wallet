@@ -7,7 +7,6 @@ import type { AssetPriceReadModel } from '@/core/prices'
 import { buildAccountKey } from '@/core/wallet/account-scope'
 import type { AccountPortfolioValueSnapshot } from '@/core/wallet/account-portfolio-value'
 import { isPortfolioModelForScope } from '@/core/portfolio/recovery'
-import { zcashFundingLabels } from './account-network-presentation'
 import {
   getAssetDomainRaw,
   publicZecRows,
@@ -26,7 +25,7 @@ export function getHomePublicZecValues(
   if (!rows) return null
 
   return rows.map(({ source, asset }) => ({
-    label: source === 'transparent' ? 'Legacy transparent' : zcashFundingLabels[source],
+    source,
     value: getPortfolioAssetUsdValue(asset, prices),
     muted: source === 'transparent'
   }))

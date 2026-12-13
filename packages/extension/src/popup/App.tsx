@@ -11,6 +11,9 @@ import { WalletInitializing, WalletStartupRetry } from './components/ui/wallet-i
 import { useAppRouting } from './hooks/useAppRouting'
 import { useAccountSwitch } from './hooks/useAccountSwitch'
 import { usePersistedExtensionContextSync } from './hooks/usePersistedExtensionContextSync'
+import { useBonsaiEnabled } from './hooks/usePortfolioSnapshot'
+import { ZcashFundingLabelsContext } from './components/zcash/ZcashFundingBadge'
+import { bonsaiFundingLabels, zcashFundingLabels } from './services/account-network-presentation'
 import { useAccountDataStore, buildAccountKey } from '@/store/account-data-store'
 import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
@@ -402,6 +405,8 @@ function AppContent() {
 }
 
 function App() {
+  const network = useWalletStore(state => state.currentNetwork)
+  const labels = useBonsaiEnabled(network) ? bonsaiFundingLabels : zcashFundingLabels
   // Extract initial path from URL hash for dApp windows
   const getInitialPath = () => {
     const hash = window.location.hash.slice(1) // Remove leading '#'
@@ -422,24 +427,26 @@ function App() {
   const isEvmWalletChoice = initialPath.split('?')[0] === '/evm-wallet-choice'
 
   return (
-    <RouterProvider initialPath={initialPath}>
-      <ModalProvider>
-        <DialogProvider>
-          {isEvmWalletChoice ? (
-            <div className="flex h-full w-full items-center justify-center bg-background">
-              <Routes>
-                <Route path="/evm-wallet-choice" element={<EvmWalletChoice />} />
-              </Routes>
-            </div>
-          ) : (
-            <>
-              <AppContent />
-              <ToastContainer />
-            </>
-          )}
-        </DialogProvider>
-      </ModalProvider>
-    </RouterProvider>
+    <ZcashFundingLabelsContext.Provider value={labels}>
+      <RouterProvider initialPath={initialPath}>
+        <ModalProvider>
+          <DialogProvider>
+            {isEvmWalletChoice ? (
+              <div className="flex h-full w-full items-center justify-center bg-background">
+                <Routes>
+                  <Route path="/evm-wallet-choice" element={<EvmWalletChoice />} />
+                </Routes>
+              </div>
+            ) : (
+              <>
+                <AppContent />
+                <ToastContainer />
+              </>
+            )}
+          </DialogProvider>
+        </ModalProvider>
+      </RouterProvider>
+    </ZcashFundingLabelsContext.Provider>
   )
 }
 

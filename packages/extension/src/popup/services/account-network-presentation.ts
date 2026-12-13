@@ -44,11 +44,13 @@ export function evmExecutionAddresses(networks: readonly AccountNetworkView[]): 
   }
 }
 
-export const zcashFundingLabels = {
-  transparent: 'Legacy',
+export const zcashFundingLabels: Readonly<Record<FundingSource, string>> = {
+  transparent: 'Transparent',
   shielded: 'Shield',
   bonsai: 'Quantum-Safe'
-} as const satisfies Record<FundingSource, string>
+}
+
+export const bonsaiFundingLabels = { ...zcashFundingLabels, transparent: 'Legacy' }
 
 export function publicZcashSource(value: string | null) {
   return isFundingSource(value) && value !== 'shielded' ? value : undefined
@@ -66,10 +68,11 @@ export function zcashAddressSource(address: AccountNetworkAddressView) {
 
 export function accountNetworkAddressLabel(
   network: AccountNetworkView,
-  address: AccountNetworkAddressView
+  address: AccountNetworkAddressView,
+  labels = zcashFundingLabels
 ): string {
   const source = zcashAddressSource(address)
-  if (source) return zcashFundingLabels[source]
+  if (source) return labels[source]
   if (network.chain.family === 'bitcoin') {
     switch (address.scheme) {
       case 'bitcoin-p2pkh':

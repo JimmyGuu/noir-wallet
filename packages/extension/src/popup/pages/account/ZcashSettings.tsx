@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Icon } from '@iconify/react'
-import { ZcashFundingBadge } from '../../components/zcash/ZcashFundingBadge'
+import { useZcashFundingLabels, ZcashFundingBadge } from '../../components/zcash/ZcashFundingBadge'
 import { ShieldedAddressHistorySheet } from '../../components/zcash/ShieldedAddressHistorySheet'
 import { ChainIcon } from '../../components/common/ChainIcon'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../../components/common/CopyToast'
@@ -11,8 +11,7 @@ import { Skeleton } from '../../components/ui/skeleton'
 import {
   accountNetworkIconChain,
   receivingAddresses,
-  zcashAddressSource,
-  zcashFundingLabels
+  zcashAddressSource
 } from '@/popup/services/account-network-presentation'
 import {
   accountNetworksClient,
@@ -89,6 +88,7 @@ export function ZcashSettings() {
   const isCurrentAccount = walletId === currentWalletId && accountId === currentAccountId
   const shieldedAddresses = account?.networkShieldedReceiveAddressHistory?.[DEFAULT_NETWORK] ?? []
   const bonsai = useBonsaiAddress(walletId, accountId)
+  const zcashFundingLabels = useZcashFundingLabels()
   const { addresses: orderedAddresses } = receivingAddresses(network, bonsai)
   const accountName =
     walletId && accountId && account

@@ -21,7 +21,7 @@ import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../common/CopyT
 import { DetailRow } from '../common/DetailRow'
 import { AccountDomainBadge } from '../account/AccountDomainBadge'
 import { PrivateAddressWarningDialog } from '../account/PrivateAddressWarningDialog'
-import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
+import { useZcashFundingLabels, ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
 import { TokenIcon } from '../tokens/TokenIcon'
 import { ActivityInteractionIcon } from './ActivityInteractionIcon'
 import { ActivityRouteTokenIcons } from './ActivityRouteTokenIcons'
@@ -238,6 +238,7 @@ function ActivitySwapRoute({
 }
 
 function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTransactionView }) {
+  const labels = useZcashFundingLabels()
   const { swap } = view
   if (
     !swap?.sourceAccountMode ||
@@ -248,7 +249,7 @@ function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTran
   return (
     <DetailRow label="Direction">
       {swap.destinationFundingSource ? (
-        <span className="text-sm">{getActivityAccountRouteLabel(swap)}</span>
+        <span className="text-sm">{getActivityAccountRouteLabel(swap, labels)}</span>
       ) : (
         <span className="flex items-center gap-1.5">
           {swap.sourceFundingSource === 'shielded' ? (

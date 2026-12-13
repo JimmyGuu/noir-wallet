@@ -22,7 +22,6 @@ import {
   evmExecutionAddresses,
   receivingAddresses,
   zcashAddressSource,
-  zcashFundingLabels,
   zcashSettingsPath
 } from '@/popup/services/account-network-presentation'
 import {
@@ -34,7 +33,11 @@ import { useNavigate } from '@/popup/provider/Router'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../common/CopyToast'
 import { ChainIcon } from '../common/ChainIcon'
 import { TokenIcon } from '../tokens/TokenIcon'
-import { LegacyAddressToggle, ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
+import {
+  LegacyAddressToggle,
+  useZcashFundingLabels,
+  ZcashFundingBadge
+} from '../zcash/ZcashFundingBadge'
 import evmGroupIcon from '@/images/figma-evm-group.svg'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Skeleton } from '../ui/skeleton'
@@ -175,6 +178,7 @@ function AccountAddressPopover({
     return address ? [{ network, address }] : []
   })
   const bonsai = useBonsaiAddress(account.walletId, account.accountId)
+  const zcashFundingLabels = useZcashFundingLabels()
   const [legacyExpanded, setLegacyExpanded] = useState(false)
   const { addresses: zcashAddresses, legacyToggleAddress } = receivingAddresses(
     zcash,

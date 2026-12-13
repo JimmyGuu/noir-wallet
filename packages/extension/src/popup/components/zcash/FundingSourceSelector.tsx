@@ -6,8 +6,7 @@ import { formatTokenQuantity } from '@/lib/number-format'
 import { safeBig } from '@/lib/big'
 import { cn } from '@/lib/utils'
 import zcashShieldLogo from '@/images/figma-zcash-shield.svg'
-import { ZcashFundingBadge } from './ZcashFundingBadge'
-import { zcashFundingLabels } from '@/popup/services/account-network-presentation'
+import { useZcashFundingLabels, ZcashFundingBadge } from './ZcashFundingBadge'
 
 export const fundingSourceSheetClassName =
   'border-0 bg-popover px-4 pt-5 [&_[data-slot=dialog-header]]:text-left [&_[data-slot=dialog-title]]:text-base [&_[data-slot=dialog-title]]:font-medium'
@@ -21,6 +20,7 @@ export function FundingSourceSelector({
   readonly selectedType: FundingSource
   readonly onSelect: (type: FundingSource) => void
 }) {
+  const zcashFundingLabels = useZcashFundingLabels()
   return (
     <div className="space-y-2 py-1">
       {options.map(option => {

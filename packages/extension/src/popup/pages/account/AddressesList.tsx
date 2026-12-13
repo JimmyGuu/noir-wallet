@@ -23,7 +23,11 @@ import {
   zcashSettingsPath
 } from '@/popup/services/account-network-presentation'
 import { ChainIcon } from '../../components/common/ChainIcon'
-import { LegacyAddressToggle, ZcashFundingBadge } from '../../components/zcash/ZcashFundingBadge'
+import {
+  LegacyAddressToggle,
+  useZcashFundingLabels,
+  ZcashFundingBadge
+} from '../../components/zcash/ZcashFundingBadge'
 import evmGroupIcon from '@/images/figma-evm-group.svg'
 import { Button } from '../../components/ui/button'
 import { ListSkeleton, Skeleton } from '../../components/ui/skeleton'
@@ -138,7 +142,8 @@ function AddressActions({
   readonly isCopied: (key: string) => boolean
   readonly onShowQr: (target: AddressQrTarget) => void
 }) {
-  const type = accountNetworkAddressLabel(network, address)
+  const labels = useZcashFundingLabels()
+  const type = accountNetworkAddressLabel(network, address, labels)
   const networkName = displayName ?? network.chain.displayName
   const copyKey = `${network.chain.id}-${address.scheme}`
   return (
@@ -480,6 +485,7 @@ function AccountAddressesList({
   const [loadAttempt, setLoadAttempt] = useState(0)
   const bonsai = useBonsaiAddress(walletId, accountId)
   const [qrTarget, setQrTarget] = useState<AddressQrTarget | null>(null)
+  const labels = useZcashFundingLabels()
   const quantumSafeQr = qrTarget !== null && zcashAddressSource(qrTarget.address) === 'bonsai'
   const [privateAddressAction, setPrivateAddressAction] = useState<{
     readonly address: string
@@ -914,7 +920,7 @@ function AccountAddressesList({
                     {qrTarget.displayName ?? accountNetworkLabel(qrTarget.network)}{' '}
                     {qrTarget.confidential
                       ? 'Incognito'
-                      : accountNetworkAddressLabel(qrTarget.network, qrTarget.address)}{' '}
+                      : accountNetworkAddressLabel(qrTarget.network, qrTarget.address, labels)}{' '}
                     address
                   </h2>
                 )}

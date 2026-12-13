@@ -33,9 +33,11 @@ import {
   addNearConfidentialZecFiat,
   type NearConfidentialZecRow
 } from '@/core/portfolio/near-confidential-holdings'
-import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
+import {
+  useZcashFundingLabels,
+  ZcashFundingBadge
+} from '@/popup/components/zcash/ZcashFundingBadge'
 import { Tooltip } from '@/popup/components/ui/tooltip'
-import { zcashFundingLabels } from '@/popup/services/account-network-presentation'
 
 export const portfolioAssetRowClassName =
   'flex min-h-[72px] w-full min-w-0 items-center gap-[9px] px-4 py-2.5 text-left'
@@ -241,6 +243,7 @@ function PortfolioAssetBalanceRow({
   onMoveToQuantumSafe,
   swapCatalog
 }: PortfolioAssetBalanceRowProps) {
+  const zcashFundingLabels = useZcashFundingLabels()
   const amount = assetAmount(entry.asset)
   const pendingAmount = assetPendingAmount(entry.asset)
   const zec = confidentialZec?.assetId === entry.asset.asset.id ? confidentialZec : null

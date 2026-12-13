@@ -8,6 +8,7 @@ import type {
 import type { HomeAssetDomain } from '@/popup/services/home-navigation'
 import { BalanceSkeleton } from '../ui/skeleton'
 import { IncognitoSetupButton } from '../account/IncognitoSetupButton'
+import { useZcashFundingLabels } from '../zcash/ZcashFundingBadge'
 
 const balanceCards = [
   { domain: 'shield', label: 'Shield', icon: 'lucide:shield-check' },
@@ -50,6 +51,7 @@ export function HomeBalanceOverview({
   onToggleHidden,
   onSelect
 }: HomeBalanceOverviewProps) {
+  const labels = useZcashFundingLabels()
   const [collapsedDomain, setCollapsedDomain] = useState<HomeAssetDomain | null>(null)
   const expandedDomain = collapsedDomain === domain ? null : domain
   const selectCard = (cardDomain: HomeAssetDomain) => {
@@ -158,9 +160,9 @@ export function HomeBalanceOverview({
                         <div className="relative flex min-w-0 flex-1 flex-col gap-1">
                           {publicZecValues && (
                             <dl data-public-zec-balance className="grid gap-1 text-xs leading-4">
-                              {publicZecValues.map(({ label, value, muted }) => (
+                              {publicZecValues.map(({ source, value, muted }) => (
                                 <div
-                                  key={label}
+                                  key={source}
                                   className={`flex items-baseline justify-between gap-2 ${muted ? 'opacity-70' : ''}`}
                                 >
                                   <dt className="flex items-center gap-2">
@@ -168,7 +170,7 @@ export function HomeBalanceOverview({
                                       className={`size-2 shrink-0 rounded-full ${muted ? 'bg-muted' : 'bg-indigo-400'}`}
                                       aria-hidden="true"
                                     />
-                                    {label}
+                                    {labels[source]}
                                   </dt>
                                   <dd className="min-w-0 text-right tabular-nums wrap-anywhere">
                                     {hidden ? (

@@ -20,7 +20,11 @@ import {
 } from '@/popup/components/transaction/TransactionModeDropdown'
 import { TokenIcon } from '@/popup/components/tokens/TokenIcon'
 import { TokenBalanceDisplay } from '@/popup/components/tokens/TokenBalanceDisplay'
-import { ZcashFundingBadge, ZcashFundingLabel } from '@/popup/components/zcash/ZcashFundingBadge'
+import {
+  useZcashFundingLabels,
+  ZcashFundingBadge,
+  ZcashFundingLabel
+} from '@/popup/components/zcash/ZcashFundingBadge'
 import { isFundingSource } from '@/core/zcash/address'
 import type { EvmTransferSubmission } from '@/popup/services/evm-wallet-client'
 import { useNavigate } from '@/popup/provider/Router'
@@ -92,7 +96,6 @@ import {
   type ShieldTokenPickerItem
 } from '@/popup/services/shield-transfer'
 import { homeActivityPath } from '@/popup/services/home-navigation'
-import { zcashFundingLabels } from '@/popup/services/account-network-presentation'
 import {
   resolveEvmFeatureRuntimePolicy,
   resolveSolanaFeatureRuntimePolicy
@@ -162,6 +165,7 @@ function AssetSelection({
   onRetry: (chainId?: string) => Promise<void>
 }) {
   const [query, setQuery] = useState('')
+  const zcashFundingLabels = useZcashFundingLabels()
   const deferredQuery = useDeferredValue(query)
   const [selectedNetwork, setSelectedNetwork] = useState('all')
   const filterKey = `${selectedNetwork}:${deferredQuery}`
@@ -373,6 +377,7 @@ function ZcashSendForm({
   readonly onSelectDestinationNetwork?: (chainId: string) => void | Promise<void>
 }) {
   const transfer = useZcashTransfer({ ...options, active })
+  const zcashFundingLabels = useZcashFundingLabels()
   const { funding, recipient, memoField, route, action } = transfer
   const [destinationPickerOpen, setDestinationPickerOpen] = useState(false)
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)

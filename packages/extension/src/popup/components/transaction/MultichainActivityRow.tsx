@@ -6,7 +6,9 @@ import { formatSortAddress } from '@/lib/format'
 import { getTransactionStatusToneClassName } from '@/lib/transaction-status-presentation'
 import { TokenIcon } from '../tokens/TokenIcon'
 import { ChainIcon } from '../common/ChainIcon'
+import { useZcashFundingLabels } from '../zcash/ZcashFundingBadge'
 import {
+  activityFundingLabel,
   getActivityRowTextPresentation,
   getActivitySendSubtitle,
   getActivityAccountRouteLabel,
@@ -142,6 +144,7 @@ function RouteActivityRow({
   readonly onClick?: (item: ActivityItem) => void
   readonly smallTransferWarning?: boolean
 }) {
+  const labels = useZcashFundingLabels()
   const status = getActivityStatusPresentation(item)
   const action = getActivityRouteTitle(item, presentation, perspective)
   const focus = getActivityAction(item, perspective, presentation).side
@@ -164,12 +167,10 @@ function RouteActivityRow({
     presentation.sourceFundingSource ||
     presentation.destinationFundingSource ||
     isOwnedAccountTransfer(presentation)
-      ? getActivityAccountRouteLabel(presentation)
+      ? getActivityAccountRouteLabel(presentation, labels)
       : networkRoute
   const destinationMode = presentation.destinationFundingSource
-    ? presentation.destinationFundingSource === 'shielded'
-      ? 'Zcash Shield'
-      : 'Transparent'
+    ? activityFundingLabel(presentation.destinationFundingSource, labels)
     : presentation.destinationAccountMode
   const subtitle = isSwap
     ? swapRoute
@@ -302,6 +303,7 @@ export function MultichainActivityRow({
   smallTransferWarning,
   settledDestination
 }: MultichainActivityRowProps) {
+  const labels = useZcashFundingLabels()
   const changes = getActivityDisplayChanges(item, assetMetadata)
   const observed =
     getActivityAssetEffects(item) !== undefined &&
@@ -371,7 +373,8 @@ export function MultichainActivityRow({
           destinationNetwork: resolvedNetworkName
         }
       : undefined,
-    chainMetadata
+    chainMetadata,
+    labels
   )
   const showStatus = item.status !== 'final'
   const isCancelled = item.status === 'failed' && item.failureCode === 'user-rejected'

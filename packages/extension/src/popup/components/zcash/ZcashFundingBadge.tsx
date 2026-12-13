@@ -1,8 +1,15 @@
 import { Icon } from '@iconify/react'
+import { createContext, useContext } from 'react'
 import type { FundingSource } from '@/types'
 import { cn } from '@/lib/utils'
 import { detectZcashAddressType } from '@/lib/zcash-memo'
 import { zcashFundingLabels } from '@/popup/services/account-network-presentation'
+
+export const ZcashFundingLabelsContext = createContext(zcashFundingLabels)
+
+export function useZcashFundingLabels() {
+  return useContext(ZcashFundingLabelsContext)
+}
 
 const tones = {
   transparent: 'border-transparent bg-muted/15 text-muted',
@@ -32,10 +39,9 @@ export function LegacyAddressToggle({
 }
 
 export function ZcashFundingLabel({ source }: { source: FundingSource }) {
+  const labels = useZcashFundingLabels()
   return (
-    <span className={source === 'bonsai' ? 'text-indigo-400' : undefined}>
-      {zcashFundingLabels[source]}
-    </span>
+    <span className={source === 'bonsai' ? 'text-indigo-400' : undefined}>{labels[source]}</span>
   )
 }
 
@@ -48,6 +54,7 @@ export function ZcashFundingBadge({
   showIcon?: boolean
   className?: string
 }) {
+  const labels = useZcashFundingLabels()
   const source = address ? detectZcashAddressType(address) : fallback
   if (!source) return null
   const withIcon = showIcon && source === 'bonsai'
@@ -62,7 +69,7 @@ export function ZcashFundingBadge({
       )}
     >
       {withIcon && <Icon icon="noir:quantum-safe" height={14} aria-hidden="true" />}
-      {withIcon ? 'Quantum-safe' : zcashFundingLabels[source]}
+      {withIcon ? 'Quantum-safe' : labels[source]}
     </span>
   )
 }

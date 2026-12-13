@@ -23,7 +23,7 @@ import type { FundingSource, KeySource, Network, ZcashBalance } from '@/types'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { formatSortAddress } from '@/lib/format'
 import { parseDisplayUnitAmount } from '@/lib/number-format'
-import { zcashFundingLabels } from './account-network-presentation'
+import { bonsaiFundingLabels } from './account-network-presentation'
 import { getZcashFundingReceivers } from './zcash-send-validation'
 import type { AccountNetworksView } from './account-networks-client'
 import type { ShieldFundingAsset } from './shield-transfer'
@@ -46,7 +46,7 @@ export function buildZcashSwapRows(
     symbol: 'ZEC',
     nativeIconChain: 'zcash',
     zcashFundingSource: option.type,
-    searchTerms: ['ZEC', 'Zcash', option.type, zcashFundingLabels[option.type], option.address],
+    searchTerms: ['ZEC', 'Zcash', option.type, bonsaiFundingLabels[option.type], option.address],
     subtitle: multiple ? formatSortAddress(option.address) : chain.chainName,
     title: multiple ? option.address : undefined,
     availableRaw: parseDisplayUnitAmount(option.available, ZEC_DECIMALS),
