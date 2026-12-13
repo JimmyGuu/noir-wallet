@@ -50,7 +50,7 @@ import {
 } from '../../../src/core/services/rhea-swap/rhea-swap-error.ts'
 import { RheaSwapApi } from '../../../src/services/swap/rhea-swap-api.ts'
 import { classifyError } from '../../../src/lib/errors.ts'
-import { matchesDepositFee, selectDepositFee } from '../../../src/core/zcash/fee-policy.ts'
+import { resolveReviewedPayment, selectDepositFee } from '../../../src/core/zcash/fee-policy.ts'
 import {
   buildPublicPrivateSendPreviewRequest,
   createPublicPrivateSendPreviewKey,
@@ -638,7 +638,7 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
   assert.deepEqual(selected.payment, { nu8 })
   assert.equal(selectDepositFee({ ...estimate, nu8, loading: true }, 'standard').ready, false)
   const refreshed = { feeZats: '15000', nu8: { ...nu8, quoteId: 'b'.repeat(64) } }
-  assert.equal(matchesDepositFee(selected, selected, refreshed), false)
+  assert.equal(resolveReviewedPayment(selected, selected, refreshed), null)
   const native = selectDepositFee({ ...estimate, nu8, feeQuote }, 'standard', 1000)
   assert.deepEqual(native.payment, {
     nu8,
@@ -646,8 +646,22 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
     feeTier: 'standard',
     marginalFeeZats: 5000
   })
-  assert.equal(matchesDepositFee(native, native, { ...refreshed, feeQuote }, 1000), true)
-  assert.equal(matchesDepositFee(native, native, { ...refreshed, feeQuote }, 2000), false)
+  const checked = { ...refreshed, feeQuote, marginalFeeZats: '5000' }
+  assert.equal(resolveReviewedPayment(native, native, checked, 1000).feeQuoteId, feeQuote.id)
+  assert.equal(resolveReviewedPayment(native, native, checked, 2000), null)
+  const renewed = { ...checked, feeQuote: { ...feeQuote, id: 'quote-2', expiresAt: 3000 } }
+  assert.deepEqual(resolveReviewedPayment(native, native, renewed, 2000), {
+    ...native.payment,
+    feeQuoteId: 'quote-2',
+    nu8: refreshed.nu8
+  })
+  for (const change of [
+    { feeZats: '20000' },
+    { marginalFeeZats: '6000' },
+    { nu8: { ...nu8, sourceAddress: 'other' } }
+  ]) {
+    assert.equal(resolveReviewedPayment(native, native, { ...renewed, ...change }, 2000), null)
+  }
 })
 
 it('uses the Intents protocol ID when quoting native Shield ZEC to Base USDC', () => {

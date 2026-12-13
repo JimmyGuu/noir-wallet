@@ -15,7 +15,12 @@ import {
   type FeeTier,
   type QuotedFeeEstimate
 } from '@/config/fee'
-import { marginalFeeForTier, type DepositEstimate } from '@/core/zcash/fee-policy'
+import {
+  marginalFeeForTier,
+  resolveReviewedPayment,
+  type selectDepositFee,
+  type DepositEstimate
+} from '@/core/zcash/fee-policy'
 import { decodeZcashPreBroadcastError } from '@/core/zcash/transfer-result'
 import {
   hasTransparentIncludingUnifiedEncoding,
@@ -472,6 +477,57 @@ export const zcashWalletRuntimeClient = Object.freeze({
   },
 
   quoteReceiverTransfer,
+
+  async revalidateTransferFee(
+    reviewed: ReturnType<typeof selectDepositFee>,
+    input: { to: string; amount: string; memo?: string; fundingSource: FundingSource; max: boolean }
+  ) {
+    const { feeQuote, payment } = reviewed
+    if (!reviewed.ready) return null
+    if (!feeQuote) return reviewed
+    if (!payment.feeTier) return null
+    const quote = await zcashWalletRuntimeClient.getFeeQuote()
+    if (
+      quote.expiresAt <= Date.now() ||
+      quote.standardMarginalFeeZats !== feeQuote.standardMarginalFeeZats
+    )
+      return null
+    if (quote.id === feeQuote.id && feeQuote.expiresAt > Date.now()) return reviewed
+
+    const { to, amount, memo, fundingSource, max } = input
+    const amountZats = parseDisplayUnitAmount(amount, ZEC_DECIMALS)
+    let estimate: DepositEstimate
+    if (payment.nu8) {
+      const receiver = await quoteReceiverTransfer({
+        intent: 'payment',
+        sourceAddress: payment.nu8.sourceAddress,
+        fundingSource,
+        to,
+        amount: payment.nu8.max ? undefined : amount,
+        feeTier: payment.feeTier
+      })
+      if (receiver.amountZats !== amountZats) return null
+      estimate = receiver
+    } else {
+      const fields = {
+        to,
+        memo,
+        fundingSource,
+        feeQuoteId: quote.id,
+        marginalFeeZats: marginalFeeForTier(payment.feeTier, quote.standardMarginalFeeZats)
+      }
+      if (max) {
+        const maximum = await zcashWalletRuntimeClient.estimateMaxTransfer(fields)
+        if (maximum.maxAmountZats !== amountZats) return null
+        estimate = maximum
+      } else {
+        estimate = await zcashWalletRuntimeClient.estimateTransferFee({ ...fields, amount })
+      }
+    }
+    if (!('feeQuote' in estimate) || estimate.feeQuote.id !== quote.id) return null
+    const renewed = resolveReviewedPayment(reviewed, reviewed, estimate)
+    return renewed && { feeQuote: estimate.feeQuote, payment: renewed }
+  },
 
   async estimateDeposit(input: {
     sourceAddress: string

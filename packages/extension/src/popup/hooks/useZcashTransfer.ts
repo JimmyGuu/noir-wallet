@@ -42,13 +42,14 @@ import { useFeeEstimate } from '@/popup/hooks/useFeeEstimate'
 import { useMaxTransferEstimate } from '@/popup/hooks/useMaxTransferEstimate'
 import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
 import { parseSendAmount } from '@/popup/services/send-transfer-model'
-import { ZCASH_FEE_QUOTE_EXPIRED } from '@/core/zcash/transfer-result'
+import { ZCASH_FEE_QUOTE_EXPIRED, ZcashSyncRequiredError } from '@/core/zcash/transfer-result'
+import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
 import { isBonsaiEnabled } from '@/infrastructure/chains/rpc-endpoints'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
 import { findAssetPrice } from '@/core/prices'
 import { useSettingsStore } from '@/store/settings-store'
 import { useSwapPreferences } from '@/store/swap-store'
-import { marginalFeeForTier, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
+import { selectDepositFee, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
 import {
   hasTransparentIncludingUnifiedEncoding,
   isFundingSource,
@@ -757,30 +758,36 @@ export function useZcashTransfer({
       !safeBig(selectedFeeZec).eq(reviewedTransfer.fee) ||
       quoteKey !== reviewedTransfer.quoteKey)
   )
-  const latestFee = useRef({
-    selectedFeeQuote,
+  const confirmationKey = JSON.stringify([
+    privacyScope,
+    routeIdentity,
+    fromAddress,
+    paymentRecipient,
+    amount,
+    effectiveMemo,
+    fundingSource,
+    feeTier,
+    maxSelected,
+    isMaxFeeMode,
     selectedFeeZec,
+    quoteKey,
+    selectedFeeQuote?.standardMarginalFeeZats,
+    reviewedMoveQuote?.quoteId,
+    useSettingsStore.getState().rpcEndpointPreferences.zcash,
+    getChainEndpointRuntimeKey(useSettingsStore.getState().chainEndpointSettings)
+  ])
+  const feeSnapshot = {
+    confirmationKey,
+    ready: showReview && feeReady && isValidAmount && !syncBlocked && !moveUnavailable,
     amount,
     effectiveToAddress: paymentRecipient,
-    quoteKey,
     feeTier,
     fundingSource,
     effectiveMemo,
-    maxSelected,
-    isSelfMove
-  })
-  latestFee.current = {
-    selectedFeeQuote,
-    selectedFeeZec,
-    amount,
-    effectiveToAddress: paymentRecipient,
-    quoteKey,
-    feeTier,
-    fundingSource,
-    effectiveMemo,
-    maxSelected,
-    isSelfMove
+    maxSelected
   }
+  const latestFee = useRef(feeSnapshot)
+  latestFee.current = feeSnapshot
 
   useEffect(() => {
     if (active && maxSelected && !usesBufferedMaximum && effectiveMaxStr && !isConfirming) {
@@ -951,45 +958,48 @@ export function useZcashTransfer({
     if (isConfidentialMove) moveQuoteSubmitting.current = reviewedMoveQuote?.quoteId ?? null
     setReviewFeeRefreshed(false)
     setIsConfirming(true)
-    const refreshReviewFee = () => {
+    const isCurrentReview = () =>
+      activeRef.current &&
+      getActiveAccountScopeKey() === activeScope &&
+      useWalletStore.getState().currentNetwork === currentNetwork &&
+      latestFee.current.confirmationKey === confirmationKey &&
+      latestFee.current.ready
+    const refreshReviewFee = (showNotice: boolean) => {
       if (!activeRef.current || getActiveAccountScopeKey() !== activeScope) return
-      setReviewFeeRefreshed(true)
+      setReviewFeeRefreshed(showNotice)
       if (isMaxFeeMode) void maxTransfer.request(true)
       else feeEstimate.retry()
     }
     try {
+      const reviewed = selectDepositFee(
+        {
+          ...selectedEstimate,
+          feeZats: Number(parseDisplayUnitAmount(reviewedFee, ZEC_DECIMALS)),
+          nu8
+        },
+        feeTier
+      )
+      let checked
       try {
-        if (selectedFeeQuote) {
-          const currentQuote = await zcashWalletRuntimeClient.getFeeQuote()
-          const latest = latestFee.current
-          if (
-            !activeRef.current ||
-            getActiveAccountScopeKey() !== activeScope ||
-            latest.selectedFeeZec !== selectedFeeZec ||
-            latest.amount !== amount ||
-            latest.effectiveToAddress !== paymentRecipient ||
-            latest.quoteKey !== quoteKey ||
-            latest.feeTier !== feeTier ||
-            latest.fundingSource !== fundingSource ||
-            latest.effectiveMemo !== effectiveMemo ||
-            latest.maxSelected !== maxSelected ||
-            latest.isSelfMove !== isSelfMove
-          )
-            return
-          if (latest.selectedFeeQuote?.id !== selectedFeeQuote.id) {
-            setReviewFeeRefreshed(true)
-            return
-          }
-          if (currentQuote.id !== selectedFeeQuote.id || selectedFeeQuote.expiresAt <= Date.now()) {
-            refreshReviewFee()
-            return
-          }
-        }
-      } catch {
-        refreshReviewFee()
+        checked = await zcashWalletRuntimeClient.revalidateTransferFee(reviewed, {
+          to: paymentRecipient,
+          amount,
+          memo: effectiveMemo,
+          fundingSource,
+          max: isMaxFeeMode
+        })
+      } catch (error) {
+        if (!isCurrentReview()) return
+        if (error instanceof ZcashSyncRequiredError) zcashWalletRuntimeClient.requestSync()
+        refreshReviewFee(false)
         return
       }
-      assertActiveAccountScope(activeScope)
+      if (!isCurrentReview()) return
+      if (!checked) {
+        refreshReviewFee(true)
+        return
+      }
+      const { payment, feeQuote } = checked
       if (isSelfMove) {
         const wallet = useWalletStore.getState()
         if (isConfidentialMove) {
@@ -999,17 +1009,12 @@ export function useZcashTransfer({
           }
           const current = await getNativeZecIntentsSwap(review.quoteId)
           assertActiveAccountScope(activeScope)
-          const latest = latestFee.current
           const { addresses } = useWalletStore.getState().getCurrentAccount() ?? {}
           if (
-            !activeRef.current ||
-            latest.fundingSource !== fundingSource ||
-            latest.amount !== amount ||
-            latest.selectedFeeZec !== selectedFeeZec ||
-            !selectedFeeQuote ||
-            latest.selectedFeeQuote?.id !== selectedFeeQuote.id ||
-            selectedFeeQuote.expiresAt <= Date.now() ||
-            latest.effectiveToAddress !== effectiveToAddress ||
+            !isCurrentReview() ||
+            !feeQuote ||
+            feeQuote.expiresAt <= Date.now() ||
+            current.depositAddress !== paymentRecipient ||
             current.quoteId !== review.quoteId ||
             current.network !== currentNetwork ||
             current.walletId !== currentWalletId ||
@@ -1042,9 +1047,6 @@ export function useZcashTransfer({
           }
         }
       }
-      const marginalFeeZats = selectedFeeQuote
-        ? marginalFeeForTier(feeTier, selectedFeeQuote.standardMarginalFeeZats)
-        : undefined
       sendAnalyticsEvent(ANALYTICS_EVENTS.SEND_SUBMITTED, {
         ...sendEventBase,
         extra: { fee_tier: feeTier, hardware: isHardwareWallet, funding_source: fundingSource }
@@ -1065,8 +1067,8 @@ export function useZcashTransfer({
           fundingSource,
           maxTransfer: maxSelected && isMaxFeeMode,
           memo: effectiveMemo,
-          marginalFeeZats,
-          feeQuoteId: selectedFeeQuote?.id,
+          marginalFeeZats: payment.marginalFeeZats,
+          feeQuoteId: payment.feeQuoteId,
           feeTier
         }
         if (!isSidePanelSurface(window.location.search)) {
@@ -1174,10 +1176,7 @@ export function useZcashTransfer({
         expectedAccountKey: executionScope.accountKey,
         memo: effectiveMemo,
         fee: reviewedFee,
-        marginalFeeZats,
-        feeQuoteId: selectedFeeQuote?.id,
-        feeTier,
-        nu8,
+        ...payment,
         analytics: {
           pageId: PAGE_IDS.SEND,
           fundingSource
@@ -1187,7 +1186,7 @@ export function useZcashTransfer({
       if (!activeRef.current || getActiveAccountScopeKey() !== activeScope) return
       if (result.step === 'sync-required' || result.failureCode === ZCASH_FEE_QUOTE_EXPIRED) {
         if (isConfidentialMove) retryMoveQuote()
-        else refreshReviewFee()
+        else refreshReviewFee(result.step !== 'sync-required')
         return
       }
       setResult(

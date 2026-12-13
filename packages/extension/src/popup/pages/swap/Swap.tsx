@@ -65,7 +65,11 @@ import {
   resolveEvmFeatureRuntimePolicy,
   resolveSolanaFeatureRuntimePolicy
 } from '@/core/chains/feature-runtime-policy'
-import { staticFeeFallbackZats, selectDepositFee, matchesDepositFee } from '@/core/zcash/fee-policy'
+import {
+  staticFeeFallbackZats,
+  selectDepositFee,
+  resolveReviewedPayment
+} from '@/core/zcash/fee-policy'
 import { isFundingSource, isZcashPaymentAddress } from '@/core/zcash/address'
 import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
 import { isZecToken, type SwapToken } from '@/core/services/intents-api'
@@ -4384,7 +4388,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           handleNativeIntentsQuoteExpiry()
           return
         }
-        if (!matchesDepositFee(selectedFee, latestFee.current, estimate)) {
+        const payment = resolveReviewedPayment(selectedFee, latestFee.current, estimate)
+        if (!payment) {
           refreshFee()
           return
         }
@@ -4399,9 +4404,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           destinationChain: swap.tokenOut.blockchain
         }
         if (isHardwareWallet) {
-          const { feeQuote } = selectedFee
-          const { marginalFeeZats } = selectedFee.payment
-          if (!feeQuote || !marginalFeeZats) {
+          const { feeQuoteId, marginalFeeZats } = payment
+          if (!feeQuoteId || !marginalFeeZats) {
             refreshFee()
             return
           }
@@ -4417,7 +4421,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             monitorParams,
             fundingSource: swapFundingSource,
             marginalFeeZats,
-            feeQuoteId: feeQuote.id,
+            feeQuoteId,
             feeTier
           }
           if (!isSidePanelSurface(window.location.search)) {
@@ -4446,7 +4450,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           displayTo: review.destination.recipient,
           quoteBinding: review.quoteBinding,
           monitorParams,
-          ...selectedFee.payment,
+          ...payment,
           fee: networkFee,
           expectedAccountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId)
         })
@@ -4629,15 +4633,16 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       feeConfirmationInFlight.current = true
       setSendPhase('checking-fee')
       try {
-        const reviewedFeeQuote = selectedFee.feeQuote
+        let payment
         const reviewedKey = feeSelectionKey
         const reviewSequence = quoteRequestSequence.current
         try {
           const updatedEstimate = await estimateDeposit(feeTier)
+          payment = resolveReviewedPayment(selectedFee, latestFee.current, updatedEstimate)
           if (
             reviewSequence !== quoteRequestSequence.current ||
             latestFee.current.feeSelectionKey !== reviewedKey ||
-            !matchesDepositFee(selectedFee, latestFee.current, updatedEstimate)
+            !payment
           ) {
             feeEstimate.retry()
             return
@@ -4694,8 +4699,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         setSendPhase('submitting')
         // Hardware wallets sign the deposit transfer via QR in a dedicated tab
         if (isHardwareWallet) {
-          const { marginalFeeZats } = selectedFee.payment
-          if (!reviewedFeeQuote || !marginalFeeZats) return
+          const { feeQuoteId, marginalFeeZats } = payment
+          if (!feeQuoteId || !marginalFeeZats) return
           const { currentWalletId } = useWalletStore.getState()
           if (!currentWalletId || !currentAccount) return
           const request = {
@@ -4708,7 +4713,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             quoteBinding,
             fundingSource: swapFundingSource,
             marginalFeeZats,
-            feeQuoteId: reviewedFeeQuote.id,
+            feeQuoteId,
             feeTier
           }
           if (!isSidePanelSurface(window.location.search)) {
@@ -4744,7 +4749,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             txType: 'swap',
             displayTo: quoteResult.recipient,
             quoteBinding,
-            ...selectedFee.payment,
+            ...payment,
             fee: networkFee,
             analytics: {
               pageId: PAGE_IDS.SWAP,

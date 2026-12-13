@@ -36,7 +36,7 @@ export function selectDepositFee(
   return { feeZats, feeQuote, payment, ready }
 }
 
-export function matchesDepositFee(
+export function resolveReviewedPayment(
   reviewed: ReturnType<typeof selectDepositFee>,
   current: ReturnType<typeof selectDepositFee>,
   refreshed: DepositEstimate,
@@ -48,15 +48,31 @@ export function matchesDepositFee(
     !current.ready ||
     current.feeZats !== feeZats ||
     refreshed.feeZats !== String(feeZats) ||
+    current.payment.feeTier !== payment.feeTier ||
+    current.payment.marginalFeeZats !== payment.marginalFeeZats ||
     current.payment.nu8?.quoteId !== payment.nu8?.quoteId ||
-    current.feeQuote?.id !== feeQuote?.id
+    refreshed.nu8?.intent !== payment.nu8?.intent ||
+    refreshed.nu8?.sourceAddress !== payment.nu8?.sourceAddress ||
+    refreshed.nu8?.max !== payment.nu8?.max ||
+    refreshed.nu8?.feeZats !== payment.nu8?.feeZats
   )
-    return false
-  return 'feeQuote' in refreshed
-    ? refreshed.feeQuote.id === feeQuote?.id &&
-        feeQuote.expiresAt > now &&
-        Boolean(refreshed.nu8) === Boolean(payment.nu8)
-    : !feeQuote && refreshed.nu8.quoteId === payment.nu8?.quoteId
+    return null
+  if (!('feeQuote' in refreshed)) {
+    return !feeQuote && refreshed.nu8.quoteId === payment.nu8?.quoteId ? payment : null
+  }
+  if (
+    !feeQuote ||
+    refreshed.feeQuote.expiresAt <= now ||
+    refreshed.feeQuote.standardMarginalFeeZats !== feeQuote.standardMarginalFeeZats ||
+    refreshed.marginalFeeZats !== String(payment.marginalFeeZats)
+  )
+    return null
+  if (refreshed.feeQuote.id === feeQuote.id && feeQuote.expiresAt > now) return payment
+  return {
+    ...payment,
+    feeQuoteId: refreshed.feeQuote.id,
+    ...(refreshed.nu8 && { nu8: refreshed.nu8 })
+  }
 }
 
 /** Typical logical action count for a 1-in/1-out shielded transfer. */

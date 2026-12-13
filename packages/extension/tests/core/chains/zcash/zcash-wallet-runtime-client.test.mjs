@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { zcashWalletRuntimeClient } from '../../../../src/popup/services/zcash-wallet-runtime-client.ts'
+import { selectDepositFee } from '../../../../src/core/zcash/fee-policy.ts'
 import {
   TRANSFER_SYNC_REQUIRED_MESSAGE,
   ZCASH_SYNC_REQUIRED
@@ -79,6 +80,58 @@ test.describe('Zcash wallet Background client', () => {
           fundingSource: 'transparent'
         }
       ])
+    } finally {
+      globalThis.chrome = originalChrome
+    }
+  })
+
+  test('renews a Shield Max fee only for the exact reviewed amount and fee', async () => {
+    const originalChrome = globalThis.chrome
+    const feeQuote = { id: 'new', standardMarginalFeeZats: 1000, expiresAt: Date.now() + 60000 }
+    const reviewed = selectDepositFee(
+      {
+        feeQuote: { ...feeQuote, id: 'old' },
+        feeZats: 4000,
+        loading: false,
+        error: false
+      },
+      'standard'
+    )
+    const input = {
+      to: 'u1destination',
+      amount: '0.00188',
+      fundingSource: 'transparent',
+      max: true
+    }
+    const estimate = {
+      success: true,
+      feeQuote,
+      maxAmountZats: '188000',
+      feeZats: '4000',
+      marginalFeeZats: '1000'
+    }
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async message => {
+          if (message.type === 'GET_ZCASH_FEE_QUOTE') return { success: true, feeQuote }
+          expect(message).toMatchObject({
+            type: 'ESTIMATE_ZCASH_MAX_TRANSFER',
+            feeQuoteId: 'new',
+            to: input.to,
+            fundingSource: input.fundingSource
+          })
+          return estimate
+        }
+      }
+    }
+    try {
+      const renew = () => zcashWalletRuntimeClient.revalidateTransferFee(reviewed, input)
+      await expect(renew()).resolves.toEqual({
+        feeQuote,
+        payment: { ...reviewed.payment, feeQuoteId: 'new' }
+      })
+      estimate.maxAmountZats = '187999'
+      await expect(renew()).resolves.toBeNull()
     } finally {
       globalThis.chrome = originalChrome
     }
