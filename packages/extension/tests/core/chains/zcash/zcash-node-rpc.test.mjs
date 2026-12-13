@@ -52,7 +52,14 @@ test('uses the selected lightwalletd for confirmations when no JSON indexer is c
   assert.deepEqual(await lookupTransaction(rpc, txid), { status: 'mempool' })
   transaction = () => reply(null, 5)
   assert.deepEqual(await lookupTransaction(rpc, txid), { status: 'notfound' })
+  const headerOnly = status =>
+    new Response(null, {
+      headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': status }
+    })
+  transaction = () => headerOnly('5')
+  assert.deepEqual(await lookupTransaction(rpc, txid), { status: 'notfound' })
   for (const invalid of [
+    () => headerOnly('14'),
     () => reply(null, 14),
     () => reply([16, 100]),
     () => reply([10, 1, 42, 16, 103])

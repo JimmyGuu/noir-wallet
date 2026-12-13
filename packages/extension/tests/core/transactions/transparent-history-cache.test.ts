@@ -156,6 +156,24 @@ test.describe('Transparent history transaction cache', () => {
     expect(merged.transactions).toHaveLength(2)
   })
 
+  test('recovers the signed expiry without settling a swap or expiring a send from history alone', () => {
+    const swap = walletTransaction({ type: 'swap', submissionUnknown: true })
+    const expired = walletTransaction({
+      id: `wasm_${swap.txHash}`,
+      status: 'failed',
+      expiryHeight: 135
+    })
+    const restored = mergeTransactionsWithWasmHistory([swap], [expired], [])
+    expect(restored.transactions).toEqual([{ ...swap, expiryHeight: 135 }])
+
+    const send = walletTransaction({ expiryHeight: 105 })
+    const refreshed = mergeTransactionsWithWasmHistory([send], [expired], [])
+    expect(refreshed.transactions[0]).toMatchObject({ status: 'pending', expiryHeight: 135 })
+    const mined = { ...expired, status: 'success' as const, confirmations: 3 }
+    const settled = mergeTransactionsWithWasmHistory([swap], [mined], [])
+    expect(settled.transactions[0]).toMatchObject({ status: 'pending', type: 'swap' })
+  })
+
   test('repairs failed local sends from mature WASM history but preserves unrelated terminal records', () => {
     const failedSend = walletTransaction({
       status: 'failed',

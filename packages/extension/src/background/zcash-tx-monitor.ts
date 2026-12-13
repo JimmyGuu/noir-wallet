@@ -42,15 +42,14 @@ export interface PendingZcashTx extends AccountScope {
   destinationCatchUpConfirmations?: number
 }
 
-/**
- * Best-effort expiry height for a freshly-sent tx: chain tip + ZIP-317 expiry
- * delta. Returns undefined when the tip is unavailable.
- */
 export async function computeExpiryHeight(
   getTip: () => Promise<number>
 ): Promise<number | undefined> {
   try {
-    return (await getTip()) + DEFAULT_EXPIRY_DELTA_BLOCKS
+    const tip = await getTip()
+    if (!Number.isSafeInteger(tip) || tip <= 0) return undefined
+    const targetHeight = tip + 1
+    return targetHeight + DEFAULT_EXPIRY_DELTA_BLOCKS
   } catch {
     return undefined
   }
@@ -336,12 +335,19 @@ export class ZcashTxMonitor {
         await this.finalizeTx(tx, record.status, 'confirmed', record.confirmations, undefined, true)
         return
       }
-      const lookup = await lookupTransaction(rpc, tx.txHash)
-
+      let lookup = await lookupTransaction(rpc, tx.txHash)
       let expired = false
-      if (lookup.status === 'notfound' && tx.expiryHeight != null) {
+      const origin = record.txHash?.trim().toLowerCase() === tx.txHash.trim().toLowerCase()
+      const expiryHeight = origin ? (record.expiryHeight ?? tx.expiryHeight) : undefined
+      if (
+        lookup.status === 'notfound' &&
+        expiryHeight != null &&
+        !record.confirmations &&
+        record.status === 'pending'
+      ) {
         const tip = await getBlockCount(rpc)
-        expired = isExpiredAtTip(tip, tx.expiryHeight, EXPIRY_BUFFER_BLOCKS)
+        expired = isExpiredAtTip(tip, expiryHeight, EXPIRY_BUFFER_BLOCKS)
+        if (expired) lookup = await lookupTransaction(rpc, tx.txHash)
       }
 
       const elapsedMs = Date.now() - tx.startTime

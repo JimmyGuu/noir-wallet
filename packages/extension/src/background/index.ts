@@ -8328,6 +8328,9 @@ async function handleBackgroundZcashTx(params: {
       void zcashTxMonitor
         .restoreStuckWithdrawals([{ accountKey, walletId, accountId }])
         .catch(() => logger.warn('Transaction monitoring deferred', walletId, accountId))
+      void backgroundZcashWalletRuntime
+        .refreshTransactionHistoryFromWasm(walletId, accountId, { localOnly: true })
+        .catch(() => logger.warn('Transaction history refresh deferred', walletId, accountId))
       transactionRecorder.publishPendingCompletion(accountKey, transactionId)
       return
     }

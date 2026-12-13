@@ -326,10 +326,13 @@ async function fetchGrpcWebData(
       throw new Error(`RPC ${requestLabel} returned ${contentType || 'no content type'}`)
     }
 
-    return parseSuccessfulGrpcWebResponse(
-      new Uint8Array(await response.arrayBuffer()),
-      method === 'GetTransaction'
-    )
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    const headerStatus = response.headers.get('grpc-status')
+    if (headerStatus && headerStatus !== '0') {
+      if (method === 'GetTransaction' && headerStatus === '5' && !bytes.length) return []
+      throw new Error(`RPC ${requestLabel} returned gRPC status ${headerStatus}`)
+    }
+    return parseSuccessfulGrpcWebResponse(bytes, method === 'GetTransaction')
   } catch (error) {
     if (error instanceof FetchResponseTooLargeError) throw new Error('RPC response is too large')
     throw error

@@ -38,7 +38,13 @@ export function isExpiredAtTip(
   expiryHeight: number | undefined,
   bufferBlocks: number
 ): boolean {
-  return tip != null && expiryHeight != null && tip >= expiryHeight + bufferBlocks
+  return (
+    tip != null &&
+    expiryHeight != null &&
+    Number.isSafeInteger(expiryHeight) &&
+    expiryHeight > 0 &&
+    tip >= expiryHeight + bufferBlocks
+  )
 }
 
 export function decideMonitorSignal(input: MonitorDecisionInput): MonitorAction {

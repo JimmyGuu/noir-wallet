@@ -16,6 +16,7 @@ function decide(overrides) {
 test('isExpiredAtTip requires tip and expiry past the buffer', () => {
   assert.equal(isExpiredAtTip(null, 100, 5), false)
   assert.equal(isExpiredAtTip(200, undefined, 5), false)
+  assert.equal(isExpiredAtTip(200, 0, 1), false)
   assert.equal(isExpiredAtTip(104, 100, 5), false)
   assert.equal(isExpiredAtTip(105, 100, 5), true)
   assert.equal(isExpiredAtTip(110, 100, 5), true)

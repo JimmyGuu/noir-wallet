@@ -618,6 +618,7 @@ export interface WasmTransactionEntry {
   transparent_received_zatoshis?: number
   fee_zatoshis: number | null
   mined_height: number | null
+  expiry_height?: number | null
   status: string
   timestamp: number | null
   memo: string | null

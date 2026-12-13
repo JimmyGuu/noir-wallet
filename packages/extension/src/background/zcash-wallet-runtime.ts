@@ -366,6 +366,7 @@ function wasmEntryToTransaction(
   scannedHeight: number
 ): TransactionDetail {
   const txHash = wasmTxidToHex(entry.txid)
+  const expiryHeight = entry.expiry_height
   const transparentReceive = Number(entry.transparent_received_zatoshis ?? 0) > 0
   const type: TransactionType = transparentReceive ? 'receive' : mapWasmKind(entry.kind)
   const confirmationState = resolveMinedTransactionStatus(
@@ -386,6 +387,9 @@ function wasmEntryToTransaction(
   return {
     id: `wasm_${txHash}`,
     txHash,
+    ...(expiryHeight != null && Number.isSafeInteger(expiryHeight) && expiryHeight > 0
+      ? { expiryHeight }
+      : {}),
     ...confirmationState,
     type,
     amount: formatAmount(zatoshis, ZEC_DECIMALS),

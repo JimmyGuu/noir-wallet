@@ -6,6 +6,7 @@ import {
 import { safeBig } from '../../lib/big.ts'
 import { formatBaseUnitDecimalAmount } from '../../lib/number-format.ts'
 import { isTransparentZcashAddress } from '../../lib/zcash-memo.ts'
+import { isIntentsSettledTransaction } from '../../lib/cross-chain-transaction.ts'
 import {
   getAddressTxids,
   getVerboseTransaction,
@@ -504,7 +505,9 @@ export function mergeTransactionsWithWasmHistory(
     if (hash) walletHistoryByHash.set(hash, transaction)
   }
   const refreshedCurrentTransactions = currentTransactions.map(transaction => {
+    const intentsOrigin = isIntentsSettledTransaction(transaction.type)
     if (
+      !intentsOrigin &&
       transaction.type !== 'send' &&
       transaction.type !== 'shield' &&
       transaction.type !== 'unshield'
@@ -513,7 +516,16 @@ export function mergeTransactionsWithWasmHistory(
     }
 
     const walletHistory = walletHistoryByHash.get(normalizeTxHash(transaction.txHash))
-    if (!walletHistory) return transaction
+    if (!walletHistory || walletHistory.network !== transaction.network) return transaction
+
+    const localOrigin = !transaction.id.startsWith('wasm_')
+    const withExpiry =
+      localOrigin &&
+      walletHistory.expiryHeight &&
+      walletHistory.expiryHeight !== transaction.expiryHeight
+        ? { ...transaction, expiryHeight: walletHistory.expiryHeight }
+        : transaction
+    if (intentsOrigin || (localOrigin && walletHistory.status === 'failed')) return withExpiry
 
     const confirmation: ZcashConfirmation | undefined =
       walletHistory.status === 'success' && walletHistory.confirmations != null
@@ -524,7 +536,7 @@ export function mergeTransactionsWithWasmHistory(
     const observedShieldOutput =
       shieldedOutput && walletHistory.status !== 'failed' && safeBig(walletHistory.amount).gt(0)
     return mergeTransactionUpdate(
-      transaction,
+      withExpiry,
       {
         status: walletHistory.status,
         confirmations: walletHistory.confirmations,
