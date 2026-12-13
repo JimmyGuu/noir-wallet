@@ -157,7 +157,8 @@ import {
 import {
   isTransactionSubmissionUnknown,
   isZcashPreBroadcastError,
-  requireSuccessfulTransfer
+  requireSuccessfulTransfer,
+  ZcashSyncRequiredError
 } from '@/core/zcash/transfer-result'
 import type { Nu8PaymentReview } from '@/types/wallet'
 import { encodeWorkerRpcError } from '@/core/worker/rpc-errors'
@@ -8196,12 +8197,9 @@ async function handleBackgroundZcashTx(params: {
       }
       logger.info(`${actionLabel} broadcast completed`, walletId, accountId)
 
-      const expiryHeight =
-        claim?.execution?.kind === 'bonsai'
-          ? undefined
-          : await computeExpiryHeight(() =>
-              withTimeout(walletCore.getLatestBlock(), 3_000, 'Transaction expiry height')
-            )
+      const expiryHeight = await computeExpiryHeight(() =>
+        withTimeout(walletCore.getLatestBlock(), 3_000, 'Transaction expiry height')
+      )
       const isCrossChain = isIntentsSettledTransaction(txType)
       const isOnChainTx = action === 'send' || action === 'shield' || txType === 'supply'
 
@@ -8344,6 +8342,12 @@ async function handleBackgroundZcashTx(params: {
         .catch(() => false)
     )
       return
+    if (
+      error instanceof ZcashSyncRequiredError &&
+      createZcashRecoveryScope(walletId, accountId).isCurrent()
+    ) {
+      syncScheduler.onRequestSync()
+    }
     if (
       transactionRecorder.reportUnclaimedReviewFailure({
         accountKey,
