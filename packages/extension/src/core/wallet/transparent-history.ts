@@ -12,7 +12,13 @@ import {
   type VerboseTxOutput
 } from '../../lib/zcash-node-rpc.ts'
 import { loadTransparentTxCache, saveTransparentTxCache } from '../../lib/indexed-db.ts'
-import type { AccountAddresses, AccountData, Network, Transaction } from '../../types/wallet.ts'
+import type {
+  AccountAddresses,
+  AccountData,
+  Network,
+  Transaction,
+  TransactionDetail
+} from '../../types/wallet.ts'
 import { partitionVerboseTransactions } from './transparent-history-cache.ts'
 import { MAX_ZCASH_ACTIVITY_DISCOVERIES } from '../activity/activity-types.ts'
 import {
@@ -34,7 +40,7 @@ const HISTORY_CACHE_TTL_MS = 30_000
 const DETAIL_RETRY_DELAY_MS = 800
 const ZATOSHIS_PER_ZEC = 10n ** BigInt(ZEC_DECIMALS)
 
-function externalReceivesAwaitingConfirmation(transactions: Transaction[]): Transaction[] {
+function externalReceivesAwaitingConfirmation(transactions: TransactionDetail[]) {
   const localHashes = localTxHashSet(transactions)
   return transactions.filter(tx => {
     const hash = normalizeTxHash(tx.txHash)
@@ -50,22 +56,33 @@ function externalReceivesAwaitingConfirmation(transactions: Transaction[]): Tran
 }
 
 export async function readExternalReceiveConfirmations(
-  transactions: Transaction[],
+  transactions: TransactionDetail[],
   rpc: ZcashConfirmationRpc,
+  scannedHeight: number,
   signal?: AbortSignal
-): Promise<ReadonlyMap<string, number>> {
-  const hashes = Array.from(
-    new Set(
-      externalReceivesAwaitingConfirmation(transactions).map(tx => normalizeTxHash(tx.txHash))
-    )
-  ).slice(0, MAX_RECENT_TXS)
+) {
+  const pending = externalReceivesAwaitingConfirmation(transactions)
+  const receipts = new Map(pending.map(tx => [normalizeTxHash(tx.txHash), tx.blockHeight]))
   const observed = new Map<string, number>()
-  await mapWithConcurrency(hashes, FETCH_CONCURRENCY, async hash => {
-    if (signal?.aborted) return
-    const lookup = await lookupTransaction(rpc, hash, signal)
-    if (lookup.status === 'confirmed') observed.set(hash, lookup.confirmations)
-  })
-  return observed
+  let requiredScanHeight = 0
+  await mapWithConcurrency(
+    [...receipts].slice(0, MAX_RECENT_TXS),
+    FETCH_CONCURRENCY,
+    async ([hash, height]) => {
+      if (signal?.aborted) return
+      const lookup = await lookupTransaction(rpc, hash, signal)
+      if (lookup.status !== 'confirmed') return
+      if (height && lookup.confirmations >= ZCASH_CONFIRMATIONS) {
+        const spendableHeight = height + ZCASH_CONFIRMATIONS - 1
+        if (scannedHeight < spendableHeight) {
+          requiredScanHeight = Math.max(requiredScanHeight, spendableHeight)
+          return
+        }
+      }
+      observed.set(hash, lookup.confirmations)
+    }
+  )
+  return { observed, requiredScanHeight }
 }
 
 export function applyExternalReceiveConfirmations(

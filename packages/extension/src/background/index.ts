@@ -1572,11 +1572,12 @@ async function reloadMultichainRuntime(
       const network = DEFAULT_NETWORK
       const zcashChainId = getZcashChainId(network)
       const account = useWalletStore.getState().getAccount(scope.keyDomainId, scope.accountId)
-      if (
-        account &&
-        isAccountChainEnabled(account, network, 'zcash', zcashChainId) &&
-        (await discoverZcashTransparentReceipts(network, scope.keyDomainId, account))
-      ) {
+      if (!account || !isAccountChainEnabled(account, network, 'zcash', zcashChainId)) return
+      const [discovery] = await Promise.allSettled([
+        discoverZcashTransparentReceipts(network, scope.keyDomainId, account),
+        refreshZcashReceiveConfirmations(network, scope.keyDomainId, scope.accountId)
+      ])
+      if (discovery.status === 'fulfilled' && discovery.value) {
         activityNotifications.historyRead({ ...scope, network }, zcashChainId)
       }
     },

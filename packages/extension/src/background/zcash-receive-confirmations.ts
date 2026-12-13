@@ -8,6 +8,8 @@ import { loadTransactions } from '@/lib/indexed-db'
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
 import { getNetworkConfig } from '@/lib/runtime-network'
 import type { AccountData, Network, Transaction } from '@/types/wallet'
+import { syncScheduler } from './sync-scheduler'
+import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 
 const refreshes = new Map<string, DedupPromise<Transaction[]>>()
 type TransparentDiscovery = { baseUrl: string; txids: Set<string>; task: Promise<boolean> }
@@ -110,11 +112,17 @@ export async function refreshZcashReceiveConfirmations(
       const transactions = await loadTransactions(accountKey)
 
       // Bound the whole batch, including the time spent waiting for an RPC slot.
-      const observed = await readExternalReceiveConfirmations(
+      const { observed, requiredScanHeight } = await readExternalReceiveConfirmations(
         transactions,
         getNetworkConfig(network),
+        backgroundZcashWalletRuntime.getWalletScannedHeight(walletId),
         AbortSignal.timeout(8_000)
       )
+      if (requiredScanHeight > 0) {
+        void syncScheduler
+          .runTransactionSettlement(network, walletId, accountId, requiredScanHeight)
+          .catch(() => {})
+      }
       if (observed.size === 0) return loadTransactions(accountKey)
       const { changed, transactions: updated } = await writeLocalActivity(
         'legacy-zcash',
