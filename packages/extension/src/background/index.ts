@@ -8235,13 +8235,16 @@ async function handleBackgroundZcashTx(params: {
             amount: onChainAmount
           })
         }
-        await writeLocalActivity('legacy-zcash', accountKey, {
+        const { transactions } = await writeLocalActivity('legacy-zcash', accountKey, {
           kind: 'broadcast',
           id: transactionId,
           hash: txid,
           hashes: txHashes,
           expiryHeight
         })
+        const broadcast = transactions.find(record => record.id === transactionId)
+        if (broadcast)
+          backgroundZcashWalletRuntime.applyBroadcastBalance(walletId, accountId, broadcast)
       } catch {
         logger.warn(`${actionLabel} post-broadcast record update deferred`, walletId, accountId)
       }

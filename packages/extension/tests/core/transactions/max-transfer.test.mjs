@@ -354,7 +354,7 @@ describe('dynamic maximum transfer regressions', () => {
     assert.throws(() => quotes.assertApproved(binding), /Review the updated fee/)
   })
 
-  it('separates native NU8 payments from migration to the active account', () => {
+  it('restricts only migrations to the active account and rejects identical addresses', () => {
     for (const fundingSource of ['shielded', 'transparent']) {
       const issue = (intent, to) =>
         getNu8PaymentDestinationIssue({
@@ -365,7 +365,8 @@ describe('dynamic maximum transfer regressions', () => {
           to
         })
       assert.equal(issue('payment', 'external-bonsai'), undefined)
-      assert.equal(issue('payment', 'own-bonsai'), 'migration-required')
+      assert.equal(issue('payment', 'own-bonsai'), undefined)
+      assert.equal(issue('payment', 'native-source'), 'same-address')
       assert.equal(issue('migration', 'own-bonsai'), undefined)
       assert.equal(issue('migration', 'external-bonsai'), 'invalid-migration')
     }

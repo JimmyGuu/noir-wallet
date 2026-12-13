@@ -354,8 +354,7 @@ export function useZcashTransfer({
         intent: 'payment',
         fundingSource,
         sourceAddress: fromAddress,
-        to: extendedRecipient ? toAddress.trim() : externalAddress,
-        ownBonsaiAddress: balance?.bonsaiAccount?.defaultAddress ?? currentAccount?.addresses.bonsai
+        to: extendedRecipient ? toAddress.trim() : externalAddress
       })
     : undefined
   const recipientFundingError =
@@ -363,11 +362,9 @@ export function useZcashTransfer({
       ? 'This account cannot send to or from a Quantum-Safe address.'
       : fromAddress && nu8DestinationIssue === 'same-address'
         ? 'Choose a different recipient.'
-        : nu8DestinationIssue === 'migration-required'
-          ? 'Use Quantum-Safe migration to transfer to your own Quantum-Safe address.'
-          : texRecipient && fundingSource !== 'transparent'
-            ? TEX_TRANSPARENT_ONLY_MESSAGE
-            : undefined
+        : texRecipient && fundingSource !== 'transparent'
+          ? TEX_TRANSPARENT_ONLY_MESSAGE
+          : undefined
   const isTransparentToShieldMove = isNativeMove && fundingSource === 'transparent'
   const nativeMoveMax = isNativeMove && maxSelected
   const actionLabel = shieldReceive?.actionLabel ?? (shieldReceive ? 'Deposit' : 'Send')

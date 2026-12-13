@@ -79,29 +79,15 @@ export function applyLocalZcashActivityWrite(
   current: Transaction[],
   write: LocalZcashActivityWrite
 ): { transactions: Transaction[]; newWasmTransactionCount?: number } {
-  if (write.kind === 'discovered-history') {
-    const originals = current.filter(row => !row.id.startsWith('wasm_bonsai_'))
-    const known = localTxHashSet(originals)
-    for (const row of originals) known.add(normalizeTxHash(row.txHash))
-    const recovered = write.transactions.filter(row => !known.has(normalizeTxHash(row.txHash)))
-    if (!recovered.length && originals.length === current.length) return { transactions: current }
-    return {
-      transactions: [...originals, ...recovered].sort(
-        (left, right) => right.timestamp - left.timestamp
-      )
-    }
-  }
-  if (write.kind === 'history') {
-    const indexed = new Set(
-      [...(write.wasm ?? []), ...write.receipts].map(row => normalizeTxHash(row.txHash))
-    )
+  if (write.kind === 'history' || write.kind === 'discovered-history') {
+    const history = write.kind === 'history' ? write : undefined
     const merged = mergeTransactionsWithWasmHistory(
-      current.filter(
-        row => !row.id.startsWith('wasm_bonsai_') || !indexed.has(normalizeTxHash(row.txHash))
-      ),
-      write.wasm ?? [],
-      write.receipts,
-      write.addresses
+      write.kind === 'discovered-history'
+        ? [...current.filter(row => !row.id.startsWith('wasm_bonsai_')), ...write.transactions]
+        : current,
+      history?.wasm ?? [],
+      history?.receipts ?? [],
+      history?.addresses
     )
     return { ...merged, transactions: associateIncomingIntentsTransactions(merged.transactions) }
   }

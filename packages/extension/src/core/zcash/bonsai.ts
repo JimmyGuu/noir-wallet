@@ -1,7 +1,8 @@
 import manifest from '../../lib/wasm-pkg/wasm-integrity.json' with { type: 'json' }
-import type { Network, TransactionDetail } from '../../types/wallet'
+import type { Network, Transaction, TransactionDetail } from '../../types/wallet'
 import { ZEC_DECIMALS } from '../../config/wallet.ts'
-import { formatBaseUnitDecimalAmount } from '../../lib/number-format.ts'
+import { formatBaseUnitDecimalAmount, parseDisplayUnitAmount } from '../../lib/number-format.ts'
+import { normalizeTxHash } from '../../lib/tx-history-dedup.ts'
 import { resolveMinedTransactionStatus } from '../../lib/transaction-status.ts'
 import { mapWithConcurrency } from '../../lib/zcash-node-rpc.ts'
 import type {
@@ -20,7 +21,12 @@ export async function projectBonsaiHistory(
 ): Promise<TransactionDetail[]> {
   const payments = new Map<
     string,
-    { height: number; delta: bigint; from: Set<string>; to: Set<string> }
+    {
+      height: number
+      delta: bigint
+      from: Set<string>
+      to: Map<string, { index: number; value: bigint }>
+    }
   >()
   for (const { address, history } of receivers) {
     for (const { txid, minedHeight, received, spent } of history) {
@@ -28,12 +34,17 @@ export async function projectBonsaiHistory(
         height: minedHeight,
         delta: 0n,
         from: new Set<string>(),
-        to: new Set<string>()
+        to: new Map<string, { index: number; value: bigint }>()
       }
       if (spent.length) payment.from.add(address)
-      if (received.length) payment.to.add(address)
       for (const input of spent) payment.delta -= BigInt(input.valueZats)
-      for (const output of received) payment.delta += BigInt(output.valueZats)
+      for (const output of received) {
+        const value = BigInt(output.valueZats)
+        payment.delta += value
+        const credit = payment.to.get(address) ?? { index: output.outputIndex, value: 0n }
+        credit.value += value
+        payment.to.set(address, credit)
+      }
       payments.set(txid, payment)
     }
   }
@@ -52,11 +63,14 @@ export async function projectBonsaiHistory(
       if (seconds) timestamps.set(height, seconds * 1000)
     }
   )
-  return Array.from(payments, ([txHash, { height, delta, from, to }]) => {
+  const transactions: TransactionDetail[] = []
+  for (const [txHash, { height, delta, from, to }] of payments) {
+    if (delta === 0n) continue
     const debit = delta < 0n
     const type = debit ? 'send' : 'receive'
-    return {
-      id: `wasm_bonsai_${txHash}`,
+    const id = `wasm_bonsai_${txHash}`
+    const row: TransactionDetail = {
+      id,
       txHash,
       network,
       type,
@@ -64,12 +78,24 @@ export async function projectBonsaiHistory(
       amount: formatBaseUnitDecimalAmount(debit ? -delta : delta, ZEC_DECIMALS),
       fee: '',
       from: from.size === 1 ? [...from][0] : '',
-      to: !debit && to.size === 1 ? [...to][0] : '',
+      to: !debit && to.size === 1 ? [...to.keys()][0] : '',
       timestamp: timestamps.get(height) ?? 0,
       blockHeight: height,
       ...resolveMinedTransactionStatus('mined', height, tip, type)
     }
-  })
+    if (from.size || to.size <= 1) transactions.push(row)
+    else {
+      for (const [address, { index, value }] of to) {
+        transactions.push({
+          ...row,
+          id: `${id}:output:${index}`,
+          to: address,
+          amount: formatBaseUnitDecimalAmount(value, ZEC_DECIMALS)
+        })
+      }
+    }
+  }
+  return transactions
 }
 
 export function supportsBonsaiDiscovery(network: Network): boolean {
@@ -86,6 +112,45 @@ type BonsaiReceiverProjection = Pick<BonsaiDiscoveredReceiver, 'index' | 'addres
 export type BonsaiAccountProjection = BonsaiBalance & {
   defaultAddress: string
   receivers: BonsaiReceiverProjection[]
+}
+
+export function applyPendingBonsaiSpends(
+  account: BonsaiAccountProjection,
+  transactions: readonly Transaction[],
+  scanned: readonly Pick<BonsaiDiscoveredReceiver, 'history'>[] = []
+): BonsaiAccountProjection {
+  const pending = new Map<string, { address: string; debit: bigint }>()
+  for (const tx of transactions) {
+    if (
+      tx.fromType === 'bonsai' &&
+      tx.nu8 &&
+      tx.txHash &&
+      !tx.submissionUnknown &&
+      (tx.status === 'pending' || tx.status === 'confirming')
+    ) {
+      pending.set(normalizeTxHash(tx.txHash), {
+        address: tx.from,
+        debit: BigInt(parseDisplayUnitAmount(tx.amount, ZEC_DECIMALS)) + BigInt(tx.nu8.feeZats)
+      })
+    }
+  }
+  if (!pending.size) return account
+  for (const receiver of scanned) {
+    for (const entry of receiver.history) pending.delete(normalizeTxHash(entry.txid))
+  }
+  if (!pending.size) return account
+  const receivers = [...account.receivers]
+  let total = BigInt(account.confirmedZats)
+  for (const { address, debit } of pending.values()) {
+    const index = receivers.findIndex(receiver => receiver.address === address)
+    if (index < 0) continue
+    const receiver = receivers[index]
+    const available = BigInt(receiver.confirmedZats)
+    const reserved = debit < available ? debit : available
+    total -= reserved
+    receivers[index] = { ...receiver, confirmedZats: (available - reserved).toString() }
+  }
+  return { ...account, receivers, confirmedZats: total.toString() }
 }
 
 export function findBonsaiReceiverIndex(

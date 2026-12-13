@@ -98,6 +98,7 @@ import { getZcashConfirmationHeight, resolveMinedTransactionStatus } from '@/lib
 import { formatAmount, parseDisplayUnitAmount } from '@/lib/number-format'
 import type { WasmTransactionEntry } from '@/core/worker/types'
 import {
+  applyPendingBonsaiSpends,
   discoverBonsaiAccount,
   findBonsaiReceiverIndex,
   projectBonsaiHistory,
@@ -1466,6 +1467,28 @@ export class BackgroundZcashWalletRuntime {
     )
   }
 
+  applyBroadcastBalance(walletId: string, accountId: string, transaction: Transaction): void {
+    if (transaction.fromType !== 'bonsai') return
+    const cached = this.accountDataStore.getBalance(this.network, walletId, accountId)
+    if (!cached?.bonsaiAccount) return
+    const bonsaiAccount = applyPendingBonsaiSpends(cached.bonsaiAccount, [transaction])
+    const debit = safeBig(cached.bonsaiAccount.confirmedZats)
+      .minus(bonsaiAccount.confirmedZats)
+      .div(10 ** ZEC_DECIMALS)
+    const balance = {
+      ...cached,
+      bonsaiAccount,
+      bonsai: safeBig(cached.bonsai).minus(debit).toFixed(),
+      total: safeBig(cached.total).minus(debit).toFixed(),
+      confirmed: cached.confirmed && {
+        ...cached.confirmed,
+        bonsai: safeBig(cached.confirmed.bonsai).minus(debit).toFixed()
+      }
+    }
+    this.setBalanceFor(walletId, accountId, balance)
+    this.broadcastBalanceUpdate(walletId, accountId, balance)
+  }
+
   async refreshBonsaiAccount(walletId: string, signal: AbortSignal): Promise<void> {
     const network = this.network
     if (signal.aborted) return
@@ -1546,20 +1569,21 @@ export class BackgroundZcashWalletRuntime {
         addresses: { ...addresses, bonsai: projection.defaultAddress }
       })
     }
+    const accountKey = buildAccountKey(network, walletId, accountId)
+    const existing = await loadTransactions(accountKey)
     await this.refreshBalances(walletId, true, {
       localOnly: true,
       canApply,
-      discovered: { accountId, projection }
+      discovered: { accountId, projection: applyPendingBonsaiSpends(projection, existing, history) }
     })
     if (!canApply()) return
-    const accountKey = buildAccountKey(network, walletId, accountId)
     const rpcUrl = getNetworkConfig(network).rpcUrl
     const transactions = await projectBonsaiHistory(
       history,
       indexedHeight,
       network,
       height => fetchBlockTime(rpcUrl, height, undefined, undefined, signal),
-      await loadTransactions(accountKey)
+      existing
     )
     if (!canApply()) return
     await writeLocalActivity(

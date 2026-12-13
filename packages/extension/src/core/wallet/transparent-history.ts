@@ -37,7 +37,7 @@ const DETAIL_RETRY_DELAY_MS = 800
 const ZATOSHIS_PER_ZEC = 10n ** BigInt(ZEC_DECIMALS)
 
 function externalReceivesAwaitingConfirmation(transactions: Transaction[]): Transaction[] {
-  const localHashes = localTxHashSet(transactions.filter(tx => tx.type !== 'receive'))
+  const localHashes = localTxHashSet(transactions)
   const required = getRequiredConfirmations('receive')
   return transactions.filter(tx => {
     const hash = normalizeTxHash(tx.txHash)
@@ -604,17 +604,18 @@ export function mergeTransactionsWithWasmHistory(
     tx => !isDuplicateWasmRow(tx, localHashes)
   )
   const newWasmIds = new Set(newWasmTransactions.map(tx => tx.id))
+  for (const row of newWasmTransactions) currentById.set(row.id, row)
   const preservedTransactions = refreshedCurrentTransactions.filter(tx => {
     if (isDuplicateWasmRow(tx, localHashes)) return false
     if (!tx.id.startsWith('wasm_')) return true
+    if (tx.type === 'send') {
+      const indexed = currentById.get(`wasm_${normalizeTxHash(tx.txHash)}`)
+      if (indexed?.type === 'send' && indexed.id !== tx.id) return false
+    }
     return !newWasmIds.has(tx.id)
   })
-  const mergedWasmTransactions = [...preservedTransactions, ...newWasmTransactions].sort(
-    (a, b) => b.timestamp - a.timestamp
-  )
-
   const transactions = mergeTransactionsWithTransparentReceives(
-    mergedWasmTransactions,
+    [...preservedTransactions, ...newWasmTransactions],
     transparentReceives
   )
 
@@ -631,7 +632,7 @@ export function mergeTransactionsWithTransparentReceives(
   const receiptsById = new Map<string, Transaction>()
   const preservedTransactions: Transaction[] = []
   for (const transaction of [...existingTransactions, ...transparentReceives]) {
-    if (!normalizeTxHash(transaction.txHash) || !isTransparentReceive(transaction)) {
+    if (!normalizeTxHash(transaction.txHash) || transaction.type !== 'receive') {
       preservedTransactions.push(transaction)
       continue
     }
@@ -645,7 +646,10 @@ export function mergeTransactionsWithTransparentReceives(
   for (const transaction of receiptsById.values()) {
     const hash = normalizeTxHash(transaction.txHash)
     const id = transaction.id.toLowerCase()
-    if (id !== `wasm_${hash}` && id !== `rpc_treceive_${hash}`) {
+    if (
+      !isTransparentReceive(transaction) ||
+      (id !== `wasm_${hash}` && id !== `rpc_treceive_${hash}`)
+    ) {
       preservedTransactions.push(transaction)
       continue
     }

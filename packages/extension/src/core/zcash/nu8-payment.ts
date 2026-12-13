@@ -33,14 +33,13 @@ export function getNu8PaymentDestinationIssue({
   ownBonsaiAddress
 }: Nu8PaymentSource & {
   ownBonsaiAddress?: string
-}): 'same-address' | 'migration-required' | 'invalid-migration' | undefined {
+}): 'same-address' | 'invalid-migration' | undefined {
   if (sourceAddress === to) return 'same-address'
-  if (intent === 'migration') {
-    if (fundingSource === 'bonsai' || !ownBonsaiAddress || to !== ownBonsaiAddress) {
-      return 'invalid-migration'
-    }
-  } else if (fundingSource !== 'bonsai' && to === ownBonsaiAddress) {
-    return 'migration-required'
+  if (
+    intent === 'migration' &&
+    (fundingSource === 'bonsai' || !ownBonsaiAddress || to !== ownBonsaiAddress)
+  ) {
+    return 'invalid-migration'
   }
 }
 

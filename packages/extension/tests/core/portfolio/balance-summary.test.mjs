@@ -6,6 +6,7 @@ import {
   toZcashProviderBalance
 } from '../../../src/core/wallet/balance-summary.ts'
 import {
+  applyPendingBonsaiSpends,
   discoverBonsaiAccount,
   getBonsaiReceiverIndex,
   projectBonsaiHistory
@@ -188,6 +189,63 @@ test('Bonsai discovery deduplicates balances and reconciles cross-receiver chang
     applyLocalZcashActivityWrite(current, { kind: 'discovered-history', transactions }).transactions
   assert.deepEqual(merge([local], rows), [local, deposit])
   assert.deepEqual(merge([local, deposit], []), [local])
+
+  const send = {
+    ...deposit,
+    id: 'wasm_deposit',
+    type: 'send',
+    fromType: 'shielded',
+    to: '',
+    requiredConfirmations: spend.requiredConfirmations
+  }
+  const refresh = current =>
+    applyLocalZcashActivityWrite(current, { kind: 'history', wasm: [send], receipts: [] })
+      .transactions
+  assert.deepEqual(refresh(merge([], [deposit])), [send, deposit])
+  assert.deepEqual(merge(refresh([]), [deposit]), [send, deposit])
+  const reviewed = { ...send, id: 'reviewed-send' }
+  assert.deepEqual(refresh(merge([reviewed], [deposit])), [reviewed, deposit])
+  const other = { ...firstPage[1].history[0], received: [{ ...spent, outputIndex: 1 }] }
+  const split = await projectBonsaiHistory(
+    [firstPage[1], { address: 'other', history: [other] }],
+    checkpoint.height,
+    'testnet',
+    async height => height,
+    []
+  )
+  assert.deepEqual(
+    merge(merge([], split), split)
+      .filter(row => row.type === 'receive')
+      .map(row => row.to),
+    ['spent', 'other']
+  )
+})
+
+test('reserves a broadcast payment and fee only until the source scan includes the spend', () => {
+  const source = { index: 0, address: 'source', confirmedZats: '572000', pendingZats: '50' }
+  const other = { index: 1, address: 'other', confirmedZats: '100000', pendingZats: '0' }
+  const account = {
+    defaultAddress: 'source',
+    receivers: [source, other],
+    confirmedZats: '672000',
+    pendingZats: '50'
+  }
+  const send = {
+    fromType: 'bonsai',
+    from: 'source',
+    amount: '0.00517',
+    nu8: { feeZats: '55000' },
+    txHash: 'payment',
+    status: 'pending'
+  }
+  const partial = { ...send, amount: '0.001' }
+  assert.equal(applyPendingBonsaiSpends(account, [partial, partial]).confirmedZats, '517000')
+  const reserved = applyPendingBonsaiSpends(account, [send])
+  assert.deepEqual(reserved.receivers, [{ ...source, confirmedZats: '0' }, other])
+  assert.equal(mapWasmAccountBalanceToZcashBalance({}, reserved).total, '0.0010005')
+  const mined = [{ history: [{ txid: 'payment' }] }]
+  assert.deepEqual(applyPendingBonsaiSpends(account, [send], mined), account)
+  assert.deepEqual(applyPendingBonsaiSpends(account, [{ ...send, status: 'failed' }]), account)
 })
 
 test('discards interrupted Bonsai pagination and starts the next refresh at receiver zero', async () => {

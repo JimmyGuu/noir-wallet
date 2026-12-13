@@ -65,7 +65,7 @@ export function localTxHashSet(txs: Transaction[]): Set<string> {
 export function isDuplicateWasmRow(tx: Transaction, localHashes: ReadonlySet<string>): boolean {
   return (
     tx.id.startsWith('wasm_') &&
-    (tx.type !== 'receive' || tx.id.startsWith('wasm_bonsai_')) &&
+    tx.type !== 'receive' &&
     localHashes.has(normalizeTxHash(tx.txHash))
   )
 }

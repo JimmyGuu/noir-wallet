@@ -410,7 +410,7 @@ export class ZcashTxMonitor {
           !isIntentsSettledTransaction(tx.type)
         ) {
           await this.updateConfirmingStatus(tx, lookup.confirmations)
-          await this.catchUpZcashDestination(tx, lookup.confirmations)
+          await this.catchUpWallet(tx, lookup.confirmations)
         }
         return
     }
@@ -482,8 +482,14 @@ export class ZcashTxMonitor {
     }
   }
 
-  private async catchUpZcashDestination(tx: PendingZcashTx, confirmations: number): Promise<void> {
-    if (tx.type !== 'receive' && tx.type !== 'withdraw' && tx.type !== 'claim') return
+  private async catchUpWallet(tx: PendingZcashTx, confirmations: number): Promise<void> {
+    if (
+      tx.type !== 'send' &&
+      tx.type !== 'receive' &&
+      tx.type !== 'withdraw' &&
+      tx.type !== 'claim'
+    )
+      return
     const threshold = getZcashDestinationCatchUpThreshold(confirmations)
     if (
       threshold <= (tx.destinationCatchUpConfirmations ?? 0) ||
@@ -565,6 +571,9 @@ export class ZcashTxMonitor {
       if (!statusMatches) {
         await this.removePersistedTask(tx)
         return
+      }
+      if (status === 'failed' && tx.type === 'send' && !alreadyTerminal) {
+        void finalizeTxCatchUp(tx.accountKey).catch(() => {})
       }
       if (shouldNotify && !tx.notificationPending) {
         tx.notificationPending = true
