@@ -30,6 +30,13 @@ const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
 const signerId = '0x1111111111111111111111111111111111111111'
 const peaAddress = '0x2222222222222222222222222222222222222222'
 const now = 1_000
+const transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+const unified =
+  'u1nvgt6yr35mhc9wdf4wckvl38476vqy96dx3cwkfdwy4jet9300l5v8l2yg27ql7w9qwm0lf8kncnj9nus4mgete06j3cu3mhrqvstg6swvdya6xgzwhh6a9xxdhxkavvvmztqeuaurjtqfk3dzetuzgnu0zjvmdpe8ehvj53sy6yhzxj'
+const bonsai =
+  'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
+const testnetBonsai =
+  'tutest1fqaahaf63yv5vu3w6kg3jp0u49cq3uhnc0qz98tqr3zal8adanpzgeqqum6907rcn90rnhpwe6gr9tsvnuh2utst'
 
 function ownerOrder(depositAddress, walletAddress = signerId) {
   return {
@@ -430,6 +437,7 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
     settlementStatus: undefined,
     oneClickStatuses: [],
     oneClickStatusRequests: 0,
+    beforeStatus: undefined,
     submitError: null,
     submissions: 0,
     lastQuoteAmountRaw: undefined,
@@ -603,6 +611,7 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
         if (requireAuthorization) throw new OneClickAuthorizationRequired()
         return null
       }
+      state.beforeStatus?.()
       state.oneClickStatusRequests += 1
       const status = state.oneClickStatuses.shift() ?? state.settlementStatus
       if (status instanceof Error) throw status
@@ -799,14 +808,12 @@ test.describe('confidential funding persisted recovery', () => {
   })
 
   test('binds Confidential ZEC Move to the current account native receive address and reviewed purpose', async () => {
-    const transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
-    const unified =
-      'u1nvgt6yr35mhc9wdf4wckvl38476vqy96dx3cwkfdwy4jet9300l5v8l2yg27ql7w9qwm0lf8kncnj9nus4mgete06j3cu3mhrqvstg6swvdya6xgzwhh6a9xxdhxkavvvmztqeuaurjtqfk3dzetuzgnu0zjvmdpe8ehvj53sy6yhzxj'
     let active = {
       network: 'mainnet',
       walletId: scope.keyDomainId,
       accountId: scope.accountId,
-      refundAddresses: [transparent, unified]
+      refundAddresses: [transparent, unified],
+      bonsaiReceiveAddress: bonsai
     }
     const h = directPreparationHarness(undefined, () => active)
     const zec = {
@@ -825,6 +832,8 @@ test.describe('confidential funding persisted recovery', () => {
     }
     for (const invalid of [
       { externalRecipient: signerId },
+      { externalRecipient: bonsai },
+      { externalRecipient: bonsai, purpose: 'same-asset-zec-swap' },
       { accountId: 'account:other' },
       { destination: h.request('10').destination },
       { purpose: 'send' }
@@ -833,6 +842,9 @@ test.describe('confidential funding persisted recovery', () => {
         'ZEC transfers must use a receive address from the current account'
       )
     }
+    await expect(
+      h.coordinator.prepare({ ...request, purpose: 'same-asset-zec-swap' })
+    ).rejects.toThrow('unified receive address')
     expect(h.state.quoteCalls).toHaveLength(0)
     for (const recipient of [transparent, unified]) {
       const purpose = recipient === unified ? 'same-asset-zec-swap' : 'move'
@@ -943,7 +955,7 @@ test.describe('confidential funding persisted recovery', () => {
   })
 
   test('binds a Confidential swap withdrawal to the current account native ZEC recipient', async () => {
-    const recipient = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+    const recipient = transparent
     let active = {
       network: 'mainnet',
       walletId: scope.keyDomainId,
@@ -1035,6 +1047,87 @@ test.describe('confidential funding persisted recovery', () => {
       label: 'Swap',
       side: 'destination'
     })
+  })
+
+  test('binds native ZEC swap quotes and persisted approvals to the selected Shield or Bonsai recipient', async () => {
+    for (const recipient of [unified, bonsai]) {
+      const active = {
+        network: 'mainnet',
+        walletId: scope.keyDomainId,
+        accountId: scope.accountId,
+        refundAddresses: [transparent, unified]
+      }
+      let bonsaiReceiveAddress
+      const h = directPreparationHarness(undefined, () => ({ ...active, bonsaiReceiveAddress }))
+      const request = {
+        ...h.request('50'),
+        purpose: 'native-zec-swap',
+        destinationDomain: 'public',
+        destination: {
+          chainId: ZCASH_CHAIN_IDS.mainnet,
+          chainName: 'zec',
+          assetId: h.zcashAssetId,
+          protocolAssetId: h.zcashProtocolId
+        },
+        externalRecipient: recipient
+      }
+      if (recipient === bonsai) {
+        await expect(h.coordinator.preview(request)).rejects.toThrow('current account')
+        bonsaiReceiveAddress = testnetBonsai
+        await expect(
+          h.coordinator.prepare({ ...request, externalRecipient: testnetBonsai })
+        ).rejects.toThrow('current account')
+        expect(h.state.quoteCalls).toHaveLength(0)
+        bonsaiReceiveAddress = bonsai
+        await expect(h.coordinator.prepare({ ...request, purpose: undefined })).rejects.toThrow(
+          'request is invalid'
+        )
+      }
+      await h.coordinator.preview(request)
+      expect(h.state.lastQuoteRequest).toMatchObject({ recipient, dry: true })
+      const client = createConfidentialFundingClient(async message => ({
+        result:
+          message.type === 'PREPARE_CONFIDENTIAL_FUNDING'
+            ? await h.coordinator.prepare(message.request)
+            : await h.restart().getPlan(message.planId)
+      }))
+      const review = await client.prepare(request)
+      expect(review.destinationAddress).toBe(recipient)
+      expect(h.state.lastQuoteRequest).toMatchObject({ recipient, dry: false })
+      expect(await client.get(review.planId)).toMatchObject({
+        externalRecipient: recipient,
+        destination: { address: recipient }
+      })
+      if (recipient === bonsai) {
+        bonsaiReceiveAddress = undefined
+        await expect(h.restart().confirm(review.planId, review.payloadFingerprint)).rejects.toThrow(
+          'current account'
+        )
+        expect(h.state.signatures).toBe(0)
+        bonsaiReceiveAddress = bonsai
+      }
+      h.state.allowSigning = true
+      const restarted = h.restart()
+      if (recipient === bonsai) {
+        h.state.settlementStatus = { status: 'PENDING_DEPOSIT' }
+        h.state.beforeStatus = () => {
+          bonsaiReceiveAddress = undefined
+          h.state.beforeStatus = undefined
+        }
+      }
+      const plan = await restarted.confirm(review.planId, review.payloadFingerprint)
+      expect(plan.frozenRequest).toMatchObject({
+        mode: 'SWAP',
+        withdraws: [{ destination_address: recipient }]
+      })
+      if (recipient === bonsai) {
+        await restarted.continuePlan(review.planId)
+        expect(h.state.submissions).toBe(0)
+        bonsaiReceiveAddress = bonsai
+        await restarted.continuePlan(review.planId)
+        expect(h.state.submissions).toBe(1)
+      }
+    }
   })
 
   test('quotes a Confidential ZEC to EVM swap and an EVM to Confidential ZEC swap', async () => {

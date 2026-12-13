@@ -37,7 +37,6 @@ import {
   getEvmSendPrepareError,
   getEvmTokenFeeBalanceError,
   buildPrivateEvmTransferPath,
-  buildPublicPrivateEvmSendPath,
   resolveEvmNativeMaximumAmount,
   type EvmSendSourceMode
 } from '@/popup/services/evm-send-validation'
@@ -78,6 +77,7 @@ import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
 import { getEnabledSwapChains } from '@/popup/services/swap-catalog-loading'
 import { getRheaSwapQuoteDeadline, isRheaSwapQuoteFresh } from '@/popup/services/swap-page-model'
 import {
+  buildPublicPrivateSendPath,
   buildPublicPrivateSendPreviewRequest,
   createPublicPrivateSendPreviewKey,
   getPublicPrivateSendRouteCost,
@@ -832,7 +832,7 @@ export function useEvmSendTransfer({
         if (!walletId || !accountId) return
         navigate(
           carryQuotePreview(
-            buildPublicPrivateEvmSendPath({
+            buildPublicPrivateSendPath({
               assetId: asset.asset.id,
               recipient,
               amount,

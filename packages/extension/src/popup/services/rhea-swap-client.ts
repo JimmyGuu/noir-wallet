@@ -24,6 +24,7 @@ import {
   type RheaSwapSubmissionView
 } from '@/core/services/rhea-swap'
 import type { RheaSwapTransactionBinding } from '@/core/transactions/domain'
+import type { FundingSource } from '@/types/wallet'
 import { EVM_MINIMUM_RETURN_NOTICE } from '@/core/chains/evm/runtime-contract'
 import { classifyError, isRpcEndpointError } from '@/lib/errors'
 import { EvmWalletClientError } from './evm-wallet-client'
@@ -320,7 +321,7 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         | 'private-cross-chain-withdraw'
         | 'public-private-move'
         | 'public-private-send',
-      zcashFundingSource?: 'transparent' | 'shielded'
+      zcashFundingSource?: FundingSource
     ): Promise<RheaSwapQuoteView> => {
       const quoteRequest = parseRheaSwapQuoteRequest(requestValue)
       return request(

@@ -29,7 +29,7 @@ import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
 import { waitsForSwapZcashDestination } from '@/popup/services/swap-status-model'
 import { pollingTransactionConfirmations } from '@/lib/zcash-node-rpc'
 import { getNetworkConfig } from '@/lib/runtime-network'
-import { WALLET_CONFIG } from '@/config/wallet'
+import { ZCASH_CONFIRMATIONS } from '@/config/wallet'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { offerSaveRecipient } from '@/popup/services/save-recipient-prompt'
 import { evmWalletClient } from '@/popup/services/evm-wallet-client'
@@ -446,14 +446,11 @@ export function TransactionOutcome() {
     setDestinationConfirmations(null)
     if (!waitsForZcashDestination || !destinationZcashTxHash) return
 
-    const rpcUrl = getNetworkConfig(currentNetwork).nodeRpcUrl
-    if (!rpcUrl) return
-
     const controller = new AbortController()
     void pollingTransactionConfirmations(
-      rpcUrl,
+      getNetworkConfig(currentNetwork),
       destinationZcashTxHash,
-      WALLET_CONFIG.SPENDABILITY_CONFIRMATIONS,
+      ZCASH_CONFIRMATIONS,
       setDestinationConfirmations,
       { interval: 5_000, signal: controller.signal }
     ).catch(error => {
@@ -634,7 +631,7 @@ export function TransactionOutcome() {
     if (retrySend)
       navigate(retrySend.path, { replace: true, state: { retryDraft: retrySend.draft } })
     else if (data?.type === 'zcash' && retry)
-      navigate(retry.draft.fundingSource === 'shielded' ? '/?domain=shield' : '/', {
+      navigate(retry.draft.fundingSource === 'shielded' ? '/?domain=shield' : '/?domain=public', {
         replace: true
       })
     else goBack()
