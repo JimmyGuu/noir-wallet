@@ -358,20 +358,19 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
       </header>
 
       <div className="page-content min-h-0 !px-0 !pt-2">
-        {catalogError && (
-          <InlineError
-            message="Unable to load accounts."
-            onRetry={() => void loadCatalog()}
-            retrying={networksLoading}
-            className="mb-4"
-          />
-        )}
         <div>
           <div>
             {loading ? (
               <ListSkeleton rows={4} label="Loading wallets" card />
             ) : wallets.length === 0 && nativeAccounts.length === 0 ? (
-              catalogError ? null : (
+              catalogError ? (
+                <InlineError
+                  message="Unable to load accounts."
+                  onRetry={() => void loadCatalog()}
+                  retrying={networksLoading}
+                  className="mb-4"
+                />
+              ) : (
                 <div className="text-center py-8 text-muted">No wallets found</div>
               )
             ) : (

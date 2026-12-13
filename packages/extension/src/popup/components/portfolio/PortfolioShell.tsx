@@ -98,19 +98,17 @@ function LoadingPanel() {
 
 function BalanceReadError({
   chain,
-  hasBalance = false,
   onRetry,
   disabled
 }: {
   readonly chain: PortfolioChainView
-  readonly hasBalance?: boolean
   readonly onRetry?: () => void
   readonly disabled?: boolean
 }) {
   return (
     <div className="flex items-center justify-between gap-2 text-xs">
       <span role="status" className="text-muted">
-        {hasBalance ? 'Unable to update balance' : 'Balance unavailable'}
+        Balance unavailable
       </span>
       {onRetry && (
         <button
@@ -294,8 +292,9 @@ export function PortfolioShell({
   const renderAssetGroup = (group: PortfolioAssetGroup, scope: string) => {
     const key = `${scope}:${group.key}`
     const unavailableZcash = group.entries.find(
-      ({ chain }) =>
-        chain.chain.family === 'zcash' && getPortfolioChainBalanceStatus(chain) === 'unavailable'
+      ({ asset, chain }) =>
+        asset === confidentialZec?.displayAsset &&
+        getPortfolioChainBalanceStatus(chain) === 'unavailable'
     )?.chain
     return (
       <div key={key}>
@@ -322,7 +321,6 @@ export function PortfolioShell({
           <div className="px-4 pb-2 pl-16">
             <BalanceReadError
               chain={unavailableZcash}
-              hasBalance={!confidentialZec?.displayAsset}
               onRetry={onRefresh}
               disabled={refreshDisabled}
             />
@@ -569,16 +567,17 @@ export function PortfolioShell({
                       className={cn('text-muted transition-transform', expanded && 'rotate-180')}
                     />
                   </button>
-                  {chain.chain.family === 'zcash' && balanceStatus === 'unavailable' && (
-                    <div className="px-4 pb-2 pl-16">
-                      <BalanceReadError
-                        chain={chain}
-                        hasBalance={hasNativeBalance}
-                        onRetry={onRefresh}
-                        disabled={refreshDisabled}
-                      />
-                    </div>
-                  )}
+                  {chain.chain.family === 'zcash' &&
+                    !hasNativeBalance &&
+                    balanceStatus === 'unavailable' && (
+                      <div className="px-4 pb-2 pl-16">
+                        <BalanceReadError
+                          chain={chain}
+                          onRetry={onRefresh}
+                          disabled={refreshDisabled}
+                        />
+                      </div>
+                    )}
                   {expanded &&
                     chain.assets.length === 0 &&
                     chain.chain.family !== 'zcash' &&

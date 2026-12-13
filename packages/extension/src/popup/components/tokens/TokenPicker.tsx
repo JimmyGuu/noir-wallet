@@ -303,12 +303,16 @@ export function TokenPicker<Row>({
         ) : (loading || tokenDiscovery.inspecting) && filtered.length === 0 ? (
           <ListSkeleton rows={5} label="Loading tokens" className="px-1" />
         ) : filtered.length === 0 ? (
-          <p
-            className="py-8 text-center text-sm text-muted"
-            role={tokenDiscovery.added ? 'status' : undefined}
-          >
-            {tokenDiscovery.added ?? emptyMessage}
-          </p>
+          <div className="py-8 text-center">
+            <p className="text-sm text-muted" role={tokenDiscovery.added ? 'status' : undefined}>
+              {tokenDiscovery.added ?? emptyMessage}
+            </p>
+            {emptyAction && orderedRows.length === 0 && !search.trim() && (
+              <Button type="button" variant="link" className="mt-1" onClick={emptyAction.onClick}>
+                {emptyAction.label}
+              </Button>
+            )}
+          </div>
         ) : (
           <div>
             <div
@@ -337,13 +341,6 @@ export function TokenPicker<Row>({
           </div>
         )}
         {afterRows}
-        {emptyAction && !loading && orderedRows.length === 0 && !search.trim() && (
-          <div className="px-3 py-3">
-            <Button size="wallet" className="w-full" onClick={emptyAction.onClick}>
-              {emptyAction.label}
-            </Button>
-          </div>
-        )}
         {hasExtraAssets && (
           <button
             type="button"
