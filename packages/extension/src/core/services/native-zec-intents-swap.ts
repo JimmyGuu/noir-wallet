@@ -16,6 +16,7 @@ export interface PrepareNativeZecIntentsSwapInput {
   readonly recipientType?: 'DESTINATION_CHAIN' | 'CONFIDENTIAL_INTENTS'
   readonly userAction?: 'swap'
   readonly fundingSource?: FundingSource
+  readonly sourceAddress?: string
   readonly slippageBps: number
   readonly requestId?: string
 }
@@ -35,6 +36,7 @@ export interface NativeZecIntentsSwapReview {
   readonly refundAddress: string
   readonly recipientType?: 'CONFIDENTIAL_INTENTS'
   readonly fundingSource?: FundingSource
+  readonly sourceAddress?: string
   readonly expectedOutputRaw: string
   readonly minimumOutputRaw: string
   readonly appFeeBps?: number
@@ -50,6 +52,19 @@ export interface NativeZecIntentsSwapRecord extends NativeZecIntentsSwapReview {
   readonly claimedTransactionId?: string
   readonly terminalStatus?: 'SUCCESS' | 'REFUNDED' | 'FAILED'
   readonly terminalAt?: number
+}
+
+export function isBonsaiNativeZecIntentsSwap(binding: QuoteBinding): boolean {
+  return (
+    binding.provider === 'near-intents' &&
+    binding.recipientType === 'CONFIDENTIAL_INTENTS' &&
+    binding.userAction === 'swap' &&
+    binding.fundingSource === 'bonsai' &&
+    binding.isCrossChain === true &&
+    typeof binding.sourceAddress === 'string' &&
+    binding.sourceAddress.length > 0 &&
+    binding.refundTo === binding.sourceAddress
+  )
 }
 
 export function sameNativeZecQuoteBinding(left: QuoteBinding, right: QuoteBinding): boolean {

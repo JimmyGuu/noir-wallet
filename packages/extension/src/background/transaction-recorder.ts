@@ -54,7 +54,7 @@ export class TransactionRecorder {
     const claim = await writeLocalActivity('legacy-zcash', accountKey, {
       kind: 'begin-background-send',
       id: transactionId,
-      ...(payment && review ? { nu8: { binding: payment.binding, review } } : {})
+      nu8: payment?.binding
     })
     if (!claim.changed) {
       if (review) this.publishPendingCompletion(accountKey, transactionId)

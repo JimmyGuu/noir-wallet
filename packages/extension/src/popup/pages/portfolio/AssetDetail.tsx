@@ -1332,11 +1332,7 @@ export function AssetDetail() {
             {!confidentialOnlyDetail && (
               <AssetDetailBalanceRow
                 label="Zcash Shield"
-                labelContent={
-                  isTotalDetail && showSplitPublicZcashBalances ? (
-                    <ZcashFundingBadge source="shielded" className="align-middle" />
-                  ) : undefined
-                }
+                labelContent={<ZcashFundingBadge source="shielded" className="align-middle" />}
                 shielded
                 onSelect={isTotalDetail ? () => selectDetailMode('shield') : undefined}
                 actions={[

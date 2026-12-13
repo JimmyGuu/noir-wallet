@@ -245,9 +245,7 @@ export function resolveShieldSwapZecRouteSource(
   const source = parseShieldSwapZecSourceParam(params.get('shieldZecSource'))
   if (source || params.get('balanceDomain') !== 'shield') return source
   const fundingSource = params.get('fundingSource')
-  if (fundingSource === 'transparent') return 'native-transparent'
-  if (fundingSource === 'shielded') return 'native-shielded'
-  return null
+  return isFundingSource(fundingSource) ? `native-${fundingSource}` : null
 }
 
 export function resolveShieldDomainZecFundingSource(input: {
@@ -263,6 +261,7 @@ export function resolveShieldDomainZecFundingSource(input: {
   if (input.ordinarySwapRequested) {
     if (input.shieldZecSource === 'native-shielded') return 'shielded'
     if (input.shieldZecSource === 'native-transparent') return 'transparent'
+    if (input.shieldZecSource === 'native-bonsai') return 'bonsai'
   }
   return input.selectedFundingSource
 }

@@ -1,4 +1,4 @@
-import type { AccountAddresses, Nu8PaymentReview, Transaction } from '../../types/wallet.ts'
+import type { AccountAddresses, Transaction } from '../../types/wallet.ts'
 import type { ZcashTransactionContext } from '../worker/types.ts'
 import { matchesNu8PaymentRecord, type Nu8PaymentBinding } from '../zcash/nu8-payment.ts'
 import { isDuplicateWasmRow, localTxHashSet, normalizeTxHash } from '../../lib/tx-history-dedup.ts'
@@ -23,11 +23,7 @@ type TerminalStatus = 'success' | 'failed'
 export type LocalZcashActivityWrite =
   | { kind: 'discovered-history'; transactions: Transaction[] }
   | { kind: 'add'; transaction: Transaction }
-  | {
-      kind: 'begin-background-send'
-      id: string
-      nu8?: { binding: Nu8PaymentBinding; review: Nu8PaymentReview }
-    }
+  | { kind: 'begin-background-send'; id: string; nu8?: Nu8PaymentBinding }
   | { kind: 'discard-unsubmitted-send'; id: string }
   | {
       kind: 'update'
@@ -122,7 +118,7 @@ export function applyLocalZcashActivityWrite(
       const { nu8 } = write
       if (nu8) {
         const record = current.find(transaction => transaction.id === write.id)
-        if (!record || !matchesNu8PaymentRecord(record, nu8.binding, nu8.review)) {
+        if (!record || !matchesNu8PaymentRecord(record, nu8)) {
           throw new Error('NU8 payment does not match the reviewed transaction.')
         }
         if (
@@ -134,7 +130,7 @@ export function applyLocalZcashActivityWrite(
               transaction.status !== 'failed' &&
               (transaction.nu8.quoteId === nu8.review.quoteId ||
                 (!transaction.txHash &&
-                  transaction.fromType === nu8.binding.fundingSource &&
+                  transaction.fromType === nu8.fundingSource &&
                   transaction.nu8.sourceAddress === nu8.review.sourceAddress))
           )
         ) {

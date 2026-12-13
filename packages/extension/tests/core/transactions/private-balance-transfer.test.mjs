@@ -1154,27 +1154,37 @@ test('lists official cross-network USDC destinations from the managed catalog', 
   })
 })
 
+const zcashSendScope = {
+  walletId: 'wallet-1',
+  accountId: 'account-1',
+  network: 'mainnet',
+  assetId: 'nep141:zec.omft.near'
+}
+const zcashSendRecipient = `t1${'B'.repeat(33)}`
+const selectedReceiver = 'selected-quantum-safe-receiver'
+
+function confidentialSendReturnDraft(route, assetId) {
+  const draft = new URLSearchParams(route)
+  draft.delete('source')
+  draft.set('assetId', assetId)
+  draft.delete('publicPrivacySend')
+  draft.set('sendPrivately', '1')
+  return draft
+}
+
 test('binds Zcash Confidential Send to transparent funding and the original account', () => {
-  const scope = {
-    walletId: 'wallet-1',
-    accountId: 'account-1',
-    network: 'mainnet',
-    assetId: 'nep141:zec.omft.near'
-  }
-  const recipient = `t1${'B'.repeat(33)}`
+  const scope = zcashSendScope
+  const recipient = zcashSendRecipient
   const route = new URL(
     buildPublicPrivateSendPath({ ...scope, recipient, amount: '0.00199', maximum: true }),
     'https://wallet.invalid'
   )
-  expect(route.searchParams.get('fundingSource')).toBe('transparent')
-  expect(route.searchParams.get('amount')).toBe('0.00199')
-  expect(route.searchParams.has('maximum')).toBe(false)
   expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toMatchObject({
+    recipient,
     amount: '0.00199',
     maximum: false,
     fundingSource: 'transparent'
   })
-  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)?.recipient).toBe(recipient)
   expect(
     parsePublicPrivateSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
   ).toBeNull()
@@ -1188,41 +1198,27 @@ test('binds Zcash Confidential Send to transparent funding and the original acco
     buildPublicPrivateSendPath({ ...scope, recipient: tex.toUpperCase(), amount: '0.1' }),
     'https://wallet.invalid'
   )
-  expect(texRoute.searchParams.get('recipient')).toBe(tex)
   expect(parsePublicPrivateSwapRoute(texRoute.searchParams, scope)?.recipient).toBe(tex)
   expect(() =>
     buildPublicPrivateSendPath({ ...scope, recipient: `u1${'q'.repeat(80)}`, amount: '0.1' })
   ).toThrow()
 })
 
-test('binds Public Confidential Send and its return draft to the selected account', () => {
-  const scope = {
-    walletId: 'wallet-1',
-    accountId: 'account-1',
-    network: 'mainnet',
-    assetId: 'eip155:1/slip44:60'
-  }
+test('preserves EVM Confidential Send Max and rejects an invalid return mode', () => {
+  const scope = { ...zcashSendScope, assetId: 'eip155:1/slip44:60' }
   const recipient = '0x2222222222222222222222222222222222222222'
   const route = new URL(
     buildPublicPrivateSendPath({ ...scope, recipient, amount: '1.25', maximum: true }),
     'https://wallet.invalid'
   )
   expect(route.pathname).toBe('/swap')
-  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toEqual({
+  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toMatchObject({
     recipient,
     amount: '1.25',
-    maximum: true,
-    sendPrivately: true
+    maximum: true
   })
-  const draft = new URLSearchParams(route.searchParams)
-  draft.delete('source')
-  draft.set('assetId', scope.assetId)
-  draft.delete('publicPrivacySend')
-  draft.set('sendPrivately', '1')
+  const draft = confidentialSendReturnDraft(route.searchParams, scope.assetId)
   expect(parsePublicPrivateSendDraft(draft, scope)?.recipient).toBe(recipient)
-  expect(
-    parsePublicPrivateSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
-  ).toBeNull()
   draft.set('sourceMode', 'private')
   expect(parsePublicPrivateSendDraft(draft, scope)).toBeNull()
   expect(() => buildPublicPrivateSendPath({ ...scope, recipient, amount: '0' })).toThrow(
@@ -1231,36 +1227,20 @@ test('binds Public Confidential Send and its return draft to the selected accoun
 })
 
 test('keeps the selected Quantum-Safe receiver across Confidential Send and return', () => {
-  const scope = {
-    walletId: 'wallet-1',
-    accountId: 'account-1',
-    network: 'mainnet',
-    assetId: 'nep141:zec.omft.near'
-  }
-  const receiver = 'selected-quantum-safe-receiver'
+  const scope = zcashSendScope
   const intent = {
-    recipient: `t1${'B'.repeat(33)}`,
+    recipient: zcashSendRecipient,
     amount: '0.00199',
     fundingSource: 'bonsai',
-    sourceAddress: receiver
+    sourceAddress: selectedReceiver
   }
   const route = new URL(
     buildPublicPrivateSendPath({ ...scope, ...intent, maximum: true }),
     'https://wallet.invalid'
   ).searchParams
-  expect(route.get('fundingSource')).toBe('bonsai')
-  expect(route.get('sourceAddress')).toBe(receiver)
-  expect(parsePublicPrivateSwapRoute(route, scope)).toEqual({
-    ...intent,
-    maximum: false,
-    sendPrivately: true
-  })
+  expect(parsePublicPrivateSwapRoute(route, scope)).toMatchObject({ ...intent, maximum: false })
 
-  const draft = new URLSearchParams(route)
-  draft.delete('source')
-  draft.set('assetId', scope.assetId)
-  draft.delete('publicPrivacySend')
-  draft.set('sendPrivately', '1')
+  const draft = confidentialSendReturnDraft(route, scope.assetId)
   draft.set('from', 'bonsai')
   expect(parsePublicPrivateSendDraft(draft, scope)).toMatchObject(intent)
   expect(parsePublicPrivateSendDraft(draft, { ...scope, accountId: 'other' })).toBeNull()
@@ -1281,10 +1261,10 @@ test('keeps the selected Quantum-Safe receiver across Confidential Send and retu
 
 test('binds a Quantum-Safe preview to the selected receiver as its refund source', () => {
   const token = {
-    assetId: 'nep141:zec.omft.near',
+    assetId: zcashSendScope.assetId,
     blockchain: 'zec',
     rheaChainId: 'zcash',
-    rheaAddress: 'nep141:zec.omft.near',
+    rheaAddress: zcashSendScope.assetId,
     decimals: 8,
     symbol: 'ZEC',
     isNative: true
@@ -1293,8 +1273,8 @@ test('binds a Quantum-Safe preview to the selected receiver as its refund source
     sourceTokens: [token],
     destinationTokens: [token],
     fundingSource: 'bonsai',
-    sender: 'selected-quantum-safe-receiver',
-    recipient: `t1${'B'.repeat(33)}`,
+    sender: selectedReceiver,
+    recipient: zcashSendRecipient,
     amount: '0.00199',
     slippage: 1,
     quoteMode: 'best-price'

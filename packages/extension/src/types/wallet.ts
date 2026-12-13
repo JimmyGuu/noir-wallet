@@ -174,6 +174,7 @@ export interface QuoteBinding {
   recipient?: string
   recipientType?: 'DESTINATION_CHAIN' | 'CONFIDENTIAL_INTENTS'
   fundingSource?: FundingSource
+  sourceAddress?: string
   refundTo?: string
   deadline?: number
 }

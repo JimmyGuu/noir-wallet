@@ -1625,6 +1625,7 @@ async function reloadMultichainRuntime(
         protocolTokens: intentsFullCatalogTokens,
         endpointSettings: settings,
         store: confidentialFundingStore,
+        zcashReceivers: backgroundZcashWalletRuntime,
         balanceStore
       })
     : null
@@ -8181,7 +8182,8 @@ async function handleBackgroundZcashTx(params: {
               binding: pendingRecord.quoteBinding!,
               to: sendParams.to,
               amount: sendParams.amount,
-              fundingSource: sendParams.fundingSource ?? 'shielded'
+              fundingSource: sendParams.fundingSource ?? 'shielded',
+              sourceAddress: nu8?.sourceAddress
             })
           : (claim?.submissionDeadline ??
             (await readRheaZcashTransferDeadline(

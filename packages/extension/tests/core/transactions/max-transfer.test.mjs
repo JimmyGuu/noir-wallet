@@ -284,24 +284,16 @@ describe('dynamic maximum transfer regressions', () => {
   it('exposes the parameterized estimate to authorized dApps and the SDK', () => {
     const runtimeMessageSecurity = readSource('src/lib/runtime-message-security.ts')
     const handler = readSource('src/background/dapp-handler.ts')
+    const worker = readSource('src/core/worker/zcash.worker.ts')
+    const approval = readSource('src/popup/pages/dapp/Approval.tsx')
     const sdkApi = readSource('../sdk/src/chains/zcash/api.ts')
     const sdkTypes = readSource('../sdk/src/chains/zcash/types.ts')
 
     assert.match(runtimeMessageSecurity, /'zcash_getMaxTransfer'/)
     assert.match(handler, /case 'zcash_getMaxTransfer'/)
     assert.match(handler, /Not authorized\. Call zcash_requestAccounts first\./)
-    assert.match(sdkApi, /async getMaxTransfer\(params: MaxTransferParams\)/)
     assert.match(sdkTypes, /feeTier\?: FeeTier/)
     assert.doesNotMatch(sdkTypes, /interface MaxTransferParams\s*\{[^}]*accountId\?: string/)
-  })
-
-  it('routes optional dApp funding sources through the existing RPCs', () => {
-    const handler = readSource('src/background/dapp-handler.ts')
-    const worker = readSource('src/core/worker/zcash.worker.ts')
-    const approval = readSource('src/popup/pages/dapp/Approval.tsx')
-    const sdkApi = readSource('../sdk/src/chains/zcash/api.ts')
-    const sdkTypes = readSource('../sdk/src/chains/zcash/types.ts')
-
     assert.match(handler, /fromType: fundingSource/)
     assert.match(worker, /w\.estimate_transfer\(/)
     assert.match(worker, /w\.oneclick_transfer\(/)
@@ -311,39 +303,8 @@ describe('dynamic maximum transfer regressions', () => {
     assert.match(approval, /feeQuoteId: feeEstimate\.feeQuote\.id/)
     assert.match(approval, /feeZats: feeEstimate\.feeZats/)
     assert.match(handler, /feeZats: extras\?\.feeZats/)
-    assert.match(sdkTypes, /export type FundingSource = 'shielded' \| 'transparent'/)
-    assert.match(sdkTypes, /fundingSource\?: FundingSource/)
     assert.match(sdkApi, /method: 'zcash_getMaxTransfer'/)
     assert.match(sdkApi, /method: 'zcash_sendTransaction'/)
-  })
-
-  it('quotes native Max for the selected source, account, destination and rate', async () => {
-    const calls = []
-    const transparent = { maxAmountZats: '80000', feeZats: '10000' }
-    const shielded = { maxAmountZats: '50000', feeZats: '15000' }
-    const wallet = {
-      async estimate_pczt_max_transparent_transfer(...args) {
-        calls.push(['transparent', ...args])
-        return transparent
-      },
-      async estimate_pczt_max_transfer(...args) {
-        calls.push(['shielded', ...args])
-        return shielded
-      }
-    }
-    const request = { accountId: 7, to: 'resolved-recipient', feeRate: 5000n }
-    assert.deepEqual(
-      await estimateNativeTransferMaximum(wallet, { ...request, fundingSource: 'transparent' }),
-      transparent
-    )
-    assert.deepEqual(
-      await estimateNativeTransferMaximum(wallet, { ...request, fundingSource: 'shielded' }),
-      shielded
-    )
-    assert.deepEqual(calls, [
-      ['transparent', 7, 'resolved-recipient', undefined, 5000n],
-      ['shielded', 7, 'resolved-recipient', undefined, 5000n]
-    ])
   })
 
   it('binds native Max to the estimate, account and fee quote until expiry', context => {
@@ -359,25 +320,18 @@ describe('dynamic maximum transfer regressions', () => {
       amountZats: '50000',
       review: intent
     }
-    const review = { ...intent, feeZats: '10000' }
-    const binding = {
-      ...scope,
-      review,
-      feeQuoteId: 'rate-quote',
-      marginalFeeZats: 5000
-    }
     const wasmQuoteId = 'ab'.repeat(32)
     const estimate = {
       ...maxEstimate({ id: 'rate-quote', standardMarginalFeeZats: 5000, expiresAt: 6000 }, '50000'),
       quoteId: wasmQuoteId
     }
     const bound = quotes.bindEstimate(estimate, scope)
-    const id = bound.quoteId
-    assert.notEqual(id, wasmQuoteId)
-    assert.deepEqual(bound, { ...estimate, quoteId: id })
-    assert.equal(quotes.assertApproved(id, binding), wasmQuoteId)
-    assert.throws(() => quotes.assertApproved(wasmQuoteId, binding), /Review the updated fee/)
+    const review = { ...intent, feeZats: '10000', quoteId: bound.quoteId }
+    const binding = { ...scope, review, feeQuoteId: 'rate-quote', marginalFeeZats: 5000 }
+    assert.deepEqual(bound, { ...estimate, quoteId: review.quoteId })
+    assert.equal(quotes.assertApproved(binding), wasmQuoteId)
     for (const changes of [
+      { review: { ...review, quoteId: wasmQuoteId } },
       { walletId: 'another-wallet' },
       { accountId: 'another-account' },
       { network: 'mainnet' },
@@ -392,28 +346,36 @@ describe('dynamic maximum transfer regressions', () => {
       { review: { ...review, intent: 'payment' } }
     ]) {
       assert.throws(
-        () => quotes.assertApproved(id, { ...binding, ...changes }),
+        () => quotes.assertApproved({ ...binding, ...changes }),
         /Review the updated fee/
       )
     }
     context.mock.timers.tick(5000)
-    assert.throws(() => quotes.assertApproved(id, binding), /Review the updated fee/)
+    assert.throws(() => quotes.assertApproved(binding), /Review the updated fee/)
   })
 
   it('separates native NU8 payments from migration to the active account', () => {
     for (const fundingSource of ['shielded', 'transparent']) {
-      const request = { fundingSource, sourceAddress: 'native-source', ownBonsaiAddress: 'own-bonsai' }
-      assert.equal(getNu8PaymentDestinationIssue({ ...request, intent: 'payment', to: 'external-bonsai' }), undefined)
-      assert.equal(getNu8PaymentDestinationIssue({ ...request, intent: 'payment', to: 'own-bonsai' }), 'migration-required')
-      assert.equal(getNu8PaymentDestinationIssue({ ...request, intent: 'migration', to: 'own-bonsai' }), undefined)
-      assert.equal(getNu8PaymentDestinationIssue({ ...request, intent: 'migration', to: 'external-bonsai' }), 'invalid-migration')
+      const issue = (intent, to) =>
+        getNu8PaymentDestinationIssue({
+          fundingSource,
+          sourceAddress: 'native-source',
+          ownBonsaiAddress: 'own-bonsai',
+          intent,
+          to
+        })
+      assert.equal(issue('payment', 'external-bonsai'), undefined)
+      assert.equal(issue('payment', 'own-bonsai'), 'migration-required')
+      assert.equal(issue('migration', 'own-bonsai'), undefined)
+      assert.equal(issue('migration', 'external-bonsai'), 'invalid-migration')
     }
   })
 
-  it('binds the native Max review to the fixed transfer proposal for that amount', async () => {
+  it('estimates native Max for the selected source and binds the review to the fixed proposal', async () => {
     const request = { accountId: 7, to: 'bonsai-recipient', feeRate: 5000n, expiryDeltaBlocks: 20 }
     const quoteId = 'ab'.repeat(32)
-    const maximum = { maxAmountZats: '80000', feeZats: '15000' }
+    const transparent = { maxAmountZats: '80000', feeZats: '15000' }
+    const shielded = { maxAmountZats: '50000', feeZats: '15000' }
     const fixed = {
       amountZats: '80000',
       feeZats: '10000',
@@ -423,8 +385,13 @@ describe('dynamic maximum transfer regressions', () => {
       quoteId
     }
     const wallet = {
-      async estimate_pczt_max_transparent_transfer() {
-        return maximum
+      async estimate_pczt_max_transparent_transfer(...args) {
+        assert.deepEqual(args, [7, 'bonsai-recipient', undefined, 5000n])
+        return transparent
+      },
+      async estimate_pczt_max_transfer(...args) {
+        assert.deepEqual(args, [7, 'bonsai-recipient', undefined, 5000n])
+        return shielded
       },
       async estimate_transfer(accountId, to, amount, source, memo, rate, expiry) {
         assert.deepEqual(
@@ -434,12 +401,17 @@ describe('dynamic maximum transfer regressions', () => {
         return fixed
       }
     }
-    const quote = () =>
-      quoteNativeTransferMaximum(wallet, { ...request, fundingSource: 'transparent' })
+    const transparentRequest = { ...request, fundingSource: 'transparent' }
+    assert.deepEqual(await estimateNativeTransferMaximum(wallet, transparentRequest), transparent)
+    assert.deepEqual(
+      await estimateNativeTransferMaximum(wallet, { ...request, fundingSource: 'shielded' }),
+      shielded
+    )
+    const quote = () => quoteNativeTransferMaximum(wallet, transparentRequest)
     assert.deepEqual(await quote(), { maxAmountZats: '80000', feeZats: '10000', quoteId })
     fixed.amountZats = '79999'
     await assert.rejects(quote, /Invalid native Max quote/)
-    fixed.amountZats = maximum.maxAmountZats
+    fixed.amountZats = transparent.maxAmountZats
     fixed.quoteId = 'plugin-review-uuid'
     await assert.rejects(quote, /Invalid transfer estimate/)
   })

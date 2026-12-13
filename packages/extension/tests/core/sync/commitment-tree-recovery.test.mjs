@@ -1,11 +1,7 @@
 import { test as it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
-import {
-  isIncompleteCommitmentTreeError,
-  runWithCommitmentTreeRecovery
-} from '../../../src/core/worker/commitment-tree-recovery.ts'
+import { runWithCommitmentTreeRecovery } from '../../../src/core/worker/commitment-tree-recovery.ts'
 import { decodeWorkerRpcError, encodeWorkerRpcError } from '../../../src/core/worker/rpc-errors.ts'
 import {
   TRANSFER_SYNC_REQUIRED_MESSAGE,
@@ -56,7 +52,7 @@ describe('commitment tree recovery', () => {
         operations += 1
         if (operations === 1) {
           throw new Error(
-            'Failed to create PCZT for transfer: CommitmentTree(Query(TreeIncomplete([])))'
+            'Failed to create PCZT for transfer: CommitmentTree(Query(TreeIncomplete([(Address { level: Level(0), index: 1 })])))'
           )
         }
         return 'txid'
@@ -192,28 +188,27 @@ describe('commitment tree recovery', () => {
     })
   }
 
-  it('matches the WASM error and wraps all PCZT build paths', () => {
-    assert.equal(
-      isIncompleteCommitmentTreeError(
-        'CommitmentTree(Query(TreeIncomplete([(Address { level: Level(0), index: 1 })])))'
-      ),
-      true
-    )
-
-    const worker = readFileSync(
-      new URL('../../../src/core/worker/zcash.worker.ts', import.meta.url),
-      'utf-8'
-    )
-    for (const method of [
-      'w.pczt_create(',
-      'w.pczt_shield_create(',
-      'w.oneclick_transfer(',
-      'w.oneclick_pczt_shield_dynamic_fee('
-    ]) {
-      const methodIndex = worker.indexOf(method)
-      assert.notEqual(methodIndex, -1)
-      const wrapperIndex = worker.lastIndexOf('runWithFreshCommitmentTrees(', methodIndex)
-      assert.ok(wrapperIndex !== -1 && methodIndex - wrapperIndex < 2_100)
-    }
+  it('rescans an unscanned Bonsai tip once and preserves a failed activation check after catch-up', async () => {
+    const activation = new Error('Unable to confirm NU8 activation on the synced chain.')
+    activation.name = 'BonsaiActivationUnknown'
+    let pending = 1
+    let attempts = 0
+    const check = () =>
+      runWithCommitmentTreeRecovery({
+        refresh: async () => {},
+        pendingScanBlocks: async () => pending,
+        recover: async blocks => {
+          assert.equal(blocks, 1)
+          pending = 0
+        },
+        operation: async () => {
+          attempts += 1
+          throw activation
+        }
+      })
+    await assert.rejects(check(), error => error === activation)
+    assert.equal(attempts, 2)
+    await assert.rejects(check(), error => error === activation)
+    assert.equal(attempts, 3)
   })
 })

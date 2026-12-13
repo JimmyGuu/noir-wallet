@@ -133,7 +133,9 @@ test('Bonsai discovery deduplicates balances and reconciles cross-receiver chang
       index: 2,
       address: 'later',
       utxos: [confirmed, change],
-      history: [{ txid: change.txid, minedHeight: change.minedHeight, received: [change], spent: [] }]
+      history: [
+        { txid: change.txid, minedHeight: change.minedHeight, received: [change], spent: [] }
+      ]
     },
     { index: 3, address: 'unused', utxos: [], history: [] }
   ]
@@ -166,11 +168,12 @@ test('Bonsai discovery deduplicates balances and reconciles cross-receiver chang
   assert.equal(getBonsaiReceiverIndex(projection, 'default'), 0)
   assert.throws(() => getBonsaiReceiverIndex(projection, 'other'))
 
-  const rows = projectBonsaiHistory(
+  const rows = await projectBonsaiHistory(
     [...firstPage, ...secondPage],
     checkpoint.height,
     'testnet',
-    height => height * 1000
+    async height => height,
+    []
   )
   assert.deepEqual(
     rows.map(row => [row.type, row.amount, row.fee]),

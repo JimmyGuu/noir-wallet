@@ -171,21 +171,30 @@ test.describe('Speed Up replacement lifecycle', () => {
     }
   })
 
-  for (const rhea of [false, true])
-    test(`a reviewed NU8 ${rhea ? 'RHEA swap' : 'payment'} is claimed once and preserves uncertain submission`, () => {
+  for (const route of ['payment', 'RHEA swap', 'Confidential swap'])
+    test(`a reviewed NU8 ${route} is claimed once and preserves uncertain submission`, () => {
+      const swap = route !== 'payment'
       const review = {
         intent: 'payment',
         sourceAddress: 'source',
         feeZats: '10000',
         quoteId: 'quote',
-        max: !rhea
+        max: !swap
       }
       const depositAddress = 'tmDeposit'
-      const quoteBinding = rhea
+      const quoteBinding = swap
         ? {
-            provider: 'rhea-cross-chain-dex',
-            quoteHandle: 'rhea-quote',
-            executionId: 'rhea-execution',
+            ...(route === 'RHEA swap'
+              ? { provider: 'rhea-cross-chain-dex', executionId: 'rhea-execution' }
+              : {
+                  provider: 'near-intents',
+                  recipientType: 'CONFIDENTIAL_INTENTS',
+                  userAction: 'swap',
+                  fundingSource: 'bonsai',
+                  sourceAddress: review.sourceAddress,
+                  refundTo: review.sourceAddress
+                }),
+            quoteHandle: 'swap-quote',
             isCrossChain: true,
             depositAddress,
             recipient: 'tmRecipient',
@@ -198,25 +207,39 @@ test.describe('Speed Up replacement lifecycle', () => {
         from: 'source',
         fromType: 'bonsai',
         nu8: review,
-        ...(rhea ? { type: 'swap', depositAddress, quoteBinding } : {})
+        ...(swap ? { type: 'swap', depositAddress, quoteBinding } : {})
       })
       const binding = {
         network: send.network,
         walletId: 'wallet',
         accountId: 'account',
-        to: rhea ? depositAddress : send.to,
+        to: swap ? depositAddress : send.to,
         fundingSource: send.fromType,
         amountZats: '5000000',
         review,
         quoteBinding
       }
-      const claim = { kind: 'begin-background-send', id: send.id, nu8: { binding, review } }
+      const claim = { kind: 'begin-background-send', id: send.id, nu8: binding }
       expect(() => applyLocalZcashActivityWrite([{ ...send, to: 'substituted' }], claim)).toThrow(
         'does not match the reviewed transaction'
       )
-      if (rhea) {
+      if (route === 'RHEA swap') {
         const changed = { ...send, quoteBinding: { ...quoteBinding, executionId: 'changed' } }
         expect(() => applyLocalZcashActivityWrite([changed], claim)).toThrow(
+          'does not match the reviewed transaction'
+        )
+      }
+      if (route === 'Confidential swap') {
+        const changed = {
+          ...send,
+          from: 'other-source',
+          nu8: { ...review, sourceAddress: 'other-source' }
+        }
+        const changedClaim = {
+          ...claim,
+          nu8: { ...binding, review: changed.nu8 }
+        }
+        expect(() => applyLocalZcashActivityWrite([changed], changedClaim)).toThrow(
           'does not match the reviewed transaction'
         )
       }

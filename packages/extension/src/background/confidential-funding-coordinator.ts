@@ -32,7 +32,8 @@ import {
 import { isAddress, toHex } from 'viem'
 import { supportsLedgerNativeZecConfidentialSwap } from '@/core/chains/evm/execution-capability'
 import { parseZcashAddress } from '@/core/address-book/address-book'
-import { isValidExternalRecipient } from './confidential-funding-recipient'
+import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
+import { externalRecipientsMatch, isValidExternalRecipient } from './confidential-funding-recipient'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import type { SwapToken } from '@/core/services/intents-api'
 import type { OneClickOrder, OneClickViewer } from '@/core/services/near-intents/one-click-order'
@@ -903,6 +904,7 @@ export class ConfidentialFundingCoordinator {
       to: string
       amount: string
       fundingSource: string
+      sourceAddress?: string
     }>
   ) {
     return this.nativeZecIntents.claimSpend(input)
@@ -3866,7 +3868,7 @@ export class ConfidentialFundingCoordinator {
       readonly chainId: ChainId
     }
   } {
-    this.assertOwnZcashMoveRecipient(value)
+    this.assertOwnZcashFundingRecipient(value)
     const sourceChain = parseChainId(value.source.chainId)
     const destinationChain = parseChainId(value.destination.chainId)
     const zcashChainId = getZcashChainId(this.options.network)
@@ -3963,7 +3965,12 @@ export class ConfidentialFundingCoordinator {
       (value.dedupKey !== undefined && !isBoundedLabel(value.dedupKey, 160)) ||
       (value.externalRecipient !== undefined &&
         (value.operation !== 'withdraw' ||
-          !isValidExternalRecipient(value.externalRecipient, destinationChain.id, value.network)))
+          !isValidExternalRecipient(
+            value.externalRecipient,
+            destinationChain.id,
+            value.network,
+            value.purpose
+          )))
     ) {
       throw new Error('Confidential funding request is invalid')
     }
@@ -4598,6 +4605,11 @@ export class ConfidentialFundingCoordinator {
           return current
         }
         if (needsConfidentialSubmissionCheck(current)) await this.requirePlanIdentity(current)
+        if (
+          current.purpose === 'native-zec-swap' &&
+          hasTransparentIncludingUnifiedEncoding(current.destination.address, current.network)
+        )
+          this.assertOwnZcashFundingRecipient(current)
         try {
           const submitted = await this.options.api.submitIntent(
             requestRow.signed_payload,
@@ -5702,7 +5714,7 @@ export class ConfidentialFundingCoordinator {
     const identity = await this.options.signer.resolveIdentity(
       await this.resolveFundingSigningChain(plan)
     )
-    this.assertOwnZcashMoveRecipient(plan)
+    this.assertOwnZcashFundingRecipient(plan)
     if (
       identity.context.chainAccount.scope.keyDomainId !== plan.keyDomainId ||
       identity.context.chainAccount.scope.accountId !== plan.accountId ||
@@ -5729,9 +5741,15 @@ export class ConfidentialFundingCoordinator {
                 ? !isValidExternalRecipient(
                     plan.externalRecipient,
                     plan.destination.chainId,
+                    plan.network,
+                    plan.purpose
+                  ) ||
+                  !externalRecipientsMatch(
+                    plan.externalRecipient,
+                    plan.destination.address,
+                    plan.destination.chainId,
                     plan.network
                   ) ||
-                  plan.externalRecipient.toLowerCase() !== plan.destination.address.toLowerCase() ||
                   plan.source.address.toLowerCase() !== identity.address.toLowerCase()
                 : plan.destination.address.toLowerCase() !==
                   (plan.destinationDomain === 'private'
@@ -5744,7 +5762,7 @@ export class ConfidentialFundingCoordinator {
     return identity
   }
 
-  private assertOwnZcashMoveRecipient(value: {
+  private assertOwnZcashFundingRecipient(value: {
     readonly purpose?: ConfidentialFundingPurpose
     readonly operation?: string
     readonly sourceDomain?: string
@@ -5753,7 +5771,11 @@ export class ConfidentialFundingCoordinator {
     readonly keyDomainId?: string
     readonly accountId?: string
     readonly source: { readonly assetId: string; readonly protocolAssetId: string }
-    readonly destination: { readonly assetId: string; readonly protocolAssetId: string }
+    readonly destination: {
+      readonly chainId: string
+      readonly assetId: string
+      readonly protocolAssetId: string
+    }
     readonly externalRecipient?: string
   }): void {
     if (value.purpose === undefined) return
@@ -5761,35 +5783,46 @@ export class ConfidentialFundingCoordinator {
     const isMove = value.purpose === 'move' || sameAssetSwap
     const isNativeZecSwap = value.purpose === 'native-zec-swap'
     const active = this.options.getNativeZecActiveAccount?.()
-    const assetId = `${getZcashChainId(this.options.network)}/slip44:133`
+    const network = this.options.network
+    const chainId = getZcashChainId(network)
+    const assetId = `${chainId}/slip44:133`
+    const recipient = value.externalRecipient
+    const error = isNativeZecSwap
+      ? 'Native ZEC swap must receive into the current account'
+      : 'ZEC transfers must use a receive address from the current account'
     if (
       (!isMove && !isNativeZecSwap) ||
       value.operation !== 'withdraw' ||
       value.sourceDomain !== 'shield' ||
       value.destinationDomain !== 'public' ||
+      value.destination.chainId !== chainId ||
       value.destination.assetId !== assetId ||
       value.destination.protocolAssetId !== ZEC_ZCASH_ASSET ||
       (isMove &&
         (value.source.assetId !== assetId || value.source.protocolAssetId !== ZEC_ZCASH_ASSET)) ||
       (isNativeZecSwap && value.source.protocolAssetId === ZEC_ZCASH_ASSET) ||
-      !value.externalRecipient ||
+      typeof recipient !== 'string' ||
+      !recipient ||
       !active ||
+      value.network !== network ||
       active.network !== value.network ||
       active.walletId !== value.keyDomainId ||
-      active.accountId !== value.accountId ||
-      !active.refundAddresses.includes(value.externalRecipient)
+      active.accountId !== value.accountId
     )
-      throw new Error(
-        isNativeZecSwap
-          ? 'Native ZEC swap must receive into the current account'
-          : 'ZEC transfers must use a receive address from the current account'
-      )
-    const parsed = parseZcashAddress(value.externalRecipient, this.options.network)
+      throw new Error(error)
+    if (
+      isNativeZecSwap &&
+      active.bonsaiReceiveAddress === recipient &&
+      hasTransparentIncludingUnifiedEncoding(recipient, network)
+    )
+      return
+    if (!active.refundAddresses.includes(recipient)) throw new Error(error)
+    const parsed = parseZcashAddress(recipient, network)
     if (sameAssetSwap && parsed.scheme !== 'zcash-full-unified')
       throw new Error('This ZEC swap requires the current account’s unified receive address')
     if (
       !parsed.scheme.startsWith('zcash-transparent-') &&
-      !value.externalRecipient.startsWith(this.options.network === 'mainnet' ? 'u1' : 'utest1')
+      !recipient.startsWith(network === 'mainnet' ? 'u1' : 'utest1')
     )
       throw new Error('This ZEC transfer requires a transparent or unified receive address')
   }

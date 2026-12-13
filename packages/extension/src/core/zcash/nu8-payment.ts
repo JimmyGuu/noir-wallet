@@ -10,8 +10,11 @@ import type {
   Transaction
 } from '../../types/wallet.ts'
 import type { WebWallet } from '../../lib/wasm-pkg/zcash_wallet_wasm'
+import { isBonsaiNativeZecIntentsSwap } from '../services/native-zec-intents-swap.ts'
 import { getBonsaiReceiverIndex, type BonsaiAccountProjection } from './bonsai.ts'
 import {
+  isRecord,
+  isZatsString,
   parseTransferEstimate,
   type WasmTransferQuoteId,
   ZcashFeeQuoteExpiredError
@@ -65,7 +68,7 @@ export type Nu8PaymentBinding = Readonly<{
   to: string
   fundingSource: FundingSource
   amountZats: string
-  review: Omit<Nu8PaymentReview, 'quoteId'>
+  review: Nu8PaymentReview
   quoteBinding?: QuoteBinding
   feeQuoteId?: string
   marginalFeeZats?: number
@@ -98,7 +101,7 @@ export class Nu8NativeQuoteRegistry {
   bindEstimate<Quote extends QuotedFeeEstimate & { quoteId?: WasmTransferQuoteId }>(
     quote: Quote,
     binding: Omit<Nu8PaymentBinding, 'feeQuoteId' | 'marginalFeeZats' | 'review'> & {
-      review: Omit<Nu8PaymentBinding['review'], 'feeZats'>
+      review: Omit<Nu8PaymentReview, 'feeZats' | 'quoteId'>
     }
   ): Omit<Quote, 'quoteId'> & { quoteId: string } {
     const { quoteId: wasmQuoteId, feeQuote, feeZats, marginalFeeZats } = quote
@@ -113,7 +116,7 @@ export class Nu8NativeQuoteRegistry {
     this.quotes.set(id, {
       key: paymentKey({
         ...binding,
-        review: { ...binding.review, feeZats },
+        review: { ...binding.review, feeZats, quoteId: id },
         feeQuoteId: feeQuote.id,
         marginalFeeZats: Number(marginalFeeZats)
       }),
@@ -123,8 +126,8 @@ export class Nu8NativeQuoteRegistry {
     return { ...quote, quoteId: id }
   }
 
-  assertApproved(quoteId: string, binding: Nu8PaymentBinding): WasmTransferQuoteId {
-    const quote = this.quotes.get(quoteId)
+  assertApproved(binding: Nu8PaymentBinding): WasmTransferQuoteId {
+    const quote = this.quotes.get(binding.review.quoteId)
     if (!quote || quote.expiresAt <= Date.now() || quote.key !== paymentKey(binding)) {
       throw new ZcashFeeQuoteExpiredError()
     }
@@ -154,14 +157,9 @@ export async function estimateNativeTransferMaximum(
     ? wallet.estimate_pczt_max_transparent_transfer(accountId, to, memo, feeRate)
     : wallet.estimate_pczt_max_transfer(accountId, to, memo, feeRate))
   if (
-    typeof estimate !== 'object' ||
-    estimate === null ||
-    !('maxAmountZats' in estimate) ||
-    typeof estimate.maxAmountZats !== 'string' ||
-    !/^\d+$/.test(estimate.maxAmountZats) ||
-    !('feeZats' in estimate) ||
-    typeof estimate.feeZats !== 'string' ||
-    !/^\d+$/.test(estimate.feeZats)
+    !isRecord(estimate) ||
+    !isZatsString(estimate.maxAmountZats) ||
+    !isZatsString(estimate.feeZats)
   ) {
     throw new Error('Invalid max-transfer estimate returned by WASM')
   }
@@ -192,19 +190,20 @@ export async function quoteNativeTransferMaximum(
   return { maxAmountZats, feeZats: estimate.feeZats, quoteId: estimate.quoteId }
 }
 
-export function matchesNu8PaymentRecord(
-  record: Transaction,
-  binding: Nu8PaymentBinding,
-  review: Nu8PaymentReview
-): boolean {
+export function matchesNu8PaymentRecord(record: Transaction, binding: Nu8PaymentBinding): boolean {
+  const { review, quoteBinding: quote } = binding
   const recorded = record.nu8
-  const quote = binding.quoteBinding
   const matchesRoute = quote
     ? review.intent === 'payment' &&
       !review.max &&
       record.type === 'swap' &&
-      quote.provider === 'rhea-cross-chain-dex' &&
-      Boolean(quote.quoteHandle && quote.executionId) &&
+      Boolean(quote.quoteHandle) &&
+      (quote.provider === 'rhea-cross-chain-dex'
+        ? Boolean(quote.executionId)
+        : isBonsaiNativeZecIntentsSwap(quote) &&
+          binding.fundingSource === 'bonsai' &&
+          quote.sourceAddress === review.sourceAddress &&
+          quote.oneClickOrder?.depositMemo === undefined) &&
       typeof quote.isCrossChain === 'boolean' &&
       quote.depositAddress === binding.to &&
       record.depositAddress === binding.to &&

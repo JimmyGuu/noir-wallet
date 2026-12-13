@@ -1,8 +1,9 @@
 import manifest from '../../lib/wasm-pkg/wasm-integrity.json' with { type: 'json' }
-import type { Network, Transaction } from '../../types/wallet'
+import type { Network, TransactionDetail } from '../../types/wallet'
 import { ZEC_DECIMALS } from '../../config/wallet.ts'
 import { formatBaseUnitDecimalAmount } from '../../lib/number-format.ts'
 import { resolveMinedTransactionStatus } from '../../lib/transaction-status.ts'
+import { mapWithConcurrency } from '../../lib/zcash-node-rpc.ts'
 import type {
   BonsaiDiscoveredReceiver,
   BonsaiDiscovery
@@ -10,12 +11,13 @@ import type {
 
 type BonsaiCheckpoint = Pick<BonsaiDiscovery, 'height' | 'blockHash'>
 
-export function projectBonsaiHistory(
+export async function projectBonsaiHistory(
   receivers: readonly Pick<BonsaiDiscoveredReceiver, 'address' | 'history'>[],
   tip: number,
   network: Network,
-  timestampAtHeight: (height: number) => number
-): Transaction[] {
+  blockTime: (height: number) => Promise<number>,
+  existing: readonly TransactionDetail[]
+): Promise<TransactionDetail[]> {
   const payments = new Map<
     string,
     { height: number; delta: bigint; from: Set<string>; to: Set<string> }
@@ -35,6 +37,21 @@ export function projectBonsaiHistory(
       payments.set(txid, payment)
     }
   }
+  const timestamps = new Map<number, number>()
+  for (const { txHash, blockHeight, timestamp } of existing) {
+    if (blockHeight && timestamp && payments.get(txHash)?.height === blockHeight) {
+      timestamps.set(blockHeight, timestamp)
+    }
+  }
+  const missing = new Set(Array.from(payments.values(), payment => payment.height))
+  await mapWithConcurrency(
+    [...missing].filter(height => !timestamps.has(height)),
+    4,
+    async height => {
+      const seconds = await blockTime(height).catch(() => undefined)
+      if (seconds) timestamps.set(height, seconds * 1000)
+    }
+  )
   return Array.from(payments, ([txHash, { height, delta, from, to }]) => {
     const debit = delta < 0n
     const type = debit ? 'send' : 'receive'
@@ -48,7 +65,8 @@ export function projectBonsaiHistory(
       fee: '',
       from: from.size === 1 ? [...from][0] : '',
       to: !debit && to.size === 1 ? [...to][0] : '',
-      timestamp: timestampAtHeight(height),
+      timestamp: timestamps.get(height) ?? 0,
+      blockHeight: height,
       ...resolveMinedTransactionStatus('mined', height, tip, type)
     }
   })

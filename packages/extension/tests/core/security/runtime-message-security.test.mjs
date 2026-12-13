@@ -46,7 +46,9 @@ test.describe('Runtime message security', () => {
       marginalFeeZats: 5000
     }
     expect(parseTrustedExtensionRuntimeMessage(native)).toEqual(native)
-    expect(() => parseTrustedExtensionRuntimeMessage({ ...native, feeQuoteId: undefined })).toThrow()
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({ ...native, feeQuoteId: undefined })
+    ).toThrow()
     for (const changes of [
       { nu8: undefined },
       { action: 'shield' },
@@ -188,9 +190,18 @@ test.describe('Runtime message security', () => {
       }
     }
     const { userAction, ...confidentialMove } = confidential.request
+    const receiver =
+      'tu1kjkuag4ft2928khupdxpmscdsvvq8jdjghrk7kt0du23sqs07qczda959annknsjuts075wrxhj60wvt7y2mr7sx'
+    const bonsai = {
+      ...confidential.request,
+      fundingSource: 'bonsai',
+      sourceAddress: receiver,
+      refundAddress: receiver
+    }
     const messages = [
       prepare,
       confidential,
+      { ...confidential, request: bonsai },
       { ...confidential, request: { ...confidentialMove, fundingSource: 'transparent' } },
       { type: 'GET_NATIVE_ZEC_INTENTS_SWAP', quoteId: 'quote-one' },
       { type: 'GET_NATIVE_ZEC_INTENTS_SWAP_STATUS', quoteId: 'quote-one' },
@@ -233,10 +244,51 @@ test.describe('Runtime message security', () => {
     ).toThrow()
     for (const request of [
       { ...prepare.request, userAction },
+      { ...bonsai, refundAddress: 'another' },
+      { ...bonsai, userAction: undefined },
+      { ...bonsai, fundingSource: 'shielded' },
+      { ...bonsai, sourceAddress: 'invalid', refundAddress: 'invalid' },
       { ...confidential.request, userAction: 'send' },
       { ...confidential.request, destination: { ...confidentialDestination, recipient } }
     ]) {
       expect(() => parseTrustedExtensionRuntimeMessage({ ...prepare, request })).toThrow()
+    }
+    const transaction = {
+      type: 'swap',
+      status: 'pending',
+      txHash: '',
+      from: receiver,
+      fromType: 'bonsai',
+      nu8: {
+        intent: 'payment',
+        sourceAddress: receiver,
+        max: false,
+        quoteId: 'test',
+        feeZats: '10000'
+      },
+      quoteBinding: {
+        provider: 'near-intents',
+        isCrossChain: true,
+        fundingSource: 'bonsai',
+        userAction,
+        recipientType: 'CONFIDENTIAL_INTENTS',
+        sourceAddress: receiver,
+        refundTo: receiver
+      }
+    }
+    const add = {
+      type: 'ADD_TRANSACTION',
+      accountKey: 'mainnet_wallet-one_account-one',
+      transaction
+    }
+    expect(parseTrustedExtensionRuntimeMessage(add)).toEqual(add)
+    for (const patch of [{ sourceAddress: 'another' }, { recipientType: 'DESTINATION_CHAIN' }]) {
+      expect(() =>
+        parseTrustedExtensionRuntimeMessage({
+          ...add,
+          transaction: { ...transaction, quoteBinding: { ...transaction.quoteBinding, ...patch } }
+        })
+      ).toThrow()
     }
     expect(() =>
       parseTrustedExtensionRuntimeMessage({

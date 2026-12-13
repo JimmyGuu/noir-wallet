@@ -29,7 +29,7 @@ import type {
   Transaction,
   TransactionType
 } from '@/types'
-import type { Nu8PaymentReview } from '@/types/wallet'
+import type { Nu8PaymentReview, TransactionDetail } from '@/types/wallet'
 import {
   loadWalletDb,
   hasWalletDb,
@@ -350,13 +350,6 @@ function wasmTxidToHex(txid: number[]): string {
     .join('')
 }
 
-const ZCASH_GENESIS_TS = 1477612800
-const ZCASH_BLOCK_INTERVAL = 75
-
-function estimateTimestampFromHeight(height: number): number {
-  return (ZCASH_GENESIS_TS + height * ZCASH_BLOCK_INTERVAL) * 1000
-}
-
 function mapWasmKind(kind: string): TransactionType {
   if (kind === 'send' || kind === 'receive' || kind === 'shield') return kind
   return 'receive'
@@ -372,7 +365,7 @@ function wasmEntryToTransaction(
   network: Network,
   chainTip: number,
   scannedHeight: number
-): Transaction {
+): TransactionDetail {
   const txHash = wasmTxidToHex(entry.txid)
   const transparentReceive = Number(entry.transparent_received_zatoshis ?? 0) > 0
   const type: TransactionType = transparentReceive ? 'receive' : mapWasmKind(entry.kind)
@@ -393,13 +386,6 @@ function wasmEntryToTransaction(
     .abs()
     .toFixed(0)
 
-  let timestamp = 0
-  if (entry.timestamp && Number(entry.timestamp) > 0) {
-    timestamp = Number(entry.timestamp) * 1000
-  } else if (entry.mined_height && Number(entry.mined_height) > 0) {
-    timestamp = estimateTimestampFromHeight(Number(entry.mined_height))
-  }
-
   return {
     id: `wasm_${txHash}`,
     txHash,
@@ -411,7 +397,8 @@ function wasmEntryToTransaction(
     fromType,
     memo: entry.memo || undefined,
     fee: entry.fee_zatoshis ? formatAmount(String(entry.fee_zatoshis), ZEC_DECIMALS) : '0',
-    timestamp,
+    timestamp: Number(entry.timestamp ?? 0) * 1000,
+    blockHeight: entry.mined_height ?? undefined,
     network
   }
 }
@@ -1565,18 +1552,20 @@ export class BackgroundZcashWalletRuntime {
       discovered: { accountId, projection }
     })
     if (!canApply()) return
+    const accountKey = buildAccountKey(network, walletId, accountId)
+    const rpcUrl = getNetworkConfig(network).rpcUrl
+    const transactions = await projectBonsaiHistory(
+      history,
+      indexedHeight,
+      network,
+      height => fetchBlockTime(rpcUrl, height, undefined, undefined, signal),
+      await loadTransactions(accountKey)
+    )
+    if (!canApply()) return
     await writeLocalActivity(
       'legacy-zcash',
-      buildAccountKey(network, walletId, accountId),
-      {
-        kind: 'discovered-history',
-        transactions: projectBonsaiHistory(
-          history,
-          indexedHeight,
-          network,
-          estimateTimestampFromHeight
-        )
-      },
+      accountKey,
+      { kind: 'discovered-history', transactions },
       { signal, isActive: canApply }
     )
   }
@@ -3070,7 +3059,7 @@ export class BackgroundZcashWalletRuntime {
       marginalFeeZats
     }
     if (binding.amountZats === '0') throw new Error('Invalid NU8 payment amount.')
-    if (!matchesNu8PaymentRecord(record, binding, review)) {
+    if (!matchesNu8PaymentRecord(record, binding)) {
       throw new Error('NU8 payment does not match the reviewed transaction.')
     }
     const receiverIndex = await this.resolveNu8PaymentSource(walletId, accountId, {
@@ -3080,13 +3069,16 @@ export class BackgroundZcashWalletRuntime {
     })
     const quote = binding.quoteBinding
     let submissionDeadline: number | undefined
-    if (quote) {
+    if (
+      quote &&
+      receiverIndex !== undefined &&
+      (feeQuoteId !== undefined || marginalFeeZats !== undefined)
+    ) {
+      throw new Error('Invalid Bonsai payment fee review.')
+    }
+    if (quote?.provider === 'rhea-cross-chain-dex') {
       const service = createBackgroundRheaSwapService()
-      if (
-        !service ||
-        !quote.quoteHandle ||
-        (receiverIndex !== undefined && (feeQuoteId !== undefined || marginalFeeZats !== undefined))
-      ) {
+      if (!service || !quote.quoteHandle) {
         throw new Error('Invalid RHEA payment request.')
       }
       const { request, scope } = await service.readQuoteSecurityContext(quote.quoteHandle)
@@ -3115,7 +3107,7 @@ export class BackgroundZcashWalletRuntime {
           ? {
               kind: 'native',
               max: review.max,
-              approvedQuoteId: this.nativeQuotes.assertApproved(review.quoteId, binding)
+              approvedQuoteId: this.nativeQuotes.assertApproved(binding)
             }
           : {
               kind: 'bonsai',

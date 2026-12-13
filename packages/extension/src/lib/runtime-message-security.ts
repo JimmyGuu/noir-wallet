@@ -24,10 +24,15 @@ import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
 import { isZcashOperationAnalyticsContext } from './analytics/operations'
 import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
+import { isBonsaiNativeZecIntentsSwap } from '@/core/services/native-zec-intents-swap'
 import { parseSelectedNetworkFamilies } from '@/core/wallet/account-network-selection'
 import { parseEvmFeeSelection } from '@/infrastructure/chains/evm/evm-fee-tier'
 import { isBalanceChannel } from '@/store/balance/updates'
-import { isFundingSource, isSupportedTransferFundingSource } from '@/core/zcash/address'
+import {
+  hasTransparentIncludingUnifiedEncoding,
+  isFundingSource,
+  isSupportedTransferFundingSource
+} from '@/core/zcash/address'
 
 export interface RuntimeMessageSenderLike {
   readonly id?: string
@@ -213,6 +218,7 @@ const isNativeZecIntentsSwapRequest: RuntimeFieldValidator = value => {
     ...(value.recipientType === undefined ? [] : ['recipientType']),
     ...(value.userAction === undefined ? [] : ['userAction']),
     ...(value.fundingSource === undefined ? [] : ['fundingSource']),
+    ...(value.fundingSource === 'bonsai' ? ['sourceAddress'] : []),
     ...(value.requestId === undefined ? [] : ['requestId'])
   ]
   if (!hasExactRuntimeKeys(value, fields) || !isRuntimeRecord(value.destination)) return false
@@ -236,7 +242,12 @@ const isNativeZecIntentsSwapRequest: RuntimeFieldValidator = value => {
     ) &&
     (value.recipientType === 'CONFIDENTIAL_INTENTS'
       ? destination.recipient === undefined &&
-        (value.fundingSource === 'transparent' || value.fundingSource === 'shielded')
+        (isSupportedTransferFundingSource(value.fundingSource) ||
+          (value.fundingSource === 'bonsai' &&
+            value.userAction === 'swap' &&
+            typeof value.sourceAddress === 'string' &&
+            value.sourceAddress === value.refundAddress &&
+            hasTransparentIncludingUnifiedEncoding(value.sourceAddress, value.network)))
       : (value.recipientType === undefined || value.recipientType === 'DESTINATION_CHAIN') &&
         (value.fundingSource === undefined || value.fundingSource === 'shielded') &&
         typeof destination.recipient === 'string' &&
@@ -444,7 +455,7 @@ function zcashTransferQuoteSchema(message: Record<string, unknown>): RuntimeMess
   }
 }
 
-const isNu8PaymentReview: RuntimeFieldValidator = value =>
+const isNu8PaymentReview = (value: unknown): value is Record<string, unknown> =>
   isRuntimeRecord(value) &&
   hasExactRuntimeKeys(value, ['intent', 'sourceAddress', 'feeZats', 'quoteId', 'max']) &&
   (value.intent === 'payment' || value.intent === 'migration') &&
@@ -1158,7 +1169,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
         isRuntimeRecord(value) &&
         (value.nu8 === undefined ||
           (isNu8PaymentReview(value.nu8) &&
-            isRuntimeRecord(value.nu8) &&
             (value.type === 'send'
               ? value.quoteBinding === undefined
               : value.type === 'swap' &&
@@ -1166,7 +1176,11 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
                 value.nu8.intent === 'payment' &&
                 value.nu8.max === false &&
                 isRuntimeRecord(value.quoteBinding) &&
-                value.quoteBinding.provider === 'rhea-cross-chain-dex') &&
+                (value.quoteBinding.provider === 'rhea-cross-chain-dex' ||
+                  (isBonsaiNativeZecIntentsSwap(value.quoteBinding) &&
+                    value.fromType === 'bonsai' &&
+                    value.quoteBinding.sourceAddress === value.nu8.sourceAddress &&
+                    value.from === value.nu8.sourceAddress))) &&
             value.status === 'pending' &&
             value.txHash === '' &&
             !('backgroundSendStarted' in value) &&

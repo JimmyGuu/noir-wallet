@@ -8,6 +8,8 @@ import type { CreateExternalShieldDepositInput } from '@/core/services/confident
 import { ExternalShieldDepositError } from '@/core/services/confidential-funding/confidential-external-deposit'
 import { isAccountNetworkEnabled } from '@/core/wallet/account-network-selection'
 import { mergeShieldedReceiveAddressHistory } from '@/core/wallet/shielded-address-history'
+import { getBonsaiReceiveAddress, type ZcashReceiverLookup } from '@/core/zcash/account-addresses'
+import { isBonsaiEnabled } from '@/infrastructure/chains/rpc-endpoints'
 import { developmentErrorArgs } from '@/lib/logger'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
@@ -42,6 +44,7 @@ export function createBackgroundShieldFundingRuntime(deps: {
   readonly protocolTokens: readonly SwapToken[]
   readonly endpointSettings: ChainEndpointSettings
   readonly store: ChromeConfidentialFundingStore
+  readonly zcashReceivers: ZcashReceiverLookup
   readonly balanceStore: Pick<BalanceStore, 'invalidate' | 'isActiveAccount'>
 }): ConfidentialFundingCoordinator | null {
   return createBackgroundConfidentialFundingCoordinator(
@@ -80,6 +83,10 @@ export function createBackgroundShieldFundingRuntime(deps: {
         const zcashAccount =
           account && isAccountNetworkEnabled(account, network, 'zcash') ? account : undefined
         const addresses = zcashAccount?.addresses
+        const bonsaiReceiveAddress =
+          walletId && zcashAccount && isBonsaiEnabled(network)
+            ? getBonsaiReceiveAddress(state.getWallet(walletId), accountId, network)
+            : undefined
         const history = mergeShieldedReceiveAddressHistory(
           zcashAccount?.networkShieldedReceiveAddressHistory?.[network]
         )
@@ -92,6 +99,12 @@ export function createBackgroundShieldFundingRuntime(deps: {
             addresses?.shielded,
             addresses?.fullUnified
           ].filter((address): address is string => Boolean(address)),
+          bonsaiReceiveAddress,
+          ownsBonsaiReceiver: (address: string) =>
+            Boolean(bonsaiReceiveAddress) &&
+            !!walletId &&
+            !!accountId &&
+            deps.zcashReceivers.ownsBonsaiReceiver({ walletId, accountId, address }),
           shieldedRefundAddressHistory: history.flatMap(({ shielded, fullUnified }) => [
             shielded,
             fullUnified

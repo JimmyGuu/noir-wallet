@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "engine": "zcash",
   "packageVersion": "0.1.0",
-  "abiVersion": "zcash-wallet-9a369ef-v1",
-  "sourceCommit": "9a369ef5ae90492319f267b52b01a3faacd80965",
+  "abiVersion": "zcash-wallet-8efe4c1-v1",
+  "sourceCommit": "8efe4c14285a5afe6931c2b420256b5fe3c69f67",
   "artifacts": [
     {
       "path": "LICENSE.md",
