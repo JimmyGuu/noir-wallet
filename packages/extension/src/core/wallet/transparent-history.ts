@@ -528,7 +528,7 @@ export function mergeTransactionsWithWasmHistory(
   for (const transaction of refreshedCurrentTransactions) {
     if (
       transaction.type === 'send' &&
-      transaction.fromType === 'transparent' &&
+      transaction.fromType !== 'shielded' &&
       !transaction.id.startsWith('wasm_') &&
       transaction.txHash &&
       transaction.to &&
