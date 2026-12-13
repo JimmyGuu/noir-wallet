@@ -2,7 +2,7 @@
 
 Notable changes in each Noir Wallet release.
 
-## [2.1.5]
+## [2.2.0]
 
 - Add NU8 Quantum-Safe ZEC transfers and migration from Legacy or Shield. Mainnet requires NU8 activation and the RPC registry flag for the install channel.
 - Preserve both sides of Public-to-Shield self-transfers in Activity and wait for wallet scans before marking incoming ZEC confirmed.

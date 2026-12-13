@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "releases": {
-    "2.1.5": {
+    "2.2.0": {
       "notifyUpdate": false,
       "changes": [
         "Send and receive ZEC with Quantum-Safe public addresses where available.",
