@@ -1,5 +1,4 @@
 import { getResponseErrorMessage } from '@/lib/errors'
-import { isValidZcashBirthdayHeight } from '@/core/wallet/birthday-height'
 
 function responseRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -42,7 +41,8 @@ export async function recoverZcashRange(
   const checkedThrough = responseRecord(response?.data)?.checkedThrough
   if (
     response?.success === true &&
-    isValidZcashBirthdayHeight(checkedThrough) &&
+    typeof checkedThrough === 'number' &&
+    Number.isSafeInteger(checkedThrough) &&
     checkedThrough >= startHeight &&
     checkedThrough <= endHeight
   ) {
