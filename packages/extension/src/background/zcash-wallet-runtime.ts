@@ -380,7 +380,9 @@ function wasmEntryToTransaction(
     receiveTrust,
     scannedHeight
   )
-  const fromType: AddressType = transparentReceive ? 'transparent' : 'shielded'
+  const fromType: AddressType = transparentReceive
+    ? 'transparent'
+    : (entry.funding_source ?? 'shielded')
   const zatoshis = safeBig(
     transparentReceive ? entry.transparent_received_zatoshis || 0 : entry.amount_zatoshis || 0
   )
@@ -397,7 +399,10 @@ function wasmEntryToTransaction(
     from: '',
     fromType,
     memo: entry.memo || undefined,
-    fee: entry.fee_zatoshis ? formatAmount(String(entry.fee_zatoshis), ZEC_DECIMALS) : '0',
+    fee:
+      type !== 'receive' && entry.fee_zatoshis
+        ? formatAmount(String(entry.fee_zatoshis), ZEC_DECIMALS)
+        : '0',
     timestamp: Number(entry.timestamp ?? 0) * 1000,
     blockHeight: entry.mined_height ?? undefined,
     network

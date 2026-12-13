@@ -87,6 +87,7 @@ export interface BonsaiUtxo {
 export interface BonsaiHistoryEntry {
   txid: string
   minedHeight: number
+  feeZats?: string
   received: BonsaiUtxo[]
   spent: BonsaiUtxo[]
 }
@@ -1818,11 +1819,11 @@ export interface InitOutput {
   readonly rustsecp256k1_v0_14_default_illegal_callback_fn: (a: number, b: number) => void
   readonly rustsecp256k1_v0_14_context_create: (a: number) => number
   readonly rustsecp256k1_v0_14_context_destroy: (a: number) => void
-  readonly __wasm_bindgen_func_elem_21972: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_21989: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_14452: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_21974: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_14376: (a: number, b: number) => void
+  readonly __wasm_bindgen_func_elem_21975: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_21992: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_14455: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_21977: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_14379: (a: number, b: number) => void
   readonly memory: WebAssembly.Memory
   readonly __wbindgen_export: (a: number, b: number) => number
   readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number

@@ -24,19 +24,22 @@ export async function projectBonsaiHistory(
     {
       height: number
       delta: bigint
+      fee: bigint
       from: Set<string>
       to: Map<string, { index: number; value: bigint }>
     }
   >()
   for (const { address, history } of receivers) {
-    for (const { txid, minedHeight, received, spent } of history) {
+    for (const { txid, minedHeight, received, spent, feeZats } of history) {
       const payment = payments.get(txid) ?? {
         height: minedHeight,
         delta: 0n,
+        fee: 0n,
         from: new Set<string>(),
         to: new Map<string, { index: number; value: bigint }>()
       }
       if (spent.length) payment.from.add(address)
+      if (feeZats) payment.fee = BigInt(feeZats)
       for (const input of spent) payment.delta -= BigInt(input.valueZats)
       for (const output of received) {
         const value = BigInt(output.valueZats)
@@ -64,7 +67,7 @@ export async function projectBonsaiHistory(
     }
   )
   const transactions: TransactionDetail[] = []
-  for (const [txHash, { height, delta, from, to }] of payments) {
+  for (const [txHash, { height, delta, fee, from, to }] of payments) {
     if (delta === 0n) continue
     const debit = delta < 0n
     const type = debit ? 'send' : 'receive'
@@ -75,8 +78,8 @@ export async function projectBonsaiHistory(
       network,
       type,
       fromType: 'bonsai',
-      amount: formatBaseUnitDecimalAmount(debit ? -delta : delta, ZEC_DECIMALS),
-      fee: '',
+      amount: formatBaseUnitDecimalAmount(debit ? -delta - fee : delta, ZEC_DECIMALS),
+      fee: debit && fee ? formatBaseUnitDecimalAmount(fee, ZEC_DECIMALS) : '',
       from: from.size === 1 ? [...from][0] : '',
       to: !debit && to.size === 1 ? [...to.keys()][0] : '',
       timestamp: timestamps.get(height) ?? 0,

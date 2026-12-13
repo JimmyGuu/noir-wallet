@@ -125,7 +125,13 @@ test('Bonsai discovery deduplicates balances and reconciles cross-receiver chang
       utxos: [],
       history: [
         { txid: spent.txid, minedHeight: spent.minedHeight, received: [spent], spent: [] },
-        { txid: change.txid, minedHeight: change.minedHeight, received: [], spent: [spent] }
+        {
+          txid: change.txid,
+          minedHeight: change.minedHeight,
+          received: [],
+          spent: [spent],
+          feeZats: '20000'
+        }
       ]
     }
   ]
@@ -180,11 +186,11 @@ test('Bonsai discovery deduplicates balances and reconciles cross-receiver chang
     rows.map(row => [row.type, row.amount, row.fee]),
     [
       ['receive', '0.0015', ''],
-      ['send', '0.0012', '']
+      ['send', '0.001', '0.0002']
     ]
   )
   const [deposit, spend] = rows
-  const local = { ...spend, id: 'reviewed-payment', amount: '0.001', fee: '0.0002' }
+  const local = { ...spend, id: 'reviewed-payment' }
   const merge = (current, transactions) =>
     applyLocalZcashActivityWrite(current, { kind: 'discovered-history', transactions }).transactions
   assert.deepEqual(merge([local], rows), [local, deposit])

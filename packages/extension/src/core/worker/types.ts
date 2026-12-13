@@ -606,6 +606,7 @@ export interface WasmTransactionEntry {
   txid: number[]
   kind: string
   amount_zatoshis: number
+  funding_source?: 'transparent' | 'shielded'
   transparent_received_zatoshis?: number
   fee_zatoshis: number | null
   mined_height: number | null
