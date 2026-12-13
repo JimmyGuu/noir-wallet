@@ -42,7 +42,6 @@ import { useFeeEstimate } from '@/popup/hooks/useFeeEstimate'
 import { useMaxTransferEstimate } from '@/popup/hooks/useMaxTransferEstimate'
 import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
 import { parseSendAmount } from '@/popup/services/send-transfer-model'
-import { getNu8PaymentDestinationIssue } from '@/core/zcash/nu8-payment'
 import { ZCASH_FEE_QUOTE_EXPIRED, ZCASH_SYNC_REQUIRED } from '@/core/zcash/transfer-result'
 import { isBonsaiEnabled } from '@/infrastructure/chains/rpc-endpoints'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
@@ -92,8 +91,7 @@ import {
   getZcashTransparentToShieldMoveAmountError,
   isZcashSendRecipientReady,
   resolveZcashTransparentShieldMaximum,
-  resolveZcashSendRecipientInput,
-  shouldRetainZcashSendRecipient
+  resolveZcashSendRecipientInput
 } from '@/popup/services/zcash-send-validation'
 
 const MAX_ZCASH_MEMO_BYTES = 512
@@ -349,22 +347,6 @@ export function useZcashTransfer({
         : parseDisplayUnitAmount(getFundingBalance(balance, 'transparent').available, ZEC_DECIMALS)
     )
   })
-  const nu8DestinationIssue = isNu8
-    ? getNu8PaymentDestinationIssue({
-        intent: 'payment',
-        fundingSource,
-        sourceAddress: fromAddress,
-        to: extendedRecipient ? toAddress.trim() : externalAddress
-      })
-    : undefined
-  const recipientFundingError =
-    isNu8 && !canQuoteNu8
-      ? 'This account cannot send to or from a Quantum-Safe address.'
-      : fromAddress && nu8DestinationIssue === 'same-address'
-        ? 'Choose a different recipient.'
-        : texRecipient && fundingSource !== 'transparent'
-          ? TEX_TRANSPARENT_ONLY_MESSAGE
-          : undefined
   const isTransparentToShieldMove = isNativeMove && fundingSource === 'transparent'
   const nativeMoveMax = isNativeMove && maxSelected
   const actionLabel = shieldReceive?.actionLabel ?? (shieldReceive ? 'Deposit' : 'Send')
@@ -478,6 +460,14 @@ export function useZcashTransfer({
       : (selfMove?.toAddress ?? '')
     : externalAddress
   const paymentRecipient = extendedRecipient ? toAddress.trim() : effectiveToAddress
+  const recipientFundingError =
+    isNu8 && !canQuoteNu8
+      ? 'This account cannot send to or from a Quantum-Safe address.'
+      : !isSelfMove && !sendPrivately && fromAddress && fromAddress === paymentRecipient
+        ? 'Choose a different recipient.'
+        : texRecipient && fundingSource !== 'transparent'
+          ? TEX_TRANSPARENT_ONLY_MESSAGE
+          : undefined
   const recipientFormatError = isSelfMove || extendedRecipient ? null : recipientInput.formatError
   const recipientReady = isSelfMove
     ? Boolean(paymentRecipient)
@@ -866,10 +856,6 @@ export function useZcashTransfer({
     const option = fundingOptions.find(option => option.type === source)
     if (!option || option.disabledReason || source === fundingSource) return
     setPrivateSendScope(null)
-    if (!shouldRetainZcashSendRecipient(toAddress, currentAccount?.addresses)) {
-      setToAddress('')
-      setSelectedRecipient(null)
-    }
     setFundingSource(source)
     setReceiverAddress('')
     setAmount('')

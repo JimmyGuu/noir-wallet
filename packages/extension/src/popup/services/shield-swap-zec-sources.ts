@@ -59,6 +59,7 @@ export function buildZcashSwapRows(
     const receivers = getZcashFundingReceivers(option, balance)
     return receivers.map(receiver => ({
       ...row(receiver, receivers.length > 1),
+      quoteSourceAddress: receiver.type === 'bonsai' ? receiver.address : undefined,
       refundAddress:
         receiver.type === 'shielded'
           ? options.find(item => item.type === 'transparent')?.address

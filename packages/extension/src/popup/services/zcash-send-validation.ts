@@ -15,7 +15,7 @@ import {
 import { safeBig } from '@/lib/big'
 import { classifyError, isUnmappedError } from '@/lib/errors'
 import { isZcashPreBroadcastError } from '@/core/zcash/transfer-result'
-import type { AccountAddresses, Network, ZcashBalance } from '@/types/wallet'
+import type { Network, ZcashBalance } from '@/types/wallet'
 
 export type ZcashPrivateSendFunding =
   | { fundingSource: 'bonsai'; sourceAddress: string }
@@ -99,14 +99,6 @@ export function resolveZcashSendRecipientInput(input: string, network: Network) 
   } catch {
     return { recipient: null, formatError: 'Enter a valid Zcash address.' }
   }
-}
-
-export function shouldRetainZcashSendRecipient(
-  recipient: string,
-  accountAddresses: AccountAddresses | undefined
-): boolean {
-  const trimmed = recipient.trim()
-  return !trimmed || !accountAddresses || !Object.values(accountAddresses).includes(trimmed)
 }
 
 export function isZcashSendRecipientReady(

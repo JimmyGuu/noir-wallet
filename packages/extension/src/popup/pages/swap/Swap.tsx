@@ -1238,7 +1238,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     currentAccount?.addresses,
     zcashKeySource,
     currentNetwork,
-    !isHardwareWallet && !currentWallet?.privateKeyScope
+    nativeZecShieldAvailable && !isHardwareWallet && !currentWallet?.privateKeyScope
   )
   const { sources: zecSourceRows, destinations: zecDestinationRows } = useMemo(
     () =>
@@ -3447,7 +3447,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         recipientType: 'CONFIDENTIAL_INTENTS' as const,
         userAction: 'swap' as const,
         fundingSource: swapFundingSource,
-        ...(swapFundingSource === 'bonsai' ? { sourceAddress: zcashSourceAddress } : {})
+        sourceAddress: selectedSource?.quoteSourceAddress
       } as const
       return {
         scope: JSON.stringify([walletSourcesScope, input]),
@@ -3477,7 +3477,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     nativeConfidentialDestinations,
     awaitingNativeDestinationRestore,
     swapFundingSource,
-    zcashSourceAddress,
+    selectedSource?.quoteSourceAddress,
     quoteRefreshTick
   ])
   const handleNativeIntentsQuoteExpiry = useCallback(() => {
@@ -7579,13 +7579,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 onStateChange={handleShieldFormStateChange}
                 onSelectNativeZecSwap={selectNativeZecSource}
                 nativeZecSourceRows={zecSourceRows}
-                nativeZecDestinations={
-                  hasManagedZcashDestination
-                    ? zcashOptions.filter(
-                        option => option.type !== 'bonsai' || nativeZecShieldAvailable
-                      )
-                    : undefined
-                }
+                nativeZecDestinations={hasManagedZcashDestination ? zcashOptions : undefined}
               />
             </div>
           )}
