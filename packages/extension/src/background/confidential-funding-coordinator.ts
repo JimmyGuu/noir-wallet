@@ -131,7 +131,8 @@ import {
 } from './native-zec-intents-swap'
 import { ShieldDappCoordinator } from './shield-dapp-coordinator'
 import type { ShieldDappOperationReport } from '@/core/services/confidential-funding/shield-dapp-projection'
-import { authorizeOneClickOrderOwner, type queryOneClickOrderStatus } from './one-click-status'
+import type { authorizeOneClickOrderOwner, queryOneClickOrderStatus } from './one-click-status'
+import { OneClickAuthorizationRequired } from './one-click-status-client'
 import {
   sameNativeZecQuoteBinding,
   zecToZats,
@@ -213,11 +214,17 @@ function isRecoverableLocalFailure(plan: ConfidentialFundingPlan): boolean {
   )
 }
 
+function isDirectWithdraw(plan: ConfidentialFundingPlan): boolean {
+  return (
+    plan.operation === 'withdraw' ||
+    plan.operation === 'swap' ||
+    plan.operation === 'confidential-transfer'
+  )
+}
+
 function isUnsignedDirectWithdraw(plan: ConfidentialFundingPlan): boolean {
   return (
-    (plan.operation === 'withdraw' ||
-      plan.operation === 'swap' ||
-      plan.operation === 'confidential-transfer') &&
+    isDirectWithdraw(plan) &&
     (plan.phase === 'authorized' ||
       plan.phase === 'signing-withdraws' ||
       (plan.phase === 'needs-auth' &&
@@ -330,6 +337,7 @@ function clusterDepositBinding(input: ClusterFundingInput, identity: Confidentia
 export interface ConfidentialFundingCoordinatorOptions {
   readonly network: Network
   readonly api: ConfidentialFundingApi
+  readonly authorizeOneClickOrderOwner: typeof authorizeOneClickOrderOwner
   readonly queryOneClickOrderStatus: typeof queryOneClickOrderStatus
   readonly store: ChromeConfidentialFundingStore
   readonly signer: ConfidentialFundingSigner
@@ -451,6 +459,7 @@ function minimumAmountError(error: unknown): error is ConfidentialFundingApiErro
 }
 
 function authenticationError(error: unknown): boolean {
+  if (error instanceof OneClickAuthorizationRequired) return true
   if (error instanceof ConfidentialFundingApiError && [401, 403].includes(error.status ?? -1)) {
     return true
   }
@@ -863,28 +872,37 @@ export class ConfidentialFundingCoordinator {
       validate: validateReview
     })
     await validateReview()
-    await authorizeOneClickOrderOwner(
+    await this.authorizeHardwareOrder(identity, expiresAt, validateReview)
+    await this.nativeZecIntents.get(review.quoteId)
+    if (expiresAt <= this.now())
+      throw new Error('Native ZEC Confidential quote expired. Review again.')
+  }
+
+  private async authorizeHardwareOrder(
+    identity: ConfidentialSigningIdentity,
+    expiresAt: number | undefined,
+    validateReview: () => Promise<void>
+  ): Promise<void> {
+    const { scope } = identity.context.chainAccount
+    await this.options.authorizeOneClickOrderOwner(
       {
         network: this.options.network,
-        walletId: input.walletId,
-        accountId: input.accountId,
-        viewer
+        walletId: scope.keyDomainId,
+        accountId: scope.accountId,
+        viewer: { chainFamily: 'evm', signingMode: 'public', walletAddress: identity.address }
       },
       async challenge => {
         const signature = await this.options.signer.signHardwarePersonalMessage({
           identity,
-          chainId: chainAccount.scope.chainId,
+          chainId: scope.chainId,
           payload: challenge.message,
-          expiresAt: Math.min(expiresAt, challenge.expiresAt),
+          expiresAt: Math.min(expiresAt ?? Infinity, challenge.expiresAt),
           hardwareReview: { purpose: 'confidential-order-status', validate: validateReview }
         })
         signature[64] += 27
         return { signature: toHex(signature) }
       }
     )
-    await this.nativeZecIntents.get(review.quoteId)
-    if (expiresAt <= this.now())
-      throw new Error('Native ZEC Confidential quote expired. Review again.')
   }
 
   claimNativeZecIntentsSpend(
@@ -1211,13 +1229,15 @@ export class ConfidentialFundingCoordinator {
 
   private async readOwnerStatus(
     scope: ExternalShieldDepositScope,
-    order?: OneClickOrder
+    order?: OneClickOrder,
+    requireAuthorization = false
   ): Promise<ConfidentialStatus | null> {
     if (!order?.viewer) return null
     const value = await this.options.queryOneClickOrderStatus({
       network: scope.network,
       walletId: scope.keyDomainId,
       accountId: scope.accountId,
+      requireAuthorization,
       order
     })
     return value === null
@@ -2684,10 +2704,7 @@ export class ConfidentialFundingCoordinator {
         if (this.confirmingByPlan.get(planId)?.promise === operation)
           this.confirmingByPlan.delete(planId)
         if (
-          (plan.operation === 'withdraw' ||
-            plan.operation === 'cluster' ||
-            plan.operation === 'swap' ||
-            plan.operation === 'confidential-transfer') &&
+          (isDirectWithdraw(plan) || plan.operation === 'cluster') &&
           plan.phase === 'authorized' &&
           !plan.requiresDeposit
         ) {
@@ -2775,6 +2792,22 @@ export class ConfidentialFundingCoordinator {
       plan.phase === 'prepared' || resumingUnsigned ? plan.approvalExpiresAt : undefined
     diagnostic.stage = 'session-authorization'
     await this.ensureSession(identity, true, hardware ? approvalExpiresAt : undefined)
+    if (hardware && isDirectWithdraw(plan)) {
+      diagnostic.stage = 'order-status-authorization'
+      const reviewed = plan
+      const validateReview = async () => {
+        const current = await this.requirePlan(planId)
+        if (
+          current.phase !== reviewed.phase ||
+          current.approvalFingerprint !== approvalFingerprint ||
+          current.requestFingerprint !== reviewed.requestFingerprint
+        ) {
+          throw new Error('Confidential funding approval changed. Review again.')
+        }
+      }
+      await this.authorizeHardwareOrder(identity, approvalExpiresAt, validateReview)
+      await validateReview()
+    }
     diagnostic.stage = 'account-validation'
     await this.requirePlanIdentity(plan)
     diagnostic.stage = 'approval-validation'
@@ -2828,12 +2861,7 @@ export class ConfidentialFundingCoordinator {
     plan = await this.updatePlan(plan, { phase: 'authorized' })
 
     if (!plan.requiresDeposit) {
-      if (
-        plan.operation === 'withdraw' ||
-        plan.operation === 'cluster' ||
-        plan.operation === 'swap' ||
-        plan.operation === 'confidential-transfer'
-      ) {
+      if (isDirectWithdraw(plan) || plan.operation === 'cluster') {
         diagnostic.stage = 'intent-signing'
         plan = await this.updatePlan(plan, { phase: 'signing-withdraws' })
         try {
@@ -3565,10 +3593,7 @@ export class ConfidentialFundingCoordinator {
       return failed
     }
     if (
-      (plan.operation === 'withdraw' ||
-        plan.operation === 'cluster' ||
-        plan.operation === 'swap' ||
-        plan.operation === 'confidential-transfer') &&
+      (isDirectWithdraw(plan) || plan.operation === 'cluster') &&
       plan.phase === 'signing-withdraws' &&
       this.confirmingByPlan.has(planId)
     )
@@ -4072,12 +4097,7 @@ export class ConfidentialFundingCoordinator {
     plan: ConfidentialFundingPlan,
     approvalExpiresAt?: number
   ): Promise<ConfidentialFundingPlan> {
-    if (
-      plan.operation === 'withdraw' ||
-      plan.operation === 'swap' ||
-      plan.operation === 'confidential-transfer'
-    )
-      return this.signAndFreezeDirectWithdraw(plan, approvalExpiresAt)
+    if (isDirectWithdraw(plan)) return this.signAndFreezeDirectWithdraw(plan, approvalExpiresAt)
     if (plan.operation === 'cluster') return this.signAndFreezeCluster(plan, approvalExpiresAt)
     const quotes = await Promise.all(
       plan.splitSourceAmounts.map(sourceAmountRaw =>
@@ -4570,8 +4590,7 @@ export class ConfidentialFundingCoordinator {
           (prior === 'EXPIRED' ||
             (plan.swapQuote !== undefined && quoteDeadline(plan.swapQuote) <= this.now())))
       let intentHash: string | undefined
-      let observedStatus: Awaited<ReturnType<ConfidentialFundingApi['getStatus']>> | null =
-        priorStatus
+      let observedStatus: ConfidentialStatus | null = priorStatus
       if (
         !expiredQuote &&
         (!prior || prior === 'PENDING_DEPOSIT' || prior === 'INCOMPLETE_DEPOSIT') &&
@@ -5270,12 +5289,7 @@ export class ConfidentialFundingCoordinator {
     const balances = await this.readAndCacheBalances(identity, session.accessToken)
     const available = getConfidentialAvailableForAsset(balances, plan.source.protocolAssetId) ?? '0'
     if (!plan.requiresDeposit) {
-      if (
-        plan.operation === 'withdraw' ||
-        plan.operation === 'cluster' ||
-        plan.operation === 'swap' ||
-        plan.operation === 'confidential-transfer'
-      ) {
+      if (isDirectWithdraw(plan) || plan.operation === 'cluster') {
         const plans = (await this.options.store.listPlans()).filter(
           other =>
             other.network === plan.network &&
@@ -5656,16 +5670,27 @@ export class ConfidentialFundingCoordinator {
     stage: 'deposit' | 'before-submit' | 'submit-recovery' | 'settlement',
     sequence?: number
   ) {
+    const order =
+      stage === 'deposit'
+        ? plan.depositQuote?.oneClickOrder
+        : plan.withdraws.find(row => row.sequence === sequence)?.oneClickOrder
+    if (
+      order?.depositAddress !== depositAddress ||
+      (stage === 'deposit' && order.depositMemo !== plan.depositQuote?.quote.depositMemo)
+    )
+      return null
     try {
-      const order =
-        stage === 'deposit'
-          ? plan.depositQuote?.oneClickOrder
-          : plan.withdraws.find(row => row.sequence === sequence)?.oneClickOrder
-      return order?.depositAddress === depositAddress &&
-        (stage !== 'deposit' || order.depositMemo === plan.depositQuote?.quote.depositMemo)
-        ? await this.readOwnerStatus(plan, order)
-        : null
+      return await this.readOwnerStatus(
+        plan,
+        order,
+        isDirectWithdraw(plan) && plan.phase !== 'needs-auth' && !isTerminalPhase(plan.phase)
+      )
     } catch (error) {
+      if (error instanceof OneClickAuthorizationRequired) {
+        const identity = await this.requirePlanIdentity(plan).catch(() => null)
+        if (identity?.context.keyDomainSource.kind === 'hardware') throw error
+        return null
+      }
       console.warn(
         '[Confidential Funding] Status request failed',
         {
