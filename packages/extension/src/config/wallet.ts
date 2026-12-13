@@ -115,10 +115,6 @@ export const WALLET_CONFIG = {
     INIT_RETRY_DELAY_MS: 5_000,
     /** Refresh WASM fully_scanned_height for progress/checkpoint every N batches */
     SUMMARY_REFRESH_EVERY_N_BATCHES: 3,
-    /** Max syncNextBatch attempts at chain tip while WASM pending balance remains */
-    SETTLEMENT_MAX_ATTEMPTS: 8,
-    /** Delay between tip settlement syncNextBatch attempts (ms) */
-    SETTLEMENT_INTERVAL_MS: 1_500,
     /** Backoff delays between offscreen RPC retries (ms) */
     OFFSCREEN_RPC_RETRY_DELAYS_MS: [200, 400, 800] as const,
     /** Wallet reload / reconcile timeout (ms) */

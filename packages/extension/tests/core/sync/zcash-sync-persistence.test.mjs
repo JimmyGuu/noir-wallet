@@ -26,7 +26,6 @@ function createSync({
   pendingJournal = 0,
   failPersistAt = 0,
   chainTip = 3000,
-  completeWithPendingBalance = false,
   abortAfterFirstBatch = true,
   abortAtHeight,
   beforeCommit,
@@ -49,8 +48,8 @@ function createSync({
     chainTip,
     pendingJournal,
     aborted: false,
-    scannedHeight: completeWithPendingBalance ? 2999 : 99,
-    persistedHeight: snapshot ? (completeWithPendingBalance ? 2999 : 99) : null,
+    scannedHeight: 99,
+    persistedHeight: snapshot ? 99 : null,
     pendingBalance: false,
     quarantine: previouslyQuarantined
       ? {
@@ -243,7 +242,6 @@ function createSync({
     async syncSessionSetup() {},
     async endSyncSession() {
       events.push('end-session')
-      if (completeWithPendingBalance) state.pendingBalance = true
     },
     async prepareSyncBatchWithJournal(batchSize, _network, _walletId, _refresh, signal) {
       events.push('prepare-batch')
@@ -261,10 +259,6 @@ function createSync({
       }
       beforeCommit?.(signal)
       if (signal?.aborted) return 'interrupted'
-      if (completeWithPendingBalance) {
-        state.scannedHeight = 3000
-        return null
-      }
       if (state.scannedHeight >= state.chainTip) return null
       state.pendingJournal += 1
       const rangeStart = state.scannedHeight + 1
@@ -417,14 +411,17 @@ test('a one-batch scan reports active sync while it runs', async () => {
   }
 })
 
-test('a routine background scan advances the persisted height without showing progress', async () => {
+test('a routine background scan completes silently with a pending balance', async () => {
   const { run, state, progressUpdates } = createSync({
     snapshot: true,
     chainTip: 104,
     abortAfterFirstBatch: false
   })
-  const result = await run({ priority: 'background' })
+  state.pendingBalance = true
+  const result = await run({ priority: 'background', routine: true })
   assert.equal(result.status, 'completed', JSON.stringify(result))
+  assert.equal(state.job.status, 'completed')
+  assert.equal(progressUpdates.at(-1).syncProgress, 100)
   assert.equal(state.persistedHeight, 104)
   assert.equal(progressUpdates.at(-1).lastPersistedHeight, 104)
   assert.equal(progressUpdates[0].syncProgress, 100)
@@ -802,18 +799,6 @@ test('does not manufacture a base snapshot for an existing unanchored journal', 
   assert.equal(state.pendingJournal, 3)
   assert.equal(state.snapshot, false)
   assert.deepEqual(events, [])
-})
-
-test('returns partial for pending settlement after durable scan completion', async () => {
-  const { state, run, progressUpdates } = createSync({
-    snapshot: true,
-    completeWithPendingBalance: true
-  })
-  const result = await run()
-
-  assert.equal(result.status, 'partial')
-  assert.equal(state.job.status, 'completed')
-  assert.equal(progressUpdates.at(-1).syncProgress, 99)
 })
 
 test('settles the completed target before publishing 100% and leaves new blocks for the next sync', async () => {

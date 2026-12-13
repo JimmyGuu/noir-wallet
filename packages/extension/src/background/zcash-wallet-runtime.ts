@@ -559,29 +559,6 @@ export class BackgroundZcashWalletRuntime {
     }
   }
 
-  private summaryHasPendingBalance(
-    summary: { account_balances?: unknown } | null | undefined
-  ): boolean {
-    if (!summary?.account_balances || !Array.isArray(summary.account_balances)) {
-      return false
-    }
-    for (const entry of summary.account_balances) {
-      const bal = Array.isArray(entry) ? entry[1] : null
-      if (!bal || typeof bal !== 'object') continue
-      const b = bal as Record<string, number | undefined>
-      if (
-        (b.pending_balance ?? 0) > 0 ||
-        (b.orchard_pending_balance ?? 0) > 0 ||
-        (b.ironwood_pending_balance ?? 0) > 0 ||
-        (b.sapling_pending_balance ?? 0) > 0 ||
-        (b.unshielded_pending_balance ?? 0) > 0
-      ) {
-        return true
-      }
-    }
-    return false
-  }
-
   private async safePostReplaySummary(
     walletId: string,
     accountId: string | undefined,
@@ -5136,7 +5113,6 @@ export class BackgroundZcashWalletRuntime {
 
     let snapshotFailed = false
     let syncSessionActive = false
-    let syncNeedsSettlement = false
     let partialReason: SyncReason | undefined
     let automaticResync: { birthdayHeight: number } | null = null
     this.advanceWalletRuntimeGeneration(syncWalletId)
@@ -5501,7 +5477,7 @@ export class BackgroundZcashWalletRuntime {
 
       const pendingZcashTxPre =
         !options?.routine && (await hasPendingZcashTxForWallet(syncWalletId!))
-      syncNeedsSettlement =
+      const syncNeedsSettlement =
         !!options?.waitForTipAdvance ||
         options?.settlementHeight !== undefined ||
         pendingZcashTxPre ||
@@ -5547,15 +5523,6 @@ export class BackgroundZcashWalletRuntime {
 
         if (backgroundBudgetReached()) {
           return { status: 'partial' }
-        }
-
-        if (!options?.routine && !syncNeedsSettlement) {
-          try {
-            const tipSummary = await core.getWalletSummary()
-            syncNeedsSettlement = this.summaryHasPendingBalance(tipSummary)
-          } catch {
-            /* continue into batch path */
-          }
         }
 
         if (fullyScannedHeight >= latestHeight && !syncNeedsSettlement) {
@@ -5647,7 +5614,6 @@ export class BackgroundZcashWalletRuntime {
       let batchesSinceRefresh = 0
       const REFRESH_EVERY_N = WALLET_CONFIG.SYNC.SESSION_SETUP_REFRESH_EVERY_N_BATCHES
 
-      const smallBatchSize = WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
       const showSyncUi = !isSilentSync
 
       if (isSilentSync) {
@@ -5723,7 +5689,6 @@ export class BackgroundZcashWalletRuntime {
       const CHECKPOINT_EVERY_N_BATCHES = WALLET_CONFIG.SYNC.SUMMARY_REFRESH_EVERY_N_BATCHES
       const CHECKPOINT_FALLBACK_MS = 90 * 1000
       let journalAccumulatedBytes = 0
-      let pendingSettlementUnresolved = false
       const MIN_BATCH_MS_FOR_ETA = 5000
       let historicElapsedMs = 0
       let historicDisplayScanned = 0
@@ -6096,7 +6061,6 @@ export class BackgroundZcashWalletRuntime {
           )
           observeScanProgress(wasmProgress)
           publishScanProgress()
-          const noRangeSummary = wasmProgress.summary
 
           if (options?.routine) {
             if (
@@ -6113,73 +6077,7 @@ export class BackgroundZcashWalletRuntime {
             break
           }
 
-          if (!wasmProgress.dirty && wasmProgress.fullyScanned >= syncTargetHeight) {
-            const atTipWithPending =
-              syncNeedsSettlement || this.summaryHasPendingBalance(noRangeSummary)
-            if (atTipWithPending) {
-              const settlementMaxAttempts = WALLET_CONFIG.SYNC.SETTLEMENT_MAX_ATTEMPTS
-              const settlementIntervalMs = WALLET_CONFIG.SYNC.SETTLEMENT_INTERVAL_MS
-              let settlementSummary = noRangeSummary
-              let pendingRemaining = this.summaryHasPendingBalance(settlementSummary)
-
-              if (pendingRemaining) {
-                logger.log(
-                  `At chain tip with pending balance; running settlement via syncNextBatch (up to ${settlementMaxAttempts} attempts)`,
-                  syncWalletId,
-                  syncAccountId
-                )
-                for (
-                  let attempt = 0;
-                  attempt < settlementMaxAttempts && pendingRemaining;
-                  attempt++
-                ) {
-                  if (isAborted?.()) {
-                    aborted = true
-                    break
-                  }
-                  if (backgroundBudgetReached()) {
-                    budgetExhausted = true
-                    break
-                  }
-                  await core.syncNextBatch(smallBatchSize).catch(err => {
-                    logger.warn(
-                      `syncNextBatch settlement attempt ${attempt + 1} failed: ${err?.message || err}`,
-                      syncWalletId,
-                      syncAccountId,
-                      err
-                    )
-                    return false
-                  })
-                  const afterSettlement = await this.readSyncProgressFromWasm(syncWalletId, core, {
-                    forSyncDecision: true
-                  })
-                  settlementSummary = afterSettlement.summary
-                  observeScanProgress(afterSettlement)
-                  publishScanProgress(null)
-                  pendingRemaining = this.summaryHasPendingBalance(settlementSummary)
-                  if (!pendingRemaining) break
-                  if (attempt + 1 < settlementMaxAttempts && !backgroundBudgetReached()) {
-                    await waitForDelayOrAbort(settlementIntervalMs, options?.signal)
-                  }
-                }
-
-                if (pendingRemaining) {
-                  pendingSettlementUnresolved = true
-                  syncNeedsSettlement = true
-                  logger.warn(
-                    'Pending balance remains after tip settlement attempts',
-                    syncWalletId,
-                    syncAccountId
-                  )
-                } else {
-                  syncNeedsSettlement = false
-                  logger.log('Pending balance settled at chain tip', syncWalletId, syncAccountId)
-                }
-              }
-            }
-
-            break
-          }
+          if (!wasmProgress.dirty && wasmProgress.fullyScanned >= syncTargetHeight) break
 
           const stallKey = `${wasmProgress.fullyScanned}:${wasmProgress.chainTip}`
           if (stallKey === lastStallKey) {
@@ -6569,21 +6467,12 @@ export class BackgroundZcashWalletRuntime {
       publishScanProgress(null, syncTargetHeight)
       const pendingZcashTxAtEnd = await hasPendingZcashTxForWallet(syncWalletId!)
       const pendingJournalAtEnd = await this.hasPendingJournal(syncWalletId)
-      let summaryPendingAtEnd = false
-      try {
-        const endSummary = await core.getWalletSummary()
-        summaryPendingAtEnd = this.summaryHasPendingBalance(endSummary)
-      } catch {
-        /* use journal / storage flags only */
-      }
-      const needsForcePersist =
-        pendingZcashTxAtEnd ||
-        pendingJournalAtEnd ||
-        summaryPendingAtEnd ||
-        !!options?.waitForTipAdvance ||
-        syncNeedsSettlement
-
-      const skipFinalPersist = totalRange <= 10 && !needsForcePersist
+      const skipFinalPersist =
+        totalRange <= 10 &&
+        lastPersistedHeight === finalHeight &&
+        !syncNeedsSettlement &&
+        !pendingZcashTxAtEnd &&
+        !pendingJournalAtEnd
       let smallSyncPendingJournal = false
       let finalPersistFailed = false
       if (!snapshotFailed && !flushFailed) {
@@ -6624,8 +6513,7 @@ export class BackgroundZcashWalletRuntime {
         flushFailed,
         finalPersistFailed,
         skippedFinalPersist: skipFinalPersist,
-        hasPendingJournal: smallSyncPendingJournal,
-        hasPendingBalanceSettlement: summaryPendingAtEnd || pendingSettlementUnresolved
+        hasPendingJournal: smallSyncPendingJournal
       })
       if (shouldKeepJobInterrupted) {
         await syncJobStore
@@ -6635,18 +6523,12 @@ export class BackgroundZcashWalletRuntime {
         await syncJobStore
           .markCompleted(syncWalletId, syncNetwork, lastPersistedHeight ?? 0, syncTargetHeight)
           .catch(() => {})
-      }
-
-      const outcomeStatus =
-        shouldKeepJobInterrupted || summaryPendingAtEnd || pendingSettlementUnresolved
-          ? 'partial'
-          : 'completed'
-      if (outcomeStatus === 'completed') {
         await trace('background-final-balance-refresh', async () =>
           options?.refreshBalancesBeforeCompletion?.(observedTipHeight)
         )
       }
-      const finalProgress = outcomeStatus === 'completed' ? 100 : 99
+      const outcomeStatus = shouldKeepJobInterrupted ? 'partial' : 'completed'
+      const finalProgress = shouldKeepJobInterrupted ? 99 : 100
       const totalMs = Math.round(performance.now() - startTime)
       const totalSec = (totalMs / 1000).toFixed(1)
       const totalMin = (totalMs / 60000).toFixed(2)

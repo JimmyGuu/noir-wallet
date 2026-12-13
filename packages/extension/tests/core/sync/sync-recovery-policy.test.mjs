@@ -138,14 +138,13 @@ test('budgeted jobs do not resume at startup', () => {
   )
 })
 
-test('pending balance settlement alone does not classify a durable sync as interrupted', () => {
+test('failed persistence or an uncommitted journal interrupts sync', () => {
   const state = {
     snapshotFailed: false,
     flushFailed: false,
     finalPersistFailed: false,
     skippedFinalPersist: false,
-    hasPendingJournal: false,
-    hasPendingBalanceSettlement: true
+    hasPendingJournal: false
   }
   assert.equal(shouldMarkSyncJobInterrupted(state), false)
   assert.equal(shouldMarkSyncJobInterrupted({ ...state, finalPersistFailed: true }), true)
