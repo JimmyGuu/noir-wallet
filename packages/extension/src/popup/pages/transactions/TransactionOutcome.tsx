@@ -27,7 +27,7 @@ import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
 import { waitsForSwapZcashDestination } from '@/popup/services/swap-status-model'
 import { pollingTransactionConfirmations } from '@/lib/zcash-node-rpc'
 import { getNetworkConfig } from '@/lib/runtime-network'
-import { WALLET_CONFIG } from '@/config/wallet'
+import { ZCASH_CONFIRMATIONS } from '@/config/wallet'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { offerSaveRecipient } from '@/popup/services/save-recipient-prompt'
 import { evmWalletClient } from '@/popup/services/evm-wallet-client'
@@ -448,7 +448,7 @@ export function TransactionOutcome() {
     void pollingTransactionConfirmations(
       getNetworkConfig(currentNetwork),
       destinationZcashTxHash,
-      WALLET_CONFIG.SPENDABILITY_CONFIRMATIONS,
+      ZCASH_CONFIRMATIONS,
       setDestinationConfirmations,
       { interval: 5_000, signal: controller.signal }
     ).catch(error => {

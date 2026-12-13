@@ -90,6 +90,7 @@ import { notifyBalanceChanged } from '@/store/balance/updates'
 import {
   isMnemonicWordCount,
   WALLET_CONFIG,
+  ZCASH_CONFIRMATIONS,
   ZEC_DECIMALS,
   type MnemonicWordCount
 } from '@/config/wallet'
@@ -356,10 +357,6 @@ function mapWasmKind(kind: string): TransactionType {
   return 'receive'
 }
 
-function isWalletCreatedWasmEntry(entry: WasmTransactionEntry): boolean {
-  return entry.kind === 'send' || entry.kind === 'shield'
-}
-
 function wasmEntryToTransaction(
   entry: WasmTransactionEntry,
   account: AccountData,
@@ -370,14 +367,10 @@ function wasmEntryToTransaction(
   const txHash = wasmTxidToHex(entry.txid)
   const transparentReceive = Number(entry.transparent_received_zatoshis ?? 0) > 0
   const type: TransactionType = transparentReceive ? 'receive' : mapWasmKind(entry.kind)
-  const receiveTrust =
-    transparentReceive && isWalletCreatedWasmEntry(entry) ? 'trusted' : 'untrusted'
   const confirmationState = resolveMinedTransactionStatus(
     entry.status,
     entry.mined_height,
     chainTip,
-    type,
-    receiveTrust,
     scannedHeight
   )
   const fromType: AddressType = transparentReceive
@@ -1553,7 +1546,7 @@ export class BackgroundZcashWalletRuntime {
         return page
       },
       canApply,
-      WALLET_CONFIG.WASM_CONFIRMATIONS_POLICY.untrusted
+      ZCASH_CONFIRMATIONS
     )
     if (!projection || !canApply()) return
     const current = this.store.getAccount(walletId, accountId)
@@ -3583,14 +3576,8 @@ export class BackgroundZcashWalletRuntime {
       const accountKey = buildAccountKey(this.network, walletId, accountId)
       const syncState = this.accountDataStore.getWalletSyncState(this.network, walletId)
       const chainTip = getZcashConfirmationHeight(syncState)
-      const existingTransactions = await loadTransactions(accountKey)
       const wasmTransactions = entries.map(entry =>
         wasmEntryToTransaction(entry, account, this.network, chainTip, syncState.currentHeight)
-      )
-      const walletCreatedTxids = new Set(
-        entries
-          .filter(isWalletCreatedWasmEntry)
-          .map(entry => normalizeTxHash(wasmTxidToHex(entry.txid)))
       )
       const confirmationHints = new Map<string, number>()
       for (const transaction of wasmTransactions) {
@@ -3598,19 +3585,6 @@ export class BackgroundZcashWalletRuntime {
         const txHash = normalizeTxHash(transaction.txHash)
         const previous = confirmationHints.get(txHash) ?? 0
         confirmationHints.set(txHash, Math.max(previous, transaction.confirmations))
-      }
-      for (const transaction of existingTransactions) {
-        if (
-          !transaction.id.startsWith('wasm_') &&
-          (transaction.type === 'send' ||
-            transaction.type === 'shield' ||
-            transaction.type === 'unshield' ||
-            transaction.type === 'swap' ||
-            transaction.type === 'supply')
-        ) {
-          const txHash = normalizeTxHash(transaction.txHash)
-          if (txHash) walletCreatedTxids.add(txHash)
-        }
       }
       let transparentReceiveTransactions: Transaction[] = []
       let transparentHistoryFailed = false
@@ -3621,7 +3595,6 @@ export class BackgroundZcashWalletRuntime {
           const receipts = fetchTransparentReceiveTransactions(account, network, {
             baseUrl: getNetworkConfig(network).nodeRpcUrl,
             cacheKey: accountKey,
-            walletCreatedTxids,
             confirmationHints
           })
           transparentReceiveTransactions = await (options?.signal
@@ -3651,6 +3624,24 @@ export class BackgroundZcashWalletRuntime {
       if (!options?.localOnly) {
         if (transparentHistoryFailed) this.historyRefreshFailures.add(historyScope)
         else this.historyRefreshFailures.delete(historyScope)
+      }
+      const walletCreatedTxids = new Set(
+        entries
+          .filter(entry => entry.kind === 'send' || entry.kind === 'shield')
+          .map(entry => normalizeTxHash(wasmTxidToHex(entry.txid)))
+      )
+      for (const transaction of persistedTransactions) {
+        if (
+          !transaction.id.startsWith('wasm_') &&
+          (transaction.type === 'send' ||
+            transaction.type === 'shield' ||
+            transaction.type === 'unshield' ||
+            transaction.type === 'swap' ||
+            transaction.type === 'supply')
+        ) {
+          const txHash = normalizeTxHash(transaction.txHash)
+          if (txHash) walletCreatedTxids.add(txHash)
+        }
       }
       void observeZcashReceipts(
         { keyDomainId: walletId, accountId },

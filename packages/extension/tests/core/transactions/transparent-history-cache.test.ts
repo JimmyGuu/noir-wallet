@@ -69,7 +69,7 @@ test.describe('Transparent history transaction cache', () => {
     expect(result.txidsToFetch).toEqual([])
   })
 
-  test('uses wallet sync confirmations for a trusted transparent receive', () => {
+  test('uses wallet sync confirmations for a transparent receive', () => {
     const transaction = mapVerboseTransactionToReceive(
       {
         txid: txid('e'),
@@ -85,7 +85,6 @@ test.describe('Transparent history transaction cache', () => {
       new Map(),
       account,
       'mainnet',
-      'trusted',
       3
     )
 
@@ -293,7 +292,7 @@ test.describe('Transparent history transaction cache', () => {
         type: 'receive',
         fromType: 'transparent',
         status: 'confirming',
-        confirmations: 3,
+        confirmations: 1,
         requiredConfirmations: 10
       })
     const staleWasmReceipt = { ...receipt(matureHash, 'wasm_'), fromType: 'shielded' as const }
@@ -317,7 +316,7 @@ test.describe('Transparent history transaction cache', () => {
         return Response.json({
           result: {
             txid: hash === mismatchedHash ? matureHash : hash,
-            confirmations: hash === immatureHash ? 9 : 41
+            confirmations: hash === immatureHash ? 2 : 41
           }
         })
       }
@@ -328,9 +327,9 @@ test.describe('Transparent history transaction cache', () => {
       expect(queried.sort()).toEqual([matureHash, immatureHash, mismatchedHash, transparentHash])
       const updated = applyExternalReceiveConfirmations(transactions, observed)
       expect(updated).toEqual([
-        { ...staleWasmReceipt, status: 'success', confirmations: 41 },
-        { ...transactions[1], confirmations: 9 },
-        { ...transactions[2], status: 'success', confirmations: 41 },
+        { ...staleWasmReceipt, status: 'success', confirmations: 41, requiredConfirmations: 3 },
+        { ...transactions[1], confirmations: 2, requiredConfirmations: 3 },
+        { ...transactions[2], status: 'success', confirmations: 41, requiredConfirmations: 3 },
         ...transactions.slice(3)
       ])
       const merged = mergeTransactionsWithWasmHistory(
@@ -341,12 +340,12 @@ test.describe('Transparent history transaction cache', () => {
       expect(merged.transactions.find(tx => tx.txHash === matureHash)).toMatchObject({
         status: 'success',
         confirmations: 41,
-        requiredConfirmations: 10
+        requiredConfirmations: 3
       })
       expect(merged.transactions.find(tx => tx.txHash === immatureHash)).toMatchObject({
         status: 'confirming',
-        confirmations: 9,
-        requiredConfirmations: 10
+        confirmations: 2,
+        requiredConfirmations: 3
       })
       expect(
         applyExternalReceiveConfirmations([{ ...staleWasmReceipt, confirmations: 41 }], observed)[0]

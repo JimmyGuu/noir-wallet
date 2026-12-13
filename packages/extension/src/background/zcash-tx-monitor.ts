@@ -1,6 +1,6 @@
 import { logger } from '@/lib/logger'
 import { transactionRecorder } from './transaction-recorder'
-import { WALLET_CONFIG } from '@/config/wallet'
+import { WALLET_CONFIG, ZCASH_CONFIRMATIONS } from '@/config/wallet'
 import { DEFAULT_NETWORK, getNetworkConfig } from '@/lib/runtime-network'
 import {
   lookupTransaction,
@@ -20,11 +20,7 @@ import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import { isWalletSettlementComplete } from '@/lib/wallet-settlement'
 import { loadTransactions } from '@/lib/indexed-db'
 import type { TransactionStatusUpdatedMessage } from '@/types/transaction-messages'
-import {
-  getRequiredConfirmations,
-  isRecoverableZcashFailure,
-  type ZcashConfirmation
-} from '@/lib/transaction-status'
+import { isRecoverableZcashFailure, type ZcashConfirmation } from '@/lib/transaction-status'
 import type { TransactionType } from '@/types'
 import { isIntentsSettledTransaction } from '@/lib/cross-chain-transaction'
 import type { AccountScope } from '@/core/wallet/account-scope'
@@ -305,7 +301,7 @@ export class ZcashTxMonitor {
         if (recoverable) {
           const lookup = await lookupTransaction(rpc, tx.txHash)
           if (lookup.status === 'confirmed') {
-            if (lookup.confirmations >= getRequiredConfirmations(record.type)) {
+            if (lookup.confirmations >= ZCASH_CONFIRMATIONS) {
               await this.finalizeTx(
                 tx,
                 'success',
@@ -351,10 +347,9 @@ export class ZcashTxMonitor {
       const elapsedMs = Date.now() - tx.startTime
       const confirmedInDb = elapsedMs > TIMEOUT_MS ? await this.isAlreadyConfirmedInDB(tx) : false
 
-      const requiredConfirmations = getRequiredConfirmations(tx.type ?? 'send')
       const action = decideMonitorSignal({
         lookup,
-        minConfirmations: requiredConfirmations,
+        minConfirmations: ZCASH_CONFIRMATIONS,
         expired,
         confirmedInDb
       })
@@ -443,11 +438,12 @@ export class ZcashTxMonitor {
       const record = records.find(candidate => candidate.id === tx.transactionId)
       if (!record) return
       if (!tx.settlementPending && record.status !== 'success' && record.status !== 'failed') {
-        const requiredConfirmations = getRequiredConfirmations(tx.type ?? 'send')
         await transactionRecorder.updateTransaction(tx.accountKey, tx.transactionId, {
           status: 'pending',
           notified: false,
-          ...(confirmations != null ? { confirmations, requiredConfirmations } : {})
+          ...(confirmations != null
+            ? { confirmations, requiredConfirmations: ZCASH_CONFIRMATIONS }
+            : {})
         })
       }
       if (await this.settleWallet(tx, requiredScanHeight)) await this.removePersistedTask(tx)
@@ -465,20 +461,18 @@ export class ZcashTxMonitor {
       record.status === 'relay_confirmed' ||
       record.status === 'pending'
     ) {
-      const required = getRequiredConfirmations(tx.type ?? 'send')
       if (
         record.status === 'confirming' &&
         record.confirmations === confirmations &&
-        record.requiredConfirmations === required
+        record.requiredConfirmations === ZCASH_CONFIRMATIONS
       ) {
         return
       }
       await transactionRecorder.updateTransaction(tx.accountKey, tx.transactionId, {
         status: 'confirming',
         confirmations,
-        requiredConfirmations: required
+        requiredConfirmations: ZCASH_CONFIRMATIONS
       })
-      console.log(TAG, `Tx ${tx.txHash} confirming (${confirmations}/${required})`)
     }
   }
 
@@ -617,7 +611,6 @@ export class ZcashTxMonitor {
     confirmations?: number,
     confirmation?: ZcashConfirmation
   ): Promise<{ found: boolean; shouldNotify: boolean; statusMatches: boolean }> {
-    const requiredConfirmations = getRequiredConfirmations(tx.type ?? 'send')
     return transactionRecorder.updateTerminalTransaction(
       tx.accountKey,
       tx.transactionId,
@@ -625,7 +618,7 @@ export class ZcashTxMonitor {
         status,
         txHash: tx.txHash,
         ...(status === 'success' && confirmations != null
-          ? { confirmations, requiredConfirmations }
+          ? { confirmations, requiredConfirmations: ZCASH_CONFIRMATIONS }
           : {}),
         ...(status === 'failed' && reason !== 'confirmed' ? { failureReason: reason } : {})
       },

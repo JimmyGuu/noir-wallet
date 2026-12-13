@@ -84,7 +84,7 @@ export async function projectBonsaiHistory(
       to: !debit && to.size === 1 ? [...to.keys()][0] : '',
       timestamp: timestamps.get(height) ?? 0,
       blockHeight: height,
-      ...resolveMinedTransactionStatus('mined', height, tip, type)
+      ...resolveMinedTransactionStatus('mined', height, tip)
     }
     if (from.size || to.size <= 1) transactions.push(row)
     else {

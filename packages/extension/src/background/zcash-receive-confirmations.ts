@@ -55,15 +55,9 @@ export async function discoverZcashTransparentReceipts(
     const current = await loadTransactions(accountKey)
     const published = new Map<string, Transaction>()
     const known = new Set(current.map(transaction => transaction.txHash.toLowerCase()))
-    const sent = new Set(
-      current
-        .filter(transaction => transaction.type !== 'receive' && transaction.txHash)
-        .map(transaction => transaction.txHash.toLowerCase())
-    )
     const incoming = await fetchTransparentReceiveTransactions(account, network, {
       baseUrl,
       cacheKey: accountKey,
-      walletCreatedTxids: sent,
       onProgress: async progress => {
         if (!isActive()) return
         if (progress.kind === 'discovered') {

@@ -88,8 +88,8 @@ test('a visible sync preflight does not block a transaction, but an active scan 
   expect(isSyncOccupyingWallet(false, true, false)).toBe(true)
 })
 
-test('destination catch-up advances at first, wallet-selection, and spendability depth', () => {
-  expect([0, 1, 2, 3, 9, 10].map(getZcashDestinationCatchUpThreshold)).toEqual([0, 1, 1, 3, 3, 10])
+test('destination catch-up advances at the first and final confirmation', () => {
+  expect([0, 1, 2, 3, 10].map(getZcashDestinationCatchUpThreshold)).toEqual([0, 1, 1, 3, 3])
 })
 
 test('recovers broadcast unshield monitoring without treating builds or scanned receives as sends', () => {

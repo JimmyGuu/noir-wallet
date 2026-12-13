@@ -17,7 +17,7 @@ import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
-import { getRequiredConfirmations } from '@/lib/transaction-status'
+import { ZCASH_CONFIRMATIONS } from '@/config/wallet'
 import { lookupTransaction } from '@/lib/zcash-node-rpc'
 import { parseConfidentialOneClickStatus } from '@/services/confidential/confidential-funding-api'
 import { queryOneClickOrderStatus } from './one-click-status'
@@ -135,7 +135,7 @@ export class BackgroundNearIntentsTransactionMonitor {
   ): Promise<NearIntentsDestinationObservation | null> {
     if (chainId !== getZcashChainId(DEFAULT_NETWORK)) return null
     const lookup = await lookupTransaction(getNetworkConfig(DEFAULT_NETWORK), transactionHash)
-    const requiredConfirmations = getRequiredConfirmations('receive')
+    const requiredConfirmations = ZCASH_CONFIRMATIONS
     if (lookup.status === 'error') throw new Error('Zcash destination observation failed')
     if (lookup.status !== 'confirmed') {
       return Object.freeze({ status: 'broadcast', confirmations: 0, requiredConfirmations })

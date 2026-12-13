@@ -154,10 +154,7 @@ describe('Cross-chain transaction lifecycle regressions', () => {
   })
 
   it('tracks Zcash destination confirmations to spendability and cancels on cleanup', () => {
-    assert.match(
-      resultPageSource,
-      /pollingTransactionConfirmations\([\s\S]*?SPENDABILITY_CONFIRMATIONS/
-    )
+    assert.match(resultPageSource, /pollingTransactionConfirmations\([\s\S]*?ZCASH_CONFIRMATIONS/)
     assert.match(resultPageSource, /controller\.abort\(\)/)
   })
 })
