@@ -440,7 +440,7 @@ function UnshieldDestinationPicker({
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2 text-xs text-muted">
                 <span className="truncate">{accountName}</span>
-                <ZcashFundingBadge source={value.source} />
+                <ZcashFundingBadge address={value.address} />
               </span>
               <span className="mt-0.5 block truncate text-base font-medium" title={value.address}>
                 {formatSortAddress(value.address)}
@@ -470,7 +470,7 @@ function UnshieldDestinationPicker({
               <span className="truncate" title={address}>
                 {formatSortAddress(address)}
               </span>
-              <ZcashFundingBadge source={source} />
+              <ZcashFundingBadge address={address} />
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

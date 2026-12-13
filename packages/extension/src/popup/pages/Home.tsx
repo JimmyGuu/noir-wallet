@@ -448,11 +448,21 @@ export function Home({
   }
   const canSwapNativeZec = canSwapNativeShieldZec(nativeZecSwapContext)
   const openSend = () => {
-    const sendPath = isShieldView ? buildShieldActionPath('send') : '/send?mode=public'
+    const originPath = `${location.pathname}${location.search}`
+    const sendPath = isShieldView
+      ? buildShieldActionPath('send', { originPath })
+      : `/send?${new URLSearchParams({ mode: 'public', originPath })}`
     navigate.navigate(sendPath, {
       state: {
         walletId: effectiveWalletId,
-        accountId: effectiveAccountId
+        accountId: effectiveAccountId,
+        sendOriginHistory: {
+          originPath,
+          network: currentNetwork,
+          walletId: effectiveWalletId,
+          accountId: effectiveAccountId,
+          entryKey: location.key
+        }
       }
     })
   }

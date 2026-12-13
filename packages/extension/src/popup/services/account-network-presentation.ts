@@ -1,4 +1,5 @@
 import { resolveChainIconAlias } from '@/lib/chain-icon'
+import { detectZcashAddressType } from '@/lib/zcash-memo'
 import { resolveEvmChainIconAlias } from '@/config/icons'
 import type { FundingSource } from '@/types'
 import { isFundingSource } from '@/core/zcash/address'
@@ -60,8 +61,7 @@ export const publicZcashSchemes = {
 
 export function zcashAddressSource(address: AccountNetworkAddressView) {
   if (!address.scheme.startsWith('zcash-')) return undefined
-  if (address.scheme === publicZcashSchemes.bonsai) return 'bonsai'
-  return address.privacy === 'mixed' ? undefined : address.privacy
+  return detectZcashAddressType(address.value)
 }
 
 export function accountNetworkAddressLabel(

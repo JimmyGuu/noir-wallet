@@ -1117,7 +1117,7 @@ function ShieldSwapForm({
                       <TransactionReviewParty
                         address={prepared.request.externalRecipient}
                         chain={{ name: 'Zcash', icon: 'zcash' }}
-                        badge={<ZcashFundingBadge source={prepared.nativeZecFundingSource} />}
+                        badge={<ZcashFundingBadge address={prepared.request.externalRecipient} />}
                       />
                     )
                   }

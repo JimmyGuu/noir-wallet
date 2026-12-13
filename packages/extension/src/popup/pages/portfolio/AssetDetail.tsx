@@ -875,7 +875,9 @@ export function AssetDetail() {
         <AssetDetailBalanceRow
           key={source}
           label={label}
-          labelContent={<ZcashFundingBadge source={source} className="align-middle" />}
+          labelContent={
+            <ZcashFundingBadge address={address} source={source} className="align-middle" />
+          }
           subtitle={renderBalanceAddress(address, label)}
           balance={amount === null ? '—' : `${amount} ZEC`}
           fiat={formatBalanceFiat(fiat)}

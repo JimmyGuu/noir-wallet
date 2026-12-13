@@ -67,11 +67,7 @@ import type { FundingSource } from '@/types/wallet'
 import { safeBig } from '@/lib/big'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { useZnsResolve } from '@/popup/hooks/useZnsResolve'
-import {
-  detectZcashAddressType,
-  sanitizeMemoForRecipient,
-  supportsZcashMemo
-} from '@/lib/zcash-memo'
+import { sanitizeMemoForRecipient, supportsZcashMemo } from '@/lib/zcash-memo'
 import {
   getShieldableTransparentBalance,
   hasEnoughTransparentBalanceToShield,
@@ -161,12 +157,6 @@ export function useZcashTransfer({
     typeof sendOriginHistory.entryKey === 'string' &&
     sendOriginHistory.entryKey.length > 0
   )
-  const leaveSend = () =>
-    canReturnToOriginHistory
-      ? goBack()
-      : navigate(originPath ?? (fundingSource === 'shielded' ? '/?domain=shield' : '/'), {
-          replace: true
-        })
   const isSelfMove = Boolean(shieldReceive)
   const isConfidentialMove = shieldReceive?.destination === 'confidential'
   const isNativeMove = isSelfMove && !isConfidentialMove
@@ -363,7 +353,9 @@ export function useZcashTransfer({
   const resultReturnPath =
     shieldReceive?.resultReturnPath ??
     originPath ??
-    (shieldReceive || fundingSource === 'shielded' ? '/?domain=shield' : '/')
+    (shieldReceive || fundingSource === 'shielded' ? '/?domain=shield' : '/?domain=public')
+  const leaveSend = () =>
+    canReturnToOriginHistory ? goBack() : navigate(resultReturnPath, { replace: true })
   const resultNavigationState = canReturnToOriginHistory
     ? {
         sendOriginHistory: {
@@ -1547,12 +1539,9 @@ export function useZcashTransfer({
           .toFixed(),
         { showSign: true }
       ),
-      from: { accountDisplayName, fundingSource, address: fromAddress },
+      from: { accountDisplayName, address: fromAddress },
       to: {
         address: paymentRecipient,
-        fundingSource: extendedRecipient
-          ? ('bonsai' as const)
-          : detectZcashAddressType(paymentRecipient),
         name:
           zns.name ||
           (selectedRecipient?.address === toAddress ? selectedRecipient.name : undefined)

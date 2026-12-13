@@ -6167,7 +6167,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         <span className="truncate" title={zcashSourceAddress}>
           {formatSortAddress(zcashSourceAddress ?? '')}
         </span>
-        <ZcashFundingBadge source={fundingSource} />
+        <ZcashFundingBadge address={zcashSourceAddress} source={fundingSource} />
         <Icon icon="lucide:chevron-down" width={12} className="shrink-0" />
       </button>
     ) : viewStep === 'input' &&

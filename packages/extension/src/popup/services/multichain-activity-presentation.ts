@@ -163,7 +163,7 @@ export function isDirectAccountMove(item: ActivityItem, route: ActivitySwapPrese
 const activityFundingSourceLabels: Record<FundingSource, string> = {
   transparent: 'Transparent',
   shielded: 'Zcash Shield',
-  bonsai: 'Bonsai'
+  bonsai: 'Quantum-Safe'
 }
 
 export function getActivityAccountRouteLabel(route: ActivitySwapPresentation): string {
@@ -475,11 +475,11 @@ export function getActivitySwapPresentation(
         ? { destinationChainIconAlias: destinationChain.iconAlias }
         : {}),
     ...(sourceAccountMode ? { sourceAccountMode } : {}),
-    ...(confidentialDestination && item.assetDomains
+    ...(confidentialDestination && (senderAddress || item.assetDomains?.includes('shield'))
       ? {
-          sourceFundingSource: item.assetDomains.includes('shield')
-            ? ('shielded' as const)
-            : ('transparent' as const)
+          sourceFundingSource: senderAddress
+            ? detectZcashAddressType(senderAddress)
+            : ('shielded' as const)
         }
       : {}),
     ...(destinationAccountMode ? { destinationAccountMode } : {}),

@@ -626,7 +626,7 @@ export function TransactionOutcome() {
     if (retrySend)
       navigate(retrySend.path, { replace: true, state: { retryDraft: retrySend.draft } })
     else if (data?.type === 'zcash' && retry)
-      navigate(retry.draft.fundingSource === 'shielded' ? '/?domain=shield' : '/', {
+      navigate(retry.draft.fundingSource === 'shielded' ? '/?domain=shield' : '/?domain=public', {
         replace: true
       })
     else goBack()

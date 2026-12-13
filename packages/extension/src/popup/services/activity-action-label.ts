@@ -64,7 +64,8 @@ export function isPublicSendToShield(
   const recipient = snapshot?.recipient
   if (snapshot?.direction !== 'outgoing') return false
   if (
-    route?.sourceFundingSource === 'transparent' &&
+    route?.sourceFundingSource &&
+    route.sourceFundingSource !== 'shielded' &&
     route.destinationAccountMode === 'Confidential'
   )
     return true
@@ -179,7 +180,7 @@ export function getActivityAction(
   if (
     item.kind === 'swap' &&
     source === 'public' &&
-    route?.sourceFundingSource === 'transparent' &&
+    route?.sourceFundingSource &&
     route.destinationAccountMode === 'Confidential' &&
     (!viewed || viewed === source)
   ) {

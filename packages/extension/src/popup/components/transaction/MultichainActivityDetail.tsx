@@ -34,6 +34,7 @@ import {
 import { toast } from '@/store/toast-store'
 import { DetailRow } from '../common/DetailRow'
 import { AccountDomainBadge } from '../account/AccountDomainBadge'
+import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
 import { Button } from '../ui/button'
 import {
   getActivityApprovalDetails,
@@ -626,7 +627,11 @@ export function MultichainActivityDetail({
         {visibleItem.kind === 'shield' && !visibleItem.snapshot?.shield && (
           <DetailRow label="Privacy">
             <span className="flex items-center gap-1.5">
-              <AccountDomainBadge domain="public" chainFamily="zcash" />
+              {sharedView.senderAddress ? (
+                <ZcashFundingBadge address={sharedView.senderAddress} />
+              ) : (
+                <AccountDomainBadge domain="public" />
+              )}
               <Icon icon="lucide:arrow-right" width={13} height={13} className="text-muted" />
               <AccountDomainBadge domain="shield" />
             </span>

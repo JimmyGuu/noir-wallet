@@ -480,7 +480,7 @@ function AccountAddressesList({
   const [loadAttempt, setLoadAttempt] = useState(0)
   const bonsai = useBonsaiAddress(walletId, accountId)
   const [qrTarget, setQrTarget] = useState<AddressQrTarget | null>(null)
-  const quantumSafeQr = qrTarget?.address.scheme === 'zcash-bonsai'
+  const quantumSafeQr = qrTarget !== null && zcashAddressSource(qrTarget.address) === 'bonsai'
   const [privateAddressAction, setPrivateAddressAction] = useState<{
     readonly address: string
     readonly qrTarget?: AddressQrTarget
@@ -878,7 +878,7 @@ function AccountAddressesList({
                 beforeQr={
                   quantumSafeQr && (
                     <div className="flex justify-center">
-                      <ZcashFundingBadge source="bonsai" showIcon />
+                      <ZcashFundingBadge address={qrTarget.address.value} showIcon />
                     </div>
                   )
                 }

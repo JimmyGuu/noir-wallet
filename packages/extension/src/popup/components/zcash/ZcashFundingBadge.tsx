@@ -1,6 +1,7 @@
 import { Icon } from '@iconify/react'
 import type { FundingSource } from '@/types'
 import { cn } from '@/lib/utils'
+import { detectZcashAddressType } from '@/lib/zcash-memo'
 import { zcashFundingLabels } from '@/popup/services/account-network-presentation'
 
 const tones = {
@@ -39,14 +40,16 @@ export function ZcashFundingLabel({ source }: { source: FundingSource }) {
 }
 
 export function ZcashFundingBadge({
-  source,
+  address,
+  source: fallback,
   showIcon = false,
   className
-}: {
-  source: FundingSource
+}: ({ address: string; source?: never } | { source: FundingSource; address?: string }) & {
   showIcon?: boolean
   className?: string
 }) {
+  const source = address ? detectZcashAddressType(address) : fallback
+  if (!source) return null
   const withIcon = showIcon && source === 'bonsai'
   return (
     <span

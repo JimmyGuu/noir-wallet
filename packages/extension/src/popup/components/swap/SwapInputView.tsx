@@ -336,7 +336,7 @@ export function SwapAssetCard({
               ) : null}
               {accountBadge &&
                 (isFundingSource(accountBadge) ? (
-                  <ZcashFundingBadge source={accountBadge} />
+                  <ZcashFundingBadge address={accountAddress} source={accountBadge} />
                 ) : (
                   <ExecutionAccountBadge
                     mode={accountBadge === 'Public' ? 'main' : 'private'}
@@ -734,7 +734,7 @@ export function SwapInputView({
                   </span>
                   {destinationBadge &&
                     (isFundingSource(destinationBadge) ? (
-                      <ZcashFundingBadge source={destinationBadge} />
+                      <ZcashFundingBadge address={destinationAddress} source={destinationBadge} />
                     ) : destinationBadge === 'Public' || destinationBadge === 'Incognito' ? (
                       <ExecutionAccountBadge
                         mode={destinationBadge === 'Public' ? 'main' : 'private'}

@@ -576,7 +576,9 @@ function SwapReviewParty({
       {...layout}
       accountName={name}
       domain={domain}
-      badge={isFundingSource(badge) ? <ZcashFundingBadge source={badge} /> : undefined}
+      badge={
+        isFundingSource(badge) && address ? <ZcashFundingBadge address={address} /> : undefined
+      }
       confidential={badge === 'Confidential'}
       address={address}
     />

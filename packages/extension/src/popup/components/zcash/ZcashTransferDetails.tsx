@@ -121,7 +121,7 @@ export function ZcashTransferReview({ transfer }: { readonly transfer: ZcashTran
             content: (
               <TransactionReviewParty
                 accountName={review.from.accountDisplayName}
-                badge={<ZcashFundingBadge source={review.from.fundingSource} />}
+                badge={<ZcashFundingBadge address={review.from.address} />}
                 address={review.from.address}
                 chain={chain}
               />
@@ -135,7 +135,7 @@ export function ZcashTransferReview({ transfer }: { readonly transfer: ZcashTran
                 domain={review.confidential ? 'shield' : undefined}
                 badge={
                   review.confidential ? undefined : (
-                    <ZcashFundingBadge source={review.to.fundingSource} />
+                    <ZcashFundingBadge address={review.to.address} />
                   )
                 }
                 confidential={review.confidential}

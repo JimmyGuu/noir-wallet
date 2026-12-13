@@ -248,17 +248,17 @@ function MigrationForm({
   const heading = shield ? 'Quantum-Safe' : 'Upgrade to Quantum-Safe'
   const close = review && !showingResult ? form.cancelReview : onBack
   const parties = [
-    { label: 'From', address: context.from, source: context.source },
-    { label: 'To', address: context.to, source: 'bonsai' }
+    { label: 'From', address: context.from },
+    { label: 'To', address: context.to }
   ] as const
   const fee = review && formatZec(review.nu8.feeZats)
   const fiat = (value: string) => formatFiatAmount(Number(value) * price, { showSign: true })
   const details = fee && (
     <>
-      {parties.map(({ label, address, source }) => (
+      {parties.map(({ label, address }) => (
         <TransactionResultDetailRow key={label} label={label}>
           <span className="inline-flex flex-wrap items-center justify-end gap-x-2" title={address}>
-            <ZcashFundingBadge source={source} />
+            <ZcashFundingBadge address={address} />
             {formatSortAddress(address)}
           </span>
         </TransactionResultDetailRow>
@@ -393,7 +393,7 @@ function MigrationForm({
                       : 'Your legacy transparent ZEC is not protected by post-quantum signatures. Migrate your funds to a quantum-safe address for enhanced security.'}
                   </p>
                   <div className={cn('mb-4 flex items-center gap-2', shield ? 'mt-4' : 'mt-7')}>
-                    {parties.map(({ label, address, source }) => (
+                    {parties.map(({ label, address }) => (
                       <div
                         key={label}
                         className="min-w-0 flex-1 rounded-xl border border-white/10 p-2.5 text-sm last:relative last:ml-4"
@@ -406,7 +406,7 @@ function MigrationForm({
                         )}
                         <div className="mb-1.5 flex items-center gap-1.5 text-muted">
                           {label}
-                          <ZcashFundingBadge source={source} />
+                          <ZcashFundingBadge address={address} />
                         </div>
                         <span title={address}>{formatSortAddress(address)}</span>
                       </div>

@@ -48,7 +48,7 @@ export function FundingSourceSelector({
                     width={16}
                     className={type === 'shielded' ? 'text-success' : ''}
                   />
-                  <ZcashFundingBadge source={type} />
+                  <ZcashFundingBadge address={option.address} source={type} />
                 </span>
                 <span className="mt-1 flex items-center gap-1.5 text-xs text-muted">
                   {type === 'shielded' && (
