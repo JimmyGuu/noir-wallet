@@ -13,13 +13,6 @@ import type { AccountData, Network, Nu8PaymentReview, WalletItem } from '@/types
 
 export type MigrationSource = 'transparent' | 'shielded'
 
-export function unshieldDestinations(legacy: string, migration: MigrationContext) {
-  return [
-    { source: 'bonsai', address: migration.to, migration },
-    { source: 'transparent', address: legacy, migration: null }
-  ] as const
-}
-
 export function migrationPath(source: MigrationSource) {
   return `/quantum-safe?source=${source}`
 }

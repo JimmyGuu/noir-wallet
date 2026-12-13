@@ -77,6 +77,7 @@ export interface ZcashSendRetryDraft {
   readonly walletId: string
   readonly accountId: string
   readonly fundingSource: FundingSource
+  readonly sourceAddress?: string
   readonly toAddress: string
   readonly amount: string
   readonly memo: string

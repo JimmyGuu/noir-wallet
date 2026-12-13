@@ -103,6 +103,7 @@ export function useZcashTransfer({
   readonly shieldReceive?: {
     readonly destination: 'transparent' | 'shielded' | 'confidential'
     readonly fundingSource: FundingSource
+    readonly sourceAddress?: string
     readonly retryPath: string
     readonly actionLabel?: 'Shield' | 'Unshield'
     readonly resultReturnPath?: string
@@ -160,23 +161,18 @@ export function useZcashTransfer({
   const isSelfMove = Boolean(shieldReceive)
   const isConfidentialMove = shieldReceive?.destination === 'confidential'
   const isNativeMove = isSelfMove && !isConfidentialMove
-  const moveSource = shieldReceive
-    ? isConfidentialMove
-      ? shieldReceive.fundingSource
-      : shieldReceive.destination === 'transparent'
-        ? 'shielded'
-        : 'transparent'
-    : undefined
+  const moveSource = shieldReceive?.fundingSource
   const walletMode = 'public' as const
-  const requestedRetryDraft = (
-    location.state as { retryDraft?: ZcashSendRetryDraft & { sourceAddress?: string } } | null
-  )?.retryDraft
+  const requestedRetryDraft = (location.state as { retryDraft?: ZcashSendRetryDraft } | null)
+    ?.retryDraft
   const retryDraft =
     (!shieldReceive?.actionLabel || location.pathname === shieldReceive.retryPath.split('?')[0]) &&
     requestedRetryDraft?.network === currentNetwork &&
     requestedRetryDraft.walletId === currentWalletId &&
     requestedRetryDraft.accountId === currentAccountId &&
-    requestedRetryDraft.fundingSource === (moveSource ?? routeParams.get('from'))
+    requestedRetryDraft.fundingSource === (moveSource ?? routeParams.get('from')) &&
+    (!shieldReceive?.sourceAddress ||
+      requestedRetryDraft.sourceAddress === shieldReceive.sourceAddress)
       ? requestedRetryDraft
       : null
   const routeIdentity = JSON.stringify([isSelfMove, moveSource, walletMode])
@@ -275,9 +271,9 @@ export function useZcashTransfer({
     currentAccount?.addresses,
     currentWallet?.keySource,
     currentNetwork,
-    !isSelfMove
+    !isConfidentialMove
   )
-  const isBonsai = !isSelfMove && fundingSource === 'bonsai'
+  const isBonsai = fundingSource === 'bonsai'
   const extendedRecipient = !isSelfMove && hasTransparentIncludingUnifiedEncoding(toAddress.trim())
   const isNu8 = isBonsai || extendedRecipient
   const canQuoteNu8 = Boolean(
@@ -288,9 +284,10 @@ export function useZcashTransfer({
   )
   const bonsaiAvailable = isBonsai && fundingOptions.some(option => option.type === 'bonsai')
   const receivers = bonsaiAvailable ? getBonsaiSendReceivers(balance?.bonsaiAccount) : []
+  const requestedReceiver = shieldReceive?.sourceAddress ?? receiverAddress
   const selectedReceiver =
-    receivers.find(receiver => receiver.address === receiverAddress) ??
-    (receiverAddress
+    receivers.find(receiver => receiver.address === requestedReceiver) ??
+    (requestedReceiver
       ? undefined
       : (receivers.find(receiver => receiver.available !== '0') ?? receivers[0]))
   const fromAddress = isBonsai
@@ -338,7 +335,7 @@ export function useZcashTransfer({
     )
   })
   const isTransparentToShieldMove = isNativeMove && fundingSource === 'transparent'
-  const nativeMoveMax = isNativeMove && maxSelected
+  const nativeMoveMax = isNativeMove && !usesNu8Transfer && maxSelected
   const actionLabel = shieldReceive?.actionLabel ?? (shieldReceive ? 'Deposit' : 'Send')
   const sendDraftPath =
     shieldReceive?.retryPath ??
@@ -377,7 +374,7 @@ export function useZcashTransfer({
             walletId: currentWalletId,
             accountId: currentAccountId,
             fundingSource,
-            ...(isBonsai ? { sourceAddress: fromAddress } : {}),
+            ...(isBonsai || shieldReceive?.sourceAddress ? { sourceAddress: fromAddress } : {}),
             toAddress,
             amount,
             memo,
@@ -385,10 +382,13 @@ export function useZcashTransfer({
           }
         }
       : undefined
-  const selfMove = isSelfMove
-    ? isConfidentialMove
-      ? null
-      : resolveZcashSelfTransfer(currentAccount?.addresses, fundingSource, currentNetwork)
+  const selfMove = isNativeMove
+    ? resolveZcashSelfTransfer(
+        currentAccount?.addresses,
+        fundingSource,
+        currentNetwork,
+        selectedReceiver?.address
+      )
     : null
   const moveUnavailableReason = getFundingSourceUnavailableReason(
     currentWallet?.keySource,
@@ -1029,7 +1029,8 @@ export function useZcashTransfer({
           const currentMove = resolveZcashSelfTransfer(
             wallet.getCurrentAccount()?.addresses,
             fundingSource,
-            wallet.currentNetwork
+            wallet.currentNetwork,
+            selectedReceiver?.address
           )
           if (
             wallet.currentNetwork !== currentNetwork ||

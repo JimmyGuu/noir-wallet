@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { bech32m } from '@scure/base'
 import {
   getFundingBalance,
   getFundingAmountError
@@ -12,7 +13,10 @@ import {
   resolveZcashFundingAvailability,
   resolveZcashTransferAvailability
 } from '../../../../src/popup/services/transfer-availability.ts'
-import { resolveZcashSelfTransfer } from '../../../../src/popup/services/zcash-self-transfer.ts'
+import {
+  getZcashShieldSources,
+  resolveZcashSelfTransfer
+} from '../../../../src/popup/services/zcash-self-transfer.ts'
 import { resolveZcashTransparentShieldMaximum } from '../../../../src/popup/services/zcash-send-validation.ts'
 
 const balance = {
@@ -39,6 +43,26 @@ test('ZEC Move binds each source to the current account opposite native address'
     fromAddress: addresses.shielded,
     toAddress: addresses.transparent
   })
+  const receivers = [1, 2].map(index => ({
+    address: bech32m.encode('tu', bech32m.toWords(new Uint8Array(32).fill(index))),
+    confirmedZats: String(index * 10000000),
+    pendingZats: '0'
+  }))
+  const funds = { ...balance, bonsaiAccount: { defaultAddress: receivers[0].address, receivers } }
+  const sources = getZcashShieldSources(
+    getFundingSourceOptions(funds, addresses, 'software', true),
+    funds
+  )
+  const selected = sources.find(item => item.address === receivers[1].address)
+  assert.equal(selected.available, '0.2')
+  assert.deepEqual(
+    resolveZcashSelfTransfer(addresses, selected.type, 'mainnet', selected.address),
+    {
+      source: 'bonsai',
+      fromAddress: receivers[1].address,
+      toAddress: addresses.shielded
+    }
+  )
   assert.equal(resolveZcashSelfTransfer(addresses, 'transparent', 'testnet'), null)
   assert.equal(
     resolveZcashSelfTransfer(

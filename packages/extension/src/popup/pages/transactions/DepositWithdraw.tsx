@@ -32,7 +32,7 @@ import { SwapSettingsButton } from '@/popup/components/swap/SwapSettings'
 import { useNavigate } from '@/popup/provider/Router'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useWalletAssets } from '@/popup/hooks/useWalletAssets'
-import { useZcashBalance } from '@/popup/hooks/usePortfolioSnapshot'
+import { useZcashBalance, useZcashFundingOptions } from '@/popup/hooks/usePortfolioSnapshot'
 import { useBalanceTransferEstimate } from '@/popup/hooks/useBalanceTransferEstimate'
 import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
 import { useShieldBalances } from '@/popup/hooks/useShieldBalances'
@@ -184,16 +184,15 @@ import { getFundingBalance } from '@/core/wallet/funding-balance'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import {
   getConfidentialZcashTransferRecipients,
+  getZcashShieldSources,
   resolveZcashSelfTransfer
 } from '@/popup/services/zcash-self-transfer'
-import { getShieldableTransparentBalance } from '@/core/zcash/shielding'
 import {
   migrationAddresses,
   migrationEntryState,
   migrationPath,
   parseMigrationAmount,
   quoteMigration,
-  unshieldDestinations,
   type MigrationDraft
 } from '@/popup/services/quantum-safe-migration'
 import {
@@ -411,40 +410,41 @@ export function DepositWithdraw({
   )
 }
 
-type UnshieldDestination = ReturnType<typeof unshieldDestinations>[number]
-
-function UnshieldDestinationPicker({
+function ZcashPublicAddressPicker({
+  label,
   accountName,
-  destinations,
+  addresses,
   value,
   onChange,
   disabled
 }: {
+  readonly label: 'From' | 'To'
   readonly accountName: string
-  readonly destinations: readonly UnshieldDestination[]
-  readonly value: UnshieldDestination
-  readonly onChange: (value: UnshieldDestination['source']) => void
+  readonly addresses: readonly string[]
+  readonly value: string
+  readonly onChange: (address: string) => void
   readonly disabled: boolean
 }) {
+  const title = label === 'From' ? 'Shield source' : 'Unshield destination'
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label="Select Unshield destination"
+          aria-label={`Select ${title}`}
           disabled={disabled}
           className="wallet-interactive group w-full min-w-0 rounded-xl border border-white/5 bg-wallet-surface px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-primary"
         >
-          <span className="block text-xs text-muted">To</span>
+          <span className="block text-xs text-muted">{label}</span>
           <span className="mt-2 flex min-w-0 items-center gap-2.5">
             <ExecutionAccountIcon mode="main" />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2 text-xs text-muted">
                 <span className="truncate">{accountName}</span>
-                <ZcashFundingBadge address={value.address} />
+                <ZcashFundingBadge address={value} />
               </span>
-              <span className="mt-0.5 block truncate text-base font-medium" title={value.address}>
-                {formatSortAddress(value.address)}
+              <span className="mt-0.5 block truncate text-base font-medium" title={value}>
+                {formatSortAddress(value)}
               </span>
             </span>
             <Icon
@@ -454,18 +454,12 @@ function UnshieldDestinationPicker({
           </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[254px]" aria-label="Unshield destination">
-        <DropdownMenuRadioGroup
-          value={value.source}
-          onValueChange={destination => {
-            const selected = destinations.find(item => item.source === destination)
-            if (selected) onChange(selected.source)
-          }}
-        >
-          {destinations.map(({ source, address }) => (
+      <DropdownMenuContent align="end" className="w-[254px]" aria-label={title}>
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {addresses.map(address => (
             <DropdownMenuRadioItem
-              key={source}
-              value={source}
+              key={address}
+              value={address}
               className="min-h-11 data-[state=checked]:bg-wallet-selected"
             >
               <span className="truncate" title={address}>
@@ -483,6 +477,7 @@ function UnshieldDestinationPicker({
 function NativeZcashMoveForm({
   destination,
   fundingSource,
+  sourceAddress,
   retryPath,
   asset,
   accounts,
@@ -494,6 +489,7 @@ function NativeZcashMoveForm({
 }: {
   readonly destination: 'transparent' | 'shielded' | 'confidential'
   readonly fundingSource: FundingSource
+  readonly sourceAddress?: string
   readonly retryPath: string
   readonly asset: ReactNode
   readonly accounts: ReactNode
@@ -511,6 +507,7 @@ function NativeZcashMoveForm({
     shieldReceive: {
       destination,
       fundingSource,
+      sourceAddress,
       retryPath,
       actionLabel,
       resultReturnPath,
@@ -618,7 +615,9 @@ function DepositWithdrawForm({
   const location = useLocation()
   const routerNavigate = useRouterNavigate()
   const fixedDirection = fixedShield?.direction
-  const [unshieldDestination, setUnshieldDestination] = useState<UnshieldDestination['source']>()
+  const [publicAddress, setPublicAddress] = useState<string>(
+    () => location.state?.retryDraft?.sourceAddress ?? ''
+  )
   const [shieldSlippageBps, setShieldSlippageBps] = useState(1)
   const slippageBps = fixedDirection === 'shield' ? shieldSlippageBps : swapSlippageBps
   const fixedDomains = fixedDirection ? fixedShieldFundsDomains(fixedDirection) : null
@@ -1116,9 +1115,28 @@ function DepositWithdrawForm({
   const currentZcashAccount = currentWallet?.accounts.find(
     account => account.id === currentAccountId
   )
-  const fixedZcashSource = fixedDirection === 'unshield' ? 'shielded' : 'transparent'
+  const fundingOptions = useZcashFundingOptions(
+    zcashBalance,
+    currentZcashAccount?.addresses,
+    currentWallet?.keySource,
+    currentNetwork,
+    !currentWallet?.privateKeyScope && preferredReceiveProvider !== 'near-confidential'
+  )
+  const shieldSources =
+    fixedDirection === 'shield' ? getZcashShieldSources(fundingOptions, zcashBalance) : []
+  const shieldSource =
+    shieldSources.find(item => item.address === publicAddress) ??
+    shieldSources.find(item => Number(item.available) > 0) ??
+    shieldSources[0]
+  const fixedZcashSource =
+    fixedDirection === 'unshield' ? 'shielded' : (shieldSource?.type ?? 'transparent')
   const fixedZcashSelfTransfer = fixedDirection
-    ? resolveZcashSelfTransfer(currentZcashAccount?.addresses, fixedZcashSource, currentNetwork)
+    ? resolveZcashSelfTransfer(
+        currentZcashAccount?.addresses,
+        fixedZcashSource,
+        currentNetwork,
+        shieldSource?.address
+      )
     : null
   const fixedZcashNativeAvailable = Boolean(
     fixedZcashSelfTransfer &&
@@ -1127,7 +1145,7 @@ function DepositWithdrawForm({
   const fixedZcashAvailable =
     fixedDirection === 'unshield'
       ? getFundingBalance(zcashBalance, 'shielded').available
-      : getShieldableTransparentBalance(zcashBalance)
+      : (shieldSource?.available ?? '0')
   const fixedNearZecAsset =
     fixedDirection === 'unshield' && zcashPublicAddress
       ? shieldAssets.find(item => item.asset.asset.id === zcashAssetId)
@@ -1208,13 +1226,15 @@ function DepositWithdrawForm({
     fixedZcashNativeAvailable
       ? migrationAddresses(currentNetwork, currentWallet, currentZcashAccount, 'shielded')
       : null
-  const destinations =
+  const publicAddresses =
     migrationTarget && fixedZcashSelfTransfer
-      ? unshieldDestinations(fixedZcashSelfTransfer.toAddress, migrationTarget)
-      : null
-  const selectedDestination =
-    destinations?.find(item => item.source === unshieldDestination) ?? destinations?.[0]
-  const unshieldMigration = selectedDestination?.migration ?? undefined
+      ? [migrationTarget.to, fixedZcashSelfTransfer.toAddress]
+      : shieldSources.map(item => item.address)
+  const selectedPublicAddress =
+    shieldSource?.address ??
+    (publicAddresses.includes(publicAddress) ? publicAddress : publicAddresses[0])
+  const unshieldMigration =
+    migrationTarget && migrationTarget.to === selectedPublicAddress ? migrationTarget : undefined
   const selected =
     (fixedZecForm
       ? null
@@ -2822,29 +2842,37 @@ function DepositWithdrawForm({
   const canChooseFixedProvider =
     fixedAvailableProviders['zcash-shield'] && fixedAvailableProviders['near-confidential']
   const openFixedProvider = canChooseFixedProvider ? () => setProviderPickerOpen(true) : undefined
+  const publicPicker = publicAddresses.length > 1 && (
+    <ZcashPublicAddressPicker
+      label={fixedDirection === 'shield' ? 'From' : 'To'}
+      accountName={accountName}
+      addresses={publicAddresses}
+      value={selectedPublicAddress}
+      onChange={setPublicAddress}
+      disabled={nativeReceiveState.reviewing || nativeReceiveState.busy}
+    />
+  )
   const fixedZecAccounts = fixedZecForm && (
     <div className="mt-3 space-y-2.5">
-      <BalanceTransferAccountCard
-        label="From"
-        accountName={accountName}
-        domain={from}
-        transparent={from === 'public'}
-        address={
-          fixedZcashSelfTransfer?.fromAddress ??
-          (from === 'public' ? (zcashPublicAddress ?? '') : '')
-        }
-        network="zcash"
-        provider={from === 'shield' ? 'zcash-shield' : null}
-        onAccountClick={from === 'shield' ? openFixedProvider : undefined}
-      />
-      {destinations && selectedDestination ? (
-        <UnshieldDestinationPicker
+      {fixedDirection === 'shield' && publicPicker ? (
+        publicPicker
+      ) : (
+        <BalanceTransferAccountCard
+          label="From"
           accountName={accountName}
-          destinations={destinations}
-          value={selectedDestination}
-          onChange={setUnshieldDestination}
-          disabled={nativeReceiveState.reviewing || nativeReceiveState.busy}
+          domain={from}
+          transparent={from === 'public'}
+          address={
+            fixedZcashSelfTransfer?.fromAddress ??
+            (from === 'public' ? (zcashPublicAddress ?? '') : '')
+          }
+          network="zcash"
+          provider={from === 'shield' ? 'zcash-shield' : null}
+          onAccountClick={from === 'shield' ? openFixedProvider : undefined}
         />
+      )}
+      {fixedDirection === 'unshield' && publicPicker ? (
+        publicPicker
       ) : (
         <BalanceTransferAccountCard
           label="To"
@@ -2926,7 +2954,7 @@ function DepositWithdrawForm({
       )}
       {fixedNativeRetryPath ? (
         <NativeZcashMoveForm
-          key={`${scopeKey}:${fixedDirection}:${fixedProvider}`}
+          key={`${scopeKey}:${fixedDirection}:${fixedProvider}:${shieldSource?.address}`}
           destination={
             fixedProvider === 'near-confidential'
               ? 'confidential'
@@ -2935,6 +2963,7 @@ function DepositWithdrawForm({
                 : 'shielded'
           }
           fundingSource={fixedZcashSource}
+          sourceAddress={shieldSource?.address}
           retryPath={fixedNativeRetryPath}
           asset={assetControl}
           accounts={fixedZecAccounts}
