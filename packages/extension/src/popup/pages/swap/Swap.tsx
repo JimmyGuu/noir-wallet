@@ -2037,11 +2037,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       : !swap.tokenIn || !swap.tokenOut
         ? null
         : shieldNativeZecSwap
-          ? !swap.isZecSource ||
-            !zcashSourceAddress ||
-            !nativeConfidentialDestinations.some(
-              asset => asset.asset.asset.id === swap.tokenOut?.assetId
-            )
+          ? !swap.isZecSource || !zcashSourceAddress
             ? 'A Confidential source and Zcash receive address are required'
             : null
           : requiresRecipientAddress || !resolvedRefundAddress
@@ -2430,13 +2426,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       initializedNativeDestinationScope.current = swapPreferenceScope
       if (saved && (swap.tokenOut?.assetId !== saved.assetId || swap.tokenOut.isDisplaySeed)) {
         swap.selectTokenOutForFlow(saved)
-      } else if (
-        !saved &&
-        swap.tokenIn &&
-        swap.tokenOut &&
-        !isSameSwapAsset(swap.tokenOut.assetId, preferredDestinationId)
-      ) {
-        swap.setTokenPair(swap.tokenIn, null)
       }
       return
     }
@@ -2457,9 +2446,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     swapPreferenceScope,
     swap.selectionReady,
     swap.isZecSource,
-    swap.tokenIn,
     swap.tokenOut,
-    swap.setTokenPair,
     swap.selectTokenOutForFlow,
     nativeConfidentialDestinationTokens,
     portfolio,
@@ -2475,7 +2462,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     shieldNativeZecSwap &&
     (!swapPreferencesHydrated ||
       !swap.selectionReady ||
-      (initializedNativeDestinationScope.current !== swapPreferenceScope &&
+      ((!activeSharedPair?.tokenOutId || !displayedDestinationToken) &&
+        initializedNativeDestinationScope.current !== swapPreferenceScope &&
         (!nativeIntentsCatalogSettled ||
           (swap.tokenOut?.assetId !== savedTokenSelection?.tokenOutId &&
             nativeConfidentialDestinationTokens.some(
@@ -3122,7 +3110,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         (isPrivateFunding && !privateFundingDestinationToken) ||
         recipientError !== null ||
         hasInvalidWalletAmount ||
-        (swap.isZecSource ? zcashAmountError !== null : walletSourcesLoading)
+        (swap.isZecSource
+          ? !ordinarySwapRequested && zcashAmountError !== null
+          : walletSourcesLoading)
     })
   }, [
     swap.tokenIn,
@@ -3148,6 +3138,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     walletActionMode.loading,
     destinationWalletActionMode.loading,
     hasInvalidWalletAmount,
+    ordinarySwapRequested,
     zcashAmountError,
     walletSourcesLoading,
     isPrivateFunding,
@@ -5327,7 +5318,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     }
     if (reverseSavedPublicPair && swapAccountScope && displayedSourceId && displayedDestinationId) {
       reverseSelection()
-      swap.resetSwap()
+      if (displayedSourceToken && displayedDestinationToken) {
+        swap.selectTokenPair(displayedDestinationToken, displayedSourceToken)
+      } else {
+        swap.resetSwap()
+      }
       useSwapPreferences.getState().setSavedTokenSelection(swapAccountScope, {
         tokenInId: displayedDestinationId,
         tokenInSymbol: displayedDestinationToken?.symbol ?? displaySharedPair?.tokenOutSymbol,
@@ -5400,10 +5395,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     swapAccountScope,
     displayedSourceId,
     displayedDestinationId,
-    displayedSourceToken?.symbol,
-    displayedDestinationToken?.symbol,
+    displayedSourceToken,
+    displayedDestinationToken,
     displaySharedPair?.tokenInSymbol,
     displaySharedPair?.tokenOutSymbol,
+    swap.selectTokenPair,
     swap.resetSwap,
     swap.retryTokenCatalog
   ])
@@ -5411,30 +5407,23 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const selectNativeZecSource = useCallback(
     (source: FundingSource, destination?: RheaSwapToken, address?: string) => {
       if (!shieldSwapSelected && sourceMode === 'private' && source !== 'shielded') return
-      const zec = swap.sourceTokens.find(isZecToken)
-      const zecAssetId = zec?.assetId ?? ZEC_ZCASH_ASSET
+      const zec = swap.getNativeZecSource()
+      if (!zec) return
       const targetScope = createSwapTokenPreferenceScope(
         effectiveWalletId,
         effectiveAccountId,
         currentNetwork
       )
-      const canKeepTarget = (token: (typeof swap.tokens)[number]) =>
-        token.assetId !== zecAssetId &&
-        (!shieldSwapSelected ||
-          resolveNativeZecIntentsDestination(
-            token,
-            portfolio,
-            currentNetwork,
-            nativeIntentsManagedAssets,
-            nativeIntentsCatalog,
-            nativeConfidentialDestinations
-          ) !== null)
       const targetToken =
-        destination ?? (swap.tokenOut && canKeepTarget(swap.tokenOut) ? swap.tokenOut : null)
+        destination ??
+        (!shieldSwapSelected && isZecToken(swap.tokenOut) ? swap.tokenIn : swap.tokenOut)
       if (targetScope) {
-        const preferences = useSwapPreferences.getState()
-        preferences.setSavedSwapToken(targetScope, 'in', { assetId: zecAssetId, symbol: 'ZEC' })
-        if (destination) preferences.setSavedSwapToken(targetScope, 'out', destination)
+        useSwapPreferences.getState().setSavedTokenSelection(targetScope, {
+          tokenInId: zec.assetId,
+          tokenInSymbol: zec.symbol,
+          tokenOutId: targetToken?.assetId ?? null,
+          tokenOutSymbol: targetToken?.symbol
+        })
       }
       quoteRequestSequence.current += 1
       reviewAfterQuoteRefresh.current = null
@@ -5447,8 +5436,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       swap.setDepositAddress('')
       swap.setQuoteError(null)
       swap.setIsQuoting(false)
-      if (zec) swap.selectTokenPairForModeChange(zec, targetToken)
-      else swap.clearTokenPairForFlow()
+      swap.selectTokenPair(zec, targetToken)
       clearMaximum()
       if (shieldSwapSelected) setSourceMode('main')
       setFundingSource(source)
@@ -5462,7 +5450,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       params.delete('nativeZecDestination')
       if (!useSharedSwapPair && targetToken) params.set('destination', targetToken.assetId)
       else params.delete('destination')
-      if (!useSharedSwapPair) params.set('source', zecAssetId)
+      if (!useSharedSwapPair) params.set('source', zec.assetId)
       else params.delete('source')
       params.delete('assetId')
       params.set(
@@ -5496,10 +5484,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       sourceMode,
       shieldSwapSelected,
       useSharedSwapPair,
-      portfolio,
-      nativeIntentsManagedAssets,
-      nativeIntentsCatalog,
-      nativeConfidentialDestinations,
       navigate
     ]
   )
@@ -5547,15 +5531,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               storageV2Account?.networks.some(
                 network => network.chain.id === resolveSwapRecipientChainId(token, currentNetwork)
               )) &&
-            (!shieldNativeZecSwap ||
-              resolveNativeZecIntentsDestination(
-                token,
-                portfolio,
-                currentNetwork,
-                nativeIntentsManagedAssets,
-                nativeIntentsCatalog,
-                nativeConfidentialDestinations
-              ) !== null) &&
             (!privateSwapRequested ||
               ((isZecToken(token) ? !swap.isZecSource : /^[1-9]\d*$/.test(token.rheaChainId)) &&
                 supportsPrivateDestination(token, 'private')))
@@ -5769,9 +5744,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       selectedSource,
       isZecDestination,
       zecDestinationType,
-      nativeIntentsManagedAssets,
-      nativeIntentsCatalog,
-      nativeConfidentialDestinations,
       balancesHidden,
       shieldNativeZecSwap,
       shieldSwapSelected,
@@ -6044,15 +6016,17 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   }
 
   useEffect(() => {
-    if (!shieldNativeZecSwap || !ordinarySwapRequested) return
-    const zec = swap.sourceTokens.find(isZecToken)
-    if (zec && swap.tokenIn?.assetId !== zec.assetId) swap.selectTokenIn(zec, false)
+    if (!shieldNativeZecSwap || !ordinarySwapRequested || !swap.selectionReady || swap.isZecSource)
+      return
+    const zec = swap.getNativeZecSource()
+    if (zec) swap.selectTokenIn(zec, false)
   }, [
     shieldNativeZecSwap,
     ordinarySwapRequested,
-    swap.tokenIn?.assetId,
-    swap.selectTokenIn,
-    swap.sourceTokens
+    swap.selectionReady,
+    swap.isZecSource,
+    swap.getNativeZecSource,
+    swap.selectTokenIn
   ])
 
   const [balanceDomainPending, startBalanceDomainTransition] = useTransition()

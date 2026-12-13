@@ -245,27 +245,22 @@ export function isSameSwapTokenRouteIdentity(
   )
 }
 
-function findReverseCatalogToken(
+function resolveReverseCatalogToken(
   catalog: readonly RheaSwapToken[],
   token: RheaSwapToken
 ): RheaSwapToken | undefined {
-  const matchesRoute = (candidate: RheaSwapToken) =>
+  const sameAddress = (candidate: RheaSwapToken) =>
     candidate.rheaChainId === token.rheaChainId &&
-    getRheaSwapTokenRouteAddress(candidate) === getRheaSwapTokenRouteAddress(token) &&
+    getRheaSwapTokenRouteAddress(candidate) === getRheaSwapTokenRouteAddress(token)
+  const matchesRoute = (candidate: RheaSwapToken) =>
+    sameAddress(candidate) &&
     candidate.decimals === token.decimals &&
     candidate.isNative === token.isNative
-  const exact = findSwapTokenInCatalog(catalog, token)
-  return (exact && matchesRoute(exact) ? exact : undefined) ?? catalog.find(matchesRoute)
-}
-
-function isWalletErc20SwapToken(token: RheaSwapToken): boolean {
-  if (token.isDisplaySeed || token.isNative || !/^[1-9]\d*$/.test(token.rheaChainId)) return false
-  const contract = token.rheaAddress.toLowerCase()
-  return (
-    /^0x[0-9a-f]{40}$/.test(contract) &&
-    token.contractAddress?.toLowerCase() === contract &&
-    token.assetId.toLowerCase() === `eip155:${token.rheaChainId}/erc20:${contract}`
-  )
+  const match = findSwapTokenInCatalog(catalog, token) ?? catalog.find(matchesRoute)
+  if (match) return match
+  return catalog.some(candidate => candidate.assetId === token.assetId || sameAddress(candidate))
+    ? undefined
+    : token
 }
 
 export async function loadReversedSwapPair(input: {
@@ -284,12 +279,8 @@ export async function loadReversedSwapPair(input: {
   const destinations =
     input.tokenIn.rheaChainId === input.tokenOut.rheaChainId ? sources : crossChainDestinations
   if (input.isCancelled()) return null
-  const tokenIn =
-    findReverseCatalogToken(sources, input.tokenOut) ??
-    (isWalletErc20SwapToken(input.tokenOut) ? input.tokenOut : undefined)
-  const tokenOut =
-    findReverseCatalogToken(destinations, input.tokenIn) ??
-    (isWalletErc20SwapToken(input.tokenIn) ? input.tokenIn : undefined)
+  const tokenIn = resolveReverseCatalogToken(sources, input.tokenOut)
+  const tokenOut = resolveReverseCatalogToken(destinations, input.tokenIn)
   if (!tokenIn || !tokenOut)
     throw new Error('This pair is unavailable in the reverse direction. Try another asset.')
   return { tokenIn, tokenOut }
@@ -331,6 +322,17 @@ export function getSwapCatalogChainForAsset(assetId?: string | null) {
   return RHEA_SWAP_CHAIN_CATALOG.find(
     chain => chain.blockchain === (aliases[blockchain] ?? blockchain)
   )
+}
+
+export function getNativeZecSwapToken(...catalogs: readonly (readonly RheaSwapToken[])[]) {
+  const chain = getSwapCatalogChainForAsset(ASSET_PRICE_SOURCE_ASSETS.zec)
+  const seed = chain && getSwapCatalogDisplaySeeds([chain.tokenListChainId])[0]
+  if (!seed) return undefined
+  for (const catalog of catalogs) {
+    const token = findSwapTokenForDisplaySeed(catalog, seed)
+    if (token) return token
+  }
+  return seed
 }
 
 export function buildInitialSwapCatalogPlan(options: SwapInitialCatalogOptions) {
