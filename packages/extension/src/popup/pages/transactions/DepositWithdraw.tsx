@@ -22,7 +22,8 @@ import { cn } from '@/lib/utils'
 import { classifyError } from '@/lib/errors'
 import {
   getSwapQuoteFailureMessage,
-  NO_SWAP_ROUTE_NOTICE
+  getSwapQuoteNotice,
+  isSwapRouteUnavailable
 } from '@/popup/services/swap-quote-error-message'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
@@ -1698,8 +1699,7 @@ function DepositWithdrawForm({
   const selectedEstimate = clusterSelected ? clusterEstimate : directEstimate
   const maxLoading = maxSelected && selectedEstimate.loading
   const clusterUnavailable = !clusterAvailable || clusterEstimate.error
-  const directUnavailable =
-    getSwapQuoteFailureMessage(directEstimate.errorMessage) === NO_SWAP_ROUTE_NOTICE
+  const directUnavailable = isSwapRouteUnavailable(directEstimate.errorMessage)
   const quoteMinimumError = useMemo(() => {
     if (!selected) return null
     const message = selectedEstimate.errorMessage
@@ -1730,11 +1730,7 @@ function DepositWithdrawForm({
     ((fundingRoute ? shieldAmountState?.amountRaw : amountState?.amountRaw)
       ? tokenFeeBalanceError
       : null) ??
-    (transferUnavailable
-      ? direction === 'main-to-private'
-        ? 'Deposit unavailable for this token. Try again later or select another token.'
-        : 'Withdrawal unavailable for this token. Try again later or swap to another token.'
-      : null)
+    (transferUnavailable ? getSwapQuoteFailureMessage(selectedEstimate.errorMessage) : null)
   useEffect(() => {
     if (clusterUnavailable || userPickedMethod.current || method === 'cluster') return
     setMethod('cluster')
@@ -1851,6 +1847,7 @@ function DepositWithdrawForm({
       setTo(domain)
     }
     setAmount('')
+    setShieldError(null)
     setDestinationAssetId(null)
     if (domain === 'shield' || from === 'shield' || to === 'shield') setMethod('directly')
     clearMaximum()
@@ -1995,6 +1992,7 @@ function DepositWithdrawForm({
     selectMaximum()
     setSelectedAssetId(selected.asset.asset.id)
     setAmount('')
+    setShieldError(null)
   }
 
   const scopeStillCurrent = () => {
@@ -2140,15 +2138,10 @@ function DepositWithdrawForm({
       return true
     } catch (error) {
       if (scopeStillCurrent() && latestShieldReviewKey.current === expectedKey) {
-        const message = error instanceof Error ? error.message : ''
-        const classifiedMessage = classifyError(error, {
+        const userMessage = getSwapQuoteFailureMessage(error, {
           source: selected.asset.metadata.symbol,
           fee: nativeFeeAsset?.metadata.symbol
-        }).userMessage
-        const userMessage =
-          message === 'Gas limit is below the estimated gas required'
-            ? 'Gas limit is below the estimated gas required. Edit the network fee and try again.'
-            : classifiedMessage
+        })
         setShieldError(userMessage)
         if (replacingReview) throw new Error(userMessage)
       }
@@ -2336,14 +2329,15 @@ function DepositWithdrawForm({
         if (!scopeStillCurrent() || latestShieldReviewKey.current !== shieldReviewKey) return
         updateFeeRefresh({ ...refresh, cancelled: true })
       }
-      if (!scopeStillCurrent() || latestShieldReviewKey.current !== shieldReviewKey) return
-      if (await prepareShield(next, true)) updateFeeRefresh(null)
     } catch (error) {
-      if (scopeStillCurrent()) setShieldError(classifyError(error).userMessage)
-      throw error
+      const message = classifyError(error).userMessage
+      if (scopeStillCurrent()) setShieldError(message)
+      throw new Error(message)
     } finally {
       if (scopeStillCurrent()) setCancellingShield(false)
     }
+    if (!scopeStillCurrent() || latestShieldReviewKey.current !== shieldReviewKey) return
+    if (await prepareShield(next, true)) updateFeeRefresh(null)
   }
 
   const exitForm = fixedShield?.onBack ?? goBack
@@ -2713,15 +2707,15 @@ function DepositWithdrawForm({
       {(!showNativeMove || !nativeReceiveState.reviewing) && (
         <PageHeader
           title={
-            receiveEntry
-              ? 'Receive'
-              : fixedDirection
-                ? actionLabel
-                : to === 'private'
-                  ? 'Deposit to Incognito'
-                  : from === 'private'
-                    ? 'Withdraw from Incognito'
-                    : actionLabel
+            receiveEntry ? (
+              'Receive'
+            ) : !fixedDirection && (to === 'private' || from === 'private') ? (
+              <span className="block text-center text-balance">
+                {to === 'private' ? 'Deposit to Incognito' : 'Withdraw from Incognito'}
+              </span>
+            ) : (
+              actionLabel
+            )
           }
           showBack
           onBack={exitForm}
@@ -2822,6 +2816,7 @@ function DepositWithdrawForm({
                     userEditedMove.current = true
                     if (selected) setSelectedAssetId(selected.asset.asset.id)
                     setAmount(next)
+                    setShieldError(null)
                     clearMaximum()
                   }
                 }
@@ -2990,9 +2985,10 @@ function DepositWithdrawForm({
                   />
                 </div>
               )}
+          </div>
+          <div className="page-footer space-y-2">
             {loadState === 'error' && !portfolio ? (
               <TransactionNotice
-                className="mt-2"
                 message="Assets could not be loaded."
                 onRetry={() => void refreshPortfolio(true, { forceDiscovery: true })}
               />
@@ -3001,18 +2997,21 @@ function DepositWithdrawForm({
               shieldConnection === 'required' &&
               !shieldConnecting ? (
               <TransactionNotice
-                className="mt-2"
-                message={shieldError ?? 'Shield balance unavailable.'}
+                message={shieldError ?? shieldBalanceError ?? 'Shield balance unavailable.'}
                 onRetry={() => void refreshShield(shieldNeedsAuthorization)}
                 retryLabel={shieldNeedsAuthorization ? 'Connect' : 'Refresh balances'}
               />
             ) : transferError ? (
-              <TransactionNotice className="mt-2" message={transferError} tone="warning" />
+              <TransactionNotice
+                message={transferError}
+                tone={getSwapQuoteNotice(transferError) ? 'muted' : 'warning'}
+              />
             ) : shieldError && !activeShieldReview && shieldConnection !== 'required' ? (
-              <TransactionNotice className="mt-2" message={shieldError} />
+              <TransactionNotice
+                message={shieldError}
+                tone={getSwapQuoteNotice(shieldError) ? 'muted' : 'error'}
+              />
             ) : null}
-          </div>
-          <div className="page-footer">
             <Button
               size="wallet"
               className="w-full"
@@ -3189,6 +3188,7 @@ function DepositWithdrawForm({
             if (receiveEntry && key !== zcashAssetId) setReceiveFundingSource('transparent')
             setDestinationAssetId(null)
             setAmount('')
+            setShieldError(null)
             clearMaximum()
             setAssetPickerOpen(false)
           }}

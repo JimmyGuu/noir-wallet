@@ -1,6 +1,7 @@
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { normalizeZcashTransparentRecipient } from '@/core/zcash/address'
 import { formatInsufficientBalance } from '@/lib/format'
+import { InsufficientBalanceError } from '@/lib/errors'
 import { EvmWalletClientError } from './evm-wallet-client'
 
 export type EvmSendSourceMode = 'main' | 'private'
@@ -304,7 +305,7 @@ export function resolveEvmNativeMaximumAmount(
     throw new Error('Invalid EVM maximum amount input')
   }
   const maximum = BigInt(availableRaw) - BigInt(maximumFeeRaw)
-  if (maximum <= 0n) throw new Error(formatInsufficientBalance(nativeSymbol))
+  if (maximum <= 0n) throw new InsufficientBalanceError(nativeSymbol)
   return maximum.toString()
 }
 export function getEvmSendPrepareError(error: unknown, nativeSymbol?: string): string {
@@ -314,10 +315,9 @@ export function getEvmSendPrepareError(error: unknown, nativeSymbol?: string): s
   if (error.code === 'network-unavailable') {
     return 'The network is unavailable. Check your connection and try again.'
   }
-  if (error.code === 'nonce-recovery-required') {
-    return 'An earlier transaction needs attention. Open Activity to resolve its nonce before sending.'
+  if (error.code === 'nonce-recovery-required' || error.code === 'nonce-queue-unavailable') {
+    return 'Check your pending transactions in Activity before sending.'
   }
-  if (error.code === 'nonce-queue-unavailable') return error.message
   if (error.code === 'account-unavailable') return 'This wallet does not have an EVM account.'
   if (error.code === 'expired') return 'The review expired. Prepare the transfer again.'
   if (error.code === 'review-unavailable') {

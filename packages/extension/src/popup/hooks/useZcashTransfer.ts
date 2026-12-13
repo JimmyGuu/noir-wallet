@@ -12,7 +12,7 @@ import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { carryQuotePreview } from '@/popup/hooks/useQuoteReview'
 import { rheaQuoteTerms } from '@/popup/services/quote-review'
-import { getSwapQuoteNotice } from '@/popup/services/swap-quote-error-message'
+import { getSwapQuoteNotice, NO_SWAP_ROUTE_NOTICE } from '@/popup/services/swap-quote-error-message'
 import { openHardwareSignAndWait, openHardwareSignTab } from '@/lib/hardware-tab'
 import { isSidePanelSurface } from '@/lib/extension-display-mode'
 import { toast } from '@/store/toast-store'
@@ -1374,7 +1374,8 @@ export function useZcashTransfer({
           ? {
               message: privatePreviewNotice ?? privatePreviewError,
               tone: privatePreviewNotice ? ('muted' as const) : undefined,
-              onRetry: retryPrivatePreview
+              onRetry:
+                privatePreviewNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryPrivatePreview
             }
           : null
     },
@@ -1422,7 +1423,7 @@ export function useZcashTransfer({
                   ? {
                       message: moveQuoteNotice ?? moveQuoteError ?? 'Quote expired.',
                       tone: !moveQuoteError || moveQuoteNotice ? ('muted' as const) : undefined,
-                      onRetry: moveQuoteError || moveQuote ? retryMoveQuote : undefined
+                      onRetry: moveQuoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryMoveQuote
                     }
                   : null
                 : reviewInsufficient && amountErrorCopy

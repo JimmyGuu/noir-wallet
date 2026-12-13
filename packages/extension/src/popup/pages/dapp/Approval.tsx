@@ -30,6 +30,8 @@ import type { AddressType } from '@/types/wallet'
 
 import { cn } from '@/lib/utils'
 import { classifyError, getResponseErrorMessage } from '@/lib/errors'
+import { TRANSACTION_PENDING_MESSAGE } from '@/lib/transaction-status-copy'
+import { getZcashTransactionFailureMessage } from '@/popup/services/zcash-transaction-completion'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import {
   hasEnoughTransparentBalanceToShield,
@@ -738,9 +740,9 @@ export function Approval() {
             if (msg.success) {
               updateStep('submitted', { txHash: msg.txHash })
             } else if (msg.completionPending === true) {
-              updateStep('pending', { error: msg.error })
+              updateStep('pending', { error: TRANSACTION_PENDING_MESSAGE })
             } else {
-              updateStep('failed', { error: msg.error })
+              updateStep('failed', { error: getZcashTransactionFailureMessage(msg.error) })
             }
           }
         }

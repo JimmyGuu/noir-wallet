@@ -403,7 +403,7 @@ it('returns safe editable approval failures and logs the original terminal error
   Object.defineProperty(staleNonce, 'cause', { value: original })
   const expired = new KeyringError('SIGNING_COMMAND_EXPIRED', 'internal signing details')
   for (const [error, loggedError, expected] of [
-    [staleNonce, original, /nonce changed/],
+    [staleNonce, original, /recent transactions changed/],
     [expired, expired, /signing expired/]
   ]) {
     await t.test(error.code, async subtest => {
@@ -986,77 +986,30 @@ it('keeps actionable quote errors and omits nested provider metadata', () => {
   )
   assert.equal(getRheaSwapErrorMessage(error), 'Minimum swap amount is $1,000.')
   assert.equal(
-    getRheaSwapErrorMessage(new RheaSwapClientError('{invalid response')),
-    'Request failed. Error details unavailable.'
+    getSwapQuoteFailureMessage(new Error('Shield balance is insufficient')),
+    'Insufficient balance for this transaction.'
   )
-  assert.equal(
-    getSwapQuoteFailureMessage(
-      new Error(
-        'No confidential route available: quote failed (400): {"msg":"transport timeout","reason":"quote_timeout"}'
-      )
-    ),
-    'Request timed out.'
-  )
-  assert.equal(
-    getSwapQuoteFailureMessage(new Error('Temporary swap limits: minimum swap amount is $1,000')),
-    'Minimum swap amount is $1,000.'
-  )
-  assert.equal(getSwapQuoteFailureMessage(new Error('Shield balance is insufficient')), null)
-  assert.equal(getSwapQuoteFailureMessage(new Error('Confidential quote has expired')), null)
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError('{"message":"Request timed out","path":"/internal"}')
-    ),
-    'Request timed out.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError(
-        'No confidential route available: quote failed (400): {"msg":"transport timeout","code":"QUOTE_TIMEOUT","reason":"quote_timeout","retryAfter":6500}'
-      )
-    ),
-    'Request timed out.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError(
-        'No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}'
-      )
-    ),
-    'No route found. Try a different amount or token.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError(
-        'No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}'
-      )
-    ),
-    'Request timed out.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError(
-        'Cross-chain quote failed: {"code":-1,"errorCode":"QUOTE_TIMEOUT","reason":"quote_timeout","msg":"Cross-chain quote failed: nearintents: quote transport timeout after 6s; preswap: pre-swap route does not yet support fromChain=zcash","retryAfterMs":6500}'
-      )
-    ),
-    'Request timed out.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError('No confidential route available: Cross-chain quote failed')
-    ),
-    'No route found. Try a different amount or token.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(new RheaSwapClientError('confidential_route_unavailable')),
-    'No route found. Try a different amount or token.'
-  )
-  assert.equal(
-    getRheaSwapErrorMessage(
-      new RheaSwapClientError('Quote response does not contain a valid best route')
-    ),
-    'No route found. Try a different amount or token.'
-  )
+  assert.equal(getSwapQuoteFailureMessage(new Error('Confidential quote has expired')), 'Quote expired.')
+  const pairUnavailable = 'Quoting for this pair is not available'
+  for (const [message, retryable] of [
+    [pairUnavailable, false],
+    ['HTTP 400: ' + JSON.stringify({ message: pairUnavailable, path: '/v0/quote' }), false],
+    ['confidential_route_unavailable', false],
+    ['Quote response does not contain a valid best route', false],
+    ['No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}', false],
+    ['No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}', true],
+    ['{invalid response', true],
+    ['unknown upstream error: requestId=abc', true],
+    ['fetch failed', true],
+    ['gRPC transport error: UNAVAILABLE', true]
+  ]) {
+    const notice = 'No route found. Try a different amount or token.'
+    assert.equal(getSwapQuoteFailureMessage(new Error(message)), notice)
+    assert.deepEqual(getRheaSwapQuoteFailure(new RheaSwapClientError(message)), {
+      message: notice,
+      retryable
+    })
+  }
 })
 
 it('keeps a quote timeout retryable when a successful HTTP response also mentions an unsupported route', async () => {
@@ -1080,8 +1033,10 @@ it('keeps a quote timeout retryable when a successful HTTP response also mention
     const runtimeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
     assert.equal(runtimeMessage, 'quote_timeout')
     const popupError = new RheaSwapClientError(runtimeMessage)
-    assert.equal(getRheaSwapErrorMessage(popupError), 'Request timed out.')
-    assert.equal(classifyError(popupError).retryable, true)
+    assert.deepEqual(getRheaSwapQuoteFailure(popupError), {
+      message: 'No route found. Try a different amount or token.',
+      retryable: true
+    })
     return true
   })
 })
@@ -1143,27 +1098,11 @@ it('preserves the price-moved reason from a RHEA HTTP 400 build for re-quoting',
       if (expectedMessage === priceMoved) {
         assert.equal(error.code, 'PRICE_MOVED')
         assert.equal(error.retryable, false)
-        assert.equal(getRheaSwapErrorMessage(popupError), priceMoved)
+        assert.equal(getRheaSwapErrorMessage(popupError), 'The price changed. Get a new quote.')
       }
       return true
     })
   }
-})
-
-it('keeps quote connection failures retryable with the standard quote notice', () => {
-  assert.deepEqual(getRheaSwapQuoteFailure(new RheaSwapClientError('fetch failed')), {
-    message: 'No route found. Try a different amount or token.',
-    retryable: true
-  })
-  const error = new RheaSwapClientError('gRPC transport error: UNAVAILABLE')
-  assert.deepEqual(getRheaSwapQuoteFailure(error), {
-    message: 'No route found. Try a different amount or token.',
-    retryable: true
-  })
-  assert.equal(
-    getRheaSwapErrorMessage(error),
-    'Network connection failed. Please check your internet and try again.'
-  )
 })
 
 it('uses public catalogs and retries authenticated RHEA quotes without replaying writes', async () => {
@@ -1325,10 +1264,6 @@ it('keeps provider minimums from multiple route failures without returning provi
   assert.equal(getRheaSwapMinimumAmountMessage('Request timed out'), null)
   assert.equal(getRheaSwapMinimumAmountMessage('minimum swap amount is $123456789012345'), null)
   assert.equal(getRheaSwapMinimumAmountMessage('minimum swap amount is $1,000.1234567'), null)
-  assert.equal(
-    getRheaSwapErrorMessage(new RheaSwapClientError('Request timed out')),
-    'Request timed out.'
-  )
 })
 
 it('identifies native gas insufficiency in Swap and Transfer without hiding unrelated failures', () => {
@@ -1341,11 +1276,11 @@ it('identifies native gas insufficiency in Swap and Transfer without hiding unre
     const error = new Error(message)
     assert.equal(
       getRheaSwapErrorMessage(error),
-      'Insufficient native balance for the amount and network fee.'
+      'Not enough balance to cover the amount and network fee.'
     )
     assert.equal(classifyError(error).retryable, false)
   }
-  assert.equal(getRheaSwapErrorMessage(new Error('Request timed out')), 'Request timed out.')
+  assert.equal(getRheaSwapErrorMessage(new Error('Request timed out')), 'No route found. Try a different amount or token.')
 })
 
 it('keeps Shield native ZEC swap on shielded funding without merging confidential balances', () => {

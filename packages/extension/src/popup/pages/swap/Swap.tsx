@@ -255,6 +255,7 @@ import { resolveEffectiveActiveAccountIdentity } from '@/popup/lib/effective-act
 import {
   getRheaSwapErrorMessage,
   getRheaSwapQuoteFailure,
+  getSwapSubmissionErrorMessage,
   getSwapPrepareRequoteMessage,
   retrySwapRead,
   rheaSwapClient
@@ -1030,7 +1031,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     revision: number
     tokens: readonly RheaSwapToken[]
     failedChainIds: readonly number[]
-    error: string | null
   } | null>(null)
   useEffect(() => {
     if (!crossChainSendRequested || !selectedSendDestination) return
@@ -1049,18 +1049,16 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             key: sendDestinationCatalogKey,
             revision: sendDestinationCatalogRevision,
             tokens: catalog.tokens,
-            failedChainIds: catalog.failedChainIds,
-            error: null
+            failedChainIds: catalog.failedChainIds
           })
       })
-      .catch(error => {
+      .catch(() => {
         if (!cancelled)
           setSendDestinationCatalog({
             key: sendDestinationCatalogKey,
             revision: sendDestinationCatalogRevision,
             tokens: [],
-            failedChainIds: [selectedSendDestination.descriptor.tokenListChainId],
-            error: getRheaSwapErrorMessage(error)
+            failedChainIds: [selectedSendDestination.descriptor.tokenListChainId]
           })
       })
     return () => {
@@ -1502,9 +1500,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       .catch(error => {
         if (!cancelled) {
           console.error(error)
-          swap.setQuoteError(
-            error instanceof Error ? error.message : 'Swap continuation is unavailable'
-          )
+          swap.setQuoteError('Could not resume this swap. Check Activity for the latest status.')
         }
       })
     return () => {
@@ -3616,7 +3612,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         } catch (error) {
           if (nativeIntentsRequestRef.current?.key !== key) return
           const failure = getRheaSwapQuoteFailure(error)
-          console.error(error)
           swap.setQuoteError(failure.message)
           setQuoteRetryable(failure.retryable)
           setViewStep('input')
@@ -4001,7 +3996,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (requestSequence === quoteRequestSequence.current) {
           if (newlyQuoted && resultToReview)
             await rheaSwapClient.discard(resultToReview.quoteHandle).catch(() => {})
-          console.error(error)
           await discardPreparedQuoteTransfer()
           if (requestSequence !== quoteRequestSequence.current) return
           const quoteFailure =
@@ -4567,7 +4561,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (!isCurrentReview()) return
         console.error(error)
         if (error instanceof ZcashFeeQuoteExpiredError) refreshFee()
-        else setTransferPreparationError(classifyError(error).userMessage)
+        else setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
         setIsSending(false)
         feeConfirmationInFlight.current = false
@@ -4676,8 +4670,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           setIsPrivateFundingSubmitting(false)
         }
         console.error(error)
-        const message = getRheaSwapErrorMessage(error)
-        setTransferPreparationError(message)
+        setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
         setIsSending(false)
       }
@@ -4839,7 +4832,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             }
           } catch (error) {
             console.error(error)
-            setTransferPreparationError(classifyError(error).userMessage)
+            setTransferPreparationError(getSwapSubmissionErrorMessage(error))
           } finally {
             setIsSending(false)
           }
@@ -4887,7 +4880,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           if (result.step === 'failed' && result.error) console.error(result.error)
         } catch (cause) {
           console.error(cause)
-          result = { step: 'failed', error: classifyError(cause).userMessage }
+          result = { step: 'failed', error: getSwapSubmissionErrorMessage(cause) }
         } finally {
           setIsSending(false)
         }
@@ -4964,7 +4957,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               step: 'failed',
               amount: swap.amountIn,
               customTitle: 'Swap Failed',
-              customDescription: result.error || 'Failed to send ZEC to deposit address.',
               error: result.error
             },
             resultReturnPath
@@ -5180,8 +5172,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           return
         }
         console.error(error)
-        const message = getRheaSwapErrorMessage(error)
-        setTransferPreparationError(message)
+        setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
         feeConfirmationInFlight.current = false
         setIsSending(false)
@@ -5509,7 +5500,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       })
       .catch(error => {
         if (activeReverseContext.current === context) {
-          console.error(error)
           setReverseFailure({ context, message: getRheaSwapErrorMessage(error) })
         }
       })
@@ -6084,7 +6074,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         setLiveQuoteKey(null)
         swap.setAmountOut('')
         const quoteFailure = getRheaSwapQuoteFailure(error)
-        console.error(error)
         setQuoteRetryable(quoteFailure.retryable)
         swap.setQuoteError(quoteFailure.message)
       }
@@ -7151,7 +7140,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         sendDestinationCatalog?.key === sendDestinationCatalogKey &&
         destinationDescriptor &&
         sendDestinationCatalog.failedChainIds.includes(destinationDescriptor.tokenListChainId)
-          ? (sendDestinationCatalog.error ?? 'Could not load tokens on this network.')
+          ? 'Could not load tokens on this network.'
           : null
       const destinationTokenMissing = Boolean(
         selectedSendDestination &&

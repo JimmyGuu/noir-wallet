@@ -8,7 +8,8 @@ import type { CreateExternalShieldDepositInput } from '@/core/services/confident
 import { ExternalShieldDepositError } from '@/core/services/confidential-funding/confidential-external-deposit'
 import { isAccountNetworkEnabled } from '@/core/wallet/account-network-selection'
 import { mergeShieldedReceiveAddressHistory } from '@/core/wallet/shielded-address-history'
-import { developmentErrorArgs } from '@/lib/logger'
+import { logger } from '@/lib/logger'
+import { ConfidentialFundingApiError } from '@/services/confidential/confidential-http'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
@@ -257,15 +258,8 @@ export function routeConfidentialFundingMessage(
   void operation
     .then(result => sendResponse({ result }))
     .catch(error => {
-      console.error(
-        '[Confidential Funding] Request failed',
-        {
-          operation: message.type,
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-          ...(error instanceof ExternalShieldDepositError ? { failureStage: error.stage } : {})
-        },
-        ...developmentErrorArgs(error)
-      )
+      if (!(error instanceof ConfidentialFundingApiError))
+        logger.error(`[Confidential Funding] ${message.type} failed`, undefined, undefined, error)
       sendResponse({
         error: error instanceof Error ? error.message : 'Confidential funding request failed',
         ...(error instanceof ExternalShieldDepositError ? { depositStage: error.stage } : {})

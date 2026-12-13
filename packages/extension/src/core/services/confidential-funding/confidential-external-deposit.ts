@@ -1,3 +1,4 @@
+import { NO_SWAP_ROUTE_NOTICE } from '../rhea-swap/rhea-swap-error'
 import type { Network } from '@/types'
 import type { ConfidentialQuote } from './confidential-funding-model'
 import { parseAccountId } from '@/core/accounts/domain'
@@ -90,8 +91,6 @@ export function externalShieldDepositFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   if (message === 'Wallet is locked' || message === 'Credential is not unlocked')
     return 'Unlock your wallet, then try again.'
-  if (message === 'Quoting for this pair is not available')
-    return 'This token and network are temporarily unavailable. Try again or select another network.'
   if (
     message === 'External Shield deposit asset catalog changed' ||
     message === 'External Shield deposit request is invalid'
@@ -110,7 +109,7 @@ export function externalShieldDepositFailureMessage(error: unknown): string {
   const stage = (error as { depositStage?: unknown } | null)?.depositStage
   if (stage === 'account')
     return 'Could not access this account. Unlock your wallet again and retry.'
-  if (stage === 'quote') return 'Could not get a receiving address from the provider. Try again.'
+  if (stage === 'quote') return NO_SWAP_ROUTE_NOTICE
   if (stage === 'authorization') return 'Could not connect this account to the provider. Try again.'
   if (stage === 'storage') return 'Could not save the receiving address. Try again.'
   return 'Receiving address unavailable. Try again.'

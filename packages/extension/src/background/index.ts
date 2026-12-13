@@ -224,7 +224,10 @@ import {
   readRheaZcashTransferDeadline,
   recoverRheaWithdrawActivity
 } from './rhea-swap'
-import { getSafeRheaSwapRuntimeErrorMessage } from '@/core/services/rhea-swap/rhea-swap-error'
+import {
+  getSafeRheaSwapRuntimeErrorMessage,
+  RheaSwapHttpError
+} from '@/core/services/rhea-swap/rhea-swap-error'
 import { resolveRheaSwapCanonicalAssetId } from '@/core/services/rhea-swap/rhea-swap-asset-identity'
 import {
   assertPrivateQuoteRoute,
@@ -4683,7 +4686,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       })
       .catch(error => {
         const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
-        console.error(getErrorCause(error))
+        if (!(error instanceof RheaSwapHttpError)) console.error(getErrorCause(error))
         sendResponse({ error: safeMessage })
       })
     return true
@@ -8425,7 +8428,7 @@ async function handleBackgroundZcashTx(params: {
         .catch(() => {})
       return
     }
-    logger.error(`${actionLabel} failed:`, walletId, accountId)
+    logger.error(`${actionLabel} failed:`, walletId, accountId, error)
 
     const rawMessage = error?.message || `${actionLabel} failed`
     const userMessage = getRetryableWalletRpcUserMessage(rawMessage)
