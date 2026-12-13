@@ -47,7 +47,6 @@ import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
 import { needsShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
-import { getSwapQuoteNotice } from '@/popup/services/swap-quote-error-message'
 import { ShieldTokenPicker } from '@/popup/components/tokens/ShieldTokenPicker'
 import { useTokenSelectorReady } from '@/popup/hooks/useTokenSelectorWindow'
 import { TokenSelectorDialog } from '@/popup/components/tokens/TokenSelectorDialog'
@@ -74,7 +73,7 @@ import { resolveManagedIntentsCatalog } from '@/popup/services/intents-asset-man
 import { findSavedSwapToken, isSameSwapAsset } from '@/popup/services/swap-token-selection'
 import {
   getSwapQuoteFailureMessage,
-  isSwapQuoteTimeout,
+  getSwapQuoteNotice,
   NO_SWAP_ROUTE_NOTICE
 } from '@/popup/services/swap-quote-error-message'
 import {
@@ -112,13 +111,6 @@ import {
   quoteReviewPrimaryAction,
   shieldSwapPreviewTerms
 } from '@/popup/services/quote-review'
-
-function shieldSwapQuoteErrorMessage(cause: unknown): string {
-  const quoteMessage = getSwapQuoteFailureMessage(cause)
-  return isSwapQuoteTimeout(cause)
-    ? NO_SWAP_ROUTE_NOTICE
-    : (quoteMessage ?? (cause instanceof Error ? cause.message : 'Swap quote unavailable'))
-}
 
 interface ShieldSwapProps {
   readonly active: boolean
@@ -756,7 +748,7 @@ function ShieldSwapForm({
     } catch (cause) {
       if (draftStillCurrent()) {
         quoteReview.reset()
-        setError(shieldSwapQuoteErrorMessage(cause))
+        setError(getSwapQuoteFailureMessage(cause))
       }
     } finally {
       if (scopeStillCurrent() && reviewRequestId.current === requestId) setBusy(false)
@@ -856,7 +848,7 @@ function ShieldSwapForm({
           setPrepared(null)
           quoteReview.reset()
         }
-        setError(shieldSwapQuoteErrorMessage(cause))
+        setError(getSwapQuoteFailureMessage(cause))
       }
     } finally {
       if (scopeStillCurrent() && reviewRequestId.current === requestId) {
@@ -896,8 +888,7 @@ function ShieldSwapForm({
       quoteReview.reset()
       setUncertain(false)
     } catch (cause) {
-      if (scopeStillCurrent())
-        setError(cause instanceof Error ? cause.message : 'Unable to cancel review')
+      if (scopeStillCurrent()) setError(classifyError(cause).userMessage)
     } finally {
       if (scopeStillCurrent()) setBusy(false)
     }
@@ -941,7 +932,7 @@ function ShieldSwapForm({
         if (!scopeStillCurrent()) return
         if (state === 'prepared') {
           setUncertain(false)
-          setError(cause instanceof Error ? cause.message : 'Swap could not start')
+          setError(classifyError(cause).userMessage)
         } else if (state === 'pending') {
           setUncertain(true)
           setError('Swap status is pending. Check status before trying again.')
@@ -1226,7 +1217,7 @@ function ShieldSwapForm({
             error || (needsNewQuote && !refreshingReview) ? (
               <TransactionNotice
                 className="mt-3"
-                message={error ? classifyError(error).userMessage : 'Quote expired.'}
+                message={error || 'Quote expired.'}
                 tone={error ? 'error' : 'muted'}
               />
             ) : undefined
@@ -1340,11 +1331,8 @@ function ShieldSwapForm({
         {error || balanceError ? (
           <TransactionNotice
             className="mt-3"
-            tone={error ? 'error' : 'warning'}
-            message={
-              classifyError(error || balanceError, { source: from?.asset.metadata.symbol })
-                .userMessage
-            }
+            tone={error === NO_SWAP_ROUTE_NOTICE ? 'muted' : error ? 'error' : 'warning'}
+            message={error || balanceError}
             onRetry={balanceError && !error ? () => void refreshBalances() : undefined}
             retrying={connecting}
           />
@@ -1366,12 +1354,9 @@ function ShieldSwapForm({
           <TransactionNotice
             className="mt-3"
             tone={previewNotice ? 'muted' : 'warning'}
-            message={
-              previewNotice ??
-              classifyError(previewError, { source: from?.asset.metadata.symbol }).userMessage
-            }
+            message={previewNotice ?? previewError}
             onRetry={
-              noRoute
+              previewNotice === NO_SWAP_ROUTE_NOTICE
                 ? undefined
                 : previewError === CONFIDENTIAL_PREVIEW_CONNECTION_ERROR
                   ? () => void refreshBalances()

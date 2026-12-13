@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import type { PortfolioAssetView, PortfolioChainView, PortfolioReadModel } from '@/core/portfolio'
 import { getAccountDisplayName } from '@/lib/format'
 import { formatSendFiatValue } from '@/popup/services/send-transfer-model'
+import { InsufficientBalanceError } from '@/lib/errors'
 import {
   EvmWalletClientError,
   evmWalletClient,
@@ -878,7 +879,7 @@ export function useEvmSendTransfer({
         summary.fields.from.toLowerCase() !== sourceAddress.toLowerCase()
       ) {
         await rejectPrepared(value)
-        setError('The wallet returned an invalid EVM review.')
+        setError('Check the sending account and review the transfer again.')
         return
       }
       const feeRaw = summary.fields.maximumFeeWei
@@ -981,7 +982,7 @@ export function useEvmSendTransfer({
         nativeAvailableRaw,
         nativeSymbol: nativeCurrencySymbol
       })
-      if (balanceError) throw new Error(balanceError)
+      if (balanceError) throw new InsufficientBalanceError(nativeCurrencySymbol)
 
       if (probe) {
         await evmWalletClient.rejectTransfer(probe.graph.root.id).catch(() => {})
@@ -1019,14 +1020,11 @@ export function useEvmSendTransfer({
       if (replacement) {
         await evmWalletClient.rejectTransfer(replacement.graph.root.id).catch(() => {})
       }
-      const message =
-        !(cause instanceof Error) ||
-        (cause instanceof EvmWalletClientError && cause.code === 'insufficient-funds')
-          ? getEvmSendPrepareError(cause, nativeCurrencySymbol)
-          : cause.message
       if (reviewAttempt.current.isCurrent(attempt) && currentIntent.current === current.intentKey) {
-        setError(message)
-        throw new Error(message)
+        if (cause instanceof EvmWalletClientError && cause.code === 'insufficient-funds') {
+          throw new InsufficientBalanceError(nativeCurrencySymbol)
+        }
+        throw cause
       }
     } finally {
       if (reviewAttempt.current.isCurrent(attempt)) setUpdatingFee(false)

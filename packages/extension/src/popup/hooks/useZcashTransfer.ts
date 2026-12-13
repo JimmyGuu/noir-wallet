@@ -1330,7 +1330,7 @@ export function useZcashTransfer({
               ? {
                   message: moveQuoteNotice ?? moveQuoteError ?? 'Quote expired.',
                   tone: !moveQuoteError || moveQuoteNotice ? ('muted' as const) : undefined,
-                  onRetry: moveQuoteError || moveQuote ? retryMoveQuote : undefined
+                  onRetry: moveQuoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryMoveQuote
                 }
               : null
             : reviewInsufficient && amountErrorCopy
@@ -1515,7 +1515,8 @@ export function useZcashTransfer({
           ? {
               message: privatePreviewNotice ?? privatePreviewError,
               tone: privatePreviewNotice ? ('muted' as const) : undefined,
-              onRetry: privateRouteUnavailable ? undefined : retryPrivatePreview
+              onRetry:
+                privatePreviewNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryPrivatePreview
             }
           : null
     },

@@ -2,8 +2,7 @@ import { MIN_SHIELDING_BALANCE_MESSAGE } from './shielding'
 import { isRpcEndpointError } from '@/lib/errors'
 
 export const WALLET_BUSY_MESSAGE = 'Wallet is temporarily busy. Please try again in a moment.'
-export const RPC_ENDPOINT_UNAVAILABLE_MESSAGE =
-  'The wallet RPC endpoint is unavailable. Try again or switch RPC endpoint in Settings.'
+export const RPC_ENDPOINT_UNAVAILABLE_MESSAGE = 'Could not connect to Zcash. Try again in a moment.'
 
 export function isSyncBusyError(message: string): boolean {
   return message.includes('SYNC_BUSY')

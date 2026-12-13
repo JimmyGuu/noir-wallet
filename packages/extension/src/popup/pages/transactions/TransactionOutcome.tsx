@@ -10,13 +10,15 @@ import {
   getConfirmationFailureResultCopy,
   getConfirmedTransactionResultCopy,
   getStandardTransactionResultCopy,
-  getSubmittedTransactionResultCopy
+  getSubmittedTransactionResultCopy,
+  TRANSACTION_PENDING_MESSAGE
 } from '@/lib/transaction-status-copy'
+import { getZcashTransactionFailureMessage } from '@/popup/services/zcash-transaction-completion'
 import {
   getTransactionRecoveryAction,
   resolveWalletSnapshotRecoveryTarget
 } from '@/lib/transaction-replacement'
-import { classifyError, isWalletSnapshotRecoveryError } from '@/lib/errors'
+import { isWalletSnapshotRecoveryError } from '@/lib/errors'
 import { isWalletSnapshotIntegrityError } from '@/lib/wallet-snapshot-errors'
 import { inspectWalletDb, loadTransactions, loadWalletDb } from '@/lib/indexed-db'
 import { openModal } from '@/popup/provider/ModalManager'
@@ -472,15 +474,18 @@ export function TransactionOutcome() {
       ) {
         if (message.error) {
           const outcomeStep = message.completionPending === true ? 'pending' : 'failed'
+          const error =
+            outcomeStep === 'pending'
+              ? TRANSACTION_PENDING_MESSAGE
+              : getZcashTransactionFailureMessage(message.error, message.errorCode)
           const copy = getStandardTransactionResultCopy(outcomeStep, {
             shield: currentData.customTitle?.includes('Shield'),
-            error:
-              outcomeStep === 'failed' ? classifyError(message.error).userMessage : message.error
+            error
           })
           updateStep(
             outcomeStep,
             {
-              error: message.error,
+              error,
               customTitle: copy.title,
               customDescription: copy.description
             },
@@ -745,10 +750,8 @@ export function TransactionOutcome() {
         message: progress.message,
         status: result.status
       })
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Confidential funding could not continue'
-      )
+    } catch {
+      toast.error('Could not resume the transfer. Check its status before trying again.')
     } finally {
       setResumingConfidentialFunding(false)
     }

@@ -12,9 +12,12 @@ import type {
 import type { ZcashOperationAnalyticsContext } from '@/lib/analytics/operations'
 import { WALLET_CONFIG } from '@/config/wallet'
 import type { FeeTier } from '@/config/fee'
-import { classifyError, getResponseErrorMessage } from '@/lib/errors'
+import { getResponseErrorMessage } from '@/lib/errors'
 import { sanitizeMemoForRecipient } from '@/lib/zcash-memo'
-import { waitForZcashTxCompleted } from '@/popup/services/zcash-transaction-completion'
+import {
+  getZcashTransactionFailureMessage,
+  waitForZcashTxCompleted
+} from '@/popup/services/zcash-transaction-completion'
 import { TimeoutError } from '@/lib/async-utils'
 import { TRANSACTION_PENDING_MESSAGE } from '@/lib/transaction-status-copy'
 import { isValidAddTransactionResponse } from '@/lib/transaction-record-response'
@@ -329,7 +332,7 @@ export function useTransaction(): UseTransactionReturn {
         const errorMessage =
           expectedAccountKey && err instanceof Error && err.message === accountChangedMessage
             ? err.message
-            : classifyError(err).userMessage
+            : getZcashTransactionFailureMessage(err)
 
         if (tx)
           await chrome.runtime
