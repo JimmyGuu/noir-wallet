@@ -34,12 +34,19 @@ import { getShieldFundsNotice } from './shield-transfer'
 type ActivitySwap = NonNullable<ReturnType<typeof getActivitySwapPresentation>>
 type ActivityStatus = ReturnType<typeof getActivityStatusPresentation>
 
-export interface ActivityTransactionFallback {
+export interface SwapReviewDetails {
+  readonly senderAddress?: string
+  readonly recipient?: string
+  readonly privateRecipient?: boolean
+  readonly fee?: { readonly value: string; readonly symbol: string; readonly label?: string }
+}
+
+export interface ActivityTransactionFallback extends SwapReviewDetails {
   readonly source?: { readonly value: string; readonly symbol: string }
   readonly destination?: { readonly value: string; readonly symbol: string }
   readonly sourceNetwork?: string
   readonly destinationNetwork?: string
-  readonly fee?: { readonly value: string; readonly symbol: string; readonly label?: string }
+  readonly toLabel?: string
 }
 
 export interface ActivityTransactionView {
@@ -306,7 +313,10 @@ export function buildActivityTransactionView(input: {
           ? 'Shielded Pool'
           : undefined,
     toLabel:
-      item.snapshot?.shield?.destinationDomain === 'shield' ? 'NEAR Confidential' : undefined,
+      item.snapshot?.shield?.destinationDomain === 'shield' ||
+      swap?.destinationNetwork === 'NEAR Confidential'
+        ? 'NEAR Confidential'
+        : undefined,
     fee,
     references,
     confidentialReference,

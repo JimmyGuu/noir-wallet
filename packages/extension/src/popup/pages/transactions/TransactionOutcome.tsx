@@ -808,6 +808,13 @@ export function TransactionOutcome() {
   }
 
   if (data.type === 'swap') {
+    const reviewDetails =
+      effectiveWalletId &&
+      effectiveAccountId &&
+      data.reviewDetails?.accountKey ===
+        buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId)
+        ? data.reviewDetails
+        : undefined
     return (
       <div className="page-container">
         <PageHeader title={data.actionName || 'Swap'} />
@@ -844,6 +851,7 @@ export function TransactionOutcome() {
           confidentialFunding={data.confidentialFunding}
           activityItem={scopedOriginActivity}
           fallbackParties={resultActivityView}
+          reviewDetails={reviewDetails}
           approvalProgress={data.approvalProgress}
           activeAccount={activeAccount}
           onResumeConfidentialFunding={handleResumeConfidentialFunding}

@@ -4113,9 +4113,30 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     shieldSelected: shieldSwapSelected,
     shieldSource: shieldZecSource
   })
+  const sourceNetworkFee = getPreparedSwapNetworkFee(preparedQuoteTransfer)
+  const sourceAddress = swap.isZecSource ? zcashSourceAddress : walletOwnedSource?.refundAddress
+  const internalDestination = nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'
+  const reviewDetails =
+    ordinarySwapRequested && effectiveWalletId && effectiveAccountId
+      ? {
+          accountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId),
+          senderAddress: sourceAddress,
+          recipient: internalDestination ? undefined : quoteResult?.recipient,
+          privateRecipient: !requiresRecipientAddress && destinationMode === 'private',
+          fee: swap.isZecSource
+            ? { value: networkFee, symbol: 'ZEC' }
+            : sourceNetworkFee
+              ? {
+                  value: sourceNetworkFee.amount,
+                  symbol: sourceNetworkFee.symbol,
+                  label: preparedQuoteTransfer?.family === 'evm' ? 'Max network fee' : 'Network fee'
+                }
+              : undefined
+        }
+      : undefined
   const swapResultRouter =
     quoteResult?.router ??
-    (nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'
+    (internalDestination
       ? 'NEAR Confidential Intents'
       : nativeIntentsQuote
         ? 'Near Intents'
@@ -4154,6 +4175,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             getChainFromAssetId(swap.tokenIn?.assetId || ''),
           originTxHash: txHash,
           activityTransactionId,
+          reviewDetails,
           approvalProgress,
           ...(zcashTransaction
             ? {
@@ -4168,8 +4190,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           ...(nativeIntentsQuote && swap.isZecSource
             ? {
                 nativeIntentsQuoteHandle: nativeIntentsQuote.review.quoteId,
-                nativeIntentsInternalDestination:
-                  nativeIntentsQuote.review.recipientType === 'CONFIDENTIAL_INTENTS'
+                nativeIntentsInternalDestination: internalDestination
               }
             : {}),
           router: swapResultRouter,
@@ -4192,6 +4213,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       swap,
       quoteResult?.quoteHandle,
       swapResultRouter,
+      reviewDetails,
+      internalDestination,
       nativeIntentsQuote,
       swap.isZecSource,
       navigate,
@@ -6268,7 +6291,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           destinationChain={swap.tokenOut.blockchain}
           originTxHash={broadcast?.swapHash}
           router={recoveringApproval ? approvalRecovery.router : swapResultRouter}
-          internalDestination={nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'}
+          internalDestination={internalDestination}
+          reviewDetails={reviewDetails}
           signedOrder={rheaSigningReview?.kind === 'evm-signature'}
           approvalProgress={
             recoveringApproval
@@ -6454,7 +6478,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           : undefined
       const refreshReview = () => void reviewLiveQuote(undefined, true)
       const retryPreparation = () => void reviewLiveQuote(networkFeeTier).catch(() => {})
-      const sourceNetworkFee = getPreparedSwapNetworkFee(preparedQuoteTransfer)
       const summary = preparedQuoteTransfer?.review.review.summary
       const evmFeeFields = summary?.schema === 'evm.transaction.v1' ? summary.fields : undefined
       const sourceFeeControl =
@@ -6708,7 +6731,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         <SwapReviewView
           sourceAccount={{
             name: accountDisplayName,
-            address: swap.isZecSource ? zcashSourceAddress : walletOwnedSource?.refundAddress,
+            address: sourceAddress,
             badge: swap.isZecSource
               ? fundingSource
               : executionSourceMode === 'private'
@@ -7265,7 +7288,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         insufficientMessage={zcashAmountErrorCopy}
         walletManagedRefundAddress={resolvedRefundAddress || undefined}
         feeIsApproximate={feeIsApproximate}
-        sourceAddress={swap.isZecSource ? zcashSourceAddress : walletOwnedSource?.refundAddress}
+        sourceAddress={sourceAddress}
         sourceBadge={
           privateSwapRequested
             ? 'Incognito'

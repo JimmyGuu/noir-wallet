@@ -6,6 +6,7 @@ import type { CreateAddressBookContactInput } from '@/core/address-book/address-
 import type { FundingSource, Network } from '@/types'
 import type { HomeAssetDomain } from '@/popup/services/home-navigation'
 import type { SwapApprovalProgress } from '@/popup/services/transaction-progress'
+import type { SwapReviewDetails } from '@/popup/services/activity-transaction-model'
 import type {
   ConfidentialFundingPhase,
   ConfidentialFundingProgress
@@ -48,6 +49,7 @@ interface SwapTransactionResult {
   originChain?: string
   originTxHash?: string
   activityTransactionId?: string
+  reviewDetails?: SwapReviewDetails & { readonly accountKey: string }
   approvalProgress?: SwapApprovalProgress
   zcashAccountKey?: string
   zcashTransactionId?: string

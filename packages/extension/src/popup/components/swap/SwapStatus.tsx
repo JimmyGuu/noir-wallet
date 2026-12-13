@@ -22,7 +22,8 @@ import {
 } from '../transaction/ActivityTransactionBody'
 import {
   buildActivityTransactionView,
-  type ActivityTransactionView
+  type ActivityTransactionView,
+  type SwapReviewDetails
 } from '@/popup/services/activity-transaction-model'
 import { buildActivityExecutionAddressModes } from '@/popup/services/multichain-activity-presentation'
 import type { AccountNetworksView } from '@/popup/services/account-networks-client'
@@ -74,6 +75,7 @@ interface SwapStatusDisplayProps {
   viewActivityDisabled?: boolean
   activityItem?: ActivityItem | null
   fallbackParties?: ActivityTransactionView | null
+  reviewDetails?: SwapReviewDetails
   approvalProgress?: SwapApprovalProgress
   beforeSubmission?:
     | { readonly kind: 'submitting' }
@@ -123,6 +125,7 @@ export function SwapStatusDisplay({
   viewActivityDisabled,
   activityItem,
   fallbackParties,
+  reviewDetails,
   approvalProgress,
   beforeSubmission,
   activeAccount,
@@ -179,7 +182,9 @@ export function SwapStatusDisplay({
   const submitting = beforeSubmission?.kind === 'submitting'
   const approvalFailed = beforeSubmission?.kind === 'approval-failed'
   const sourceNetwork = originChainHint && formatChainName(originChainHint)
-  const destinationNetwork = destinationChainHint && formatChainName(destinationChainHint)
+  const destinationNetwork = internalDestination
+    ? 'NEAR Confidential'
+    : destinationChainHint && formatChainName(destinationChainHint)
   const transactionReferences = getSwapTransactionReferences({
     status,
     originTxHash,
@@ -247,11 +252,13 @@ export function SwapStatusDisplay({
     [network, endpointSettings, userEvmAssets, detectedEvmAssets, catalogTokens, scopedPortfolio]
   )
   const fallback = {
+    ...reviewDetails,
+    toLabel: internalDestination ? destinationNetwork : undefined,
     source: { value: amountIn, symbol: tokenInSymbol },
     destination: { value: amountOut, symbol: tokenOutSymbol },
     sourceNetwork,
     destinationNetwork,
-    fee: fee ? { value: fee, symbol: 'ZEC', label: 'Network fee' } : undefined
+    fee: fee ? { value: fee, symbol: 'ZEC' } : reviewDetails?.fee
   }
   const activityView = activityItem
     ? buildActivityTransactionView({
@@ -380,7 +387,10 @@ export function SwapStatusDisplay({
           sourceRoute={sourceNetwork ? { name: sourceNetwork, alias: originChainHint } : undefined}
           destinationRoute={
             destinationNetwork
-              ? { name: destinationNetwork, alias: destinationChainHint }
+              ? {
+                  name: destinationNetwork,
+                  alias: internalDestination ? 'near' : destinationChainHint
+                }
               : undefined
           }
           status={fallbackStatus}

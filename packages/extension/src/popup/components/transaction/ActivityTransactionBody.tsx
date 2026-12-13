@@ -380,15 +380,16 @@ function AddressValue({
 
 export function ActivityTransactionParties({
   view,
-  reserveRows = false
+  fallback
 }: {
   readonly view: ActivityTransactionView | null
-  readonly reserveRows?: boolean
+  readonly fallback?: ActivityTransactionFallback
 }) {
   const { copyToClipboard, showToast, copyFailed, isCopied } = useCopyToClipboard()
   const [privateCopyAddress, setPrivateCopyAddress] = useState<string | null>(null)
-  const sender = view?.senderAddress
-  const recipient = view?.recipient
+  const sender = view?.senderAddress ?? fallback?.senderAddress
+  const recipient = view?.recipient ?? fallback?.recipient
+  const toLabel = view?.toLabel ?? fallback?.toLabel
   const zcashReceive =
     view?.item.kind === 'receive' &&
     (view.item.snapshot?.recipient?.chainId ?? view.primaryChainId) ===
@@ -401,12 +402,12 @@ export function ActivityTransactionParties({
         <DetailRow label="From">
           <span className="text-sm">{view.fromLabel}</span>
         </DetailRow>
-      ) : sender && view && (view.item.kind !== 'shield' || view.item.snapshot?.shield) ? (
+      ) : sender && (view?.item.kind !== 'shield' || view.item.snapshot?.shield) ? (
         <DetailRow label="From">
           <AddressValue
             address={sender}
             url={
-              view.senderChainId
+              view?.senderChainId
                 ? formatChainAddressExplorerUrl(view.senderChainId, sender, view.network)
                 : ''
             }
@@ -415,19 +416,19 @@ export function ActivityTransactionParties({
             copied={isCopied('sender')}
           />
         </DetailRow>
-      ) : reserveRows ? (
+      ) : fallback ? (
         <DetailRow label="From">
           <ActivityDetailPlaceholder />
         </DetailRow>
       ) : null}
-      {view?.toLabel ? (
+      {toLabel ? (
         <DetailRow label="To">
-          <span className="text-sm">{view.toLabel}</span>
+          <span className="text-sm">{toLabel}</span>
         </DetailRow>
-      ) : recipient && view && (view.item.kind !== 'shield' || view.swap) ? (
-        <DetailRow label={reserveRows ? 'To' : view.recipientLabel}>
+      ) : recipient && (view?.item.kind !== 'shield' || view.swap) ? (
+        <DetailRow label={fallback ? 'To' : (view?.recipientLabel ?? 'To')}>
           <span className="inline-flex min-w-0 max-w-[220px] items-center gap-2">
-            {view.approvalTokenSymbol && (
+            {view?.approvalTokenSymbol && (
               <span className="shrink-0 text-sm">{view.approvalTokenSymbol}</span>
             )}
             {zcashReceive && <ZcashFundingBadge address={recipient} />}
@@ -436,7 +437,7 @@ export function ActivityTransactionParties({
               url=""
               copyKey="recipient"
               onCopy={() =>
-                view.swap?.destinationAccountMode === 'Confidential'
+                view?.swap?.destinationAccountMode === 'Confidential' || fallback?.privateRecipient
                   ? setPrivateCopyAddress(recipient)
                   : void copyToClipboard(recipient, 'recipient')
               }
@@ -448,7 +449,7 @@ export function ActivityTransactionParties({
         <DetailRow label="To">
           <AccountDomainBadge domain={receiveDomain} />
         </DetailRow>
-      ) : reserveRows ? (
+      ) : fallback ? (
         <DetailRow label="To">
           <ActivityDetailPlaceholder />
         </DetailRow>
@@ -810,7 +811,7 @@ export function ActivitySwapResultDetails({
         <ActivityStatusRow
           {...(view ? { label: view.statusLabel, tone: view.statusTone } : status)}
         />
-        <ActivityTransactionParties view={parties ?? null} reserveRows />
+        <ActivityTransactionParties view={parties ?? null} fallback={fallback} />
         <DetailRow label={fee?.label ?? 'Network fee'}>
           {fee ? (
             <AmountDisplay
