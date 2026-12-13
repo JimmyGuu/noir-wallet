@@ -339,6 +339,25 @@ test.describe('Transparent history transaction cache', () => {
       const caughtUp = await readExternalReceiveConfirmations(transactions, rpc, 102)
       expect(caughtUp.requiredScanHeight).toBe(0)
       expect(caughtUp.observed.get(unscannedHash)).toBe(3)
+      const withdrawal = walletTransaction({
+        type: 'withdraw',
+        status: 'success',
+        confirmations: 3,
+        destinationTxHash: matureHash
+      })
+      const settled = [
+        withdrawal,
+        {
+          ...staleWasmReceipt,
+          status: 'success' as const,
+          txHash: transparentHash,
+          confirmations: 3
+        }
+      ]
+      const progress = await readExternalReceiveConfirmations(settled, rpc, 102)
+      expect(applyExternalReceiveConfirmations(settled, progress.observed)).toEqual(
+        settled.map(tx => ({ ...tx, confirmations: 41 }))
+      )
       const updated = applyExternalReceiveConfirmations(transactions, observed)
       expect(updated).toEqual([
         { ...staleWasmReceipt, status: 'success', confirmations: 41, requiredConfirmations: 3 },

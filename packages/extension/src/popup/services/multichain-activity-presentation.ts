@@ -1053,6 +1053,12 @@ export function getActivityStatusPresentation(item: ActivityItem): ActivityStatu
     const destination = item.segments.find(segment => segment.role === 'destination')
     if (item.source === 'zcash-v1' && intentsRelay) {
       if (destination?.status === 'confirming' && destination.evidence?.transactionHash) {
+        if (
+          (item.kind === 'withdraw' || item.kind === 'claim') &&
+          destination.evidence.confirmations != null
+        ) {
+          return getActivitySegmentStatusPresentation(destination)
+        }
         return { label: 'Destination confirming', tone: 'neutral' }
       }
       if (relay.status === 'confirming') return { label: waitingLabel, tone: 'neutral' }

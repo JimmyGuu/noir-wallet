@@ -4,6 +4,7 @@
 
 export const ZEC_DECIMALS = 8
 export const ZCASH_CONFIRMATIONS = 3
+export const ZCASH_INCOMING_ACTIVITY_CONFIRMATIONS = 10
 export const SHIELDING_THRESHOLD_ZATOSHIS = 100_000
 export const MNEMONIC_WORD_COUNTS = [12, 24] as const
 export type MnemonicWordCount = (typeof MNEMONIC_WORD_COUNTS)[number]

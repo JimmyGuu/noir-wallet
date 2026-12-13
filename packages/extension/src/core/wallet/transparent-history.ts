@@ -1,4 +1,8 @@
-import { ZCASH_CONFIRMATIONS, ZEC_DECIMALS } from '../../config/wallet.ts'
+import {
+  ZCASH_CONFIRMATIONS,
+  ZCASH_INCOMING_ACTIVITY_CONFIRMATIONS,
+  ZEC_DECIMALS
+} from '../../config/wallet.ts'
 import { safeBig } from '../../lib/big.ts'
 import { formatBaseUnitDecimalAmount } from '../../lib/number-format.ts'
 import { isTransparentZcashAddress } from '../../lib/zcash-memo.ts'
@@ -22,6 +26,7 @@ import type {
 import { partitionVerboseTransactions } from './transparent-history-cache.ts'
 import { MAX_ZCASH_ACTIVITY_DISCOVERIES } from '../activity/activity-types.ts'
 import {
+  incomingActivityHash,
   mergeTransactionUpdate,
   mergeZcashReceiveObservation,
   synchronizeInternalTransferConfirmations,
@@ -42,17 +47,21 @@ const ZATOSHIS_PER_ZEC = 10n ** BigInt(ZEC_DECIMALS)
 
 function externalReceivesAwaitingConfirmation(transactions: TransactionDetail[]) {
   const localHashes = localTxHashSet(transactions)
-  return transactions.filter(tx => {
-    const hash = normalizeTxHash(tx.txHash)
-    return (
+  const pending = new Map<TransactionDetail, string>()
+  for (const tx of transactions) {
+    const trackingActivity =
+      tx.status === 'success' &&
+      tx.confirmations != null &&
+      tx.confirmations < ZCASH_INCOMING_ACTIVITY_CONFIRMATIONS
+    const awaitingSettlement =
       tx.type === 'receive' &&
-      (tx.id.startsWith('wasm_') ||
-        (tx.id.startsWith('rpc_treceive_') && isTransparentReceive(tx))) &&
       (tx.status === 'confirming' || tx.status === 'pending') &&
-      /^[0-9a-f]{64}$/.test(hash) &&
-      !localHashes.has(hash)
-    )
-  })
+      (tx.id.startsWith('wasm_') || (tx.id.startsWith('rpc_treceive_') && isTransparentReceive(tx)))
+    if (!trackingActivity && !awaitingSettlement) continue
+    const hash = incomingActivityHash(tx, localHashes)
+    if (/^[0-9a-f]{64}$/.test(hash)) pending.set(tx, hash)
+  }
+  return pending
 }
 
 export async function readExternalReceiveConfirmations(
@@ -62,7 +71,10 @@ export async function readExternalReceiveConfirmations(
   signal?: AbortSignal
 ) {
   const pending = externalReceivesAwaitingConfirmation(transactions)
-  const receipts = new Map(pending.map(tx => [normalizeTxHash(tx.txHash), tx.blockHeight]))
+  const receipts = new Map<string, number | undefined>()
+  for (const [tx, hash] of pending) {
+    receipts.set(hash, tx.status === 'success' ? undefined : tx.blockHeight)
+  }
   const observed = new Map<string, number>()
   let requiredScanHeight = 0
   await mapWithConcurrency(
@@ -89,13 +101,19 @@ export function applyExternalReceiveConfirmations(
   transactions: Transaction[],
   observed: ReadonlyMap<string, number>
 ): Transaction[] {
-  const eligible = new Set(externalReceivesAwaitingConfirmation(transactions))
+  const eligible = externalReceivesAwaitingConfirmation(transactions)
   let changed = false
   const updated = transactions.map(transaction => {
-    if (!eligible.has(transaction)) return transaction
-    const confirmations = observed.get(normalizeTxHash(transaction.txHash))
+    const hash = eligible.get(transaction)
+    if (!hash) return transaction
+    const confirmations = observed.get(hash)
     if (confirmations == null || confirmations < (transaction.confirmations ?? 0))
       return transaction
+    if (transaction.status === 'success') {
+      if (confirmations === transaction.confirmations) return transaction
+      changed = true
+      return { ...transaction, confirmations }
+    }
     const status = confirmations >= ZCASH_CONFIRMATIONS ? 'success' : 'confirming'
     if (
       confirmations === transaction.confirmations &&

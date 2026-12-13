@@ -13,6 +13,15 @@ export interface ZcashConfirmation {
   confirmations: number
 }
 
+export function incomingActivityHash(transaction: Transaction, localHashes: ReadonlySet<string>) {
+  if (transaction.type === 'withdraw' || transaction.type === 'claim') {
+    return normalizeTxHash(transaction.destinationTxHash)
+  }
+  if (transaction.type !== 'receive' || transaction.depositAddress) return ''
+  const hash = normalizeTxHash(transaction.txHash)
+  return localHashes.has(hash) ? '' : hash
+}
+
 export function getZcashConfirmationHeight(state: {
   currentHeight: number
   latestHeight: number

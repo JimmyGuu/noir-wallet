@@ -4246,6 +4246,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   if (message.type === 'GET_ACTIVITY') {
     void activityCoordinator
       .readActive({
+        forDisplay: true,
         includeSupplemental: message.action !== 'read',
         accountMode: message.executionMode ?? 'all',
         chainIds: Array.isArray(message.chainIds) ? message.chainIds : undefined,
