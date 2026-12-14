@@ -1,7 +1,23 @@
-import type { NearAccessKeyChainId, NearResolvedSigner, NearWalletKey } from './access-keys/model'
+import type {
+  NearAccessKeyChainId,
+  NearAccessKeySigner,
+  NearResolvedSigner,
+  NearWalletKey
+} from './access-keys/model'
 import { nearPublicKeyFromImplicitAccountId } from './identifiers'
 
 const IMPLICIT_NEAR_ACCOUNT_ID = /^[0-9a-f]{64}$/
+
+export function nearSigningAccountIndex(
+  signer: NearAccessKeySigner,
+  walletAccountIndex: number,
+  walletKind: 'software' | 'hardware' | 'private-key'
+): number {
+  if (signer.kind === 'attached-key') return 0
+  if (signer.kind === 'wallet-seed') return signer.accountIndex
+  if (walletKind === 'private-key') return 0
+  return walletAccountIndex
+}
 
 export function readStoredNearImplicitAddress(
   addresses: readonly {

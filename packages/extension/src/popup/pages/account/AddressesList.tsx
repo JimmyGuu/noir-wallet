@@ -60,7 +60,7 @@ import {
   selectNearReceiveAddress,
   type NearReceiveSelection
 } from '@/popup/services/near-send-receive-page'
-import type { NearPrivateSendKeySource } from '@/popup/services/near-send-routing'
+import type { NearPrivateSendKeySource } from '@/core/chains/near'
 
 interface AddressQrTarget {
   readonly network: AccountNetworkView

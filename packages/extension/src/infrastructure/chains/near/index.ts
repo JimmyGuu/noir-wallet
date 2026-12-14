@@ -37,6 +37,7 @@ export { nearChainModule } from './module'
 export type { AttestNearRpcEndpointInput } from './near-network-attestation'
 export { createNearRpcClient, formatNearBalanceShortage, NearRpcError } from './near-rpc-client'
 export type {
+  NearCommitBroadcastRpc,
   NearAccessKeyFeeConfig,
   NearAccessKeyListSnapshot,
   NearAccessKeyPermission,
@@ -116,6 +117,49 @@ export {
   type NearTransactionMonitorResult
 } from './near-transaction-monitor'
 export { createConfiguredNearRpcClient } from './near-configured-rpc-client'
+export { encodeNearFunctionArgs, isRecord } from './near-rpc-codecs'
+export {
+  ChromeDetectedNearAssetCatalogRepository,
+  type DetectedNearAssetRecord
+} from './near-detected-asset-catalog'
+export {
+  createNearSupplementalAssetRegistry,
+  type NearSupplementalAssetRegistry
+} from './near-supplemental-asset-registry'
+export {
+  nearExpectedNetworkFeeFromConfig,
+  nearFunctionCallArgBytes,
+  nearMlDsaExtraExecutionGas
+} from './near-network-fee'
+export {
+  NearAccountCreateInvalidResponseError,
+  NearAccountCreateResponseError,
+  NearAccountCreationRequestError,
+  assertNearAccountCreationTarget,
+  submitNearAccountCreation,
+  type NearAccountCreateReceipt,
+  type NearAccountCreationKind,
+  type NearAccountCreationRejectionReason,
+  type NearAccountCreationTarget,
+  type SubmitNearAccountCreationInput
+} from './account-creation'
+export {
+  buildLedgerNearTransaction,
+  type LedgerNearPreparedPayload
+} from './ledger-near-transaction'
+export { BackgroundNearDAppHandler } from './dapp/near-dapp-handler'
+export { createBackgroundNearDAppHandler } from './dapp/near-dapp'
+export {
+  BackgroundNearTransferController,
+  type ActiveNearTransferContext,
+  type BackgroundNearTransferReview
+} from './wallet/near-transfer-controller'
+export {
+  createBackgroundNearTransferController,
+  loadActiveNearTransferContext
+} from './wallet/near-transfer'
+export { createNearTransferHandlers } from './wallet/near-transfer-messages'
+export { nearTransferRouteSpecs } from './wallet/near-transfer-routes'
 export {
   estimateNearAccessKeyFee,
   nearChainAccessKeysFromList,

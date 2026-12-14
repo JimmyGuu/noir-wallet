@@ -31,9 +31,11 @@ import {
   parseSessionKeyDomainId,
   type KeyringCommandBinding
 } from '@/core/keyring/ports'
-import { discoverNearAccountCandidates } from '@/infrastructure/chains/near/discovery'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
-import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
+import {
+  createConfiguredNearRpcClient,
+  discoverNearAccountCandidates,
+  type NearReadRpc
+} from '@/infrastructure/chains/near'
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
 import { MultichainCommandClient } from '@/infrastructure/keyring/multichain/command-client'
 import {

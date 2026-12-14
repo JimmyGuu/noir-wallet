@@ -1,27 +1,5 @@
-import { ANALYTICS_EVENTS } from '../../../lib/analytics/constants'
-import { emitDAppEvent, observeDAppRequest, type DAppAnalyticsSink } from '../shared/dapp-analytics'
+import type { ChainNearNativeDapp, ChainNearSigner } from '@/core/chains/module'
 import { parseNearAnyPublicKey } from '@/core/chains/near'
-import type { KeyDomainId } from '@/core/keyring/domain'
-import {
-  NativeTransferProviderError,
-  parseNativeTransferNoParams,
-  type NativeTransferDAppRuntimeMethod,
-  type NearDAppRuntimeMethod
-} from '@/core/dapp/native-transfer-provider'
-import type {
-  NearCommitBroadcastRpc,
-  NearReadRpc
-} from '@/infrastructure/chains/near/near-rpc-types'
-import type { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
-import type {
-  BackgroundNativeTransferDAppHandler,
-  NativeTransferDAppTabInfo
-} from '../shared/native-transfer-dapp-handler'
-import type { ActiveNearTransferContext } from '../../network/near/near-transfer-controller'
-import type {
-  DAppSessionAccountProposal,
-  DAppSessionAccountSelection
-} from '@/core/dapp/dapp-session-accounts'
 import {
   encodeNearDAppFunctionArgs,
   parseNearDAppMessage,
@@ -30,12 +8,35 @@ import {
   type NearMessageRequest,
   type NearTransactionRequest
 } from '@/core/chains/near/dapp-codecs'
+import type {
+  DAppSessionAccountProposal,
+  DAppSessionAccountSelection
+} from '@/core/dapp/dapp-session-accounts'
+import type { KeyDomainId } from '@/core/keyring/domain'
+import {
+  NativeTransferProviderError,
+  parseNativeTransferNoParams,
+  type NativeTransferDAppRuntimeMethod,
+  type NearDAppRuntimeMethod
+} from '@/core/dapp/native-transfer-provider'
+import { ANALYTICS_EVENTS } from '@/lib/analytics/constants'
+import {
+  emitDAppEvent,
+  observeDAppRequest,
+  type DAppAnalyticsSink
+} from '@/lib/analytics/dapp-request'
+import type { NearCommitBroadcastRpc, NearReadRpc } from '../near-rpc-types'
+import type { ActiveNearTransferContext } from '../wallet/near-transfer-controller'
+
+interface NearDappTab {
+  readonly title?: string
+  readonly favIconUrl?: string
+  readonly pageUrl?: string
+}
 
 const MAXIMUM_U64 = 18_446_744_073_709_551_615n
 
-function dappApprovalMetadata(
-  tabInfo: NativeTransferDAppTabInfo
-): Readonly<Record<string, string>> {
+function dappApprovalMetadata(tabInfo: NearDappTab): Readonly<Record<string, string>> {
   return Object.freeze({
     ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
     ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
@@ -55,14 +56,7 @@ export interface AuthorizedNearDAppAccount {
 
 export interface BackgroundNearDAppHandlerOptions {
   readonly analytics?: DAppAnalyticsSink
-  readonly native: Pick<
-    BackgroundNativeTransferDAppHandler,
-    | 'request'
-    | 'notifyAccountsChanged'
-    | 'prepareSessionAccountSelection'
-    | 'resolveSessionAccountSelection'
-    | 'getSessionAccounts'
-  >
+  readonly native: ChainNearNativeDapp
   readonly network: { readonly chainId: string; readonly displayName: string }
   readonly loadAuthorizedAccount: (origin: string) => Promise<AuthorizedNearDAppAccount>
   readonly requestApproval: (
@@ -71,7 +65,7 @@ export interface BackgroundNearDAppHandlerOptions {
     data: unknown
   ) => Promise<{ readonly approved: boolean; readonly requestId: string }>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
-  readonly signer: Pick<NearMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
+  readonly signer: Pick<ChainNearSigner, 'prepare' | 'confirm' | 'cancel'>
   readonly rpc: Pick<NearReadRpc, 'assertExpectedChain' | 'getAccessKey'> & NearCommitBroadcastRpc
 }
 
@@ -88,11 +82,7 @@ function sameAccount(left: AuthorizedNearDAppAccount, right: AuthorizedNearDAppA
 export class BackgroundNearDAppHandler {
   constructor(private readonly options: BackgroundNearDAppHandlerOptions) {}
 
-  async request(
-    request: NearDAppRequest,
-    origin: string,
-    tabInfo: NativeTransferDAppTabInfo
-  ): Promise<unknown> {
+  async request(request: NearDAppRequest, origin: string, tabInfo: NearDappTab): Promise<unknown> {
     if (
       ![
         'signMessage',
@@ -112,7 +102,7 @@ export class BackgroundNearDAppHandler {
   private async handleRequest(
     request: NearDAppRequest,
     origin: string,
-    tabInfo: NativeTransferDAppTabInfo
+    tabInfo: NearDappTab
   ): Promise<unknown> {
     if (request.method === 'getNetwork') {
       parseNativeTransferNoParams(request.params)
@@ -185,7 +175,7 @@ export class BackgroundNearDAppHandler {
   private async signTransactions(
     requests: readonly NearTransactionRequest[],
     origin: string,
-    tabInfo: NativeTransferDAppTabInfo,
+    tabInfo: NearDappTab,
     broadcast = false
   ): Promise<Readonly<{ signed: readonly string[]; account: AuthorizedNearDAppAccount }>> {
     return this.options.runActiveOperation(async () => {
@@ -317,7 +307,7 @@ export class BackgroundNearDAppHandler {
   private async signAndSendTransactions(
     requests: readonly NearTransactionRequest[],
     origin: string,
-    tabInfo: NativeTransferDAppTabInfo
+    tabInfo: NearDappTab
   ): Promise<readonly Readonly<Record<string, unknown>>[]> {
     const { signed, account } = await this.signTransactions(requests, origin, tabInfo, true)
     const results: Readonly<Record<string, unknown>>[] = []
@@ -350,7 +340,7 @@ export class BackgroundNearDAppHandler {
   private async signMessage(
     request: NearMessageRequest,
     origin: string,
-    tabInfo: NativeTransferDAppTabInfo
+    tabInfo: NearDappTab
   ): Promise<Readonly<Record<string, string>>> {
     const active = await this.options.loadAuthorizedAccount(origin)
     if (

@@ -32,7 +32,7 @@ import {
   type SwitcherAccount
 } from '@/popup/services/account-list-model'
 import type { AccountSwitchProps } from '@/popup/hooks/useAccountSwitch'
-import type { NearPrivateSendKeySource } from '@/popup/services/near-send-routing'
+import type { NearPrivateSendKeySource } from '@/core/chains/near'
 import {
   nearIncognitoReceiveUnavailableMessage,
   revealNearIncognitoAddress,

@@ -3,7 +3,7 @@ import { nearPublicKeyFromImplicitAccountId } from '@/core/chains/near/identifie
 import { parseNearAnyPublicKey } from '@/core/chains/near/keys/public-key'
 import type { KeyDomain } from '@/core/keyring/domain'
 import type { NearAccessKeyRecord, NearAccessKeySigner } from '@/core/chains/near/access-keys'
-import type { NearAccountCreationKind } from '@/infrastructure/chains/near/account-creation'
+import type { NearAccountCreationKind } from '@/infrastructure/chains/near'
 
 export const NEAR_MAINNET_CHAIN_ID = 'near:mainnet'
 

@@ -27,10 +27,28 @@ export {
   parseNearPublicKey
 } from './identifiers'
 export {
+  nearSigningAccountIndex,
   nearTransferSigningWallet,
   readStoredNearImplicitAddress,
   resolveNearTransferSigner
 } from './transfer-signer'
+export {
+  NEAR_PRIVATE_SEND_CHAIN_ASSET_ID,
+  NEAR_PRIVATE_SEND_DEPOSIT_MODE,
+  NEAR_PRIVATE_SEND_QUOTE_ASSET_ID,
+  createNearPrivateSendPeaRequest,
+  describeNearPrivateSendRoute,
+  parseNearPrivateSendPeaRequest,
+  parseNearPublicNearIntentsDeposit,
+  type NearPrivateSendAccount,
+  type NearPrivateSendDepositRoute,
+  type NearPrivateSendFailure,
+  type NearPrivateSendKeySource,
+  type NearPrivateSendQuoteRoute,
+  type NearPrivateSendRoute,
+  type NearPrivateSendRouteInput,
+  type NearPrivateSendSource
+} from './near-private-send-route'
 export {
   isNearNamedAccountId,
   parseNearNamedAccountId,

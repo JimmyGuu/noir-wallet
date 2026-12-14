@@ -70,6 +70,8 @@ function unavailableChainHostPorts(): ChainHostPorts {
   return {
     readSolanaTransferController: unavailable,
     readSolanaDappHandler: unavailable,
+    readNearTransferController: unavailable,
+    readNearDappHandler: unavailable,
     readChainEndpointSettings: unavailable,
     trackEvent: unavailable,
     hasUnlockSession: unavailable,
@@ -77,6 +79,8 @@ function unavailableChainHostPorts(): ChainHostPorts {
     requestExternalApproval: unavailable,
     createSolanaSigner: unavailable,
     createSolanaNativeDapp: unavailable,
+    createNearSigner: unavailable,
+    createNearNativeDapp: unavailable,
     scheduleSolanaMonitorAlarm: unavailable,
     clearSolanaMonitorAlarm: unavailable,
     readBitcoinTransferController: unavailable,
@@ -84,6 +88,8 @@ function unavailableChainHostPorts(): ChainHostPorts {
     scheduleBitcoinMonitorAlarm: unavailable,
     clearBitcoinMonitorAlarm: unavailable,
     notifyBitcoinBalanceChanged: unavailable,
+    scheduleNearMonitorAlarm: unavailable,
+    clearNearMonitorAlarm: unavailable,
     reportSendBroadcast: unavailable
   }
 }

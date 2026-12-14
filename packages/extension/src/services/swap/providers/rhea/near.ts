@@ -35,11 +35,16 @@ import {
 import { NEAR_INCOGNITO_UNFUNDED_ERROR } from './near-private-route'
 import { acceptNearDirectDeposit } from '@/core/chains/near/near-incognito-move'
 import {
+  createConfiguredNearRpcClient,
+  formatNearBalanceShortage,
   nearExpectedNetworkFeeFromConfig,
   nearFunctionCallArgBytes,
-  nearMlDsaExtraExecutionGas
-} from '@/infrastructure/chains/near/near-network-fee'
-import type { NearNativeTransferCostConfig } from '@/infrastructure/chains/near/near-rpc-types'
+  nearMlDsaExtraExecutionGas,
+  NearRpcError,
+  type NearCommitBroadcastRpc,
+  type NearNativeTransferCostConfig,
+  type NearReadRpc
+} from '@/infrastructure/chains/near'
 import {
   parseRheaSwapTransactionBinding,
   parseTransactionId,
@@ -47,13 +52,6 @@ import {
   type TransactionAccountScope,
   type TransactionFailureCode
 } from '@/core/transactions/domain'
-import {
-  createConfiguredNearRpcClient,
-  formatNearBalanceShortage,
-  NearRpcError,
-  type NearReadRpc
-} from '@/infrastructure/chains/near'
-import type { NearCommitBroadcastRpc } from '@/infrastructure/chains/near/near-rpc-types'
 import {
   NearMultichainSigningClient as NearSigner,
   readNearFullAccessKey,

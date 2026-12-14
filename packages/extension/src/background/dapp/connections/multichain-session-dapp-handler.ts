@@ -32,7 +32,7 @@ import {
   type DAppSessionAccountSelection
 } from '@/core/dapp/dapp-session-accounts'
 import type { BackgroundEvmDAppHandler } from '../evm/evm-dapp-handler'
-import type { BackgroundNearDAppHandler } from '../near/near-dapp-handler'
+import type { BackgroundNearDAppHandler } from '@/infrastructure/chains/near'
 import type { BackgroundSolanaDAppHandler } from '@/infrastructure/chains/solana'
 import type { FirstPartyDAppSessionSnapshot } from './first-party-dapp-session'
 

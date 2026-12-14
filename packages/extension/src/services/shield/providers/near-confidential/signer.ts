@@ -12,16 +12,16 @@ import { parseChainId } from '@/core/chains/registry'
 import type { KeyDomainSource } from '@/core/keyring/domain'
 import type { ConfidentialSignedPayload } from '@/core/transactions/confidential-funding'
 import { base64ToBytes, bytesToBase64 } from '@/lib/bytes'
-import { encodeNearFunctionArgs } from '@/infrastructure/chains/near/near-rpc-codecs'
+import {
+  encodeNearFunctionArgs,
+  type NearCommitBroadcastRpc,
+  type NearReadRpc
+} from '@/infrastructure/chains/near'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import { hashMessage, hexToBytes, toHex, type Hex } from 'viem'
 import { publicKeyToAddress } from 'viem/accounts'
 import { parseEvmAccountBinding, type ActiveEvmPortfolioContext } from '@/infrastructure/chains/evm'
 import type { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
-import type {
-  NearCommitBroadcastRpc,
-  NearReadRpc
-} from '@/infrastructure/chains/near/near-rpc-types'
 import {
   assertEvmSigningSummaryMatchesPrepared,
   assertSignedEvmTransactionMatchesPrepared,

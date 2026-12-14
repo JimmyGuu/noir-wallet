@@ -15,13 +15,12 @@ import {
   NativeTransferProviderError,
   type NearDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
+import type { BackgroundNearDAppHandler } from '@/infrastructure/chains/near'
 import type { BackgroundSolanaDAppHandler } from '@/infrastructure/chains/solana'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { BackgroundBitcoinDAppHandler } from '@/infrastructure/chains/bitcoin'
 import type { EvmDAppOriginRuntime } from '../evm/evm-dapp-origin-runtime'
 import type { BackgroundMultichainSessionDAppHandlerOptions } from '../connections/multichain-session-dapp-handler'
-import type { BackgroundNearDAppHandler } from '../near/near-dapp-handler'
-
 type Dispatch = BackgroundMultichainSessionDAppHandlerOptions['dispatch']
 
 interface ChainRuntime {
@@ -59,7 +58,8 @@ export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
     enabledFlags: readEnabledChainFeatureFlags(),
     ports: createChainHostPorts({
       readSolanaDappHandler: () => runtime.solana,
-      readBitcoinDappHandler: () => runtime.bitcoin
+      readBitcoinDappHandler: () => runtime.bitcoin,
+      readNearDappHandler: () => runtime.near
     })
   })
 

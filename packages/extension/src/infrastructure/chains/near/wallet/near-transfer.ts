@@ -1,42 +1,34 @@
-import { accountContextTransition } from '@/background/account/account-context-transition'
 import { resolveKeyDomain } from '@/core/accounts/application'
-import { readStoredNearImplicitAddress, resolveNearTransferSigner } from '@/core/chains/near'
 import { parseAccountIndex } from '@/core/accounts/domain/account'
-import { resolveNearSigner } from '@/core/chains/near/access-keys'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
-import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import type { ChainHostPorts } from '@/core/chains/module'
+import {
+  nearSigningAccountIndex,
+  readStoredNearImplicitAddress,
+  resolveNearTransferSigner
+} from '@/core/chains/near'
+import { resolveNearSigner } from '@/core/chains/near/access-keys'
 import {
   createAssetRegistry,
   createInitialProductChainRegistry,
   getBundledInitialProductAssetDefinitions,
   type AssetDefinitionInput
 } from '@/core/chains/registry'
-import {
-  ChromeSessionNearPendingTransferStore,
-  createConfiguredNearRpcClient,
-  NearTransferOrchestrator
-} from '@/infrastructure/chains/near'
-import {
-  NearMultichainSigningClient,
-  nearSigningAccountIndex,
-  readNearFullAccessKey
-} from '@/infrastructure/keyring/multichain/near-signing-client'
+import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
+import type { KeyDomainSource } from '@/core/keyring/domain'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import type { TransactionAccountScope } from '@/core/transactions/domain'
+import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { isStoredAccountNetworkEnabledForSource } from '@/lib/wallet-metadata-storage'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
-
-import { credentialSession } from '@/background/wallet/session/credential-session'
-import { nearLedgerSigningBridge } from '@/background/hardware/ledger-signing-bridge'
-import { NEAR_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
-import { reportBackgroundSendBroadcast } from '@/background/platform/analytics/send-broadcast'
-import {
-  isSelectedTransferScope,
-  requireSelectedTransferNetwork
-} from '../../account/transfer-account-network-selection'
+import { createConfiguredNearRpcClient } from '../near-configured-rpc-client'
+import { ChromeSessionNearPendingTransferStore } from '../near-pending-transfer-store'
+import { NearTransferOrchestrator } from '../near-transfer-orchestrator'
 import {
   BackgroundNearTransferController,
   type ActiveNearTransferContext
@@ -46,6 +38,68 @@ type NearTransferStorageRepository = Pick<
   StorageV2ReadRepository,
   'getActivePointer' | 'getSnapshot'
 >
+
+interface TransferAccountContext {
+  readonly chainAccount: {
+    readonly scope: {
+      readonly keyDomainId: string
+      readonly accountId: string
+      readonly chainId: string
+    }
+  }
+  readonly keyDomainSource: KeyDomainSource
+}
+
+async function requireSelectedTransferNetwork<Context extends TransferAccountContext>(
+  context: Context | null,
+  family: AccountNetworkFamily
+): Promise<Context | null> {
+  if (!context) return null
+  const { keyDomainId, accountId } = context.chainAccount.scope
+  if (
+    !(await isStoredAccountNetworkEnabledForSource(
+      context.keyDomainSource,
+      keyDomainId,
+      accountId,
+      DEFAULT_NETWORK,
+      family,
+      context.chainAccount.scope.chainId
+    ))
+  ) {
+    throw new Error('The active Account has not enabled this network')
+  }
+  return context
+}
+
+async function isSelectedTransferScope(
+  repository: NearTransferStorageRepository,
+  scope: TransactionAccountScope,
+  family: AccountNetworkFamily
+): Promise<boolean> {
+  const pointer = await repository.getActivePointer()
+  if (!pointer) return false
+  const snapshot = await repository.getSnapshot(pointer.generationId)
+  if (!snapshot) return false
+  if (
+    snapshot.manifest.status !== 'verified' ||
+    snapshot.manifest.generationId !== pointer.generationId ||
+    snapshot.manifest.sourceFingerprint !== pointer.sourceFingerprint
+  ) {
+    throw new Error('Active Storage V2 generation does not match its pointer')
+  }
+  const account = snapshot.accounts.find(
+    item => item.keyDomainId === scope.keyDomainId && item.id === scope.accountId
+  )
+  if (!account) return false
+  const source = resolveKeyDomain(snapshot.keyDomains, scope.keyDomainId).source
+  return isStoredAccountNetworkEnabledForSource(
+    source,
+    scope.keyDomainId,
+    scope.accountId,
+    DEFAULT_NETWORK,
+    family
+  )
+}
 
 export async function loadActiveNearTransferContext(
   repository: NearTransferStorageRepository,
@@ -100,7 +154,8 @@ export async function loadActiveNearTransferContext(
 
 export function createBackgroundNearTransferController(
   protocolAssets: readonly AssetDefinitionInput[] = [],
-  endpointSettings?: ChainEndpointSettings
+  endpointSettings: ChainEndpointSettings | undefined,
+  ports: ChainHostPorts
 ): BackgroundNearTransferController {
   const network = resolveNearRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
   const storageRepository = new IndexedDbStorageV2Repository()
@@ -110,43 +165,32 @@ export function createBackgroundNearTransferController(
     ...protocolAssets
   ])
   const rpc = createConfiguredNearRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl })
-  const signer = new NearMultichainSigningClient({
-    credentials: credentialSession,
-    ledger: nearLedgerSigningBridge,
-    readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-      rpc.getAccessKey(accountId, publicKey, signal)
-    )
-  })
-  const deriveNearPea = (
-    keyDomainId: Parameters<NearMultichainSigningClient['deriveNearPea']>[0],
-    accountIndex: number,
-    signal?: AbortSignal
-  ) => signer.deriveNearPea(keyDomainId, accountIndex, signal)
+  const signer = ports.createNearSigner(rpc)
   const orchestrator = new NearTransferOrchestrator({
     repository: new IndexedDbTransactionRepository(),
     pendingStore: new ChromeSessionNearPendingTransferStore(),
     signer,
-    deriveNearPea,
+    deriveNearPea: (keyDomainId, accountIndex, signal) =>
+      signer.deriveNearPea(keyDomainId, accountIndex, signal),
     rpc,
     assets,
     canBroadcastSigned: scope => isSelectedTransferScope(storageRepository, scope, 'near'),
-    onPendingBroadcast: () =>
-      chrome.alarms.create(NEAR_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 }),
+    onPendingBroadcast: () => ports.scheduleNearMonitorAlarm({ delayInMinutes: 0.1 }),
     onMonitoringRequired: (graph, recovered) => {
       if (recovered || graph.root.intent?.protocol?.provider === 'rhea-cross-chain-dex')
-        reportBackgroundSendBroadcast(graph)
-      return chrome.alarms.create(NEAR_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 })
+        ports.reportSendBroadcast(graph)
+      return ports.scheduleNearMonitorAlarm({ delayInMinutes: 0.1 })
     }
   })
   return new BackgroundNearTransferController({
     orchestrator,
-    deriveNearPea,
+    deriveNearPea: (keyDomainId, accountIndex) => signer.deriveNearPea(keyDomainId, accountIndex),
     loadActiveContext: async () =>
       requireSelectedTransferNetwork(
         await loadActiveNearTransferContext(storageRepository, network.chainId),
         'near'
       ),
-    runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
+    runActiveOperation: operation => ports.runActiveOperation(operation)
   })
 }
 

@@ -7,7 +7,7 @@ import { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chro
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { useSettingsStore } from '@/store/settings-store'
 import { isSelectableChainFamily } from '@/popup/services/chain-selection-availability'
-import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near/near-detected-asset-catalog'
+import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near'
 import {
   buildManagedNearTokens,
   buildManagedTokenRows,

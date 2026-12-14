@@ -1,5 +1,5 @@
 import { parseNearAccountId } from '@/core/chains/near'
-import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
+import type { NearReadRpc } from '@/infrastructure/chains/near'
 import { getMcaCacheKey, runMcaCheckDeduped } from './zcash-mca-cache'
 
 const RHEA_MCA_CONTRACT = 'multica.near'

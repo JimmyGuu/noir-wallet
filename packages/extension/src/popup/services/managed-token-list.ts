@@ -7,7 +7,7 @@ import {
   decodeNearContractId,
   isNearBridgeFungibleContract
 } from '@/core/chains/near/near-portfolio-assets'
-import type { DetectedNearAssetRecord } from '@/infrastructure/chains/near/near-detected-asset-catalog'
+import type { DetectedNearAssetRecord } from '@/infrastructure/chains/near'
 import type { Network } from '@/types'
 
 type ManagedTokenSource = 'bundled' | 'intents' | 'detected' | 'custom'

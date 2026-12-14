@@ -5,15 +5,27 @@ import {
   listDAppChainAccounts
 } from '@/background/dapp/shared/dapp-chain-account-catalog'
 import { BackgroundNativeTransferDAppHandler } from '@/background/dapp/shared/native-transfer-dapp-handler'
-import { solanaLedgerSigningBridge } from '@/background/hardware/ledger-signing-bridge'
+import {
+  nearLedgerSigningBridge,
+  solanaLedgerSigningBridge
+} from '@/background/hardware/ledger-signing-bridge'
 import { reportBackgroundSendBroadcast } from '@/background/platform/analytics/send-broadcast'
 import { trackEvent } from '@/background/platform/analytics/reporter'
 import { credentialSession } from '@/background/wallet/session/credential-session'
-import type { ChainHostPorts, ChainSolanaSigner } from '@/core/chains/module'
+import type { ChainHostPorts, ChainNearSigner, ChainSolanaSigner } from '@/core/chains/module'
 import { dappManager } from '@/core/dapp/dapp-manager'
-import { SOLANA_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
+import { parseNearAccountId } from '@/core/chains/near'
+import {
+  NEAR_TRANSACTION_MONITOR_ALARM,
+  SOLANA_TRANSACTION_MONITOR_ALARM
+} from '@/core/transactions/monitor-alarms'
 import { BITCOIN_TRANSACTION_MONITOR_ALARM } from '@/infrastructure/chains/bitcoin'
+import type { NearReadRpc } from '@/infrastructure/chains/near'
 import { parseSolanaPublicKey, type SolanaReadRpc } from '@/infrastructure/chains/solana'
+import {
+  NearMultichainSigningClient,
+  readNearFullAccessKey
+} from '@/infrastructure/keyring/multichain/near-signing-client'
 import { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
 import { notifyBalanceChanged } from '@/store/balance/updates'
 
@@ -26,6 +38,8 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
   const ports: ChainHostPorts = {
     readSolanaTransferController: () => null,
     readSolanaDappHandler: () => null,
+    readNearTransferController: () => null,
+    readNearDappHandler: () => null,
     readChainEndpointSettings: () => undefined,
     trackEvent,
     hasUnlockSession: () => credentialSession.hasUnlockSession(),
@@ -67,6 +81,48 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
         parseAddress: parseSolanaPublicKey
       })
     },
+    createNearSigner(rpc?: unknown): ChainNearSigner {
+      const nearRpc = rpc as Pick<NearReadRpc, 'getAccessKey'> | undefined
+      return new NearMultichainSigningClient({
+        credentials: credentialSession,
+        ledger: nearLedgerSigningBridge,
+        ...(nearRpc === undefined
+          ? {}
+          : {
+              readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
+                nearRpc.getAccessKey(accountId, publicKey, signal)
+              )
+            })
+      })
+    },
+    createNearNativeDapp(input) {
+      return new BackgroundNativeTransferDAppHandler({
+        analytics: trackEvent,
+        providerId: 'near',
+        familyName: 'NEAR',
+        chainId: input.chainId,
+        chainName: input.chainName,
+        iconChain: 'near',
+        connectApprovalAction: 'nearConnect',
+        manager: dappManager,
+        approval: dappHandler,
+        loadActiveContext: input.loadActiveContext,
+        listAccounts: () =>
+          listDAppChainAccounts({
+            repository: input.repository,
+            chainId: input.chainId,
+            family: 'near',
+            isNetworkEnabled: isDAppNetworkEnabled,
+            resolveAddress: ({ chainAccount }) =>
+              chainAccount.identity.kind === 'account-identifier'
+                ? parseNearAccountId(chainAccount.identity.value)
+                : null
+          }),
+        hasUnlockSession: () => credentialSession.hasUnlockSession(),
+        runActiveOperation: operation => accountContextTransition.runActiveOperation(operation),
+        parseAddress: parseNearAccountId
+      })
+    },
     async scheduleSolanaMonitorAlarm(options) {
       await chrome.alarms.create(SOLANA_TRANSACTION_MONITOR_ALARM, {
         ...(options.delayInMinutes === undefined ? {} : { delayInMinutes: options.delayInMinutes }),
@@ -89,6 +145,15 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
     },
     notifyBitcoinBalanceChanged(scope) {
       return notifyBalanceChanged(scope, 'bitcoin')
+    },
+    async scheduleNearMonitorAlarm(options) {
+      await chrome.alarms.create(NEAR_TRANSACTION_MONITOR_ALARM, {
+        ...(options.delayInMinutes === undefined ? {} : { delayInMinutes: options.delayInMinutes }),
+        ...(options.when === undefined ? {} : { when: options.when })
+      })
+    },
+    async clearNearMonitorAlarm() {
+      await chrome.alarms.clear(NEAR_TRANSACTION_MONITOR_ALARM)
     },
     reportSendBroadcast(graph) {
       reportBackgroundSendBroadcast(graph)

@@ -1,5 +1,6 @@
 import { createNearWalletRuntimeError, type NearWalletRuntimeError } from '@/core/chains/near'
-import { NearRpcError, NearTransferError } from '@/infrastructure/chains/near'
+import { NearRpcError } from '../near-rpc-client'
+import { NearTransferError } from '../near-transfer-preparer'
 
 export function mapNearWalletRuntimeError(error: unknown): NearWalletRuntimeError {
   if (error instanceof NearTransferError) {

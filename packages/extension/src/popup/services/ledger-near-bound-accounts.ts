@@ -1,5 +1,5 @@
 import { parseNearAccountId, parseNearPublicKey } from '@/core/chains/near'
-import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
+import type { NearReadRpc } from '@/infrastructure/chains/near'
 import { FetchResponseTooLargeError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
 import type { Network } from '@/types'
 

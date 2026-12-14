@@ -11,7 +11,7 @@ import {
   type NearPrivateSendRoute,
   type NearPrivateSendRouteInput,
   type NearPrivateSendSource
-} from '@/popup/services/near-send-routing'
+} from '@/core/chains/near'
 
 export const NEAR_PRIVATE_SEND_TOGGLE_MESSAGE =
   'Turn on Send privately to send to this Incognito address.'

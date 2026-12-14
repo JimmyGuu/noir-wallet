@@ -39,7 +39,7 @@ import {
   type ManagedNearToken,
   type ManagedTokenRow
 } from '@/popup/services/managed-token-list'
-import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near/near-detected-asset-catalog'
+import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near'
 import {
   buildAddTokenNetworks,
   getAddTokenReferencePresentation,

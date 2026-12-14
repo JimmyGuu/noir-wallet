@@ -19,8 +19,10 @@ import {
   readNearPortfolioSource,
   type ReadNearPortfolioSourceInput
 } from '@/infrastructure/chains/near'
-import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near/near-detected-asset-catalog'
-import type { NearSupplementalAssetRegistry } from '@/infrastructure/chains/near/near-supplemental-asset-registry'
+import {
+  ChromeDetectedNearAssetCatalogRepository,
+  type NearSupplementalAssetRegistry
+} from '@/infrastructure/chains/near'
 import {
   createConfiguredSolanaRpcClient,
   readSolanaPortfolioSource,

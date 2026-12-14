@@ -1,13 +1,10 @@
 import type { ChainAccount } from '@/core/accounts/domain'
-import { parseNearAccountId } from '@/core/chains/near'
+import { describeNearPrivateSendRoute, parseNearAccountId } from '@/core/chains/near'
 import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
-import { describeNearPrivateSendRoute } from '@/popup/services/near-send-routing'
 import type { KeyDomainSource } from '@/core/keyring/domain'
 import { parseNearIntentsTransactionBinding } from '@/core/transactions/domain'
-import type {
-  NearTransferOrchestrator,
-  PreparedNearTransferApproval
-} from '@/infrastructure/chains/near'
+import type { NearTransferOrchestrator } from '../near-transfer-orchestrator'
+import type { PreparedNearTransferApproval } from '../near-transfer-orchestrator'
 import {
   BackgroundNativeTransferController,
   projectNativeTransferReview,
@@ -15,7 +12,6 @@ import {
   type BackgroundNativeTransferReview,
   type NativeTransferControllerOptions
 } from '@/core/chains/native-transfer-controller'
-import { accountContextTransition } from '../../account/account-context-transition'
 
 export interface ActiveNearTransferContext extends ActiveNativeTransferContext {
   readonly publicKey: string
@@ -182,7 +178,7 @@ export class BackgroundNearTransferController extends BackgroundNativeTransferCo
       nearIntentsBindingValue === undefined
         ? undefined
         : parseNearIntentsTransactionBinding(nearIntentsBindingValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.nearOptions.runActiveOperation(async () => {
       const context = await this.requireNearContext()
       if (!intent.assetId.startsWith(`${context.chainAccount.scope.chainId}/`)) {
         throw new Error('NEAR transfer asset does not match the active network')
@@ -205,7 +201,7 @@ export class BackgroundNearTransferController extends BackgroundNativeTransferCo
   private async preparePrivateSend(
     intent: NearPrivateSendIntent
   ): Promise<BackgroundNearTransferReview> {
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.nearOptions.runActiveOperation(async () => {
       const context = await this.requireNearContext()
       if (context.chainAccount.identity.kind !== 'account-identifier') {
         throw new Error('The private transfer could not be prepared.')

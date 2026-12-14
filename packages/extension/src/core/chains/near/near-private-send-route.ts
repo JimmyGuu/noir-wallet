@@ -1,5 +1,5 @@
-import { NOIR_SEND_REFERRAL } from '@/services/shield/near-intents'
-import { parseNearAccountId } from '@/core/chains/near'
+import { NOIR_SEND_REFERRAL } from '@/services/clients/near-intents/constants'
+import { parseNearAccountId } from './identifiers'
 import {
   resolveNearAddressRole,
   type NearAddressRole,

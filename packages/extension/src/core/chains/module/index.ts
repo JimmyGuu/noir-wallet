@@ -10,10 +10,18 @@ import type {
 import type { BitcoinDAppRuntimeMethod } from '@/core/dapp/methods/bitcoin'
 import type {
   NativeTransferDAppRuntimeMethod,
+  NearDAppRuntimeMethod,
   SolanaDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
 import type { KeyDomainId } from '@/core/keyring/domain'
-import type { PreparedSigningCommand, SigningCommandId, SigningResult } from '@/core/keyring/ports'
+import type {
+  LedgerSigningResume,
+  NearSigningPreparePayload,
+  PreparedSigningCommand,
+  SigningCommandId,
+  SigningExecution,
+  SigningResult
+} from '@/core/keyring/ports'
 import type { TransactionGraph } from '@/core/transactions/domain'
 import type { AnalyticsEventName } from '@/lib/analytics/constants'
 import type { TrackOptions } from '@/lib/analytics/types'
@@ -144,9 +152,91 @@ export interface ChainBitcoinDappHandler {
   ): Promise<unknown>
 }
 
+export interface ChainNearTransferController {
+  prepare(intent: unknown, nearIntentsBinding?: unknown): Promise<unknown>
+  getPendingApproval(transactionId: string): Promise<unknown>
+  approve(transactionId: string, payloadFingerprint: string): Promise<unknown>
+  reject(transactionId: string): Promise<unknown>
+  resumeBroadcast(transactionId: string): Promise<unknown>
+  recoverSignedTransfers(): Promise<{
+    readonly attempted: number
+    readonly broadcast: number
+    readonly pending: number
+    readonly errors: number
+  }>
+}
+
+export interface ChainNearDappHandler {
+  request(
+    request: {
+      readonly method: NearDAppRuntimeMethod
+      readonly params?: readonly unknown[]
+    },
+    origin: string,
+    tab: {
+      readonly title?: string
+      readonly favIconUrl?: string
+      readonly pageUrl?: string
+    }
+  ): Promise<unknown>
+}
+
+export interface ChainNearSigner {
+  prepare(
+    keyDomainId: KeyDomainId,
+    payload: NearSigningPreparePayload,
+    signal?: AbortSignal
+  ): Promise<PreparedSigningCommand>
+  confirm(
+    keyDomainId: KeyDomainId,
+    commandId: SigningCommandId,
+    signal?: AbortSignal,
+    origin?: string,
+    execution?: SigningExecution,
+    resume?: LedgerSigningResume<NearSigningPreparePayload>
+  ): Promise<SigningResult>
+  cancel(keyDomainId: KeyDomainId, commandId: SigningCommandId, signal?: AbortSignal): Promise<void>
+  deriveNearPea(
+    keyDomainId: KeyDomainId,
+    accountIndex: number,
+    signal?: AbortSignal
+  ): Promise<Readonly<{ readonly address: string }>>
+}
+
+export interface ChainNearNativeDapp {
+  request(
+    request: {
+      readonly method: NativeTransferDAppRuntimeMethod
+      readonly params?: readonly unknown[]
+    },
+    origin: string,
+    tab: {
+      readonly title?: string
+      readonly favIconUrl?: string
+      readonly pageUrl?: string
+    }
+  ): Promise<unknown>
+  notifyAccountsChanged(origin?: string): Promise<void>
+  prepareSessionAccountSelection(origin: string): Promise<DAppSessionAccountProposal>
+  resolveSessionAccountSelection(
+    proposal: DAppSessionAccountProposal,
+    selectedIds: readonly string[]
+  ): Promise<DAppSessionAccountSelection>
+  getSessionAccounts(origin: string): Promise<readonly string[]>
+}
+
+export interface ChainNearNativeDappInput {
+  readonly chainId: string
+  readonly chainName: string
+  readonly repository: Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
+  readonly loadActiveContext: () => Promise<ActiveNativeTransferContext | null>
+}
+
 export interface ChainHostPorts {
   readSolanaTransferController(): ChainSolanaTransferController | null
   readSolanaDappHandler(): ChainSolanaDappHandler | null
+  readNearTransferController(): ChainNearTransferController | null
+  readNearDappHandler(): ChainNearDappHandler | null
   readChainEndpointSettings(): unknown
   trackEvent(name: AnalyticsEventName, options?: TrackOptions): void
   hasUnlockSession(): Promise<boolean>
@@ -158,6 +248,8 @@ export interface ChainHostPorts {
   ): Promise<{ readonly approved: boolean; readonly requestId: string }>
   createSolanaSigner(rpc?: unknown): ChainSolanaSigner
   createSolanaNativeDapp(input: ChainSolanaNativeDappInput): ChainSolanaNativeDapp
+  createNearSigner(rpc?: unknown): ChainNearSigner
+  createNearNativeDapp(input: ChainNearNativeDappInput): ChainNearNativeDapp
   scheduleSolanaMonitorAlarm(options: {
     readonly delayInMinutes?: number
     readonly when?: number
@@ -174,6 +266,11 @@ export interface ChainHostPorts {
     readonly keyDomainId: string
     readonly accountId: string
   }): Promise<void>
+  scheduleNearMonitorAlarm(options: {
+    readonly delayInMinutes?: number
+    readonly when?: number
+  }): Promise<void>
+  clearNearMonitorAlarm(): Promise<void>
   reportSendBroadcast(graph: TransactionGraph): void
 }
 

@@ -1,34 +1,35 @@
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
-import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import { CHAIN_MODULES } from '@/infrastructure/chains'
 import { createChainModuleHost } from './chain-module-host'
 import { createChainHostPorts } from './chain-host-ports'
-import { createConfiguredNearRpcClient, NearTransactionMonitor } from '@/infrastructure/chains/near'
-import {
-  IndexedDbStorageV2Repository,
-  IndexedDbTransactionRepository
-} from '@/infrastructure/persistence/repositories'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { NEAR_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
-import type { ChainSolanaTransferController } from '@/core/chains/module'
+import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
+import type {
+  ChainNearTransferController,
+  ChainSolanaTransferController
+} from '@/core/chains/module'
 import type { NativeTransferRecoveryResult } from '@/core/chains/native-transfer-controller'
 import { loadTransactionMonitorScopes } from './transaction-monitor-scopes'
 const POLL_DELAY_MINUTES = 0.5
 
-function createMonitorAdapter(family: 'near' | 'solana', endpointSettings?: unknown) {
-  const repository = new IndexedDbTransactionRepository()
+function createMonitorAdapter(
+  family: 'near' | 'solana',
+  endpointSettings?: unknown
+): {
+  readonly chainId: string
+  readonly alarm: string
+  readonly label: string
+  readonly monitor: {
+    poll(scopes: readonly unknown[]): Promise<{
+      readonly checked: number
+      readonly applied: number
+      readonly unchanged: number
+      readonly errors: number
+    }>
+  }
+} {
   if (family === 'near') {
-    const { chainId, rpcUrl } = resolveNearRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
-    return {
-      chainId,
-      alarm: NEAR_TRANSACTION_MONITOR_ALARM,
-      label: 'NEAR',
-      monitor: new NearTransactionMonitor({
-        repository,
-        chainId,
-        rpc: createConfiguredNearRpcClient({ chainId, rpcUrl })
-      })
-    }
+    void endpointSettings
+    throw new Error('NEAR transaction monitor is unavailable')
   }
 
   throw new Error('Solana transaction monitor is unavailable')
@@ -45,6 +46,8 @@ export function createBackgroundNativeTransactionMonitor(
     ports: createChainHostPorts({
       readSolanaTransferController: () =>
         family === 'solana' ? (controller as ChainSolanaTransferController) : null,
+      readNearTransferController: () =>
+        family === 'near' ? (controller as ChainNearTransferController) : null,
       readChainEndpointSettings: () => endpointSettings
     })
   }).monitorFor(family)

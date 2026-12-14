@@ -13,7 +13,7 @@ import {
   type NearMnemonicCreateSource,
   type NearMnemonicSavedKey
 } from '@/core/chains/near/mnemonic-create'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
+import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
 import { MultichainCommandClient } from '@/infrastructure/keyring/multichain/command-client'
 import { parseRawNearMlDsaAccessKey } from '@/infrastructure/keyring/multichain/raw-wallet-engine'

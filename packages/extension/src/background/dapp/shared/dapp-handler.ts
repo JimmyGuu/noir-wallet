@@ -76,7 +76,7 @@ import {
   type DAppSessionAccountProposal,
   type DAppSessionAccountSelection
 } from '@/core/dapp/dapp-session-accounts'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
+import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
 import { ChromeConfidentialFundingStore } from '@/services/shield/dispatch'
 
 type DAppTabInfo = {

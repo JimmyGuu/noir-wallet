@@ -1,5 +1,6 @@
 import type { RuntimeRouteSpec } from '@/background/runtime/bind'
 import { bitcoinTransferRouteSpecs } from '@/infrastructure/chains/bitcoin'
+import { nearTransferRouteSpecs } from '@/infrastructure/chains/near'
 import { solanaTransferRouteSpecs } from '@/infrastructure/chains/solana'
 
 export const transferRoutes: readonly RuntimeRouteSpec[] = [
@@ -168,49 +169,5 @@ export const transferRoutes: readonly RuntimeRouteSpec[] = [
   },
   ...bitcoinTransferRouteSpecs,
   ...solanaTransferRouteSpecs,
-  {
-    type: 'network/transfer',
-    auth: 'session',
-    action: 'prepare',
-    chain: 'near',
-    handler: 'network/transfer|prepare|near',
-    parsed: true,
-    keepPayloadAction: false
-  },
-  {
-    type: 'network/transfer',
-    auth: 'session',
-    action: 'pending',
-    chain: 'near',
-    handler: 'network/transfer|pending|near',
-    parsed: true,
-    keepPayloadAction: false
-  },
-  {
-    type: 'network/transfer',
-    auth: 'session',
-    action: 'approve',
-    chain: 'near',
-    handler: 'network/transfer|approve|near',
-    parsed: true,
-    keepPayloadAction: false
-  },
-  {
-    type: 'network/transfer',
-    auth: 'session',
-    action: 'reject',
-    chain: 'near',
-    handler: 'network/transfer|reject|near',
-    parsed: true,
-    keepPayloadAction: false
-  },
-  {
-    type: 'network/transfer',
-    auth: 'session',
-    action: 'resume',
-    chain: 'near',
-    handler: 'network/transfer|resume|near',
-    parsed: true,
-    keepPayloadAction: false
-  }
+  ...nearTransferRouteSpecs
 ]
