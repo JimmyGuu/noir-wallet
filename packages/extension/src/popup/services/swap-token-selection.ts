@@ -45,10 +45,6 @@ export function resolveSwapApprovalTokenPair<Token extends SwapToken>(input: {
   return tokenIn && tokenOut ? { tokenIn, tokenOut } : null
 }
 
-export function matchesSwapTokenSearch(token: SwapToken, search: string): boolean {
-  return rankTokenSearchFields(token, search) < 99
-}
-
 export function getNativeEvmSwapDisplayId(token: SwapToken): string | null {
   if (token.contractAddress) return null
   const canonicalId = resolveRheaSwapCanonicalAssetId(token.assetId)
@@ -146,14 +142,6 @@ export function rankTokenSearchFields(token: TokenSearchFields, search: string):
     return 6
   }
   return terms.some(term => term.includes(query)) ? 7 : 99
-}
-
-export function compareSwapTokenSearchRelevance(
-  left: SwapToken,
-  right: SwapToken,
-  search: string
-): number {
-  return rankTokenSearchFields(left, search) - rankTokenSearchFields(right, search)
 }
 
 export function createSwapTokenPreferenceScope(

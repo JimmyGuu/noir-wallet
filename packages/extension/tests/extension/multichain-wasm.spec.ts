@@ -757,7 +757,9 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
     expectSuccess(await execute(popup, 'credential.lock', {}))
   })
 
-  test('invalidates pending work on abort, restart, and global lock', async ({ popup }) => {
+  test('invalidates pending work on abort, restart and lock, and stops derivation on timeout', async ({
+    popup
+  }) => {
     test.setTimeout(180_000)
     await waitForBackgroundWalletInitialization(popup)
 
@@ -864,6 +866,32 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         walletId: zcashWalletId
       })
     ).toEqual({ error: expect.stringMatching(/not initialized/i) })
+
+    await expect(
+      popup.evaluate(
+        password => chrome.runtime.sendMessage({ type: 'WALLET_UNLOCK', password }),
+        PASSWORD
+      )
+    ).resolves.toMatchObject({ success: true })
+    expectSuccess(await execute(popup, 'credential.unlock', { vault, password: PASSWORD }))
+    const derive = () =>
+      execute(popup, 'account.derive-public', {
+        family: 'evm',
+        chainId: 'eip155:1',
+        addressIndex: 0
+      })
+    expectSuccess(await derive())
+    const checkAutoLock = () =>
+      popup.evaluate(() => chrome.runtime.sendMessage({ type: 'CHECK_WALLET_AUTO_LOCK' }))
+    await expect(checkAutoLock()).resolves.toEqual({ active: true })
+    await popup.evaluate(() =>
+      chrome.storage.local.set({
+        wallet_settings: JSON.stringify({ state: { autoLockMs: 60_000 }, version: 0 }),
+        last_activity_time: Date.now() - 60_001
+      })
+    )
+    await expect(checkAutoLock()).resolves.toEqual({ active: false })
+    expect(await derive()).toMatchObject({ ok: false, error: { code: 'CREDENTIAL_LOCKED' } })
   })
 
   test('rejects oversized commands without poisoning the Worker route', async ({ popup }) => {
@@ -2121,44 +2149,25 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
     })
     expectSuccess(await execute(popup, 'credential.unlock', { vault, password: PASSWORD }))
 
-    await popup.evaluate(async password => {
-      const toBase64 = (value: ArrayBuffer | Uint8Array) => {
-        const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
-        return btoa(String.fromCharCode(...bytes))
-      }
-      const keyMaterial = crypto.getRandomValues(new Uint8Array(32))
-      const key = await crypto.subtle.importKey('raw', keyMaterial, 'AES-GCM', false, ['encrypt'])
-      const iv = crypto.getRandomValues(new Uint8Array(12))
-      const encrypted = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv },
-        key,
-        new TextEncoder().encode(password)
-      )
-      await chrome.storage.session.set({
-        session_key_material: [...keyMaterial],
-        session_password: { encrypted: toBase64(encrypted), iv: toBase64(iv) }
-      })
-      await chrome.storage.local.set({
-        wallet_settings: JSON.stringify({ state: { autoLockMs: 60_000 }, version: 0 })
-      })
-      await chrome.storage.local.set({ last_activity_time: Date.now() - 60_001 })
-    }, PASSWORD)
+    await popup.evaluate(() =>
+      chrome.storage.session.set({ session_password: 'obsolete', session_key_material: [] })
+    )
     await expect
       .poll(() =>
-        popup.evaluate(
-          async () => (await chrome.storage.session.get('session_password')).session_password
+        popup.evaluate(() =>
+          chrome.storage.session.get(['session_password', 'session_key_material'])
         )
       )
-      .toBeUndefined()
-    const deriveAfterAutoLock = await execute(popup, 'account.derive-public', {
-      family: 'evm',
-      chainId: 'eip155:1',
-      addressIndex: 0
-    })
-    expect(deriveAfterAutoLock).toMatchObject({
-      ok: false,
-      error: { code: 'CREDENTIAL_LOCKED' }
-    })
+      .toEqual({})
+    await expect
+      .poll(() =>
+        execute(popup, 'account.derive-public', {
+          family: 'evm',
+          chainId: 'eip155:1',
+          addressIndex: 0
+        })
+      )
+      .toMatchObject({ ok: false, error: { code: 'CREDENTIAL_LOCKED' } })
     expectSuccess(await execute(popup, 'credential.unlock', { vault, password: PASSWORD }))
 
     const exportedMnemonicEvm = expectSuccess(
