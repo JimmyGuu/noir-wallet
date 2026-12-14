@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 import { formatSortAddress } from '@/lib/format'
@@ -100,6 +101,7 @@ export function RecipientSelector({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [addingAddress, setAddingAddress] = useState(false)
+  const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const availableAddressBookNetworks = useMemo(
     () => getAddressBookNetworkChoices(catalog),
@@ -216,15 +218,15 @@ export function RecipientSelector({
         <SearchInput
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder="Search accounts or addresses"
-          aria-label="Search accounts or addresses"
+          placeholder={t('send.searchRecipients')}
+          aria-label={t('send.searchRecipients')}
           className="h-[46px] rounded-lg text-sm"
           iconSize={18}
         />
       </div>
       <PageTabsList className="w-full shrink-0 border-b border-white/8 px-3">
-        <PageTabsTrigger value="accounts">My Wallets</PageTabsTrigger>
-        <PageTabsTrigger value="address-book">Address Book</PageTabsTrigger>
+        <PageTabsTrigger value="accounts">{t('send.myWallets')}</PageTabsTrigger>
+        <PageTabsTrigger value="address-book">{t('send.addressBook')}</PageTabsTrigger>
       </PageTabsList>
 
       <TabsContent
@@ -232,13 +234,13 @@ export function RecipientSelector({
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-1 py-4"
       >
         {loading ? (
-          <ListSkeleton rows={3} label="Loading wallet accounts" className="px-1 py-1" card />
+          <ListSkeleton rows={3} label={t('send.loadingAccounts')} className="px-1 py-1" card />
         ) : error ? (
           <TransactionNotice message="Unable to load accounts" onRetry={loadAccounts} />
         ) : visibleWalletGroups.length === 0 ? (
           <EmptyState
             icon="lucide:wallet"
-            title={normalizedQuery ? 'No matching accounts' : 'No other accounts'}
+            title={t(normalizedQuery ? 'send.noMatchingAccounts' : 'send.noOtherAccounts')}
           />
         ) : (
           <div className="space-y-5 pb-1">
@@ -366,7 +368,7 @@ export function RecipientSelector({
         {visibleRecipients.length === 0 ? (
           <EmptyState
             icon="lucide:book-user"
-            title={normalizedQuery ? 'No matching recipients' : 'No saved recipients'}
+            title={t(normalizedQuery ? 'send.noMatchingRecipients' : 'send.noSavedRecipients')}
             action={
               addressBookNetwork && (
                 <Button
@@ -375,7 +377,7 @@ export function RecipientSelector({
                   className="mt-5"
                   onClick={() => setAddingAddress(true)}
                 >
-                  Add address
+                  {t('send.addAddress')}
                 </Button>
               )
             }
@@ -389,7 +391,7 @@ export function RecipientSelector({
                 className="ml-auto flex items-center gap-1.5 px-2 pb-2 text-xs text-primary"
               >
                 <Icon icon="lucide:plus" width={14} height={14} />
-                Add address
+                {t('send.addAddress')}
               </button>
             )}
             {visibleRecipients.map(contact => {
