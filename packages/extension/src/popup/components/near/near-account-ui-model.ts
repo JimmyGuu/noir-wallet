@@ -481,6 +481,27 @@ export function nearImportPageButtonKey(
   return action === 'adopt' ? 'continue' : 'nearCreateAccount'
 }
 
+const IMPLICIT_ACCOUNT_ID = /^[0-9a-f]{64}$/
+
+export function nearCalculatedImplicitAddress(
+  candidates: readonly string[],
+  excluded?: string | null
+): string | null {
+  for (const value of candidates) {
+    if (!IMPLICIT_ACCOUNT_ID.test(value)) continue
+    if (excluded && value === excluded) continue
+    return value
+  }
+  return null
+}
+
+export function nearImportRequestsImplicitCreation(input: {
+  readonly action: NearImportPageAction | null
+  readonly network: 'mainnet' | 'testnet'
+}): boolean {
+  return input.action === 'start-implicit' && input.network === 'mainnet'
+}
+
 function defaultImportPageSelection(
   rows: readonly NearImportPageRowView[]
 ): NearImportPageSelection | null {

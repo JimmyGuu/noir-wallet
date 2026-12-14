@@ -33,6 +33,10 @@ export interface NearNamedAccountScopeMessage extends NearNamedAccountMessageSco
   readonly type: 'NEAR_NAMED_ACCOUNT_STATUS' | 'NEAR_NAMED_ACCOUNT_ABANDON'
 }
 
+export interface NearImplicitAccountCreateMessage extends NearNamedAccountMessageScope {
+  readonly type: 'NEAR_IMPLICIT_ACCOUNT_CREATE'
+}
+
 export type NamedAccountPageView =
   | { readonly type: 'success' }
   | { readonly type: 'confirming' }
@@ -77,6 +81,16 @@ export function nearNamedAccountAbandonMessage(
 ): NearNamedAccountScopeMessage {
   return {
     type: 'NEAR_NAMED_ACCOUNT_ABANDON',
+    walletId: scope.walletId,
+    accountId: scope.accountId
+  }
+}
+
+export function nearImplicitAccountCreateMessage(
+  scope: NearNamedAccountMessageScope
+): NearImplicitAccountCreateMessage {
+  return {
+    type: 'NEAR_IMPLICIT_ACCOUNT_CREATE',
     walletId: scope.walletId,
     accountId: scope.accountId
   }
@@ -154,11 +168,18 @@ export async function requestNearNamedAccountNameAvailable(
   return readNearNamedAccountResult(response)
 }
 
+export function requestNearImplicitAccountCreate(
+  scope: NearNamedAccountMessageScope
+): Promise<NearAccountCreationResult> {
+  return requestNearNamedAccount(nearImplicitAccountCreateMessage(scope))
+}
+
 export async function requestNearNamedAccount(
   message:
     | NearNamedAccountCreateMessage
     | NearNamedAccountCheckMessage
     | NearNamedAccountScopeMessage
+    | NearImplicitAccountCreateMessage
 ): Promise<NearAccountCreationResult> {
   const response = await chrome.runtime.sendMessage(message)
   return readNearNamedAccountResult(response)

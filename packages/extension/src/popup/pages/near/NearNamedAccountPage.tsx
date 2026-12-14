@@ -17,12 +17,15 @@ import { NearAccountKindSelector } from '@/popup/components/near/NearAccountKind
 import { NearNamedAccountForm } from '@/popup/components/near/NearNamedAccountForm'
 import {
   nearAccountNamePrefixValidation,
+  nearCalculatedImplicitAddress,
   nearNamedAccountErrorView,
   type NearAccountKind
 } from '@/popup/components/near/near-account-ui-model'
 import { Button } from '@/popup/components/ui/button'
 import { useTranslation } from '@/i18n'
 import { useLocation, useNavigate } from '@/popup/provider/Router'
+import { accountNetworksClient } from '@/popup/services/account-networks-client'
+import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
 import { NearImportAccountPage } from './NearImportAccountPage'
@@ -49,12 +52,43 @@ function randomNearAccountNameBytes(size: number): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(size))
 }
 
+async function loadCreatePageImplicitAddress(
+  deferred: boolean,
+  scope: NearNamedAccountMessageScope | null
+): Promise<string | null> {
+  if (deferred) {
+    const phrase = useOnboardingStore.getState().seedPhrase
+    if (phrase.length === 0) return null
+    const preview = await zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
+      mnemonic: phrase.join(' '),
+      selectedNetworkFamilies: ['near']
+    })
+    if (preview.status !== 'ready') return null
+    return nearCalculatedImplicitAddress(
+      preview.addresses.filter(item => item.family === 'near').map(item => item.address)
+    )
+  }
+  const catalog = await accountNetworksClient.getCatalog({ deriveMissingAddresses: false })
+  const account =
+    catalog?.accounts.find(
+      item =>
+        scope !== null && item.walletId === scope.walletId && item.accountId === scope.accountId
+    ) ?? catalog?.accounts.find(item => item.active)
+  const near = account?.networks.find(network => network.chain.family === 'near')
+  if (!near) return null
+  return nearCalculatedImplicitAddress(
+    near.addresses.filter(item => item.scheme === 'near').map(item => item.value),
+    near.privateExecutionAddress
+  )
+}
+
 function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
   const { t } = useTranslation()
   const { replace } = useNavigate()
   const location = useLocation()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [kind, setKind] = useState<NearAccountKind>('named')
+  const [implicitAddress, setImplicitAddress] = useState<string | null>(null)
   const [walletCommitted, setWalletCommitted] = useState(false)
   const scope = useRef<NearNamedAccountMessageScope | null>(null)
   const left = useRef(false)
@@ -150,6 +184,19 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
       window.clearInterval(timer)
     }
   }, [form.phase, ready, replace])
+
+  useEffect(() => {
+    if (!ready) return
+    let cancelled = false
+    void loadCreatePageImplicitAddress(deferred, scope.current)
+      .then(address => {
+        if (!cancelled && address) setImplicitAddress(address)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [deferred, ready])
 
   useEffect(() => {
     if (!ready || seededName.current || form.phase !== 'idle') return
@@ -328,7 +375,12 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
   const errorView = nearNamedAccountErrorView(form.error, form.availability)
   const kindSelector = (
     <div className="mb-5">
-      <NearAccountKindSelector value={kind} onChange={setKind} disabled={busy} />
+      <NearAccountKindSelector
+        value={kind}
+        onChange={setKind}
+        disabled={busy}
+        implicitAddress={implicitAddress ?? undefined}
+      />
     </div>
   )
 

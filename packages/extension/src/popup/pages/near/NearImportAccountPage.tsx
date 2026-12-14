@@ -22,6 +22,7 @@ import {
   nearImportPageAction,
   nearImportPageButtonKey,
   nearImportPageView,
+  nearImportRequestsImplicitCreation,
   nearNamedAccountErrorView,
   type NearDiscoveryBalanceView,
   type NearImportPageSelection
@@ -43,10 +44,10 @@ import {
 } from './near-import-account-client'
 import {
   namedAccountCreationView,
-  nearNamedAccountAbandonMessage,
   nearNamedAccountCheckMessage,
   nearNamedAccountCreateMessage,
   nearNamedAccountStatusMessage,
+  requestNearImplicitAccountCreate,
   requestNearNamedAccount,
   requestNearNamedAccountNameAvailable,
   type NearNamedAccountMessageScope
@@ -74,6 +75,8 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
   const [walletCommitted, setWalletCommitted] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const scope = useRef<NearNamedAccountMessageScope | null>(null)
+  const walletCommittedRef = useRef(false)
+  const successPath = useRef<string | null>(null)
   const wordCount = useRef<12 | 24 | null>(null)
   const left = useRef(false)
   const seededName = useRef(false)
@@ -408,11 +411,54 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     sendNamedImportCreate(scope.current, nearAccountId)
   }
 
+  const readImportedImplicitScope = (): NearNamedAccountMessageScope | null => {
+    const wallet = useWalletStore.getState()
+    const walletId = wallet.currentWalletId
+    const record = walletId ? wallet.getWallet(walletId) : undefined
+    const account = record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
+    if (!walletId || !account) return null
+    return { walletId, accountId: account.id }
+  }
+
+  const settleImplicitCreation = async (current: NearNamedAccountMessageScope) => {
+    const result = await requestNearImplicitAccountCreate(current)
+    if (left.current) return false
+    if (result.status === 'created') return true
+    const view = namedAccountCreationView(result)
+    dispatch({ type: 'failure', error: view.type === 'failure' ? view.error : 'unavailable' })
+    return false
+  }
+
+  const retryDeferredImplicitCreation = async () => {
+    const current = scope.current ?? readImportedImplicitScope()
+    const path = successPath.current
+    if (!current || !path) {
+      dispatch({ type: 'failure', error: 'unavailable' })
+      return
+    }
+    scope.current = current
+    setSubmitting(true)
+    dispatch({ type: 'idle' })
+    try {
+      const created = await settleImplicitCreation(current)
+      if (created && !left.current) replace(path)
+    } catch {
+      if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+    } finally {
+      if (!left.current) setSubmitting(false)
+    }
+  }
+
   const confirmDeferredImport = async () => {
+    if (busy) return
+    if (walletCommittedRef.current) {
+      await retryDeferredImplicitCreation()
+      return
+    }
     const page = data
     const chosen = selection
     const count = wordCount.current
-    if (!page || !chosen || !count || !action || action === 'create-named' || busy) return
+    if (!page || !chosen || !count || !action || action === 'create-named') return
     const phrase = useOnboardingStore.getState().importedSeedPhrase
     if (phrase.trim().length === 0) {
       dispatch({ type: 'failure', error: 'unavailable' })
@@ -482,6 +528,24 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
         return
       }
       setWalletCommitted(true)
+      const requestsCreation =
+        chosen.type === 'implicit' &&
+        nearImportRequestsImplicitCreation({
+          action: fresh.implicitExists ? 'adopt' : action,
+          network: fresh.network
+        })
+      if (requestsCreation) {
+        walletCommittedRef.current = true
+        successPath.current = path
+        const current = readImportedImplicitScope()
+        if (!current) {
+          dispatch({ type: 'failure', error: 'unavailable' })
+          return
+        }
+        scope.current = current
+        const created = await settleImplicitCreation(current)
+        if (!created || left.current) return
+      }
       replace(path)
     } catch {
       if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
@@ -514,31 +578,31 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     if (chosen.type === 'implicit' && page.implicitMlDsaFullAccess === null) return
     setSubmitting(true)
     dispatch({ type: 'idle' })
-    // Testnet cannot register a name, and its implicit import does not post a
-    // create transaction. A missing implicit address still rewrites the saved keys.
-    const task =
-      action === 'start-implicit' && page.network === 'mainnet'
-        ? requestNearNamedAccount(nearNamedAccountAbandonMessage(current)).then(result =>
-            result.status === 'abandoned' || result.status === 'unsupported'
-              ? 'committed'
-              : 'unavailable'
-          )
-        : requestNearImportAccountCommit({
-            walletId: current.walletId,
-            accountId: current.accountId,
-            wordCount: count,
-            selection: chosen.type,
-            nearAccountId: chosen.type === 'implicit' ? page.implicitAddress : chosen.accountId,
-            mlDsaFullAccess:
-              chosen.type === 'implicit'
-                ? page.implicitMlDsaFullAccess === true
-                : chosen.type === 'named'
-                  ? page.namedAccounts.find(account => account.accountId === chosen.accountId)
-                      ?.mlDsaFullAccess === true
-                  : page.boundImplicitAccounts.find(
-                      account => account.accountId === chosen.accountId
-                    )?.mlDsaFullAccess === true
-          })
+    // Testnet does not post a create. Mainnet waits until the missing implicit
+    // account exists, then leaves this page.
+    const task = (async (): Promise<'committed' | 'unavailable' | 'failed'> => {
+      const committed = await requestNearImportAccountCommit({
+        walletId: current.walletId,
+        accountId: current.accountId,
+        wordCount: count,
+        selection: chosen.type,
+        nearAccountId: chosen.type === 'implicit' ? page.implicitAddress : chosen.accountId,
+        mlDsaFullAccess:
+          chosen.type === 'implicit'
+            ? page.implicitMlDsaFullAccess === true
+            : chosen.type === 'named'
+              ? page.namedAccounts.find(account => account.accountId === chosen.accountId)
+                  ?.mlDsaFullAccess === true
+              : page.boundImplicitAccounts.find(account => account.accountId === chosen.accountId)
+                  ?.mlDsaFullAccess === true
+      })
+      if (committed !== 'committed') return 'unavailable'
+      if (!nearImportRequestsImplicitCreation({ action, network: page.network })) {
+        return 'committed'
+      }
+      const created = await settleImplicitCreation(current)
+      return created ? 'committed' : 'failed'
+    })()
     void task
       .then(async result => {
         if (left.current) return
@@ -546,6 +610,7 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
           await finish()
           return
         }
+        if (result === 'failed') return
         dispatch({ type: 'failure', error: 'unavailable' })
       })
       .catch(() => {

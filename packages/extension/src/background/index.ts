@@ -3903,6 +3903,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'NEAR_NAMED_ACCOUNT_CREATE' ||
     message.type === 'NEAR_NAMED_ACCOUNT_STATUS' ||
     message.type === 'NEAR_NAMED_ACCOUNT_ABANDON' ||
+    message.type === 'NEAR_IMPLICIT_ACCOUNT_CREATE' ||
     message.type === 'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE'
   ) {
     void handleNearNamedAccountMessage(message)

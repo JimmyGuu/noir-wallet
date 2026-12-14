@@ -9,9 +9,11 @@ import {
   nearDiscoveryAccountSubtitle,
   nearDiscoveryEmptyView,
   nearDiscoveryRowView,
+  nearCalculatedImplicitAddress,
   nearImportPageAction,
   nearImportPageButtonKey,
   nearImportPageView,
+  nearImportRequestsImplicitCreation,
   nearNamedAccountErrorView,
   nearNamedAccountSubmitState,
   nextNearDiscoverySelection,
@@ -908,6 +910,69 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
       assert.notEqual(catalog[2], text, key)
     }
   }
+})
+
+test('an imported bound account leaves the uncreated implicit row selectable', () => {
+  const boundId = 'a'.repeat(64)
+  const view = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: false,
+    namedLookup: 'ready',
+    namedAccounts: [],
+    boundImplicitAccounts: [
+      {
+        accountId: boundId,
+        balanceYocto: ONE_NEAR,
+        alreadyImported: true,
+        balanceState: 'ready'
+      }
+    ],
+    truncated: false
+  })
+  const implicit = view.rows.find(row => row.selection.type === 'implicit')
+  const bound = view.rows.find(row => row.selection.type === 'bound-implicit')
+  assert.equal(bound?.disabled, true)
+  assert.equal(implicit?.disabled, false)
+  assert.deepEqual(view.defaultSelection, { type: 'implicit' })
+  assert.equal(
+    nearImportPageAction({
+      selection: { type: 'implicit' },
+      implicitExists: false,
+      implicitBalanceReady: true
+    }),
+    'start-implicit'
+  )
+  assert.equal(nearImportPageButtonKey('start-implicit'), 'nearCreateAccount')
+  assert.equal(nearImportPageButtonKey('adopt'), 'continue')
+  assert.equal(
+    nearImportRequestsImplicitCreation({ action: 'start-implicit', network: 'mainnet' }),
+    true
+  )
+  assert.equal(
+    nearImportRequestsImplicitCreation({ action: 'start-implicit', network: 'testnet' }),
+    false
+  )
+  assert.equal(
+    nearImportRequestsImplicitCreation({ action: 'adopt', network: 'mainnet' }),
+    false
+  )
+  assert.equal(nearImportRequestsImplicitCreation({ action: null, network: 'mainnet' }), false)
+})
+
+test('the create page keeps the calculated 64-character NEAR address', () => {
+  const privateExecution = 'b'.repeat(64)
+  assert.equal(nearCalculatedImplicitAddress([IMPLICIT_ID, 'alice.near']), IMPLICIT_ID)
+  assert.equal(
+    nearCalculatedImplicitAddress([privateExecution, IMPLICIT_ID], privateExecution),
+    IMPLICIT_ID
+  )
+  assert.equal(nearCalculatedImplicitAddress([privateExecution], privateExecution), null)
+  assert.equal(nearCalculatedImplicitAddress(['alice.near', IMPLICIT_ID.toUpperCase()]), null)
 })
 
 function account(overrides = {}) {

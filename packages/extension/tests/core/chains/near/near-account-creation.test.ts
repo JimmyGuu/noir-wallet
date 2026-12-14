@@ -699,6 +699,72 @@ describe('NEAR account creation orchestration', () => {
     assert.equal(harness.fetchCalls.length, 0)
   })
 
+  it('posts again after a rejected implicit create when the account is still missing', async () => {
+    let views = 0
+    const harness = createHarness({
+      view: async () => {
+        views += 1
+        return views < 3 ? 'missing-account' : 'full-access'
+      }
+    })
+    await harness.records.set(NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY, {
+      version: 1,
+      intents: [
+        {
+          version: 1,
+          network: 'mainnet',
+          walletId: SCOPE.walletId,
+          accountId: SCOPE.accountId,
+          kind: 'implicit',
+          nearAccountId: IMPLICIT,
+          publicKey: PUBLIC_KEY,
+          scheme: 'ed25519',
+          implicitAddress: IMPLICIT,
+          signer: { kind: 'account' },
+          phase: 'rejected',
+          transactionHash: null,
+          signerId: null,
+          startedAt: 1_700_000_000_000,
+          submittedAt: null
+        }
+      ]
+    })
+    const created = await harness.controller.startImplicit(SCOPE)
+    assert.deepEqual(created, { status: 'created', accountId: IMPLICIT })
+    assert.equal(harness.fetchCalls.length, 1)
+    assert.deepEqual(harness.fetchCalls[0]?.body, {
+      new_account_id: IMPLICIT,
+      new_public_keys: [PUBLIC_KEY]
+    })
+
+    const named = createHarness({ view: async () => 'missing-account' })
+    await named.records.set(NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY, {
+      version: 1,
+      intents: [
+        {
+          version: 1,
+          network: 'mainnet',
+          walletId: SCOPE.walletId,
+          accountId: SCOPE.accountId,
+          kind: 'named',
+          nearAccountId: 'alice.near',
+          publicKey: PUBLIC_KEY,
+          scheme: 'ed25519',
+          implicitAddress: IMPLICIT,
+          signer: { kind: 'account' },
+          phase: 'rejected',
+          transactionHash: null,
+          signerId: null,
+          startedAt: 1_700_000_000_000,
+          submittedAt: null
+        }
+      ]
+    })
+    const rejected = await named.controller.create({ ...SCOPE, nearAccountId: 'alice.near' })
+    assert.deepEqual(rejected, { status: 'rejected' })
+    assert.equal(named.fetchCalls.length, 0)
+  })
+
   it('stops polling when the create transaction fails', async () => {
     const harness = createHarness({
       view: async () => 'missing-account',
@@ -790,6 +856,16 @@ describe('NEAR account creation messages and key selection', () => {
     assert.throws(() => parseTrustedExtensionRuntimeMessage({ ...message, publicKey: PUBLIC_KEY }))
     assert.throws(() =>
       parseTrustedExtensionRuntimeMessage({ ...message, mnemonic: 'abandon abandon' })
+    )
+
+    const implicit = {
+      type: 'NEAR_IMPLICIT_ACCOUNT_CREATE',
+      walletId: 'wallet-1',
+      accountId: 'account-1'
+    }
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage(implicit), implicit)
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...implicit, nearAccountId: IMPLICIT })
     )
 
     const name = {

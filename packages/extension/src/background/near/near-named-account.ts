@@ -339,7 +339,10 @@ export function createNearAccountCreationController(
         return settle(quiet, { status: 'taken' })
       }
       if (observed !== 'missing-account') return settle(quiet, { status: 'unavailable' })
-      return settle(quiet, { status: 'rejected' })
+      // A rejected named create stays rejected. Implicit creation is the same
+      // missing account, so the next attempt posts again.
+      if (existing.kind !== 'implicit') return settle(quiet, { status: 'rejected' })
+      await deps.intents.delete(scope)
     }
     const observation = await observeKeys(target.accountId, target.publicKeys)
     if (observation === 'full-access') return commit(intentFrom(scope, prepared, 'unsent'), quiet)

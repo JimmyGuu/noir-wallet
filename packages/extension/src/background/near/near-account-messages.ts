@@ -113,6 +113,12 @@ async function dispatch(
     )
     return result
   }
+  if (message.type === 'NEAR_IMPLICIT_ACCOUNT_CREATE') {
+    if (!exactKeys(message, SCOPE_MESSAGE_KEYS)) {
+      return { status: 'invalid', reason: 'implicit-account' }
+    }
+    return item.startImplicit(scope)
+  }
   if (message.type !== 'NEAR_NAMED_ACCOUNT_CHECK' && message.type !== 'NEAR_NAMED_ACCOUNT_CREATE') {
     return { status: 'invalid', reason: 'named-account' }
   }
