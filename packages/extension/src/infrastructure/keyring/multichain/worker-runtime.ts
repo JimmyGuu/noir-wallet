@@ -67,7 +67,7 @@ import {
   openNearAttachedKeyVault,
   type NearAttachedKeyScheme
 } from '@/infrastructure/keyring/near-attached-keys/slot'
-import type { NearAttachedKeySigningMaterial } from './signing-adapter-near'
+import type { NearAttachedKeySigningMaterial } from '@/core/keyring/ports'
 
 const DEFAULT_MAX_PENDING_SIGNING = 64
 const DEFAULT_SIGNING_TTL_MS = 5 * 60_000

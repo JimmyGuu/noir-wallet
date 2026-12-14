@@ -1,7 +1,10 @@
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
 import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
 } from '@/core/chains/solana-near-runtime-config'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
+import { createChainModuleHost } from './chain-module-host'
 import { createConfiguredNearRpcClient, NearTransactionMonitor } from '@/infrastructure/chains/near'
 import {
   createConfiguredSolanaRpcClient,
@@ -54,6 +57,16 @@ export function createBackgroundNativeTransactionMonitor(
   controller: { recoverSignedTransfers(): Promise<NativeTransferRecoveryResult> },
   endpointSettings?: unknown
 ) {
+  const moduleMonitor = createChainModuleHost({
+    modules: CHAIN_MODULES,
+    enabledFlags: readEnabledChainFeatureFlags()
+  }).monitorFor(family)
+  if (moduleMonitor) {
+    return {
+      init: () => moduleMonitor.monitor.init(),
+      handleAlarm: () => moduleMonitor.monitor.handleAlarm()
+    }
+  }
   const storageRepository = new IndexedDbStorageV2Repository()
   const { chainId, alarm, label, monitor } = createMonitorAdapter(family, endpointSettings)
 

@@ -1,13 +1,6 @@
 import type { ChainId } from '@/core/chains/domain'
 import type { KeyDomainId, SigningSummary } from '@/core/keyring/domain'
 import type { LedgerConfidentialSigningPurpose } from '@/core/keyring/protocol/ledger-signing'
-import type { PreparedSigningCommand } from '@/core/keyring/ports'
-
-export interface LedgerSigningResume<Payload> {
-  readonly accountId: string
-  readonly payload: Payload
-  readonly prepared: PreparedSigningCommand
-}
 
 export interface LedgerSigningAccountBinding {
   readonly accountId: string

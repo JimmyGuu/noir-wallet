@@ -1,4 +1,8 @@
 import type { ChainId } from '@/core/chains/domain'
+import type {
+  NearAttachedKeySigningMaterial,
+  NearSigningPreparePayload
+} from '@/core/keyring/ports'
 import { parseNearAnyPublicKey } from '@/core/chains/near'
 import { parseSigningSummary } from '@/core/keyring/domain/signing-summary-validation'
 import { assertNearMlDsaSummaryBinding } from '@/core/keyring/domain/signing-summary-validation-near'
@@ -43,46 +47,6 @@ export interface NearPeaSigningBinding {
   readonly expectedPublicKey: string
   readonly mainAddress: string
 }
-
-export interface NearAttachedKeySigningMaterial {
-  readonly password: string
-  readonly authenticatedVault: Uint8Array
-  readonly keyDomainId: string
-  readonly accountId: string
-  readonly attachmentId: string
-}
-
-export type NearSigningPreparePayload =
-  | Readonly<{
-      kind: 'near-transaction'
-      chainId: ChainId
-      accountIndex: number
-      transaction: UnknownRecord
-      scheme?: 'ml-dsa-65'
-      signingPublicKey?: string
-      attachedKey?: NearAttachedKeySigningMaterial
-    }>
-  | Readonly<{
-      kind: 'pea-near-transaction'
-      chainId: ChainId
-      accountIndex: number
-      transaction: UnknownRecord
-    }>
-  | Readonly<{
-      kind: 'near-nep413-message'
-      chainId: ChainId
-      accountIndex: number
-      request: UnknownRecord
-      scheme?: 'ml-dsa-65'
-      signingPublicKey?: string
-      attachedKey?: NearAttachedKeySigningMaterial
-    }>
-  | Readonly<{
-      kind: 'pea-near-message'
-      chainId: ChainId
-      accountIndex: number
-      request: UnknownRecord
-    }>
 
 export type NearPendingSigningKind = NearSigningPreparePayload['kind']
 

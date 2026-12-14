@@ -47,12 +47,12 @@ import {
   type RawPeaExecutionAccount,
   type UnknownRecord
 } from './raw-wallet-engine'
+import type { NearSigningPreparePayload } from '@/core/keyring/ports'
 import {
   adaptNearPreparedSigning,
   adaptNearSignedResult,
   parseNearSigningPreparePayload,
-  type NearPeaSigningBinding,
-  type NearSigningPreparePayload
+  type NearPeaSigningBinding
 } from './signing-adapter-near'
 import {
   adaptSolanaPreparedSigning,

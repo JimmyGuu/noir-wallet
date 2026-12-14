@@ -17,7 +17,7 @@ import {
 import type { ChainId } from '@/core/chains/domain'
 import { parseChainId } from '@/core/chains/registry'
 import type { KeyDomainId } from '@/core/keyring/domain'
-import type { BitcoinAddressDerivationPort } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
+import type { BitcoinAddressDerivationPort } from '@/core/keyring/ports'
 import type { BitcoinDiscoveryRpc } from './bitcoin-esplora-client'
 
 export type BitcoinDiscoveryErrorCode =

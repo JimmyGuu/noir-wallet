@@ -49,13 +49,13 @@ import { sha256, decodeBase64 } from './signing-adapter-common'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
-  type LedgerSigningBridge,
-  type LedgerSigningResume
+  type LedgerSigningBridge
 } from './ledger-signing-bridge'
 import type {
+  LedgerSigningResume,
   NearAttachedKeySigningMaterial,
   NearSigningPreparePayload
-} from './signing-adapter-near'
+} from '@/core/keyring/ports'
 import {
   assertExactKeys,
   parseRawNearPeaAccount,
@@ -71,11 +71,6 @@ import {
 } from './background-transport'
 
 const MAXIMUM_SIGNED_TRANSACTION_BYTES = 4 * 1024 * 1024
-
-export type NearTransactionSigningPreparePayload = Extract<
-  NearSigningPreparePayload,
-  { readonly kind: 'near-transaction' }
->
 
 export type NearMessageSigningPreparePayload = Extract<
   NearSigningPreparePayload,

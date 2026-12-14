@@ -1,4 +1,8 @@
 import { publishRuntimeHandlers } from '@/background/runtime/all-routes'
+import { registerRuntimeRoute } from '@/background/runtime/routes'
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
+import { createChainModuleHost } from './chain-module-host'
 import { getNearNetworkConfig } from '@/config/networks'
 import { createExtensionNearIdentityPinStore } from '../near/near-identity-pin'
 import {
@@ -98,6 +102,10 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
   const networkSwitchBitcoinPending = new ChromeSessionBitcoinPendingTransferStore()
   const networkSwitchSolanaPending = new ChromeSessionSolanaPendingTransferStore()
   const networkSwitchNearPending = new ChromeSessionNearPendingTransferStore()
+  const chainModuleHost = createChainModuleHost({
+    modules: CHAIN_MODULES,
+    enabledFlags: readEnabledChainFeatureFlags()
+  })
   function createMultichainRuntime(shieldRuntime: ShieldRuntimeDependencies) {
     const multichainRuntime: BackgroundMultichainRuntime = new BackgroundMultichainRuntime(
       context.runtimeNetworkReady,
@@ -369,6 +377,24 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
   }
 
   function createMessageHandlers(): BackgroundMessageGroups {
+    for (const spec of chainModuleHost.walletRoutes) {
+      const handler = chainModuleHost.walletHandler(spec.handler)
+      if (!handler) continue
+      registerRuntimeRoute(
+        spec.type,
+        spec.auth,
+        spec.action,
+        spec.chain,
+        (message, sender, sendResponse) => {
+          const result = handler(message, sender, sendResponse)
+          if (result === true || result === false) return result
+          return undefined
+        },
+        spec.parsed,
+        spec.keepPayloadAction,
+        spec.restoreActionFrom
+      )
+    }
     return {
       parsed: [
         publishRuntimeHandlers(

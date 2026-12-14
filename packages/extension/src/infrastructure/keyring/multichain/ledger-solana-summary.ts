@@ -8,10 +8,8 @@ import {
 import { parseCanonicalBase64 } from '@/infrastructure/chains/solana/solana-rpc-codecs'
 import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
 import { canonicalContent } from './signing-adapter-common'
-import {
-  interpretSolanaInstruction,
-  type SolanaTransactionReviewContext
-} from './signing-adapter-solana'
+import type { SolanaTransactionReviewContext } from '@/core/keyring/ports'
+import { interpretSolanaInstruction } from './signing-adapter-solana'
 
 export async function buildLedgerSolanaSummary(
   chainId: ChainId,

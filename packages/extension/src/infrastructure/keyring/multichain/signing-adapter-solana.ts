@@ -1,4 +1,8 @@
 import type { ChainId } from '@/core/chains/domain'
+import type {
+  SolanaTransactionReviewContext,
+  SolanaTransactionSigningPreparePayload
+} from '@/core/keyring/ports'
 import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
 import { parseSigningSummary } from '@/core/keyring/domain/signing-summary-validation'
 import type {
@@ -42,30 +46,8 @@ const SOLANA_TOKEN_PROGRAMS = new Set([
   'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 ])
 
-export interface SolanaResolvedAddressLookupTable {
-  readonly accountKey: string
-  readonly contextSlot: number
-  readonly addresses: readonly string[]
-}
-
-export interface SolanaTransactionReviewContext {
-  readonly messageBase64: string
-  readonly feeLamports: string
-  readonly feeContextSlot: number
-  readonly simulationStatus: 'succeeded' | 'failed'
-  readonly simulationUnitsConsumed: string | null
-  readonly simulationContextSlot: number
-  readonly lookupTables: readonly SolanaResolvedAddressLookupTable[]
-}
-
 export type SolanaSigningPreparePayload =
-  | Readonly<{
-      kind: 'solana-transaction'
-      chainId: ChainId
-      accountIndex: number
-      transaction: string
-      reviewContext?: SolanaTransactionReviewContext
-    }>
+  | SolanaTransactionSigningPreparePayload
   | Readonly<{
       kind: 'solana-message'
       chainId: ChainId

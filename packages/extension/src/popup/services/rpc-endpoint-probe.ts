@@ -1,11 +1,7 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import type { RpcEndpointGroup } from '@/config/rpc-endpoints'
-import { attestBitcoinEsploraEndpoint } from '@/infrastructure/chains/bitcoin'
-import { attestEvmRpcEndpoint } from '@/infrastructure/chains/evm'
-import { attestNearRpcEndpoint } from '@/infrastructure/chains/near/near-network-attestation'
-import { attestSolanaRpcEndpoint } from '@/infrastructure/chains/solana/solana-network-attestation'
-import { attestZcashLightwalletdEndpoint } from '@/infrastructure/chains/zcash/zcash-network-attestation'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
 import type { RpcChainOption } from './chain-settings-options'
 import { getSavedRpcEndpoints } from './rpc-endpoint-model'
 
@@ -67,31 +63,31 @@ export async function probeChainRpcEndpoint(
   try {
     switch (option.protocol) {
       case 'evm-json-rpc':
-        await attestEvmRpcEndpoint({
+        await CHAIN_MODULES.evm.endpoint.attest({
           chainId: option.chainId,
           rpcUrl: url,
           signal: controller.signal
         })
         break
       case 'bitcoin-esplora':
-        await attestBitcoinEsploraEndpoint(option.chainId, url, controller.signal)
+        await CHAIN_MODULES.bitcoin.endpoint.attest(option.chainId, url, controller.signal)
         break
       case 'solana-json-rpc':
-        await attestSolanaRpcEndpoint({
+        await CHAIN_MODULES.solana.endpoint.attest({
           chainId: option.chainId,
           rpcUrl: url,
           signal: controller.signal
         })
         break
       case 'near-json-rpc':
-        await attestNearRpcEndpoint({
+        await CHAIN_MODULES.near.endpoint.attest({
           chainId: option.chainId,
           rpcUrl: url,
           signal: controller.signal
         })
         break
       case 'zcash-lightwalletd':
-        await attestZcashLightwalletdEndpoint({
+        await CHAIN_MODULES.zcash.endpoint.attest({
           network: DEFAULT_NETWORK,
           baseUrl: url,
           signal: controller.signal

@@ -8,10 +8,8 @@ import {
 import { parseNearAccountId, parseNearBase58, parseNearPublicKey } from '@/core/chains/near'
 import { bytesToBase64, base64ToBytes } from '@/lib/bytes'
 import { canonicalContent } from './signing-adapter-common'
-import type {
-  NearMessageSigningPreparePayload,
-  NearTransactionSigningPreparePayload
-} from './near-signing-client'
+import type { NearTransactionSigningPreparePayload } from '@/core/keyring/ports'
+import type { NearMessageSigningPreparePayload } from './near-signing-client'
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {

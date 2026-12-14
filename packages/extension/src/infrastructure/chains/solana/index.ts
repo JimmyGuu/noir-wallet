@@ -41,6 +41,7 @@ export {
   attestSolanaRpcEndpoint,
   type AttestSolanaRpcEndpointInput
 } from './solana-network-attestation'
+export { solanaChainModule } from './module'
 export {
   buildSolanaNativeTransfer,
   buildSolanaTokenTransfer,

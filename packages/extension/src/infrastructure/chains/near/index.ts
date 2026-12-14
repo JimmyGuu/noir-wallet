@@ -33,6 +33,7 @@ export {
   type NearDiscoveryFlow
 } from './discovery'
 export { attestNearRpcEndpoint } from './near-network-attestation'
+export { nearChainModule } from './module'
 export type { AttestNearRpcEndpointInput } from './near-network-attestation'
 export { createNearRpcClient, formatNearBalanceShortage, NearRpcError } from './near-rpc-client'
 export type {

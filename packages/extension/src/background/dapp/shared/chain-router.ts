@@ -1,4 +1,7 @@
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { createChainModuleHost } from '@/background/network/shared/chain-module-host'
 import { getBitcoinChainId, getZcashChainId } from '@/core/chains/registry'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
 import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
@@ -51,6 +54,11 @@ const CAIP25_CONNECTION_METHODS = new Set([
 ])
 
 export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
+  const chainModuleHost = createChainModuleHost({
+    modules: CHAIN_MODULES,
+    enabledFlags: readEnabledChainFeatureFlags()
+  })
+
   async function assertCaip25MethodPermission(
     family: Parameters<Dispatch>[0],
     method: string,
@@ -122,6 +130,18 @@ export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
       return result
     }
     await assertCaip25MethodPermission(chainId, request.method, origin)
+    if (chainModuleHost.hasDapp(chainId)) {
+      const dispatched = await chainModuleHost.dispatchDapp(
+        chainId,
+        {
+          method: request.method,
+          ...(request.params === undefined ? {} : { params: request.params })
+        },
+        origin,
+        tabInfo
+      )
+      if (dispatched.handled) return dispatched.result
+    }
     const params = Array.isArray(request.params) ? request.params : undefined
     if (chainId === 'bitcoin') {
       return runtime.bitcoin.request(

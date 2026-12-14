@@ -22,11 +22,14 @@ import { PublicKey, VersionedTransaction } from '@solana/web3.js'
 import type { LedgerSolanaSigningRequest, LedgerSolanaSigningResponse } from '@/lib/ledger/solana'
 import { buildLedgerSolanaSummary } from './ledger-solana-summary'
 import { sha256, decodeBase64 } from './signing-adapter-common'
+import type {
+  LedgerSigningResume,
+  SolanaTransactionSigningPreparePayload
+} from '@/core/keyring/ports'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
-  type LedgerSigningBridge,
-  type LedgerSigningResume
+  type LedgerSigningBridge
 } from './ledger-signing-bridge'
 import {
   SolanaSimulationError,
@@ -45,11 +48,6 @@ import {
   BackgroundMultichainTransport,
   type BackgroundMultichainForwarder
 } from './background-transport'
-
-export type SolanaTransactionSigningPreparePayload = Extract<
-  SolanaSigningPreparePayload,
-  { readonly kind: 'solana-transaction' }
->
 
 export type SolanaMessageSigningPreparePayload = Extract<
   SolanaSigningPreparePayload,

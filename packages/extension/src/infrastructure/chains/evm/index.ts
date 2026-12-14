@@ -73,6 +73,7 @@ export function createConfiguredEvmRpcClient(
 }
 
 export { attestEvmRpcEndpoint, type AttestEvmRpcEndpointInput } from './evm-network-attestation'
+export { evmChainModule } from './module'
 
 const EVM_HISTORY_ASSET_KEY = 'all-erc20-v1'
 

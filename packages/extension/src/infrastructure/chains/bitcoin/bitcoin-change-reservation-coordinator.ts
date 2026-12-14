@@ -1,6 +1,6 @@
 import type { BitcoinAddressObservation, BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import type { TransactionId } from '@/core/transactions/domain'
-import type { BitcoinAddressDerivationPort } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
+import type { BitcoinAddressDerivationPort } from '@/core/keyring/ports'
 import { DedupPromise } from '@/lib/async-utils'
 import type { BitcoinDiscoveryRepository } from './bitcoin-discovery-repository'
 import { hasExactKeys, isRecord } from './bitcoin-discovery-persistence-model'

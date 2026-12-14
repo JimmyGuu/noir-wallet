@@ -6,9 +6,6 @@
   "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-change-reservation-repository.ts R3",
   "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-discovery-repository.ts R3",
   "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-input-reservation-repository.ts R3",
-  "packages/extension/src/infrastructure/chains/bitcoin/bitcoin-change-reservation-coordinator.ts packages/extension/src/infrastructure/keyring/multichain/bitcoin-derivation-client.ts R2",
-  "packages/extension/src/infrastructure/chains/bitcoin/bitcoin-gap-limit-scanner.ts packages/extension/src/infrastructure/keyring/multichain/bitcoin-derivation-client.ts R2",
-  "packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transfer-preparation-coordinator.ts packages/extension/src/infrastructure/keyring/multichain/bitcoin-derivation-client.ts R2",
   "packages/extension/src/popup/services/send-time-estimate.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-fee-tier.ts R3",
   "packages/extension/src/services/swap/providers/near-intents/status/signing.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transaction-model.ts R3"
 ]

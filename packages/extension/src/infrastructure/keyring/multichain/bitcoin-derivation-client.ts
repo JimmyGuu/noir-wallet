@@ -1,5 +1,9 @@
 import { MultichainCommandClient } from '@/infrastructure/keyring/multichain/command-client'
-import type { KeyringCommandBinding, KeyringCommandPayload } from '@/core/keyring/ports'
+import type {
+  BitcoinAddressDerivationPort,
+  KeyringCommandBinding,
+  KeyringCommandPayload
+} from '@/core/keyring/ports'
 import type {
   DeriveBitcoinAddressInput,
   DeriveBitcoinAddressesInput,
@@ -20,19 +24,6 @@ import {
   BackgroundMultichainTransport,
   type BackgroundMultichainForwarder
 } from './background-transport'
-
-export interface BitcoinAddressDerivationPort {
-  readonly deriveAddress: (
-    keyDomainId: KeyDomainId,
-    input: DeriveBitcoinAddressInput,
-    signal?: AbortSignal
-  ) => Promise<DerivedBitcoinAddress>
-  readonly deriveAddresses?: (
-    keyDomainId: KeyDomainId,
-    input: DeriveBitcoinAddressesInput,
-    signal?: AbortSignal
-  ) => Promise<readonly DerivedBitcoinAddress[]>
-}
 
 export interface BitcoinDerivationCredentialBindingProvider {
   readonly getCredentialBinding: (

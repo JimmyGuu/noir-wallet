@@ -72,13 +72,8 @@ export function createConfiguredBitcoinEsploraClient(
   return client
 }
 
-export async function attestBitcoinEsploraEndpoint(
-  chainId: string,
-  baseUrl: string,
-  signal?: AbortSignal
-): Promise<void> {
-  await createBitcoinEsploraClient({ chainId, baseUrl }).assertExpectedChain(signal)
-}
+export { attestBitcoinEsploraEndpoint } from './bitcoin-network-attestation'
+export { bitcoinChainModule } from './module'
 
 export {
   BitcoinDiscoveryRefresher,

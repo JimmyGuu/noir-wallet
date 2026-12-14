@@ -24,11 +24,7 @@ import {
   getNearNetworkConfig,
   getSolanaNetworkConfig
 } from '@/config/networks'
-import { attestBitcoinEsploraEndpoint } from '@/infrastructure/chains/bitcoin'
-import { attestEvmRpcEndpoint } from '@/infrastructure/chains/evm'
-import { attestNearRpcEndpoint } from '@/infrastructure/chains/near'
-import { attestSolanaRpcEndpoint } from '@/infrastructure/chains/solana'
-import { attestZcashLightwalletdEndpoint } from '@/infrastructure/chains/zcash/zcash-network-attestation'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
 import {
   SETTINGS_STORAGE_KEY,
   decodePersistedWalletSettings,
@@ -208,7 +204,7 @@ export class ChainEndpointSettingsCoordinator {
       )
       if (current?.rpc.url === network.rpc.url) continue
       attestations.set(`evm:${network.chainId}:${network.rpc.url}`, () =>
-        attestEvmRpcEndpoint({ chainId: network.chainId, rpcUrl: network.rpc.url })
+        CHAIN_MODULES.evm.endpoint.attest({ chainId: network.chainId, rpcUrl: network.rpc.url })
       )
     }
     for (const network of catalog) {
@@ -222,7 +218,7 @@ export class ChainEndpointSettingsCoordinator {
         continue
       }
       attestations.set(`evm:${network.chainId}:${network.rpcUrl}`, () =>
-        attestEvmRpcEndpoint({ chainId: network.chainId, rpcUrl: network.rpcUrl })
+        CHAIN_MODULES.evm.endpoint.attest({ chainId: network.chainId, rpcUrl: network.rpcUrl })
       )
     }
     const newSavedEndpoints = (settings.savedRpcEndpoints ?? []).filter(
@@ -245,7 +241,7 @@ export class ChainEndpointSettingsCoordinator {
       const chain = parseChainId(override.chainId)
       if (chain.namespace === 'eip155') {
         attestations.set(`evm:${override.chainId}:${rpc.url}`, () =>
-          attestEvmRpcEndpoint({ chainId: override.chainId, rpcUrl: rpc.url })
+          CHAIN_MODULES.evm.endpoint.attest({ chainId: override.chainId, rpcUrl: rpc.url })
         )
         continue
       }
@@ -254,7 +250,7 @@ export class ChainEndpointSettingsCoordinator {
         rpc.protocol === 'zcash-lightwalletd'
       ) {
         attestations.set(`zcash:${rpc.url}`, () =>
-          attestZcashLightwalletdEndpoint({ network: DEFAULT_NETWORK, baseUrl: rpc.url })
+          CHAIN_MODULES.zcash.endpoint.attest({ network: DEFAULT_NETWORK, baseUrl: rpc.url })
         )
         continue
       }
@@ -263,7 +259,7 @@ export class ChainEndpointSettingsCoordinator {
         rpc.protocol === 'bitcoin-esplora'
       ) {
         attestations.set(`bitcoin:${rpc.url}`, () =>
-          attestBitcoinEsploraEndpoint(override.chainId, rpc.url)
+          CHAIN_MODULES.bitcoin.endpoint.attest(override.chainId, rpc.url)
         )
         continue
       }
@@ -273,7 +269,7 @@ export class ChainEndpointSettingsCoordinator {
         rpc.protocol === 'solana-json-rpc'
       ) {
         attestations.set(`solana:${rpc.url}`, () =>
-          attestSolanaRpcEndpoint({ chainId: override.chainId, rpcUrl: rpc.url })
+          CHAIN_MODULES.solana.endpoint.attest({ chainId: override.chainId, rpcUrl: rpc.url })
         )
         continue
       }
@@ -283,7 +279,7 @@ export class ChainEndpointSettingsCoordinator {
         rpc.protocol === 'near-json-rpc'
       ) {
         attestations.set(`near:${rpc.url}`, () =>
-          attestNearRpcEndpoint({ chainId: override.chainId, rpcUrl: rpc.url })
+          CHAIN_MODULES.near.endpoint.attest({ chainId: override.chainId, rpcUrl: rpc.url })
         )
         continue
       }
