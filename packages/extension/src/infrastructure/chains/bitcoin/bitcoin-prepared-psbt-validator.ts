@@ -218,9 +218,9 @@ export function parsePreparedBitcoinPsbt(value: PreparedBitcoinPsbt): {
       addressType === 'p2pkh'
         ? ['nonWitnessUtxo', 'bip32Derivation']
         : addressType === 'p2sh-p2wpkh'
-          ? ['witnessUtxo', 'bip32Derivation', 'redeemScript']
+          ? ['nonWitnessUtxo', 'witnessUtxo', 'bip32Derivation', 'redeemScript']
           : addressType === 'p2wpkh'
-            ? ['witnessUtxo', 'bip32Derivation']
+            ? ['nonWitnessUtxo', 'witnessUtxo', 'bip32Derivation']
             : ['witnessUtxo', 'tapBip32Derivation', 'tapInternalKey']
     if (
       !hasOwnExactKeys(input, expectedInputKeys) ||
@@ -233,8 +233,7 @@ export function parsePreparedBitcoinPsbt(value: PreparedBitcoinPsbt): {
           input.bip32Derivation !== undefined ||
           input.tapBip32Derivation[0].leafHashes.length !== 0 ||
           !bufferEquals(input.tapInternalKey, input.tapBip32Derivation[0].pubkey))) ||
-      (addressType === 'p2pkh' && input.witnessUtxo !== undefined) ||
-      (addressType !== 'p2pkh' && (!input.witnessUtxo || input.nonWitnessUtxo !== undefined)) ||
+      (addressType !== 'p2pkh' && !input.witnessUtxo) ||
       (addressType !== 'p2sh-p2wpkh' && input.redeemScript !== undefined) ||
       !derivation ||
       derivation.masterFingerprint.length !== 4 ||
@@ -269,7 +268,7 @@ export function parsePreparedBitcoinPsbt(value: PreparedBitcoinPsbt): {
     }
     let spendValue: number
     let spendScript: Buffer
-    if (addressType === 'p2pkh') {
+    if (addressType !== 'p2tr') {
       if (!input.nonWitnessUtxo) return failSigned()
       let previous: Transaction
       try {
@@ -282,7 +281,14 @@ export function parsePreparedBitcoinPsbt(value: PreparedBitcoinPsbt): {
         return failSigned()
       }
       const previousOutput = previous.outs[transactionInput.index]
-      if (!previousOutput) return failSigned()
+      if (
+        !previousOutput ||
+        (input.witnessUtxo &&
+          (input.witnessUtxo.value !== previousOutput.value ||
+            !input.witnessUtxo.script.equals(previousOutput.script)))
+      ) {
+        return failSigned()
+      }
       spendValue = previousOutput.value
       spendScript = previousOutput.script
     } else {
