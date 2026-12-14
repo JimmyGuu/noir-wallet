@@ -1,5 +1,10 @@
+import { createDebugRequestId, logDebugTiming, traceDebugStage } from '@/lib/logger'
 import { findCatalogPrice } from '@/core/prices/catalog-price-identity'
-import { ZCASH_FEE_QUOTE_EXPIRED, ZcashFeeQuoteExpiredError } from '@/core/zcash/transfer-result'
+import {
+  ZCASH_FEE_QUOTE_EXPIRED,
+  ZcashFeeQuoteExpiredError,
+  ZcashSyncRequiredError
+} from '@/core/zcash/transfer-result'
 import { ShieldSwap } from '../portfolio/ShieldSwap'
 import {
   ShieldTokenPicker,
@@ -25,18 +30,23 @@ import {
   type ShieldTokenPickerItem
 } from '@/popup/services/shield-transfer'
 import {
-  buildShieldSwapZecSourceOptions,
+  buildShieldSwapZecSourceOption,
+  buildZcashSwapRows,
   hasNativeZecConfidentialSwapRoute,
-  parseShieldSwapZecSourceParam,
   resolveShieldNativeZecSwapAvailable,
   shieldSwapZecSourceParam,
-  SHIELD_SWAP_ZEC_INTENTS_SELECTION_ID,
-  SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID,
-  SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID,
   type ShieldSwapZecSourceKind
 } from '@/popup/services/shield-swap-zec-sources'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
-import { useState, useCallback, useEffect, useMemo, useRef, useTransition } from 'react'
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useTransition,
+  type ComponentProps
+} from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { Icon } from '@iconify/react'
 import { useNavigate } from '../../provider/Router'
@@ -52,11 +62,15 @@ import {
   getInitialProductChainDefinitions
 } from '@/core/chains/registry'
 import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
-import { marginalFeeForTier, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
-import { selectSwapFeeEstimate } from '@/lib/swap-fee'
+import {
+  staticFeeFallbackZats,
+  selectDepositFee,
+  resolveReviewedPayment
+} from '@/core/zcash/fee-policy'
+import { isFundingSource, isZcashPaymentAddress } from '@/core/zcash/address'
+import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
 import { isZecToken, type SwapToken } from '@/core/services/intents-api'
 import type {
-  RheaSwapEvmCallView,
   RheaSwapEvmSignatureReview,
   RheaSwapNearTransactionBatchReview,
   RheaSwapQuoteView,
@@ -89,7 +103,8 @@ import {
 import { useNativeZecSwapQuote } from '@/popup/hooks/useNativeZecSwapQuote'
 import {
   useSwapApprovalContinuation,
-  type SubmittedSwapApproval
+  type SubmittedSwapApproval,
+  type SwapApprovalError
 } from '@/popup/hooks/useSwapApprovalContinuation'
 import { useResumeRheaSwapReview, useRheaSwapQuote } from '@/popup/hooks/useRheaSwapQuote'
 import { takeQuotePreview, useQuoteReview, useQuoteReviewTimer } from '@/popup/hooks/useQuoteReview'
@@ -148,15 +163,16 @@ import {
 } from '../../components/zcash/FundingSourceSelector'
 import { RecipientSelector } from '../../components/transaction/RecipientSelector'
 import { getActiveAccountScopeKey } from '@/popup/lib/active-account-scope'
-import {
-  getFundingSourceOptions,
-  getFundingSourceUnavailableReason
-} from '@/core/wallet/funding-source'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import type { FundingSource } from '@/types/wallet'
 import { PageHeader } from '../../components/common/PageHeader'
 import type { BalanceDomain } from '../../components/account/BalanceDomainTabs'
 import { homeActivityPath } from '@/popup/services/home-navigation'
-import { TransactionModeDropdown } from '@/popup/components/transaction/TransactionModeDropdown'
+import {
+  sendModeLabels,
+  swapModeLabels,
+  TransactionModeDropdown
+} from '@/popup/components/transaction/TransactionModeDropdown'
 import {
   balanceTransferLabel,
   resolveCrossChainPrivateWithdrawRoute
@@ -171,7 +187,11 @@ import { NEAR_INCOGNITO_UNFUNDED_ERROR } from '@/core/services/rhea-swap/rhea-sw
 import { nearPrivateSwapExecutionAvailable } from '@/popup/services/near-quote-asset-execution'
 import { TransactionNotice } from '../../components/transaction/TransactionNotice'
 import { ZcashSyncProgress } from '../../components/zcash/ZcashSyncProgress'
-import { useZcashBalance, useZcashSyncReadStatus } from '@/popup/hooks/usePortfolioSnapshot'
+import {
+  useZcashBalance,
+  useZcashFundingOptions,
+  useZcashSyncReadStatus
+} from '@/popup/hooks/usePortfolioSnapshot'
 import { AmountDisplay } from '../../components/common/AmountDisplay'
 import { QuoteFeeAmount } from '../../components/transaction/QuoteFeeAmount'
 import { Button } from '../../components/ui/button'
@@ -205,10 +225,8 @@ import { calculatePrivateFundingSourceAmount } from '@/core/transactions/private
 import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { getUnavailableSwapNetworks } from '@/popup/services/swap-catalog-loading'
 import { classifyError, InsufficientBalanceError } from '@/lib/errors'
-import { createDebugRequestId, logDebugTiming, logger, traceDebugStage } from '@/lib/logger'
-import { EvmWalletClientError, evmWalletClient } from '@/popup/services/evm-wallet-client'
-import { resolveSelectedSwapMaximum } from '@/popup/services/swap-maximum'
-import { resolveTransferMaximum } from '@/popup/services/transfer-maximum'
+import { EvmWalletClientError } from '@/popup/services/evm-wallet-client'
+import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
 import {
   createRheaSwapBinding,
   listWalletSwapSourceTokens,
@@ -226,7 +244,7 @@ import {
   receiveTargetsClient,
   type AdditionalReceiveTargetsView
 } from '@/popup/services/receive-targets-client'
-import { useWalletAssets } from '@/popup/hooks/useWalletAssets'
+import { usePortfolioSnapshot } from '@/popup/hooks/usePortfolioSnapshot'
 import { useRestoreSwapPair } from '@/popup/hooks/useRestoreSwapPair'
 import { findAssetPrice } from '@/core/prices'
 import { resolveRheaSwapCanonicalAssetId } from '@/core/services/rhea-swap/rhea-swap-asset-identity'
@@ -246,6 +264,8 @@ import {
   findSwapTokenInCatalog,
   getEnabledSwapChains,
   isSameSwapTokenRouteIdentity,
+  getSwapDisplayChains,
+  getSwapCatalogChainForAsset,
   isSwapAssetOnEnabledChain,
   mergeTokenCatalogs
 } from '@/popup/services/swap-catalog-loading'
@@ -254,14 +274,12 @@ import { resolveEffectiveActiveAccountIdentity } from '@/popup/lib/effective-act
 import {
   getRheaSwapErrorMessage,
   getRheaSwapQuoteFailure,
+  getSwapSubmissionErrorMessage,
+  getSwapPrepareRequoteMessage,
+  retrySwapRead,
   rheaSwapClient
 } from '@/popup/services/rhea-swap-client'
-import {
-  getSwapQuoteFailureMessage,
-  isSwapQuotePriceMoved,
-  isSwapQuoteTimeout,
-  SWAP_QUOTE_DISPLAY_ERROR
-} from '@/popup/services/swap-quote-error-message'
+import { NO_SWAP_ROUTE_NOTICE } from '@/popup/services/swap-quote-error-message'
 import {
   intentsAssetManagerClient,
   resolveManagedIntentsCatalogAsset
@@ -269,23 +287,20 @@ import {
 import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
 import { toWalletEvmSwapToken } from '@/popup/services/token-address-discovery'
 import {
-  buildPublicPrivateEvmSendPath,
-  parsePublicPrivateEvmSwapRoute
-} from '@/popup/services/evm-send-validation'
+  buildPublicPrivateSendPath,
+  parsePublicPrivateSwapRoute
+} from '@/popup/services/public-private-send-preview'
 import {
-  canContinueCombinedSwap,
-  getCombinedSwapFeeLimit,
-  requiredRheaEvmApproval,
-  type CombinedSwapFeeLimit
-} from '@/popup/services/rhea-evm-approval'
+  prepareRheaEvmReview,
+  type PendingRheaEvmAfterApproval
+} from '@/popup/services/rhea-evm-review'
 import { swapApprovalContinuationClient } from '@/popup/services/swap-approval-continuation-client'
 import type { CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
-import type { RheaSwapTransactionBinding } from '@/core/transactions/domain'
 import type { SwapApprovalContinuation } from '@/background/swap-approval-continuation'
 import { TransactionReviewView } from '@/popup/components/transaction/TransactionReviewView'
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
-import { parseEvmFeeSelection, type EvmFeeSelection } from '@/infrastructure/chains/evm'
+import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
 import {
   createPrivateBalanceTransferReview,
   type PrivateBalanceTransferReview
@@ -311,7 +326,6 @@ import {
   isRheaSwapQuoteFresh,
   getRheaSwapQuoteDeadline,
   isSwapSourceAmountInsufficient,
-  isValidSwapZcashRecipient,
   resolveConfidentialFundingDestinationToken,
   resolveLockedWalletSwapSourceToken,
   resolveSwapRefreshChainId,
@@ -326,11 +340,12 @@ import {
   confidentialDestinationFormToken,
   resolveManagedSwapRecipient,
   resolveShieldDomainZecFundingSource,
+  resolveShieldSwapZecRouteSource,
   shieldConfidentialSwapActive
 } from '@/popup/services/swap-page-model'
 import {
   resolvePortfolioTransferAvailability,
-  resolveZcashFundingAvailability
+  resolveZcashTransferAvailability
 } from '@/popup/services/transfer-availability'
 import {
   getFundingBalance,
@@ -342,20 +357,6 @@ type SwapViewStep = 'input' | 'review' | 'approval-pending'
 const CROSS_CHAIN_SEND_CAPABILITIES = Object.freeze(
   createCrossChainSendCapabilities(__ENABLED_CHAIN_FEATURE_FLAGS__)
 )
-
-type PendingRheaEvmAfterApproval = Readonly<{
-  readonly approval: Readonly<{
-    readonly token: string
-    readonly spender: string
-    readonly amountRaw: string
-  }>
-  readonly combined?: {
-    readonly limit: CombinedSwapFeeLimit
-    readonly transaction: RheaSwapEvmCallView
-    readonly binding: RheaSwapTransactionBinding
-    readonly feeSelection: EvmFeeSelection
-  }
-}>
 
 type PendingRheaSigningReview =
   | Readonly<{ kind: 'evm-signature'; review: RheaSwapEvmSignatureReview }>
@@ -404,12 +405,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const [shieldSwapSelected, setShieldSwapSelected] = useState(
     location.pathname === '/shield-swap' || searchParams.get('balanceDomain') === 'shield'
   )
-  const [shieldZecSource, setShieldZecSource] = useState<ShieldSwapZecSourceKind | null>(
-    () => parseShieldSwapZecSourceParam(searchParams.get('shieldZecSource')) ?? 'intents'
+  const shieldRouteSource = resolveShieldSwapZecRouteSource(searchParams)
+  const [shieldZecSource, setShieldZecSource] = useState<ShieldSwapZecSourceKind>(
+    shieldRouteSource ?? 'intents'
   )
-  const shieldSourceInitialized = useRef(
-    parseShieldSwapZecSourceParam(searchParams.get('shieldZecSource')) !== null
-  )
+  const shieldSourceInitialized = useRef(shieldRouteSource !== null)
   const [shieldZecPickerOpen, setShieldZecPickerOpen] = useState(false)
   const [shieldDestinationPickerOpen, setShieldDestinationPickerOpen] = useState(false)
   const [shieldPickerNetwork, setShieldPickerNetwork] = useState('all')
@@ -419,9 +419,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     shieldSwapSelected,
     shieldZecSource
   })
-  const shieldNativeZecSwap =
-    shieldSwapSelected &&
-    (shieldZecSource === 'native-shielded' || shieldZecSource === 'native-transparent')
+  const shieldNativeZecSwap = shieldSwapSelected && shieldZecSource !== 'intents'
   useEffect(() => {
     if (!shieldNativeZecSwap) setShieldDestinationPickerOpen(false)
   }, [shieldNativeZecSwap])
@@ -519,9 +517,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     })
   const currentAccount = useWalletStore(state => state.getCurrentAccount())
   const currentWallet = useWalletStore(state => state.getCurrentWallet())
-  const [selectedFundingSource, setFundingSource] = useState<FundingSource>(
-    searchParams.get('fundingSource') === 'transparent' ? 'transparent' : 'shielded'
-  )
+  const requestedFundingSourceParam = searchParams.get('fundingSource')
+  const initialFundingSource = isFundingSource(requestedFundingSourceParam)
+    ? requestedFundingSourceParam
+    : 'shielded'
+  const [selectedFundingSource, setFundingSource] = useState(initialFundingSource)
+  const [selectedSourceAddress, setSelectedSourceAddress] = useState<string>()
   const currentNetwork = useWalletStore(state => state.currentNetwork)
   const currentWalletId = useWalletStore(state => state.currentWalletId)
   const currentAccountId = useWalletStore(state => state.currentAccountId)
@@ -549,7 +550,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     loading: accountNetworksLoading,
     error: accountNetworksError,
     refresh: refreshAccountNetworks
-  } = useActiveAccountNetworks()
+  } = useActiveAccountNetworks({ retryOnError: ordinarySwapRequested })
   const enabledSwapChains = useMemo(
     () => storageV2Account?.networks.map(network => network.chain),
     [storageV2Account]
@@ -626,6 +627,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   )
   const isHardwareWallet =
     storageV2Account?.walletSource.kind === 'hardware' || legacyHardwareWallet
+  const isLedgerWallet =
+    storageV2Account?.walletSource.kind === 'hardware' &&
+    storageV2Account.walletSource.hardware.vendor === 'ledger'
   const useSharedSwapPair =
     ordinarySwapRequested &&
     !shieldNativeZecSwap &&
@@ -633,7 +637,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     !requestedSourceAssetId &&
     !requestedDestinationAssetId
   const restoreSavedSwapPair = useSharedSwapPair && !shieldSwapSelected
-  const feeTier = useSettingsStore(state => state.feeTier)
+  const preferredFeeTier = useSettingsStore(state => state.feeTier)
   const setFeeTier = useSettingsStore(state => state.setFeeTier)
   const balancesHidden = useSettingsStore(state => state.balancesHidden)
   const chainEndpointRuntimeKey = useSettingsStore(state =>
@@ -643,12 +647,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     effectiveWalletId && effectiveAccountId
       ? `${currentNetwork}:${effectiveWalletId}:${effectiveAccountId}:${chainEndpointRuntimeKey}`
       : null
-  const portfolioSnapshot = useWalletAssets(effectiveWalletId, effectiveAccountId)
-  const { prices: cachedAssetPrices } = portfolioSnapshot
+  const portfolioSnapshot = usePortfolioSnapshot(effectiveWalletId, effectiveAccountId)
   const storeBalance = useZcashBalance(currentNetwork, effectiveWalletId, effectiveAccountId)
   const publicPrivacySendRoute =
     publicPrivacySendRequested && effectiveWalletId && effectiveAccountId && requestedSourceAssetId
-      ? parsePublicPrivateEvmSwapRoute(searchParams, {
+      ? parsePublicPrivateSwapRoute(searchParams, {
           walletId: effectiveWalletId,
           accountId: effectiveAccountId,
           network: currentNetwork,
@@ -814,15 +817,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const activeSharedPair = swapPreferenceScope ? displaySharedPair : undefined
   const defaultShieldZecSource: ShieldSwapZecSourceKind =
     nativeZecShieldAvailable &&
-    hasNativeZecConfidentialSwapRoute(
-      storageV2Account,
-      currentNetwork,
-      __ENABLED_CHAIN_FEATURE_FLAGS__
-    ) &&
-    isSameSwapAsset(ZEC_ZCASH_ASSET, sharedSwapPair.tokenInId) &&
-    searchParams.get('provider') !== 'near-confidential' &&
-    !searchParams.has('assetId') &&
-    !searchParams.has('source')
+    nativeZecConfidentialAvailable &&
+    (!confidentialShieldAvailable ||
+      (isSameSwapAsset(ZEC_ZCASH_ASSET, sharedSwapPair.tokenInId) &&
+        searchParams.get('provider') !== 'near-confidential' &&
+        !searchParams.has('assetId') &&
+        !searchParams.has('source')))
       ? 'native-shielded'
       : 'intents'
   const shieldSourceAccountScope = accountNetworksReady
@@ -831,16 +831,18 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const previousShieldSourceAccountScope = useRef<string | null>(null)
   useEffect(() => {
     if (!shieldSourceAccountScope) return
-    if (
+    if (shieldRouteSource) {
+      shieldSourceInitialized.current = true
+      setShieldZecSource(shieldRouteSource)
+    } else if (
       previousShieldSourceAccountScope.current &&
       previousShieldSourceAccountScope.current !== shieldSourceAccountScope
     ) {
-      const routeSource = parseShieldSwapZecSourceParam(searchParams.get('shieldZecSource'))
-      shieldSourceInitialized.current = routeSource !== null
-      setShieldZecSource(routeSource ?? 'intents')
+      shieldSourceInitialized.current = false
+      setShieldZecSource('intents')
     }
     previousShieldSourceAccountScope.current = shieldSourceAccountScope
-  }, [shieldSourceAccountScope, searchParams])
+  }, [shieldSourceAccountScope, shieldRouteSource])
   useEffect(() => {
     if (
       shieldSwapSelected &&
@@ -884,7 +886,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       : swapPreferenceScope,
     {
       catalogScope: walletSourcesScope,
-      allowSameZecAssetPair: shieldNativeZecSwap && nativeZecConfidentialAvailable,
+      allowSameZecAssetPair: shieldNativeZecSwap,
       sourceAssetId: requestedSourceAssetId,
       destinationAssetId:
         crossChainWithdrawRoute?.destinationAssetId ??
@@ -913,11 +915,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               : defaultSwapChainId
     },
     currentNetwork,
-    cachedAssetPrices
+    ordinarySwapRequested && !confidentialShieldSwapActive
   )
-  const sharedSourceMatches =
-    !activeSharedPair?.tokenInId ||
-    Boolean(swap.tokenIn && isSameSwapAsset(swap.tokenIn.assetId, activeSharedPair.tokenInId))
+  const { prices: cachedAssetPrices } = swap
+  const sharedSourceMatches = shieldNativeZecSwap
+    ? swap.isZecSource
+    : !activeSharedPair?.tokenInId ||
+      Boolean(swap.tokenIn && isSameSwapAsset(swap.tokenIn.assetId, activeSharedPair.tokenInId))
   const sharedDestinationMatches =
     !activeSharedPair?.tokenOutId ||
     Boolean(swap.tokenOut && isSameSwapAsset(swap.tokenOut.assetId, activeSharedPair.tokenOutId))
@@ -928,11 +932,24 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       <ZcashSyncProgress className="mb-2 w-fit" showLabel {...syncState} />
     ) : null
   const { addRecentRecipientAddress } = useSwapPreferences()
-  const { setResult, updateSwapOriginTransaction } = useTransactionResultStore()
+  const { setResult } = useTransactionResultStore()
   const { sendTransaction } = useTransaction()
 
   const [viewStep, setViewStep] = useState<SwapViewStep>('input')
-  const [approvalReviewScope, setApprovalReviewScope] = useState<string | null>(null)
+  const [approvalRecovery, setApprovalRecovery] = useState<{
+    scope: string
+    requestKey: string
+    amountOut: string
+    router?: string
+    reuseQuote: boolean
+    error: string | null
+    approval?: SwapApprovalProgress
+  } | null>(null)
+  const recoveringApproval =
+    viewStep === 'input' &&
+    approvalRecovery !== null &&
+    approvalRecovery.scope === walletSourcesScope
+  const startedRecovery = useRef<typeof approvalRecovery>(null)
   const [quoteResult, setQuoteResult] = useState<RheaSwapQuoteView | null>(null)
   const [rheaReview, setRheaReview] = useState<RheaSwapReviewView | null>(null)
   const {
@@ -946,12 +963,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const [privateBalanceTransferReview, setPrivateBalanceTransferReview] =
     useState<PrivateBalanceTransferReview | null>(null)
   const [liveQuoteKey, setLiveQuoteKey] = useState<string | null>(null)
-  const [quoteReceivedAt, setQuoteReceivedAt] = useState<number | null>(null)
   const [quoteRefreshTick, setQuoteRefreshTick] = useState(0)
   const [amountFocusToken, setAmountFocusToken] = useState(0)
   const [quoteRetryable, setQuoteRetryable] = useState(false)
   const [isPreparingReview, setIsPreparingReview] = useState(false)
-  const [isSending, setIsSending] = useState(false)
+  const [sendPhase, setSendPhase] = useState<'idle' | 'checking-fee' | 'submitting'>('idle')
+  const isSending = sendPhase !== 'idle'
   const feeConfirmationInFlight = useRef(false)
   const [isPrivateFundingSubmitting, setIsPrivateFundingSubmitting] = useState(false)
   const [transferPreparationError, setTransferPreparationError] = useState<string | null>(null)
@@ -966,7 +983,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     approval: boolean
     selection: EvmFeeSelection
   } | null>(null)
-  const [maxSelected, setMaxSelected] = useState(searchParams.get('maximum') === '1')
   const [sourceSelectorOpen, setSourceSelectorOpen] = useState(false)
   const [useCustomRecipient, setUseCustomRecipient] = useState(crossChainSendRequested)
   const restoredRecipientAssetId = useRef<string | null>(null)
@@ -1079,7 +1095,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     revision: number
     tokens: readonly RheaSwapToken[]
     failedChainIds: readonly number[]
-    error: string | null
   } | null>(null)
   useEffect(() => {
     if (!crossChainSendRequested || !selectedSendDestination) return
@@ -1098,18 +1113,16 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             key: sendDestinationCatalogKey,
             revision: sendDestinationCatalogRevision,
             tokens: catalog.tokens,
-            failedChainIds: catalog.failedChainIds,
-            error: null
+            failedChainIds: catalog.failedChainIds
           })
       })
-      .catch(error => {
+      .catch(() => {
         if (!cancelled)
           setSendDestinationCatalog({
             key: sendDestinationCatalogKey,
             revision: sendDestinationCatalogRevision,
             tokens: [],
-            failedChainIds: [selectedSendDestination.descriptor.tokenListChainId],
-            error: getRheaSwapErrorMessage(error)
+            failedChainIds: [selectedSendDestination.descriptor.tokenListChainId]
           })
       })
     return () => {
@@ -1153,12 +1166,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       })
       .catch(error => {
         if (active) {
-          logger.warn(
-            '[Swap] Intents token catalog failed',
-            effectiveWalletId ?? undefined,
-            effectiveAccountId ?? undefined,
-            error
-          )
+          console.error(error)
         }
       })
       .finally(() => {
@@ -1272,69 +1280,40 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       ...shieldFundingOptions.filter(asset => !fundedIds.has(asset.asset.asset.id))
     ]
   }, [shieldFundingOptions, shieldDisplayBalances])
-  const shieldZecSourceOptions = useMemo(
+  const shieldZecSourceOption = useMemo(
     () =>
-      buildShieldSwapZecSourceOptions({
+      buildShieldSwapZecSourceOption({
         network: currentNetwork,
         sources: shieldSourceChoices,
-        balances: shieldDisplayBalances,
-        portfolio,
-        enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__,
-        zcashAccountEnabled: Boolean(
-          storageV2Account?.networks.some(network => network.chain.family === 'zcash')
-        ),
-        keySource: currentWallet?.keySource
+        balances: shieldDisplayBalances
       }),
-    [
-      currentNetwork,
-      shieldSourceChoices,
-      shieldDisplayBalances,
-      portfolio,
-      storageV2Account?.networks,
-      currentWallet?.keySource
-    ]
+    [currentNetwork, shieldSourceChoices, shieldDisplayBalances]
   )
   const nativeZecAssetId = resolveRheaSwapCanonicalAssetId(ZEC_ZCASH_ASSET, currentNetwork)
   const walletZecPrice = nativeZecAssetId
     ? findAssetPrice(cachedAssetPrices, nativeZecAssetId)?.priceUsd
     : undefined
+  const zcashOptions = useZcashFundingOptions(
+    storeBalance,
+    currentAccount?.addresses,
+    zcashKeySource,
+    currentNetwork,
+    nativeZecShieldAvailable && !isHardwareWallet && !currentWallet?.privateKeyScope
+  )
+  const { sources: zecSourceRows, destinations: zecDestinationRows } = useMemo(
+    () =>
+      buildZcashSwapRows(
+        nativeZecShieldAvailable ? zcashOptions : [],
+        storeBalance,
+        currentNetwork,
+        walletZecPrice
+      ),
+    [nativeZecShieldAvailable, zcashOptions, storeBalance, currentNetwork, walletZecPrice]
+  )
   const shieldPickerRows = useMemo((): readonly ShieldTokenPickerItem[] => {
     return [
-      ...(nativeZecShieldAvailable &&
-      !getFundingSourceUnavailableReason(zcashKeySource, 'transparent')
-        ? [
-            {
-              key: SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID,
-              assetId: SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID,
-              symbol: 'ZEC',
-              ...getZcashTokenPickerChain(currentNetwork),
-              zcashFundingSource: 'transparent' as const,
-              nativeIconChain: 'zcash',
-              availableRaw: parseDisplayUnitAmount(
-                getFundingBalance(storeBalance, 'transparent').available,
-                ZEC_DECIMALS
-              ),
-              decimals: ZEC_DECIMALS,
-              priceUsd: walletZecPrice
-            }
-          ]
-        : []),
-      ...shieldZecSourceOptions.map(option => ({
-        key: option.selectionId,
-        assetId: option.selectionId,
-        symbol: option.symbol,
-        iconUrl: option.iconUrl,
-        chainName: option.chainName,
-        sourceLabel: option.sourceLabel,
-        zcashFundingSource: option.kind === 'native-shielded' ? ('shielded' as const) : undefined,
-        chainId: option.chainId,
-        badgeBlockchain: option.badgeBlockchain,
-        nativeIconChain: 'zcash',
-        availableRaw: option.availableRaw,
-        decimals: option.decimals,
-        priceUsd: walletZecPrice,
-        disabledReason: option.disabledReason
-      })),
+      ...zecSourceRows,
+      ...(shieldZecSourceOption ? [{ ...shieldZecSourceOption, priceUsd: walletZecPrice }] : []),
       ...shieldSourceChoices
         .filter(asset => asset.managed.protocolAssetId !== ZEC_ZCASH_ASSET)
         .map(asset => ({
@@ -1357,57 +1336,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         }))
     ]
   }, [
-    currentNetwork,
-    nativeZecShieldAvailable,
-    zcashKeySource,
-    storeBalance,
-    shieldZecSourceOptions,
+    zecSourceRows,
+    shieldZecSourceOption,
     shieldSourceChoices,
     shieldDisplayBalances,
     cachedAssetPrices,
-    walletZecPrice
-  ])
-  const nativeZecPickerRows = useMemo(
-    () =>
-      sortShieldSwapPickerRows(
-        shieldPickerRows.filter(
-          row =>
-            row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID ||
-            row.key === SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
-        )
-      ),
-    [shieldPickerRows]
-  )
-  const zecDestinationPickerRows = useMemo((): readonly ShieldTokenPickerItem[] => {
-    if (!hasManagedZcashDestination || !nativeZecShieldAvailable) return []
-    return (['transparent', 'shielded'] as const).map(source => {
-      const key =
-        source === 'transparent'
-          ? SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-          : SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
-      return (
-        nativeZecPickerRows.find(row => row.key === key) ?? {
-          key,
-          assetId: key,
-          symbol: 'ZEC',
-          ...getZcashTokenPickerChain(currentNetwork),
-          zcashFundingSource: source,
-          nativeIconChain: 'zcash',
-          availableRaw: parseDisplayUnitAmount(
-            getFundingBalance(storeBalance, source).available,
-            ZEC_DECIMALS
-          ),
-          decimals: ZEC_DECIMALS,
-          priceUsd: walletZecPrice
-        }
-      )
-    })
-  }, [
-    currentNetwork,
-    hasManagedZcashDestination,
-    nativeZecShieldAvailable,
-    nativeZecPickerRows,
-    storeBalance,
     walletZecPrice
   ])
   const [walletSourcesTraceId] = useState(() => createDebugRequestId('swap-wallet-sources'))
@@ -1436,11 +1369,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     useState<PreparedQuoteDepositTransfer | null>(null)
   const [rheaSigningReview, setRheaSigningReview] = useState<PendingRheaSigningReview | null>(null)
   const [submittedApproval, setSubmittedApproval] = useState<SubmittedSwapApproval | null>(null)
-  const [combinedApprovalNetwork, setCombinedApprovalNetwork] = useState<Pick<
-    SwapApprovalProgress,
-    'chainId' | 'networkName'
-  > | null>(null)
-  const [approvalError, setApprovalError] = useState<string | null>(null)
+  const [combinedApprovalContext, setCombinedApprovalContext] = useState<{
+    network: Pick<SwapApprovalProgress, 'chainId' | 'networkName'>
+    quoteHandle: string
+  } | null>(null)
+  const combinedApprovalNetwork = combinedApprovalContext?.network
+  const loggedApprovalFailures = useRef(new Set<string>())
+  const [approvalError, setApprovalError] = useState<SwapApprovalError | null>(null)
   const [backgroundCombinedProgress, setBackgroundCombinedProgress] =
     useState<CombinedEvmSwapProgress | null>(null)
   const [approvalToRestore, setApprovalToRestore] = useState<{
@@ -1450,14 +1385,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const restoredApprovalId = useRef<string | null>(null)
   const [pendingRheaEvmAfterApproval, setPendingRheaEvmAfterApproval] =
     useState<PendingRheaEvmAfterApproval | null>(null)
-  const combinedSwapConsent = useRef<{
-    readonly scope: string
-    readonly requestKey: string
-    readonly review: RheaSwapReviewView
-    readonly feeLimit: CombinedSwapFeeLimit
-    readonly transaction: RheaSwapEvmCallView
-    readonly owner: string
-  } | null>(null)
   const pendingQuoteTransfer = useRef<PreparedQuoteDepositTransfer | null>(null)
   const pendingRheaSigningQuote = useRef<Readonly<{
     kind: PendingRheaSigningReview['kind']
@@ -1468,7 +1395,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const preparingReview = useRef(false)
   const lastRequestedQuoteKey = useRef<string | null>(null)
   const reviewAfterQuoteRefresh = useRef<SwapQuoteRefreshTarget | null>(null)
-  const expiredPrepareRetryKey = useRef<string | null>(null)
+  const prepareRequoteKey = useRef<string | null>(null)
   const initializedPrivateFundingScope = useRef<string | null>(null)
   const initializedDestinationScope = useRef<string | null>(null)
   const initializedPrivateFundingAmountScope = useRef<string | null>(null)
@@ -1490,11 +1417,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const crossChainDraftPending =
     crossChainDraftScope !== null && hydratedCrossChainSendScope !== crossChainDraftScope
   const autoReviewStartedScope = useRef<string | null>(null)
-  const [destinationModeSelection, setDestinationModeSelection] = useState<{
-    readonly scope: string
-    readonly mode: QuoteDepositExecutionMode
-  } | null>(null)
-  const [destinationSelectorOpen, setDestinationSelectorOpen] = useState(false)
   const setSourceMode = useCallback(
     (mode: QuoteDepositExecutionMode) => {
       if (mode === 'private' && !privateExecutionSupported) return
@@ -1546,7 +1468,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (!cancelled) {
           if (record.purpose === 'public-private-send' && !publicPrivacySendRequested) {
             const route = new URL(
-              buildPublicPrivateEvmSendPath({
+              buildPublicPrivateSendPath({
                 assetId: record.sourceAssetId,
                 recipient: record.recipientAddress,
                 amount: record.amountIn,
@@ -1564,10 +1486,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         }
       })
       .catch(error => {
-        if (!cancelled)
-          swap.setQuoteError(
-            error instanceof Error ? error.message : 'Swap continuation is unavailable'
-          )
+        if (!cancelled) {
+          console.error(error)
+          swap.setQuoteError('Could not resume this swap. Check Activity for the latest status.')
+        }
       })
     return () => {
       cancelled = true
@@ -1693,39 +1615,27 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     !publicPrivacySendRequested &&
     !shieldSwapSelected &&
     sourceMode === 'private'
-  const legacyShieldSwapRequested =
-    ordinarySwapRequested &&
-    searchParams.get('balanceDomain') === 'shield' &&
-    searchParams.get('fundingSource') === 'shielded' &&
-    !searchParams.has('shieldZecSource')
-  const requestedFundingSource =
-    privateSwapRequested && swap.isZecSource
-      ? 'shielded'
-      : resolveShieldDomainZecFundingSource({
-          ordinarySwapRequested,
-          shieldZecSource: shieldSwapSelected ? shieldZecSource : null,
-          isZecSource: swap.isZecSource,
-          selectedFundingSource,
-          publicPrivacySendRequested
-        })
-  const fundingSource = getFundingSourceUnavailableReason(
-    currentWallet?.keySource,
-    requestedFundingSource
+  const fundingSource = resolveShieldDomainZecFundingSource({
+    ordinarySwapRequested,
+    shieldZecSource: shieldSwapSelected ? shieldZecSource : null,
+    isZecSource: swap.isZecSource,
+    selectedFundingSource,
+    privateSwapRequested,
+    publicPrivacySendRequested
+  })
+  const requestedAddress =
+    publicPrivacySendRoute?.sourceAddress ??
+    (selectedFundingSource === fundingSource ? selectedSourceAddress : undefined)
+  const selectedSource = zecSourceRows.find(
+    row =>
+      row.zcashFundingSource === fundingSource &&
+      (!requestedAddress || row.option.address === requestedAddress)
   )
-    ? 'shielded'
-    : requestedFundingSource
-  const zcashFundingBalance = getFundingBalance(storeBalance, fundingSource)
+  const swapFundingSource = selectedSource?.zcashFundingSource
+  const zcashSourceAddress = selectedSource?.option.address
+  const zcashFundingBalance = selectedSource?.option ?? getFundingBalance(null, fundingSource)
   const zcashAvailableBalance = zcashFundingBalance.available
-  const setDestinationMode = useCallback(
-    (mode: QuoteDepositExecutionMode) => {
-      if (privateSwapRequested) {
-        if (walletSourcesScope) setDestinationModeSelection({ scope: walletSourcesScope, mode })
-      } else {
-        destinationWalletActionMode.setMode(mode)
-      }
-    },
-    [privateSwapRequested, walletSourcesScope, destinationWalletActionMode.setMode]
-  )
+  const setDestinationMode = destinationWalletActionMode.setMode
   const privateFundingQuotePurpose = privateFundingRequestId
     ? 'confidential-funding'
     : 'public-private-move'
@@ -1746,6 +1656,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 : ordinarySwapRequested
                   ? 'wallet-swap'
                   : undefined
+  const zcashQuoteFundingSource =
+    swap.isZecSource &&
+    (quotePurpose === 'wallet-swap' ||
+      quotePurpose === 'private-swap' ||
+      quotePurpose === 'public-private-send')
+      ? swapFundingSource
+      : undefined
   const crossChainPrivateSourceUnavailable =
     crossChainSendRequested &&
     sourceMode === 'private' &&
@@ -1768,6 +1685,38 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       : executionSourceMode === 'private'
         ? privateWalletOwnedSource
         : mainWalletOwnedSource
+  const maximumPriceUsd = swap.isZecSource
+    ? walletZecPrice
+    : walletOwnedSource
+      ? findAssetPrice(cachedAssetPrices, walletOwnedSource.asset.asset.id)?.priceUsd
+      : undefined
+  const { maxSelected, selectableAmount, selectMaximum, clearMaximum } = useMaximumSelection({
+    scope: walletSourcesScope ?? currentNetwork,
+    priceUsd: maximumPriceUsd,
+    initialSelected: searchParams.get('maximum') === '1',
+    reserve: swap.isZecSource
+      ? {
+          family: 'zcash',
+          availableRaw:
+            storeBalance && zcashSourceAddress
+              ? parseDisplayUnitAmount(zcashFundingBalance.available, ZEC_DECIMALS)
+              : null,
+          decimals: ZEC_DECIMALS
+        }
+      : walletOwnedSource
+        ? {
+            family: walletOwnedSource.family,
+            availableRaw: walletOwnedSource.asset.balance.availableRaw,
+            decimals: walletOwnedSource.asset.metadata.decimals,
+            payFeeFromAsset: walletOwnedSource.asset.asset.kind === 'native'
+          }
+        : undefined,
+    amount: swap.amountIn,
+    onAmountChange: amount => {
+      reviewAfterQuoteRefresh.current = null
+      swap.updateAmountIn(amount)
+    }
+  })
   const walletSwapSourceTokens = useMemo(() => {
     const startedAt = performance.now()
     const tokens = listWalletSwapSourceTokens(swap.sourceTokens, portfolio, receiveTargets, {
@@ -1818,11 +1767,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   ])
   const isZecDestination = isZecToken(swap.tokenOut)
   const zecDestinationType =
-    ordinarySwapRequested && isZecDestination
-      ? privateSwapRequested
-        ? 'shielded'
-        : swap.addressType
-      : swap.addressType
+    privateSwapRequested && isZecDestination ? 'shielded' : swap.addressType
   const privateExecutionAddresses = useMemo(
     () =>
       new Map(
@@ -2073,15 +2018,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     ? 'main'
     : ordinarySwapRequested
       ? executionSourceMode
-      : privateSwapRequested
-        ? destinationModeSelection?.scope === walletSourcesScope
-          ? destinationModeSelection.mode
-          : 'private'
-        : destinationPrivateExecutionAddress &&
-            swap.tokenOut &&
-            supportsPrivateDestination(swap.tokenOut)
-          ? destinationWalletActionMode.mode
-          : 'main'
+      : destinationPrivateExecutionAddress &&
+          swap.tokenOut &&
+          supportsPrivateDestination(swap.tokenOut)
+        ? destinationWalletActionMode.mode
+        : 'main'
   const privateFundingDestinationToken = useMemo(
     () =>
       isPrivateFunding
@@ -2104,7 +2045,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   )
 
   const managedDestinationAddress = isZecDestination
-    ? currentAccount?.addresses[zecDestinationType]
+    ? zcashOptions.find(option => option.type === zecDestinationType)?.address
     : ordinarySwapRequested && destinationMode === 'private'
       ? (walletDestinationTarget?.kind === 'evm' || walletDestinationTarget?.kind === 'near') &&
         swap.tokenOut &&
@@ -2120,7 +2061,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const requiresRecipientAddress =
     crossChainSendRequested ||
     (!isPrivateFunding &&
-      !privateSwapRequested &&
       !ordinarySwapRequested &&
       (isZecDestination
         ? !hasManagedZcashDestination || useCustomRecipient
@@ -2165,9 +2105,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         : resolvedRecipientAddress.toLowerCase() ===
           publicPrivacySendRoute.recipient.toLowerCase()))
   const resolvedRefundAddress = swap.isZecSource
-    ? shieldNativeZecSwap
-      ? currentAccount?.addresses.transparent || ''
-      : currentAccount?.addresses[fundingSource] || ''
+    ? (selectedSource?.refundAddress ?? '')
     : !isPrivateFunding && executionSourceMode === 'private'
       ? walletOwnedSource?.refundAddress || ''
       : walletSourceQuoteTarget?.address || ''
@@ -2175,25 +2113,38 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     !publicPrivacySendRequested ||
     (executionSourceMode === 'main' &&
       (swap.isZecSource
-        ? fundingSource === 'transparent' &&
-          Boolean(currentAccount?.addresses.transparent) &&
-          !getFundingSourceUnavailableReason(currentWallet?.keySource, 'transparent')
+        ? selectedSource !== undefined &&
+          swapFundingSource === publicPrivacySendRoute?.fundingSource
         : walletOwnedSource?.family === 'near'
           ? walletOwnedSource.refundAddress === resolvedRefundAddress
           : walletOwnedSource?.family === 'evm' &&
             walletOwnedSource.refundAddress.toLowerCase() === resolvedRefundAddress.toLowerCase()))
+  const reverseSavedPublicPair = restoreSavedSwapPair && sourceMode === 'main'
+  const displayedSourceId = displaySharedPair?.tokenInId
+  const displayedDestinationId = displaySharedPair?.tokenOutId
+  const displayedSourceToken =
+    sharedSourceMatches &&
+    (!displayedSourceId || isSameSwapAsset(displayedSourceId, swap.tokenIn?.assetId))
+      ? swap.tokenIn
+      : null
+  const displayedDestinationToken =
+    sharedDestinationMatches &&
+    (!displayedDestinationId || isSameSwapAsset(displayedDestinationId, swap.tokenOut?.assetId))
+      ? swap.tokenOut
+      : null
+  const hasDisplayedPair = Boolean(
+    swapAccountScope &&
+    displayedSourceId &&
+    displayedDestinationId &&
+    !isSameSwapAsset(displayedSourceId, displayedDestinationId)
+  )
   const reverseUnavailableReason =
-    isPrivateFunding || privateTransferRequested
-      ? 'Switching this transfer is unavailable'
+    reverseSavedPublicPair || isPrivateFunding || privateTransferRequested
+      ? null
       : !swap.tokenIn || !swap.tokenOut
-        ? 'Select both assets first'
+        ? null
         : shieldNativeZecSwap
-          ? !swap.isZecSource ||
-            !nativeZecConfidentialAvailable ||
-            !currentAccount?.addresses[fundingSource] ||
-            !nativeConfidentialDestinations.some(
-              asset => asset.asset.asset.id === swap.tokenOut?.assetId
-            )
+          ? !swap.isZecSource || !zcashSourceAddress
             ? 'A Confidential source and Zcash receive address are required'
             : null
           : requiresRecipientAddress || !resolvedRefundAddress
@@ -2221,7 +2172,17 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                         : !canReverseSwapPair(swap.tokenIn, swap.tokenOut, enabledSwapChains)
                           ? 'Reverse source network is unavailable'
                           : null
-  const canSwitchTokens = !swap.isSwitchingTokens && reverseUnavailableReason === null
+  const canSwitchTokens =
+    !swap.isSwitchingTokens &&
+    (reverseSavedPublicPair
+      ? hasDisplayedPair
+      : Boolean(
+          swap.tokenIn &&
+          swap.tokenOut &&
+          !isPrivateFunding &&
+          !privateTransferRequested &&
+          !reverseUnavailableReason
+        ))
   const reverseContext = JSON.stringify([
     walletSourcesScope,
     swap.tokenIn?.assetId,
@@ -2455,7 +2416,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       !walletSourcesLoading
     ) {
       if (!privateTransferRequested && !crossChainSendRequested) setSourceMode('main')
-      setMaxSelected(false)
+      clearMaximum()
       swap.updateAmountIn('')
     }
   }, [
@@ -2465,6 +2426,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     privateTransferRequested,
     publicPrivacySendRequested,
     crossChainSendRequested,
+    clearMaximum,
     swap.updateAmountIn,
     walletOwnedSourceBase?.family,
     walletSourcesLoading
@@ -2503,8 +2465,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
 
     quoteRequestSequence.current += 1
     initializedPrivateFundingScope.current = null
-    combinedSwapConsent.current = null
-    setCombinedApprovalNetwork(null)
+    prepareRequoteKey.current = null
+    setApprovalRecovery(null)
+    setCombinedApprovalContext(null)
     setBackgroundCombinedProgress(null)
     initializedPrivateFundingAmountScope.current = null
     initializedCrossChainSendScope.current = null
@@ -2521,8 +2484,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     lastRequestedQuoteKey.current = null
     reviewAfterQuoteRefresh.current = null
     autoReviewStartedScope.current = null
-    setMaxSelected(false)
-    setFundingSource('shielded')
+    clearMaximum()
+    setFundingSource(initialFundingSource)
+    setSelectedSourceAddress(undefined)
     setShieldDestinationPickerOpen(false)
     swap.resetSwap()
     setZecRecipientSelection({ scope: activeScope, address: '' })
@@ -2531,6 +2495,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     effectiveAccountId,
     chainEndpointRuntimeKey,
     currentNetwork,
+    initialFundingSource,
+    clearMaximum,
     discardPreparedQuoteTransfer,
     resetQuoteReview,
     swap.resetSwap
@@ -2550,17 +2516,37 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       nativeConfidentialDestinationTokens.length === 0
     )
       return
-    const restoring = initializedNativeDestinationScope.current !== swapPreferenceScope
-    const preferred = restoring
-      ? findSavedSwapToken(
-          nativeConfidentialDestinationTokens,
-          requestedDestinationAssetId ?? savedTokenSelection?.tokenOutId
-        )
-      : undefined
-    if (restoring && !preferred && !nativeIntentsCatalogSettled) return
+    const current =
+      swap.tokenOut &&
+      resolveNativeZecIntentsDestination(
+        swap.tokenOut,
+        portfolio,
+        currentNetwork,
+        nativeIntentsManagedAssets,
+        nativeIntentsCatalog,
+        nativeConfidentialDestinations
+      )
+    const preferredDestinationId = isLedgerWallet
+      ? nativeConfidentialDestinationTokens[0]?.assetId
+      : (requestedDestinationAssetId ?? activeSharedPair?.tokenOutId)
+    const saved = findSavedSwapToken(nativeConfidentialDestinationTokens, preferredDestinationId)
+    if (
+      initializedNativeDestinationScope.current !== swapPreferenceScope &&
+      !saved &&
+      !nativeIntentsCatalogSettled
+    )
+      return
+    if (preferredDestinationId) {
+      initializedNativeDestinationScope.current = swapPreferenceScope
+      if (saved && (swap.tokenOut?.assetId !== saved.assetId || swap.tokenOut.isDisplaySeed)) {
+        swap.selectTokenOutForFlow(saved)
+      }
+      return
+    }
     const selected =
-      preferred ??
-      findSavedSwapToken(nativeConfidentialDestinationTokens, swap.tokenOut?.assetId) ??
+      (initializedNativeDestinationScope.current !== swapPreferenceScope ? saved : undefined) ??
+      nativeConfidentialDestinationTokens.find(token => token.assetId === current?.assetId) ??
+      saved ??
       nativeConfidentialDestinationTokens.find(
         token => token.blockchain === 'eth' && token.isNative
       ) ??
@@ -2570,6 +2556,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       swap.selectTokenOutForFlow(selected)
   }, [
     shieldNativeZecSwap,
+    isLedgerWallet,
     swapPreferencesHydrated,
     swapPreferenceScope,
     swap.selectionReady,
@@ -2577,15 +2564,21 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     swap.tokenOut,
     swap.selectTokenOutForFlow,
     nativeConfidentialDestinationTokens,
+    portfolio,
+    currentNetwork,
+    nativeIntentsManagedAssets,
+    nativeIntentsCatalog,
+    nativeConfidentialDestinations,
     nativeIntentsCatalogSettled,
-    savedTokenSelection?.tokenOutId,
+    activeSharedPair?.tokenOutId,
     requestedDestinationAssetId
   ])
   const awaitingNativeDestinationRestore =
     shieldNativeZecSwap &&
     (!swapPreferencesHydrated ||
       !swap.selectionReady ||
-      (initializedNativeDestinationScope.current !== swapPreferenceScope &&
+      ((!activeSharedPair?.tokenOutId || !displayedDestinationToken) &&
+        initializedNativeDestinationScope.current !== swapPreferenceScope &&
         (!nativeIntentsCatalogSettled ||
           (swap.tokenOut?.assetId !== savedTokenSelection?.tokenOutId &&
             nativeConfidentialDestinationTokens.some(
@@ -3062,9 +3055,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     ].join(':')
     if (initializedPrivateFundingAmountScope.current === amountScope) return
     initializedPrivateFundingAmountScope.current = amountScope
-    setMaxSelected(false)
+    clearMaximum()
     swap.updateAmountIn(privateFundingSuggestedAmount)
   }, [
+    clearMaximum,
     privateFundingRequestId,
     privateFundingSuggestedAmount,
     privateFundingSuggestedOutputRaw,
@@ -3092,15 +3086,32 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     }
   }, [walletOwnedSource, swap.amountIn])
 
+  const estimateDeposit = useCallback(
+    (tier: typeof preferredFeeTier, to = swap.depositAddress, debugRequestId?: string) => {
+      if (!swapFundingSource || !zcashSourceAddress)
+        throw new Error('Select a Zcash funding source.')
+      return zcashWalletRuntimeClient.estimateDeposit({
+        sourceAddress: zcashSourceAddress,
+        fundingSource: swapFundingSource,
+        amount: swap.amountIn,
+        to,
+        feeTier: tier,
+        debugRequestId
+      })
+    },
+    [swapFundingSource, zcashSourceAddress, swap.depositAddress, swap.amountIn]
+  )
   const feeEstimate = useFeeEstimate({
     type: 'send',
     to: swap.depositAddress,
     amount: swap.amountIn,
-    fundingSource,
-    feeTier,
-    enabled: swap.isZecSource && !!swap.depositAddress,
-    scopeKey: feeSyncScope
+    fundingSource: swapFundingSource,
+    feeTier: preferredFeeTier,
+    enabled: swap.isZecSource && !!zcashSourceAddress && !!swap.depositAddress,
+    estimate: estimateDeposit,
+    scopeKey: JSON.stringify([feeSyncScope, zcashSourceAddress, zcashAvailableBalance])
   })
+  const { feeTier } = feeEstimate
   const displayedFeeByTier = feeEstimate.feeByTier
   const displayedFeeLoadingByTier = feeEstimate.loadingByTier
   const displayedFeeLoading = feeEstimate.loading
@@ -3112,37 +3123,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     !displayedFeeLoading &&
     displayedFeeByTier.standard === null &&
     displayedFeeByTier.fast === null
-  const zcashAvailability = resolveZcashFundingAvailability({
-    balance: swap.isZecSource ? storeBalance : null,
-    fundingSource,
+  const zcashAvailability = resolveZcashTransferAvailability({
+    availableBalance: swap.isZecSource ? zcashFundingBalance.available : '0',
+    feeAlreadyReservedZats: 0,
     selectedFeeZats,
     standardFeeZats
   })
-  const nativeMaximum = swap.isZecSource
-    ? formatBaseUnitDecimalAmount(
-        resolveTransferMaximum({
-          mode: 'reserve',
-          family: 'zcash',
-          availableRaw: parseDisplayUnitAmount(zcashFundingBalance.available, ZEC_DECIMALS),
-          decimals: ZEC_DECIMALS,
-          priceUsd: walletZecPrice
-        }),
-        ZEC_DECIMALS
-      )
-    : walletOwnedSource
-      ? formatBaseUnitDecimalAmount(
-          resolveTransferMaximum({
-            mode: 'reserve',
-            family: walletOwnedSource.family,
-            chainId: walletOwnedSource.chain.chain.id,
-            availableRaw: walletOwnedSource.asset.balance.availableRaw,
-            decimals: walletOwnedSource.asset.metadata.decimals,
-            payFeeFromAsset: walletOwnedSource.asset.asset.kind === 'native',
-            priceUsd: findAssetPrice(cachedAssetPrices, walletOwnedSource.asset.asset.id)?.priceUsd
-          }),
-          walletOwnedSource.asset.metadata.decimals
-        )
-      : null
   const walletAvailability = walletOwnedSource
     ? resolvePortfolioTransferAvailability({
         balanceRaw: walletOwnedSource.asset.balance.availableRaw,
@@ -3151,22 +3137,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         maximumRaw: null
       })
     : null
-  const walletSpendableBalance = walletAvailability?.display ?? '0'
-  const maximumButtonAmount = nativeMaximum ?? walletSpendableBalance
-  const applyMaximum = () => {
-    const maximum = maximumButtonAmount
-    if (safeBig(maximum).lte(0)) return
-    setMaxSelected(true)
-    const amount = resolveSelectedSwapMaximum({
-      selected: true,
-      currentAmount: swap.amountIn,
-      maximumAmount: maximum
-    })
-    if (amount !== null) {
-      reviewAfterQuoteRefresh.current = null
-      swap.updateAmountIn(amount)
-    }
-  }
   const mainWalletSpendableBalance = mainWalletOwnedSource
     ? resolvePortfolioTransferAvailability({
         balanceRaw: mainWalletOwnedSource.asset.balance.availableRaw,
@@ -3186,39 +3156,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const spendableBalance = swap.isZecSource
     ? zcashAvailability.amount
     : (walletAvailability?.display ?? '—')
-  useEffect(() => {
-    if (
-      nativeMaximum === null ||
-      viewStep !== 'input' ||
-      preparingReview.current ||
-      reviewAfterQuoteRefresh.current !== null
-    )
-      return
-    const amount = resolveSelectedSwapMaximum({
-      selected: maxSelected,
-      currentAmount: swap.amountIn,
-      maximumAmount: nativeMaximum
-    })
-    if (amount !== null) swap.updateAmountIn(amount)
-  }, [maxSelected, viewStep, nativeMaximum, swap.amountIn, swap.updateAmountIn])
-  const selectedFee = selectSwapFeeEstimate(swap.amountIn, false, null, feeEstimate, feeEstimate)
+  const selectedFee = selectDepositFee(feeEstimate, feeTier)
   const networkFee =
     selectedFee.feeZats === null
       ? estimatedFeeZec
       : formatBaseUnitDecimalAmount(String(selectedFee.feeZats), ZEC_DECIMALS)
-  const feeSelectionKey = JSON.stringify([
-    swap.amountIn,
-    swap.depositAddress,
-    feeTier,
-    fundingSource,
-    walletSourcesScope,
-    useSettingsStore.getState().rpcEndpointPreferences.zcash,
-    getChainEndpointRuntimeKey(useSettingsStore.getState().chainEndpointSettings),
-    quoteResult?.quoteHandle
-  ])
-  const latestFee = useRef({ ...selectedFee, feeSelectionKey })
-  latestFee.current = { ...selectedFee, feeSelectionKey }
-
   const zcashAmountError = swap.isZecSource
     ? getFundingAmountError(swap.amountIn, zcashFundingBalance, zcashAvailability.amount)
     : null
@@ -3244,8 +3186,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       ? preparedQuoteTransfer.source.networkFeeAsset.metadata.symbol
       : swap.tokenIn?.symbol
   const liveQuoteRequest = useMemo(() => {
-    if (shieldNativeZecSwap) return null
-    const candidate = buildLiveSwapQuoteRequest({
+    if (currentNetwork !== 'mainnet' || shieldNativeZecSwap) return null
+    return buildLiveSwapQuoteRequest({
       tokenIn: swap.tokenIn,
       tokenOut: swap.tokenOut,
       amountIn: swap.amountIn,
@@ -3253,9 +3195,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       quoteMode,
       refundAddress: resolvedRefundAddress,
       recipientAddress: resolvedRecipientAddress,
-      ...((quotePurpose === 'wallet-swap' || quotePurpose === 'private-swap') && swap.isZecSource
-        ? { zcashFundingSource: fundingSource }
-        : {}),
+      zcashFundingSource: zcashQuoteFundingSource,
       ...(privateSwapRequested && destinationMode === 'private' && !isZecDestination
         ? { privateRecipientAddress: destinationPrivateExecutionAddress ?? '' }
         : {}),
@@ -3267,63 +3207,60 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             (!requiresRecipientAddress && destinationMode === 'private')))
           ? 'basic'
           : undefined,
-      blocked: false
+      blocked:
+        confidentialShieldSwapActive ||
+        !sharedPairMatches ||
+        !swap.selectionReady ||
+        walletActionMode.loading ||
+        destinationWalletActionMode.loading ||
+        (privateSwapRequested && executionSourceMode !== 'private') ||
+        (crossChainSendRequested &&
+          (!crossChainSendSourceReady ||
+            !crossChainSendDestinationReady ||
+            !crossChainSendRecipientReady ||
+            crossChainPrivateSourceUnavailable)) ||
+        (crossChainWithdrawRequested &&
+          (!crossChainWithdrawRoute || executionSourceMode !== 'private' || !walletOwnedSource)) ||
+        (lockedAssetFlowRequested && !lockedAssetFlowReady) ||
+        !publicPrivacySendRouteReady ||
+        !publicPrivacySendRecipientReady ||
+        !publicPrivacySendFundingReady ||
+        unsupportedPrivateDestination ||
+        swap.tokenIn?.isDisplaySeed === true ||
+        swap.tokenOut?.isDisplaySeed === true ||
+        (isPrivateFunding && !privateFundingDestinationToken) ||
+        recipientError !== null ||
+        hasInvalidWalletAmount ||
+        (swap.isZecSource
+          ? !ordinarySwapRequested && zcashAmountError !== null
+          : walletSourcesLoading)
     })
-    const blocked =
-      confidentialShieldSwapActive ||
-      !sharedPairMatches ||
-      !swap.selectionReady ||
-      walletActionMode.loading ||
-      destinationWalletActionMode.loading ||
-      legacyShieldSwapRequested ||
-      (privateSwapRequested && executionSourceMode !== 'private') ||
-      (crossChainSendRequested &&
-        (currentNetwork !== 'mainnet' ||
-          !crossChainSendSourceReady ||
-          !crossChainSendDestinationReady ||
-          !crossChainSendRecipientReady ||
-          crossChainPrivateSourceUnavailable)) ||
-      (crossChainWithdrawRequested &&
-        (!crossChainWithdrawRoute || executionSourceMode !== 'private' || !walletOwnedSource)) ||
-      (lockedAssetFlowRequested && !lockedAssetFlowReady) ||
-      !publicPrivacySendRouteReady ||
-      !publicPrivacySendRecipientReady ||
-      !publicPrivacySendFundingReady ||
-      unsupportedPrivateDestination ||
-      swap.tokenIn?.isDisplaySeed === true ||
-      swap.tokenOut?.isDisplaySeed === true ||
-      (isPrivateFunding && !privateFundingDestinationToken) ||
-      recipientError !== null ||
-      hasInvalidWalletAmount ||
-      (!swap.isZecSource && walletSourcesLoading)
-    return blocked ? null : candidate
   }, [
-    swap.tokenIn?.assetId,
-    swap.tokenIn?.decimals,
-    swap.tokenOut?.assetId,
+    swap.tokenIn,
+    swap.tokenOut,
     swap.amountIn,
     swap.slippage,
     quoteMode,
-    legacyShieldSwapRequested,
     shieldNativeZecSwap,
     confidentialShieldSwapActive,
     sharedPairMatches,
     swap.selectionReady,
     swap.isZecSource,
     resolvedRefundAddress,
-    fundingSource,
+    zcashQuoteFundingSource,
     resolvedRecipientAddress,
+    privateSwapRequested,
+    isZecDestination,
+    destinationPrivateExecutionAddress,
     executionSourceMode,
     destinationMode,
     unsupportedPrivateDestination,
-    swap.tokenIn?.isDisplaySeed,
-    swap.tokenOut?.isDisplaySeed,
     requiresRecipientAddress,
     walletActionMode.loading,
     destinationWalletActionMode.loading,
     hasInvalidWalletAmount,
-    maxSelected,
-    viewStep,
+    ordinarySwapRequested,
+    zcashAmountError,
     walletSourcesLoading,
     isPrivateFunding,
     publicPrivacySendRequested,
@@ -3342,9 +3279,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     crossChainWithdrawRequested,
     crossChainWithdrawRoute,
     walletOwnedSource,
-    quotePurpose,
     recipientError
   ])
+  const feeSelectionKey = JSON.stringify([
+    swap.amountIn,
+    swap.depositAddress,
+    feeTier,
+    fundingSource,
+    zcashSourceAddress,
+    walletSourcesScope,
+    useSettingsStore.getState().rpcEndpointPreferences.zcash,
+    getChainEndpointRuntimeKey(useSettingsStore.getState().chainEndpointSettings),
+    liveQuoteRequest?.key,
+    quoteResult?.quoteHandle
+  ])
+  const latestFee = useRef({ ...selectedFee, feeSelectionKey })
+  latestFee.current = { ...selectedFee, feeSelectionKey }
 
   useEffect(() => {
     if (!approvalToRestore || restoredApprovalId.current === approvalToRestore.record.transactionId)
@@ -3358,19 +3308,24 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       return
     if (swap.areTokensLoading || swap.destinationTokensLoading) return
     const hasSource = swap.sourceTokens.some(token => token.assetId === record.sourceAssetId)
-    const hasDestination = swap.destinationTokens.some(
-      token => token.assetId === record.destinationAssetId
-    )
-    if (!hasSource || !hasDestination) {
-      swap.setQuoteError('Swap assets are no longer available. Start a new Swap.')
-      return
-    }
     const destination = swap.destinationTokens.find(
       token => token.assetId === record.destinationAssetId
     )
-    if (ordinarySwapRequested && destination) {
+    if (!hasSource || !destination) {
+      swap.setQuoteError('Swap assets are no longer available. Start a new Swap.')
+      return
+    }
+    const restoredZecType =
+      isZecToken(destination) && ordinarySwapRequested
+        ? zcashOptions.find(
+            option =>
+              option.address === record.recipientAddress &&
+              (record.sourceMode !== 'private' || option.type === 'shielded')
+          )?.type
+        : undefined
+    if (ordinarySwapRequested) {
       const target = isZecToken(destination)
-        ? currentAccount?.addresses[record.sourceMode === 'private' ? 'shielded' : 'transparent']
+        ? restoredZecType && record.recipientAddress
         : portfolio
           ? resolveWalletQuoteReceiveTarget(destination, portfolio, receiveTargets)
           : null
@@ -3401,19 +3356,16 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       return
     }
     restoredRecipientAssetId.current = record.destinationAssetId
+    if (restoredZecType) swap.setAddressType(restoredZecType)
     setSourceMode(record.sourceMode)
     if (
       !ordinarySwapRequested &&
-      record.sourceMode === 'private' &&
-      record.purpose !== 'public-private-send'
+      (record.sourceMode !== 'private' || record.purpose === 'public-private-send')
     ) {
-      if (walletSourcesScope)
-        setDestinationModeSelection({ scope: walletSourcesScope, mode: record.destinationMode })
-    } else if (!ordinarySwapRequested) {
       setDestinationMode(record.destinationMode)
     }
     setUseCustomRecipient(ordinarySwapRequested ? false : record.customRecipient)
-    if (destination && isZecToken(destination) && !ordinarySwapRequested)
+    if (isZecToken(destination) && !ordinarySwapRequested)
       setZecRecipientSelection({ scope: walletSourcesScope, address: record.recipientAddress })
     restoredApprovalId.current = record.transactionId
     setSubmittedApproval({
@@ -3428,8 +3380,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   }, [
     approvalToRestore,
     currentNetwork,
-    currentAccount?.addresses.shielded,
-    currentAccount?.addresses.transparent,
+    zcashOptions,
     effectiveWalletId,
     effectiveAccountId,
     portfolio,
@@ -3473,7 +3424,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           : undefined,
         now: Date.now(),
         purpose: quotePurpose,
-        confidentiality: liveQuoteRequest?.confidentiality,
+        confidentiality: liveQuoteRequest?.request.confidentiality,
         isTransfer: isTransferAnalyticsFlow,
         isZecSource: swap.isZecSource,
         isZecDestination,
@@ -3501,27 +3452,23 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     zecDestinationType,
     destinationMode,
     quotePurpose,
-    liveQuoteRequest?.confidentiality,
+    liveQuoteRequest?.request.confidentiality,
     requiresRecipientAddress,
     crossChainWithdrawRequested
   ])
 
   useRheaSwapQuote({
     viewStep,
+    recoveringApproval,
     scopeKey: JSON.stringify([walletSourcesScope, currentNetwork]),
     request: liveQuoteRequest,
     purpose: quotePurpose,
-    fundingSource:
-      (quotePurpose === 'wallet-swap' || quotePurpose === 'private-swap') && swap.isZecSource
-        ? fundingSource
-        : undefined,
+    fundingSource: zcashQuoteFundingSource,
     refreshTick: quoteRefreshTick,
     currentQuote: quoteResult,
     currentKey: liveQuoteKey,
     outputDecimals: swap.tokenOut?.decimals,
     immediate: maxSelected || (isPrivateFunding && autoReviewRequested),
-    walletId: effectiveWalletId,
-    accountId: effectiveAccountId,
     sequence: quoteRequestSequence,
     lastRequestedKey: lastRequestedQuoteKey,
     reviewRefreshTarget: reviewAfterQuoteRefresh,
@@ -3529,7 +3476,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     setQuote: setQuoteResult,
     setReview: setRheaReview,
     setQuoteKey: setLiveQuoteKey,
-    setQuoteReceivedAt,
     setAmountOut: swap.setAmountOut,
     setDepositAddress: swap.setDepositAddress,
     setQuoteError: swap.setQuoteError,
@@ -3582,9 +3528,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       !effectiveWalletId ||
       !effectiveAccountId ||
       !walletSourcesScope ||
+      !swapFundingSource ||
       !resolvedRefundAddress ||
-      !nativeZecConfidentialAvailable ||
-      !nativeZecShieldAvailable ||
       currentNetwork !== 'mainnet'
     )
       return null
@@ -3611,7 +3556,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         slippageBps,
         recipientType: 'CONFIDENTIAL_INTENTS' as const,
         userAction: 'swap' as const,
-        fundingSource
+        fundingSource: swapFundingSource,
+        sourceAddress: selectedSource?.quoteSourceAddress
       } as const
       return {
         scope: JSON.stringify([walletSourcesScope, input]),
@@ -3633,15 +3579,14 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     effectiveAccountId,
     walletSourcesScope,
     resolvedRefundAddress,
-    nativeZecConfidentialAvailable,
-    nativeZecShieldAvailable,
     currentNetwork,
     portfolio,
     nativeIntentsManagedAssets,
     nativeIntentsCatalog,
     nativeConfidentialDestinations,
     awaitingNativeDestinationRestore,
-    fundingSource,
+    swapFundingSource,
+    selectedSource?.quoteSourceAddress,
     quoteRefreshTick
   ])
   const handleNativeIntentsQuoteExpiry = useCallback(() => {
@@ -3693,7 +3638,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         preparingReview.current = true
         setIsPreparingReview(true)
         try {
-          const current = await getNativeZecIntentsSwap(review.quoteId)
+          const current = await retrySwapRead(
+            () => getNativeZecIntentsSwap(review.quoteId),
+            () => nativeIntentsRequestRef.current?.key === key
+          )
           if (nativeIntentsRequestRef.current?.key !== key) return
           if (
             current.quoteId !== review.quoteId ||
@@ -3710,12 +3658,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           setViewStep('review')
         } catch (error) {
           if (nativeIntentsRequestRef.current?.key !== key) return
-          swap.setQuoteError(
-            isSwapQuoteTimeout(error)
-              ? SWAP_QUOTE_DISPLAY_ERROR
-              : (getSwapQuoteFailureMessage(error) ?? classifyError(error).userMessage)
-          )
-          setQuoteRetryable(true)
+          const failure = getRheaSwapQuoteFailure(error)
+          swap.setQuoteError(failure.message)
+          setQuoteRetryable(failure.retryable)
           setViewStep('input')
         } finally {
           preparingReview.current = false
@@ -3725,7 +3670,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       }
       if (hasInsufficientFunds || preparingReview.current) return
       let resultToReview = quoteResult
-      const previousQuote = viewStep === 'review' ? quoteResult : null
+      const previousQuote = viewStep === 'review' || recoveringApproval ? quoteResult : null
       let newlyQuoted = false
       const requestKey = liveQuoteRequest?.key
       const { tokenIn, tokenOut } = swap
@@ -3743,9 +3688,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         )
       }
       const refreshReviewQuote =
-        viewStep === 'review' &&
-        liveQuoteKey === requestKey &&
-        (feeTierOverride !== undefined || evmFeeEdit !== undefined || forceQuote)
+        (recoveringApproval && forceQuote) ||
+        (viewStep === 'review' &&
+          liveQuoteKey === requestKey &&
+          (feeTierOverride !== undefined || evmFeeEdit !== undefined || forceQuote))
       if (
         !liveQuoteRequest ||
         !rheaReviewScope ||
@@ -3774,7 +3720,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           setViewStep('input')
         }
         setLiveQuoteKey(null)
-        setQuoteReceivedAt(null)
         swap.setDepositAddress('')
         setQuoteRefreshTick(current => current + 1)
         return
@@ -3792,19 +3737,19 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         failedStage = stage
         return traceDebugStage(requestId, stage, operation)
       }
+      const measureRead = <T,>(stage: string, read: () => Promise<T>): Promise<T> =>
+        measure(
+          stage,
+          recoveringApproval
+            ? read
+            : () => retrySwapRead(read, () => requestSequence === quoteRequestSequence.current)
+        )
       try {
         await measure('discard-previous-preparation', discardPreparedQuoteTransfer)
         if (requestSequence !== quoteRequestSequence.current) return
         if (forceQuote || !resultToReview || !isRheaSwapQuoteFresh(resultToReview)) {
-          resultToReview = await measure('refresh-review-quote', () =>
-            rheaSwapClient.quote(
-              liveQuoteRequest.request,
-              quotePurpose,
-              (quotePurpose === 'wallet-swap' || quotePurpose === 'private-swap') &&
-                swap.isZecSource
-                ? fundingSource
-                : undefined
-            )
+          resultToReview = await measureRead('refresh-review-quote', () =>
+            rheaSwapClient.quote(liveQuoteRequest.request, quotePurpose, zcashQuoteFundingSource)
           )
           newlyQuoted = true
           if (requestSequence !== quoteRequestSequence.current) {
@@ -3829,14 +3774,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           if (lockedAssetFlowRequested || feeTierOverride) setTransferPreparationError(message)
           return
         }
-        const consent = combinedSwapConsent.current
-        const review =
-          !newlyQuoted &&
-          consent?.scope === walletSourcesScope &&
-          consent.requestKey === requestKey &&
-          consent.review.quoteHandle === result.quoteHandle
-            ? consent.review
-            : await measure('rhea-prepare', () => rheaSwapClient.prepare(result.quoteHandle))
+        const review = await measure('rhea-prepare', () =>
+          rheaSwapClient.prepare(result.quoteHandle)
+        )
         if (requestSequence !== quoteRequestSequence.current) {
           if (newlyQuoted) await rheaSwapClient.discard(result.quoteHandle).catch(() => {})
           return
@@ -3860,6 +3800,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           return
         }
         let preparedBalanceTransferReview: PrivateBalanceTransferReview | null = null
+        let preparationNotice: string | null = null
         if (swap.isZecSource) {
           if (
             review.execution.kind !== 'zcash-transfer' ||
@@ -3870,28 +3811,15 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
 
           const transferTarget = review.execution.target
-          const feeQuote = await zcashWalletRuntimeClient.getFeeQuote()
-          const marginalFeeZats = marginalFeeForTier(feeTier, feeQuote.standardMarginalFeeZats)
-
           const preparedFeeEstimate = await measure('zcash-estimate-fee', () =>
-            zcashWalletRuntimeClient.estimateTransferFee({
-              to: transferTarget,
-              amount: swap.amountIn,
-              fundingSource,
-              marginalFeeZats,
-              feeQuoteId: feeQuote.id,
-              debugRequestId: requestId
-            })
+            estimateDeposit(feeTier, transferTarget, requestId)
           )
           if (requestSequence !== quoteRequestSequence.current) return
           const preparedFeeZats = Number(preparedFeeEstimate.feeZats)
           if (
             !/^\d+$/.test(preparedFeeEstimate.feeZats) ||
             !Number.isSafeInteger(preparedFeeZats) ||
-            preparedFeeZats <= 0 ||
-            preparedFeeEstimate.feeQuote.id !== feeQuote.id ||
-            preparedFeeEstimate.feeQuote.expiresAt <= Date.now() ||
-            Number(preparedFeeEstimate.marginalFeeZats) !== marginalFeeZats
+            preparedFeeZats <= 0
           )
             throw new Error('Invalid network fee estimate')
           if (
@@ -3918,9 +3846,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             crossChainSendRequested
               ? { userAction: 'transfer' as const }
               : {}),
-            ...(liveQuoteRequest?.confidentiality === undefined
+            ...(liveQuoteRequest.request.confidentiality === undefined
               ? {}
-              : { confidentiality: liveQuoteRequest.confidentiality })
+              : { confidentiality: liveQuoteRequest.request.confidentiality })
           })
           if (privateBalanceTransferRequested) {
             preparedBalanceTransferReview = createPrivateBalanceTransferReview({
@@ -3932,17 +3860,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
           let prepared: PreparedQuoteDepositTransfer | null = null
           let pendingEvmAfterApproval: PendingRheaEvmAfterApproval | null = null
-          const evmFeeOptions = (approval: boolean) => {
-            const selection =
-              evmFeeEdit?.approval === approval
-                ? evmFeeEdit.selection
-                : scopedCustomFee?.approval === approval
-                  ? scopedCustomFee.selection
-                  : undefined
-            return selection
-              ? { feeSelection: selection }
-              : { feeTier: feeTierOverride ?? networkFeeTier }
-          }
           if (
             walletOwnedSource.family === 'bitcoin' &&
             review.execution.kind === 'bitcoin-transfer'
@@ -3962,160 +3879,33 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             )
           } else if (
             walletOwnedSource.family === 'evm' &&
-            review.execution.kind === 'evm-transaction'
+            (review.execution.kind === 'evm-transaction' ||
+              review.execution.kind === 'evm-signature')
           ) {
-            const plan = await measure('rhea-evm-plan', () =>
-              rheaSwapClient.getEvmTransactionPlan(result.quoteHandle)
-            )
-            const requiredApproval = await measure('evm-check-allowance', () =>
-              requiredRheaEvmApproval({
-                approval: plan.approval,
-                chainId: walletOwnedSource.chain.chain.id,
-                owner: walletOwnedSource.refundAddress,
-                executionMode: executionSourceMode,
-                getTokenAllowance: evmWalletClient.getTokenAllowance,
-                keySource: zcashKeySource
-              })
-            )
-            if (requiredApproval) {
-              const approvalReview = await measure('evm-prepare-approval', () =>
-                evmWalletClient.prepareContractCall(
-                  {
-                    chainId: walletOwnedSource.chain.chain.id,
-                    contractAddress: requiredApproval.transaction.to,
-                    valueRaw: requiredApproval.transaction.value,
-                    calldata: requiredApproval.transaction.data
-                  },
-                  {
-                    ...evmFeeOptions(true),
-                    executionMode: executionSourceMode,
-                    debugRequestId: requestId
-                  }
-                )
-              )
-              const approvalSummary = approvalReview.review.summary
-              const combinedFeeLimit =
-                (ordinarySwapRequested || crossChainSendRequested) &&
-                !isHardwareWallet &&
-                approvalSummary.schema === 'evm.transaction.v1'
-                  ? getCombinedSwapFeeLimit(
-                      plan.transaction,
-                      approvalSummary.fields,
-                      walletOwnedSource.networkFeeAsset.balance.availableRaw
-                    )
-                  : null
-              const swapFeeOptions = evmFeeOptions(false)
-              pendingEvmAfterApproval = {
-                approval: Object.freeze({
-                  token: requiredApproval.transaction.to,
-                  spender: requiredApproval.spender,
-                  amountRaw: requiredApproval.amountRaw
-                }),
-                ...(combinedFeeLimit
-                  ? {
-                      combined: {
-                        limit: combinedFeeLimit,
-                        transaction: plan.transaction,
-                        binding,
-                        feeSelection: parseEvmFeeSelection(
-                          swapFeeOptions.feeSelection ?? swapFeeOptions.feeTier
-                        )
-                      }
-                    }
-                  : {})
-              }
-              prepared = Object.freeze({
-                family: 'evm' as const,
-                source: walletOwnedSource,
-                review: approvalReview
-              })
+            const evmReview = await prepareRheaEvmReview({
+              source: walletOwnedSource,
+              execution: review.execution.kind,
+              binding,
+              executionMode: executionSourceMode,
+              isHardwareWallet,
+              isLedgerWallet,
+              allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
+              feeTier: feeTierOverride ?? networkFeeTier,
+              feeEdit: evmFeeEdit,
+              customFee: scopedCustomFee,
+              debugRequestId: requestId,
+              isCurrent: () => requestSequence === quoteRequestSequence.current,
+              measure,
+              measureRead
+            })
+            if (evmReview.kind === 'cancelled') return
+            if (evmReview.kind === 'blocked') {
+              preparationNotice = evmReview.notice
+            } else if (evmReview.kind === 'prepared') {
+              prepared = evmReview.transfer
+              pendingEvmAfterApproval = evmReview.afterApproval
             } else {
-              const isNativeTransfer =
-                walletOwnedSource.asset.asset.kind === 'native' && plan.transaction.data === '0x'
-              const evmReview = await (isNativeTransfer
-                ? measure('evm-prepare-transfer', () =>
-                    evmWalletClient.prepareTransfer(
-                      {
-                        assetId: walletOwnedSource.asset.asset.id,
-                        recipient: plan.transaction.to,
-                        amountRaw: plan.transaction.value
-                      },
-                      {
-                        rheaSwapBinding: binding,
-                        ...evmFeeOptions(false),
-                        executionMode: executionSourceMode,
-                        debugRequestId: requestId
-                      }
-                    )
-                  )
-                : measure('evm-prepare-contract-call', () =>
-                    evmWalletClient.prepareContractCall(
-                      {
-                        chainId: walletOwnedSource.chain.chain.id,
-                        contractAddress: plan.transaction.to,
-                        valueRaw: plan.transaction.value,
-                        calldata: plan.transaction.data
-                      },
-                      {
-                        rheaSwapBinding: binding,
-                        ...evmFeeOptions(false),
-                        executionMode: executionSourceMode,
-                        debugRequestId: requestId
-                      }
-                    )
-                  ))
-              if (!evmReview) return
-              prepared = Object.freeze({
-                family: 'evm' as const,
-                source: walletOwnedSource,
-                review: evmReview
-              })
-            }
-          } else if (
-            walletOwnedSource.family === 'evm' &&
-            review.execution.kind === 'evm-signature'
-          ) {
-            const signaturePlan = await measure('rhea-evm-signature-plan', () =>
-              rheaSwapClient.getEvmSignaturePlan(result.quoteHandle)
-            )
-            const requiredApproval = await measure('evm-check-allowance', () =>
-              requiredRheaEvmApproval({
-                approval: signaturePlan.approval,
-                chainId: walletOwnedSource.chain.chain.id,
-                owner: walletOwnedSource.refundAddress,
-                executionMode: executionSourceMode,
-                getTokenAllowance: evmWalletClient.getTokenAllowance
-              })
-            )
-            if (requiredApproval) {
-              const approvalReview = await measure('evm-prepare-approval', () =>
-                evmWalletClient.prepareContractCall(
-                  {
-                    chainId: walletOwnedSource.chain.chain.id,
-                    contractAddress: requiredApproval.transaction.to,
-                    valueRaw: requiredApproval.transaction.value,
-                    calldata: requiredApproval.transaction.data
-                  },
-                  {
-                    ...evmFeeOptions(true),
-                    executionMode: executionSourceMode,
-                    debugRequestId: requestId
-                  }
-                )
-              )
-              pendingEvmAfterApproval = {
-                approval: Object.freeze({
-                  token: requiredApproval.transaction.to,
-                  spender: requiredApproval.spender,
-                  amountRaw: requiredApproval.amountRaw
-                })
-              }
-              prepared = Object.freeze({
-                family: 'evm' as const,
-                source: walletOwnedSource,
-                review: approvalReview
-              })
-            } else {
+              if (requestSequence !== quoteRequestSequence.current) return
               const signatureReview = await measure('rhea-prepare-evm-signature', () =>
                 rheaSwapClient.prepareEvmSignature(result.quoteHandle, binding, executionSourceMode)
               )
@@ -4186,11 +3976,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             }
           }
         }
+        if (recoveringApproval && preparationNotice) throw new Error(preparationNotice)
         if (!isRheaSwapQuoteFresh(result)) throw new Error('Swap quote expired. Refresh it.')
         if (newlyQuoted) {
           setQuoteResult(result)
           setLiveQuoteKey(requestKey)
-          setQuoteReceivedAt(result.receivedAt)
           if (previousQuote && previousQuote.quoteHandle !== result.quoteHandle) {
             void rheaSwapClient.discard(previousQuote.quoteHandle).catch(() => {})
           }
@@ -4203,7 +3993,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           expiresAt: getRheaSwapQuoteDeadline(result)
         })
         setRheaReview(review)
-        expiredPrepareRetryKey.current = null
+        setTransferPreparationError(preparationNotice)
+        prepareRequoteKey.current = null
         setPrivateBalanceTransferReview(preparedBalanceTransferReview)
         swap.setDepositAddress(
           review.execution.kind === 'zcash-transfer' ||
@@ -4226,21 +4017,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (requestSequence === quoteRequestSequence.current) {
           if (newlyQuoted && resultToReview)
             await rheaSwapClient.discard(resultToReview.quoteHandle).catch(() => {})
-          logger.warn(
-            `[Swap] Preparation failed (stage=${failedStage}, category=${error instanceof Error ? error.name : 'UnknownError'})`
-          )
           await discardPreparedQuoteTransfer()
           if (requestSequence !== quoteRequestSequence.current) return
-          if (
-            failedStage === 'rhea-prepare' &&
-            (isSwapQuotePriceMoved(error) ||
-              /quote.{0,32}expir|expir.{0,32}quote/i.test(
-                error instanceof Error ? error.message : ''
-              ))
-          ) {
-            const priceMoved = isSwapQuotePriceMoved(error)
-            const retry = expiredPrepareRetryKey.current !== requestKey
-            expiredPrepareRetryKey.current = requestKey ?? null
+          const quoteFailure =
+            ordinarySwapRequested &&
+            (failedStage === 'refresh-review-quote' || failedStage === 'rhea-prepare')
+              ? getRheaSwapQuoteFailure(error)
+              : null
+          if (recoveringApproval) {
+            const message = quoteFailure?.message ?? getRheaSwapErrorMessage(error)
+            setApprovalRecovery(current => current && { ...current, error: message })
+            return
+          }
+          const requoteMessage = getSwapPrepareRequoteMessage(failedStage, error)
+          if (requoteMessage && requestKey) {
+            const retry = prepareRequoteKey.current !== requestKey
+            prepareRequoteKey.current = requestKey
             reviewAfterQuoteRefresh.current = retry
               ? createSwapQuoteRefreshTarget(liveQuoteRequest)
               : null
@@ -4251,15 +4043,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               swap.setAmountOut('')
             }
             setLiveQuoteKey(null)
-            setQuoteReceivedAt(null)
             swap.setDepositAddress('')
             if (retry) setQuoteRefreshTick(current => current + 1)
             else {
-              const message = priceMoved
-                ? getRheaSwapErrorMessage(error)
-                : 'Swap quote expired. Refresh it and try again.'
-              if (viewStep === 'review') setTransferPreparationError(message)
-              else swap.setQuoteError(message)
+              if (viewStep === 'review') setTransferPreparationError(requoteMessage)
+              else swap.setQuoteError(requoteMessage)
               setQuoteRetryable(true)
             }
             return
@@ -4267,7 +4055,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           if (isPrivateFunding) {
             setIsPrivateFundingSubmitting(false)
           }
-          const message = getRheaSwapErrorMessage(error)
+          const message = quoteFailure?.message ?? getRheaSwapErrorMessage(error)
           if (
             ordinarySwapRequested &&
             executionSourceMode === 'main' &&
@@ -4287,10 +4075,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           else {
             setQuoteResult(null)
             setLiveQuoteKey(null)
-            setQuoteReceivedAt(null)
             swap.setAmountOut('')
             swap.setQuoteError(message)
-            setQuoteRetryable(classifyError(error).retryable)
+            setQuoteRetryable(quoteFailure?.retryable ?? classifyError(error).retryable)
           }
         }
         if (feeTierOverride || evmFeeEdit) throw new Error(getRheaSwapErrorMessage(error))
@@ -4300,8 +4087,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       }
     },
     [
-      walletOwnedSource,
-      networkFeeTier,
       shieldNativeZecSwap,
       nativeIntentsQuoteReady,
       nativeIntentsQuote,
@@ -4316,9 +4101,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       quoteResult,
       liveQuoteRequest,
       liveQuoteKey,
-      walletSourcesScope,
-      quoteReceivedAt,
       viewStep,
+      recoveringApproval,
       hasInsufficientFunds,
       maxSelected,
       swap,
@@ -4326,8 +4110,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       portfolio,
       resolvedRecipientAddress,
       requiresRecipientAddress,
+      estimateDeposit,
       feeTier,
-      fundingSource,
+      zcashQuoteFundingSource,
       networkFeeTier,
       scopedCustomFee,
       executionSourceMode,
@@ -4439,7 +4224,40 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     shieldSelected: shieldSwapSelected,
     shieldSource: shieldZecSource
   })
+  const sourceNetworkFee = getPreparedSwapNetworkFee(preparedQuoteTransfer)
+  const sourceAddress = swap.isZecSource ? zcashSourceAddress : walletOwnedSource?.refundAddress
+  const internalDestination = nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'
+  const reviewDetails =
+    ordinarySwapRequested && effectiveWalletId && effectiveAccountId
+      ? {
+          accountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId),
+          senderAddress: sourceAddress,
+          recipient: internalDestination ? undefined : quoteResult?.recipient,
+          privateRecipient: !requiresRecipientAddress && destinationMode === 'private',
+          fee: swap.isZecSource
+            ? { value: networkFee, symbol: 'ZEC' }
+            : sourceNetworkFee
+              ? {
+                  value: sourceNetworkFee.amount,
+                  symbol: sourceNetworkFee.symbol,
+                  label: preparedQuoteTransfer?.family === 'evm' ? 'Max network fee' : 'Network fee'
+                }
+              : undefined
+        }
+      : undefined
+  const swapResultRouter =
+    quoteResult?.router ??
+    (internalDestination
+      ? 'NEAR Confidential Intents'
+      : nativeIntentsQuote
+        ? 'Near Intents'
+        : undefined)
 
+  const replaceSwapRoute =
+    ordinarySwapRequested ||
+    crossChainSendRequested ||
+    publicPrivacySendRequested ||
+    (privateBalanceTransferRequested && !privateFundingRequestId)
   const navigateToSwapResult = useCallback(
     (
       txHash?: string,
@@ -4462,14 +4280,19 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           amountOut: swap.amountOut,
           destinationAsset: swap.tokenOut?.assetId,
           destinationChain: swap.tokenOut?.blockchain,
-          originChain: originChain || getChainFromAssetId(swap.tokenIn?.assetId || ''),
+          originChain:
+            originChain ||
+            swap.tokenIn?.blockchain ||
+            getChainFromAssetId(swap.tokenIn?.assetId || ''),
           originTxHash: txHash,
           activityTransactionId,
+          reviewDetails,
           approvalProgress,
           ...(zcashTransaction
             ? {
                 zcashAccountKey: zcashTransaction.accountKey,
-                zcashTransactionId: zcashTransaction.transactionId
+                zcashTransactionId: zcashTransaction.transactionId,
+                fee: networkFee
               }
             : {}),
           signedOrder,
@@ -4478,17 +4301,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           ...(nativeIntentsQuote && swap.isZecSource
             ? {
                 nativeIntentsQuoteHandle: nativeIntentsQuote.review.quoteId,
-                nativeIntentsInternalDestination:
-                  nativeIntentsQuote.review.recipientType === 'CONFIDENTIAL_INTENTS'
+                nativeIntentsInternalDestination: internalDestination
               }
             : {}),
-          router:
-            quoteResult?.router ??
-            (nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'
-              ? 'NEAR Confidential Intents'
-              : nativeIntentsQuote
-                ? 'Near Intents'
-                : undefined),
+          router: swapResultRouter,
           ...(crossChainSendRequested
             ? { actionName: 'Cross-chain Send' }
             : privateTransferRequested || isPrivateFunding
@@ -4500,28 +4316,24 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         },
         resultReturnPath
       )
-      navigate('/transaction-result', {
-        replace:
-          ordinarySwapRequested ||
-          crossChainSendRequested ||
-          publicPrivacySendRequested ||
-          (privateBalanceTransferRequested && !privateFundingRequestId)
-      })
+      navigate('/transaction-result', { replace: replaceSwapRoute })
     },
     [
       activityDomain,
+      networkFee,
       swap,
       quoteResult?.quoteHandle,
+      swapResultRouter,
+      reviewDetails,
+      internalDestination,
       nativeIntentsQuote,
       swap.isZecSource,
       navigate,
       setResult,
       privateTransferRequested,
       isPrivateFunding,
-      ordinarySwapRequested,
+      replaceSwapRoute,
       crossChainSendRequested,
-      publicPrivacySendRequested,
-      privateBalanceTransferRequested,
       privateFundingRequestId,
       resultReturnPath,
       executionSourceMode
@@ -4545,7 +4357,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     setQuoteResult(null)
     setRheaReview(null)
     setLiveQuoteKey(null)
-    setQuoteReceivedAt(null)
     swap.setDepositAddress('')
     setQuoteRefreshTick(current => current + 1)
   }, [
@@ -4630,7 +4441,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         !isQuoteReviewAccepted(nativeReviewScope, nativeIntentsQuote.review.quoteId) ||
         !effectiveWalletId ||
         !effectiveAccountId ||
-        !currentAccount ||
+        !zcashSourceAddress ||
+        !swapFundingSource ||
         !swap.tokenOut ||
         hasInsufficientFunds ||
         isSending ||
@@ -4638,12 +4450,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       )
         return
       const review = nativeIntentsQuote.review
-      if (!selectedFee.ready || !selectedFee.feeQuote) {
+      if (!selectedFee.ready) {
         feeEstimate.retry()
         return
       }
       feeConfirmationInFlight.current = true
-      setIsSending(true)
+      setSendPhase('checking-fee')
       setRefreshedNativeFeeScope(null)
       setTransferPreparationError(null)
       const sequence = quoteRequestSequence.current
@@ -4663,7 +4475,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       }
       try {
         const feeKey = feeSelectionKey
-        const feeQuote = selectedFee.feeQuote
         const current = await getNativeZecIntentsSwap(review.quoteId)
         if (!isCurrentReview()) return
         if (
@@ -4678,32 +4489,18 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           current.expiresAt <= Date.now() + 5_000
         )
           throw new Error('Intents Swap quote changed. Review again.')
-        const currentFee = await zcashWalletRuntimeClient.getFeeQuote()
-        if (!isCurrentReview() || latestFee.current.feeSelectionKey !== feeKey) return
-        if (currentFee.id !== feeQuote.id || feeQuote.expiresAt <= Date.now()) {
-          refreshFee()
-          return
-        }
-        const marginalFeeZats = marginalFeeForTier(feeTier, feeQuote.standardMarginalFeeZats)
-        const estimate = await zcashWalletRuntimeClient.estimateTransferFee({
-          to: review.depositAddress,
-          amount: review.amountZec,
-          fundingSource,
-          marginalFeeZats,
-          feeQuoteId: feeQuote.id
-        })
+        const estimate = await estimateDeposit(feeTier, review.depositAddress)
         if (!isCurrentReview() || latestFee.current.feeSelectionKey !== feeKey) return
         if (review.expiresAt <= Date.now() + 5_000) {
           handleNativeIntentsQuoteExpiry()
           return
         }
-        if (
-          estimate.feeQuote.id !== feeQuote.id ||
-          estimate.feeZats !== String(selectedFee.feeZats)
-        ) {
+        const payment = resolveReviewedPayment(selectedFee, latestFee.current, estimate)
+        if (!payment) {
           refreshFee()
           return
         }
+        setSendPhase('submitting')
         const monitorParams = {
           depositAddress: review.depositAddress,
           tokenInSymbol: 'ZEC',
@@ -4713,8 +4510,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           originChain: 'zcash',
           destinationChain: swap.tokenOut.blockchain
         }
-        nativeIntentsSubmittingQuoteId.current = review.quoteId
         if (isHardwareWallet) {
+          const { feeQuoteId, marginalFeeZats } = payment
+          if (!feeQuoteId || !marginalFeeZats) {
+            refreshFee()
+            return
+          }
+          nativeIntentsSubmittingQuoteId.current = review.quoteId
           const request = {
             kind: 'swap' as const,
             walletId: effectiveWalletId,
@@ -4724,9 +4526,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             displayTo: review.destination.recipient,
             quoteBinding: review.quoteBinding,
             monitorParams,
-            fundingSource,
+            fundingSource: swapFundingSource,
             marginalFeeZats,
-            feeQuoteId: feeQuote.id,
+            feeQuoteId,
             feeTier
           }
           if (!isSidePanelSurface(window.location.search)) {
@@ -4745,22 +4547,25 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
           return
         }
+        nativeIntentsSubmittingQuoteId.current = review.quoteId
         const result = await sendTransaction({
           to: review.depositAddress,
           amount: review.amountZec,
-          from: currentAccount.addresses[fundingSource],
-          fromType: fundingSource,
+          from: zcashSourceAddress,
+          fromType: swapFundingSource,
           txType: 'swap',
           displayTo: review.destination.recipient,
           quoteBinding: review.quoteBinding,
           monitorParams,
-          marginalFeeZats,
-          feeQuoteId: feeQuote.id,
-          feeTier,
+          ...payment,
           fee: networkFee,
           expectedAccountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId)
         })
         if (!isCurrentReview()) return
+        if (result.step === 'sync-required') {
+          handleNativeIntentsQuoteExpiry()
+          return
+        }
         if (result.step === 'success' || result.step === 'pending' || result.txHash) {
           navigateToSwapResult(
             result.txHash,
@@ -4778,12 +4583,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           handleNativeIntentsQuoteExpiry()
           return
         }
+        if (result.error) console.error(result.error)
         setResult(
           {
             type: 'zcash',
             step: 'failed',
             amount: review.amountZec,
-            customTitle: 'Swap Failed',
+            customTitle: 'Swap not completed',
             error: result.error
           },
           resultReturnPath
@@ -4791,10 +4597,16 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         navigate('/transaction-result', { replace: ordinarySwapRequested })
       } catch (error) {
         if (!isCurrentReview()) return
+        if (error instanceof ZcashSyncRequiredError) {
+          zcashWalletRuntimeClient.requestSync()
+          feeEstimate.retry()
+          return
+        }
+        console.error(error)
         if (error instanceof ZcashFeeQuoteExpiredError) refreshFee()
-        else setTransferPreparationError(classifyError(error).userMessage)
+        else setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
-        setIsSending(false)
+        setSendPhase('idle')
         feeConfirmationInFlight.current = false
       }
       return
@@ -4864,7 +4676,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
         }
       )
-      setIsSending(true)
+      setSendPhase('submitting')
       try {
         const signedOrder = await (rheaSigningReview.kind === 'evm-signature'
           ? rheaSwapClient.confirmEvmSignature(
@@ -4892,7 +4704,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         }
         navigateToSwapResult(
           undefined,
-          getChainFromAssetId(swap.tokenIn?.assetId || ''),
+          undefined,
           signedOrder.graph.root.id,
           rheaSigningReview.kind === 'evm-signature'
         )
@@ -4900,16 +4712,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (isPrivateFunding) {
           setIsPrivateFundingSubmitting(false)
         }
-        logger.warn(
-          '[Swap] Signed execution failed',
-          effectiveWalletId ?? undefined,
-          effectiveAccountId ?? undefined,
-          error
-        )
-        const message = getRheaSwapErrorMessage(error)
-        setTransferPreparationError(message)
+        console.error(error)
+        setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
-        setIsSending(false)
+        setSendPhase('idle')
       }
       return
     }
@@ -4918,6 +4724,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       return
     }
     if (reviewAction === 'zcash-transfer') {
+      if (!swapFundingSource || !zcashSourceAddress) return
       if (
         rheaReview?.execution.kind !== 'zcash-transfer' ||
         rheaReview.execution.target !== swap.depositAddress
@@ -4925,32 +4732,32 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         await refreshExpiredReview()
         return
       }
-      if (!selectedFee.ready || !selectedFee.feeQuote) {
+      if (!selectedFee.ready) {
         feeEstimate.retry()
         return
       }
       if (feeConfirmationInFlight.current) return
       feeConfirmationInFlight.current = true
+      setSendPhase('checking-fee')
       try {
-        const reviewedFee = selectedFee
-        const reviewedFeeQuote = selectedFee.feeQuote
+        let payment
         const reviewedKey = feeSelectionKey
         const reviewSequence = quoteRequestSequence.current
         try {
-          const currentQuote = await zcashWalletRuntimeClient.getFeeQuote()
+          const updatedEstimate = await estimateDeposit(feeTier)
+          payment = resolveReviewedPayment(selectedFee, latestFee.current, updatedEstimate)
           if (
             reviewSequence !== quoteRequestSequence.current ||
             latestFee.current.feeSelectionKey !== reviewedKey ||
-            !latestFee.current.ready ||
-            latestFee.current.feeQuote?.id !== reviewedFeeQuote.id ||
-            latestFee.current.feeZats !== reviewedFee.feeZats ||
-            currentQuote.id !== reviewedFeeQuote.id ||
-            reviewedFeeQuote.expiresAt <= Date.now()
+            !payment
           ) {
             feeEstimate.retry()
             return
           }
-        } catch {
+        } catch (error) {
+          if (reviewSequence !== quoteRequestSequence.current) return
+          if (error instanceof ZcashSyncRequiredError) zcashWalletRuntimeClient.requestSync()
+          else console.error(error)
           feeEstimate.retry()
           return
         }
@@ -4974,41 +4781,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               }
             : undefined
 
-        const marginalFeeZats = marginalFeeForTier(
-          feeTier,
-          reviewedFeeQuote.standardMarginalFeeZats
-        )
-
-        try {
-          const updatedEstimate = await zcashWalletRuntimeClient.estimateTransferFee({
-            to: swap.depositAddress,
-            amount: swap.amountIn,
-            fundingSource,
-            marginalFeeZats,
-            feeQuoteId: reviewedFeeQuote.id
-          })
-          if (
-            updatedEstimate.feeQuote.id !== reviewedFeeQuote.id ||
-            updatedEstimate.feeZats !== String(reviewedFee.feeZats) ||
-            Number(updatedEstimate.marginalFeeZats) !== marginalFeeZats ||
-            updatedEstimate.feeQuote.expiresAt <= Date.now() ||
-            latestFee.current.feeSelectionKey !== reviewedKey ||
-            !latestFee.current.ready ||
-            latestFee.current.feeQuote?.id !== reviewedFeeQuote.id ||
-            latestFee.current.feeZats !== reviewedFee.feeZats ||
-            reviewSequence !== quoteRequestSequence.current
-          ) {
-            feeEstimate.retry()
-            return
-          }
-        } catch {
-          if (isPrivateFunding) {
-            setIsPrivateFundingSubmitting(false)
-          }
-          feeEstimate.retry()
-          return
-        }
-
         if (!isRheaSwapQuoteFresh(quoteResult)) {
           await refreshExpiredReview()
           return
@@ -5025,14 +4797,17 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             extra: {
               ...submitBase.extra,
               hardware: isHardwareWallet,
-              funding_source: fundingSource,
+              funding_source: swapFundingSource,
               ...(isTransferAnalyticsFlow ? { kind: transferAnalyticsKind } : {})
             }
           }
         )
 
+        setSendPhase('submitting')
         // Hardware wallets sign the deposit transfer via QR in a dedicated tab
         if (isHardwareWallet) {
+          const { feeQuoteId, marginalFeeZats } = payment
+          if (!feeQuoteId || !marginalFeeZats) return
           const { currentWalletId } = useWalletStore.getState()
           if (!currentWalletId || !currentAccount) return
           const request = {
@@ -5043,9 +4818,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             amount: swap.amountIn,
             displayTo: quoteResult.recipient,
             quoteBinding,
-            fundingSource,
+            fundingSource: swapFundingSource,
             marginalFeeZats,
-            feeQuoteId: reviewedFeeQuote.id,
+            feeQuoteId,
             feeTier
           }
           if (!isSidePanelSurface(window.location.search)) {
@@ -5054,7 +4829,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             return
           }
 
-          setIsSending(true)
           try {
             const result = await openHardwareSignAndWait(request)
             if (result.status === 'success') {
@@ -5065,35 +4839,28 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             } else if (result.status === 'timeout') {
               setTransferPreparationError('Hardware signing timed out.')
             }
-          } catch (cause) {
-            setTransferPreparationError(classifyError(cause).userMessage)
-          } finally {
-            setIsSending(false)
+          } catch (error) {
+            console.error(error)
+            setTransferPreparationError(getSwapSubmissionErrorMessage(error))
           }
           return
         }
 
-        navigateToSwapResult(undefined, 'zcash')
-        setIsSending(true)
-
         let result: Awaited<ReturnType<typeof sendTransaction>>
         try {
-          const fromAddress = currentAccount?.addresses[fundingSource] || ''
           result = await sendTransaction({
             to: swap.depositAddress,
             amount: swap.amountIn,
-            from: fromAddress,
-            fromType: fundingSource,
+            from: zcashSourceAddress,
+            fromType: swapFundingSource,
             txType: 'swap',
             displayTo: quoteResult.recipient,
             quoteBinding,
-            marginalFeeZats,
-            feeQuoteId: reviewedFeeQuote.id,
-            feeTier,
+            ...payment,
             fee: networkFee,
             analytics: {
               pageId: PAGE_IDS.SWAP,
-              fundingSource,
+              fundingSource: swapFundingSource,
               outputSymbol: swap.tokenOut?.symbol,
               direction: resolveSwapAnalyticsContext({
                 sourceFamily: 'zcash',
@@ -5102,28 +4869,24 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 isTransfer: isTransferAnalyticsFlow,
                 executionSourceMode
               }).direction
-            },
-            onCreated: (transaction, accountKey) =>
-              updateSwapOriginTransaction(
-                'zcash',
-                undefined,
-                { accountKey, transactionId: transaction.id },
-                quoteResult.quoteHandle
-              )
+            }
           })
         } catch (cause) {
-          result = { step: 'failed', error: classifyError(cause).userMessage }
-        } finally {
-          setIsSending(false)
+          console.error(cause)
+          result = { step: 'failed', error: getSwapSubmissionErrorMessage(cause) }
         }
 
+        const currentReview = reviewSequence === quoteRequestSequence.current
         if (result.step === 'success') {
-          if (result.txHash && result.transactionId && result.accountKey) {
-            updateSwapOriginTransaction(
-              'zcash',
+          if (currentReview) {
+            navigateToSwapResult(
               result.txHash,
-              { accountKey: result.accountKey, transactionId: result.transactionId },
-              quoteResult.quoteHandle
+              'zcash',
+              result.transactionId,
+              false,
+              result.accountKey
+                ? { accountKey: result.accountKey, transactionId: result.transactionId }
+                : undefined
             )
           }
           if (
@@ -5155,46 +4918,39 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 }),
                 rheaSwapClient.reportSubmission(quoteResult.quoteHandle)
               ])
-              if (outcomes.some(outcome => outcome.status === 'rejected')) {
-                logger.warn('[Swap] Post-broadcast status setup incomplete')
-              }
-            } catch {
-              logger.warn('[Swap] Post-broadcast submission recording failed')
+              const errors = new Set(
+                outcomes.flatMap(outcome => (outcome.status === 'rejected' ? [outcome.reason] : []))
+              )
+              for (const error of errors) console.error(error)
+            } catch (error) {
+              console.error(error)
             }
           }
-        } else if (result.step === 'pending') {
-          const currentResult = useTransactionResultStore.getState().data
-          if (
-            currentResult?.type === 'swap' &&
-            currentResult.depositAddress === swap.depositAddress
-          ) {
-            setResult(
-              {
-                type: 'zcash',
-                step: 'pending',
-                amount: swap.amountIn,
-                error: result.error,
-                accountKey: result.accountKey,
-                transactionId: result.transactionId,
-                timestamp: result.timestamp
-              },
-              resultReturnPath
-            )
+        } else if (currentReview) {
+          if (result.step === 'sync-required' || result.failureCode === ZCASH_FEE_QUOTE_EXPIRED) {
+            await reviewLiveQuote(undefined, true)
+            return
           }
-        } else {
           setResult(
             {
               type: 'zcash',
-              step: 'failed',
+              step: result.step,
               amount: swap.amountIn,
-              customTitle: 'Swap Failed',
-              customDescription: result.error || 'Failed to send ZEC to deposit address.',
+              ...(result.step === 'pending'
+                ? {
+                    accountKey: result.accountKey,
+                    transactionId: result.transactionId,
+                    timestamp: result.timestamp
+                  }
+                : { customTitle: 'Swap not completed' }),
               error: result.error
             },
             resultReturnPath
           )
+          navigate('/transaction-result', { replace: replaceSwapRoute })
         }
       } finally {
+        setSendPhase('idle')
         feeConfirmationInFlight.current = false
       }
     } else if (reviewAction === 'wallet-transfer' && preparedQuoteTransfer) {
@@ -5218,9 +4974,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
         )
       }
-      setIsSending(true)
+      setSendPhase('submitting')
       try {
-        const requestSequence = quoteRequestSequence.current
         const reviewedCombined = pendingRheaEvmAfterApproval?.combined
         if (
           (ordinarySwapRequested || crossChainSendRequested) &&
@@ -5251,9 +5006,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           setPreparedQuoteTransfer(null)
           setPendingRheaEvmAfterApproval(null)
           setBackgroundCombinedProgress(progress)
-          setCombinedApprovalNetwork({
-            chainId: preparedQuoteTransfer.source.chain.chain.id,
-            networkName: preparedQuoteTransfer.source.chain.chain.displayName
+          setCombinedApprovalContext({
+            network: {
+              chainId: preparedQuoteTransfer.source.chain.chain.id,
+              networkName: preparedQuoteTransfer.source.chain.chain.displayName
+            },
+            quoteHandle: reviewedCombined.binding.quoteHandle
           })
           setViewStep('approval-pending')
           return
@@ -5346,23 +5104,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             )
             return
           }
-          const combined = pendingRheaEvmAfterApproval.combined
-          if (
-            combined &&
-            rheaReview &&
-            walletSourcesScope &&
-            liveQuoteRequest &&
-            quoteRequestSequence.current === requestSequence
-          ) {
-            combinedSwapConsent.current = {
-              scope: walletSourcesScope,
-              requestKey: liveQuoteRequest.key,
-              review: rheaReview,
-              feeLimit: combined.limit,
-              transaction: combined.transaction,
-              owner: preparedQuoteTransfer.source.refundAddress
-            }
-          }
           setSubmittedApproval({
             graph: submission.value.graph,
             owner: preparedQuoteTransfer.source.refundAddress,
@@ -5385,7 +5126,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         const origin = submission.value.graph.segments.find(segment => segment.role === 'origin')
         navigateToSwapResult(
           origin?.evidence?.transactionHash,
-          getChainFromAssetId(swap.tokenIn?.assetId || ''),
+          undefined,
           submission.value.graph.root.id
         )
         return true
@@ -5421,17 +5162,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           await refreshExpiredReview()
           return
         }
-        logger.warn(
-          '[Swap] Transaction execution failed',
-          effectiveWalletId ?? undefined,
-          effectiveAccountId ?? undefined,
-          error
-        )
-        const message = getRheaSwapErrorMessage(error)
-        setTransferPreparationError(message)
+        console.error(error)
+        setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
         feeConfirmationInFlight.current = false
-        setIsSending(false)
+        setSendPhase('idle')
       }
     }
   }, [
@@ -5440,6 +5175,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     nativeIntentsQuote,
     nativeIntentsRequestKey,
     selectedFee,
+    estimateDeposit,
     feeEstimate.retry,
     feeSelectionKey,
     networkFee,
@@ -5449,10 +5185,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     swap.addressType,
     swap.tokenIn,
     swap.tokenOut,
-    currentAccount,
+    zcashSourceAddress,
     isHardwareWallet,
     feeTier,
-    fundingSource,
+    swapFundingSource,
     navigateToSwapResult,
     setResult,
     sendTransaction,
@@ -5481,12 +5217,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     privateBalanceTransferReview,
     effectiveWalletId,
     effectiveAccountId,
-    updateSwapOriginTransaction,
+    replaceSwapRoute,
+    reviewLiveQuote,
     resolvedRecipientAddress,
     discardPreparedQuoteTransfer,
     refreshExpiredReview,
     pendingRheaEvmAfterApproval,
-    walletSourcesScope,
     networkFeeTier,
     rheaSigningReview,
     executionSourceMode,
@@ -5511,7 +5247,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     const read = async () => {
       const progress = await swapApprovalContinuationClient
         .getCombined(backgroundApprovalId)
-        .catch(() => null)
+        .catch(error => {
+          if (active) console.error(error)
+          return null
+        })
       if (!active) return
       if (progress) setBackgroundCombinedProgress(progress)
       if (!progress || progress.status === 'approving' || progress.status === 'submitting') {
@@ -5526,10 +5265,119 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   }, [backgroundApprovalId, backgroundApprovalPending])
 
   useEffect(() => {
+    if (backgroundCombinedProgress?.status !== 'approval-failed') return
+    const { approvalId, message } = backgroundCombinedProgress
+    if (!message || loggedApprovalFailures.current.has(approvalId)) return
+    loggedApprovalFailures.current.add(approvalId)
+    console.error(message)
+  }, [backgroundCombinedProgress])
+
+  const combinedReviewReason =
+    backgroundCombinedProgress?.status === 'review-required'
+      ? backgroundCombinedProgress.reason
+      : undefined
+  const resumeCombinedReview =
+    viewStep === 'approval-pending' &&
+    combinedReviewReason !== undefined &&
+    !!liveQuoteRequest &&
+    !!walletSourcesScope &&
+    !walletSourcesLoading &&
+    !isPreparingReview &&
+    !isSending
+  const resumeApprovalReview = useCallback(
+    (reuseQuote: boolean, approval?: SwapApprovalProgress) => {
+      if (!walletSourcesScope || !liveQuoteRequest) return
+      setApprovalRecovery({
+        scope: walletSourcesScope,
+        requestKey: liveQuoteRequest.key,
+        amountOut: swap.amountOut,
+        router: swapResultRouter,
+        reuseQuote,
+        error: null,
+        approval
+      })
+      setSubmittedApproval(null)
+      setBackgroundCombinedProgress(null)
+      setCombinedApprovalContext(null)
+      setTransferPreparationError(null)
+      swap.setQuoteError(null)
+      reviewAfterQuoteRefresh.current = null
+      setViewStep('input')
+    },
+    [walletSourcesScope, liveQuoteRequest, swap.amountOut, swap.setQuoteError, swapResultRouter]
+  )
+
+  useEffect(() => {
+    if (
+      !recoveringApproval ||
+      approvalRecovery.error ||
+      startedRecovery.current === approvalRecovery ||
+      walletSourcesLoading ||
+      preparingReview.current
+    )
+      return
+    if (liveQuoteRequest?.key !== approvalRecovery.requestKey || hasInsufficientFunds) {
+      const message =
+        hasInsufficientFunds && swap.tokenIn
+          ? formatInsufficientBalance(swap.tokenIn.symbol)
+          : 'Swap inputs changed. Check the selected assets and amount.'
+      setApprovalRecovery({ ...approvalRecovery, error: message })
+      return
+    }
+    startedRecovery.current = approvalRecovery
+    const reuse =
+      approvalRecovery.reuseQuote &&
+      liveQuoteKey === liveQuoteRequest.key &&
+      quoteResult &&
+      isRheaSwapQuoteFresh(quoteResult)
+    void reviewLiveQuote(undefined, !reuse)
+  }, [
+    recoveringApproval,
+    approvalRecovery,
+    liveQuoteRequest,
+    hasInsufficientFunds,
+    walletSourcesLoading,
+    swap.tokenIn,
+    isPreparingReview,
+    liveQuoteKey,
+    quoteResult,
+    reviewLiveQuote
+  ])
+
+  const resumeCombinedApproval = useCallback(() => {
+    if (!combinedApprovalNetwork || backgroundCombinedProgress?.status !== 'review-required') return
+    resumeApprovalReview(
+      Boolean(
+        combinedReviewReason === 'fee-cap-exceeded' &&
+        quoteResult &&
+        liveQuoteKey === liveQuoteRequest?.key &&
+        isRheaSwapQuoteFresh(quoteResult)
+      ),
+      {
+        ...combinedApprovalNetwork,
+        transactionHash: backgroundCombinedProgress.approvalHash,
+        status: backgroundCombinedProgress.approvalHash ? 'confirmed' : 'confirming'
+      }
+    )
+  }, [
+    combinedApprovalNetwork,
+    backgroundCombinedProgress,
+    combinedReviewReason,
+    quoteResult,
+    liveQuoteKey,
+    liveQuoteRequest,
+    resumeApprovalReview
+  ])
+
+  useEffect(() => {
+    if (resumeCombinedReview) resumeCombinedApproval()
+  }, [resumeCombinedReview, resumeCombinedApproval])
+
+  useEffect(() => {
     if (backgroundCombinedProgress?.status !== 'broadcast' || !combinedApprovalNetwork) return
     navigateToSwapResult(
       backgroundCombinedProgress.swapHash,
-      getChainFromAssetId(swap.tokenIn?.assetId || ''),
+      undefined,
       backgroundCombinedProgress.swapId,
       false,
       undefined,
@@ -5540,13 +5388,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       }
     )
     setBackgroundCombinedProgress(null)
-    setCombinedApprovalNetwork(null)
-  }, [
-    backgroundCombinedProgress,
-    combinedApprovalNetwork,
-    navigateToSwapResult,
-    swap.tokenIn?.assetId
-  ])
+    setCombinedApprovalContext(null)
+  }, [backgroundCombinedProgress, combinedApprovalNetwork, navigateToSwapResult])
 
   const handleContinueAfterApproval = useSwapApprovalContinuation({
     phase: viewStep,
@@ -5572,65 +5415,69 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     onApprovalSubmitted: setSubmittedApproval,
     onReady: ({ restoredQuote, reuseApprovedQuote }) => {
       if (!liveQuoteRequest) return
-      if (!reuseApprovedQuote) combinedSwapConsent.current = null
       if (restoredQuote && swap.tokenOut) {
         setQuoteResult(restoredQuote)
         setLiveQuoteKey(liveQuoteRequest.key)
-        setQuoteReceivedAt(restoredQuote.receivedAt)
         swap.setAmountOut(
           formatBaseUnitDecimalAmount(restoredQuote.estimatedOut, swap.tokenOut.decimals)
         )
       }
-      reviewAfterQuoteRefresh.current = createSwapQuoteRefreshTarget(liveQuoteRequest)
-      setSubmittedApproval(null)
-      setApprovalReviewScope(walletSourcesScope)
-      setViewStep('input')
-      if (!reuseApprovedQuote) setQuoteRefreshTick(current => current + 1)
+      const origin = submittedApproval?.graph.segments.find(segment => segment.role === 'origin')
+      resumeApprovalReview(
+        reuseApprovedQuote,
+        origin?.target.kind === 'onchain'
+          ? {
+              chainId: origin.target.chainId,
+              networkName: walletOwnedSource?.chain.chain.displayName ?? origin.target.chainId,
+              transactionHash: origin.evidence?.transactionHash,
+              status: 'confirmed'
+            }
+          : undefined
+      )
     }
   })
 
   useEffect(() => {
-    const consent = combinedSwapConsent.current
-    if (!consent || viewStep !== 'review' || isPreparingReview || isSending) return
-    combinedSwapConsent.current = null
-    const summary = preparedQuoteTransfer?.review.review.summary
-    if (
-      consent.scope !== walletSourcesScope ||
-      consent.requestKey !== liveQuoteRequest?.key ||
-      consent.review !== rheaReview ||
-      !rheaQuoteAccepted ||
-      pendingRheaEvmAfterApproval ||
-      summary?.schema !== 'evm.transaction.v1' ||
-      !canContinueCombinedSwap(summary, consent.feeLimit, consent.transaction, consent.owner)
-    ) {
-      return
-    }
-    void handleConfirmSwap().catch(() => {})
-  }, [
-    handleConfirmSwap,
-    isPreparingReview,
-    isSending,
-    liveQuoteRequest?.key,
-    pendingRheaEvmAfterApproval,
-    preparedQuoteTransfer,
-    rheaQuoteAccepted,
-    rheaReview,
-    viewStep,
-    walletSourcesScope
-  ])
-
-  useEffect(() => {
-    if (viewStep === 'review') setApprovalReviewScope(null)
+    if (viewStep === 'review') setApprovalRecovery(null)
   }, [viewStep])
-
-  useEffect(() => setApprovalReviewScope(null), [walletSourcesScope])
 
   const handleSwitchTokens = useCallback(() => {
     if (!canSwitchTokens) return
     const context = reverseContext
     setReverseFailure(null)
+    const reverseSelection = () => {
+      reviewAfterQuoteRefresh.current = null
+      clearMaximum()
+      if (isZecDestination) {
+        if (selectedFundingSource !== zecDestinationType) setSelectedSourceAddress(undefined)
+        setFundingSource(zecDestinationType)
+      }
+      if (swap.isZecSource && ordinarySwapRequested) swap.setAddressType(fundingSource)
+    }
+    if (reverseSavedPublicPair && swapAccountScope && displayedSourceId && displayedDestinationId) {
+      reverseSelection()
+      if (displayedSourceToken && displayedDestinationToken) {
+        swap.selectTokenPair(displayedDestinationToken, displayedSourceToken)
+      } else {
+        swap.resetSwap()
+      }
+      useSwapPreferences.getState().setSavedTokenSelection(swapAccountScope, {
+        tokenInId: displayedDestinationId,
+        tokenInSymbol: displayedDestinationToken?.symbol ?? displaySharedPair?.tokenOutSymbol,
+        tokenOutId: displayedSourceId,
+        tokenOutSymbol: displayedSourceToken?.symbol ?? displaySharedPair?.tokenInSymbol
+      })
+      if (
+        getSwapCatalogChainForAsset(displayedSourceId)?.apiChainId !==
+        getSwapCatalogChainForAsset(displayedDestinationId)?.apiChainId
+      ) {
+        swap.retryTokenCatalog()
+      }
+      return
+    }
     if (shieldNativeZecSwap && swap.isZecSource && swap.tokenOut) {
       const params = new URLSearchParams(searchParams)
+      params.delete('provider')
       params.set('source', swap.tokenOut.assetId)
       params.delete('assetId')
       params.delete('destination')
@@ -5650,27 +5497,19 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         onReversed: () => {
           if (requestedDestinationAssetId)
             initializedDestinationScope.current = `${walletSourcesScope}:${requestedDestinationAssetId}`
-          reviewAfterQuoteRefresh.current = null
-          setMaxSelected(false)
+          reverseSelection()
           if (!isZecDestination) setSourceMode(reversedSourceMode)
-          if (!swap.isZecSource) {
-            destinationWalletActionMode.setMode(reversedDestinationMode)
-            if (reversedSourceMode === 'private' && walletSourcesScope) {
-              setDestinationModeSelection({
-                scope: walletSourcesScope,
-                mode: reversedDestinationMode
-              })
-            }
-          }
-          if (isZecDestination && !ordinarySwapRequested) setFundingSource(zecDestinationType)
+          if (!swap.isZecSource) destinationWalletActionMode.setMode(reversedDestinationMode)
         }
       })
       .catch(error => {
-        if (activeReverseContext.current === context)
+        if (activeReverseContext.current === context) {
           setReverseFailure({ context, message: getRheaSwapErrorMessage(error) })
+        }
       })
   }, [
     canSwitchTokens,
+    clearMaximum,
     shieldNativeZecSwap,
     searchParams,
     navigate,
@@ -5685,40 +5524,44 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     destinationWalletActionMode.setMode,
     setSourceMode,
     walletSourcesScope,
-    sourceMode,
     zecDestinationType,
     swap.isZecSource,
-    swap.tokenIn,
-    swap.switchTokens
+    swap.switchTokens,
+    swap.setAddressType,
+    selectedFundingSource,
+    reverseSavedPublicPair,
+    swapAccountScope,
+    displayedSourceId,
+    displayedDestinationId,
+    displayedSourceToken,
+    displayedDestinationToken,
+    displaySharedPair?.tokenInSymbol,
+    displaySharedPair?.tokenOutSymbol,
+    swap.selectTokenPair,
+    swap.resetSwap,
+    swap.retryTokenCatalog
   ])
 
   const selectNativeZecSource = useCallback(
-    (source: 'transparent' | 'shielded', destination?: RheaSwapToken) => {
-      if (!shieldSwapSelected && sourceMode === 'private' && source === 'transparent') return
-      const zec = swap.sourceTokens.find(isZecToken)
-      const zecAssetId = zec?.assetId ?? ZEC_ZCASH_ASSET
+    (source: FundingSource, destination?: RheaSwapToken, address?: string) => {
+      if (!shieldSwapSelected && sourceMode === 'private' && source !== 'shielded') return
+      const zec = swap.getNativeZecSource()
+      if (!zec) return
       const targetScope = createSwapTokenPreferenceScope(
         effectiveWalletId,
         effectiveAccountId,
         currentNetwork
       )
-      const canKeepTarget = (token: (typeof swap.tokens)[number]) =>
-        token.assetId !== zecAssetId &&
-        (!shieldSwapSelected ||
-          resolveNativeZecIntentsDestination(
-            token,
-            portfolio,
-            currentNetwork,
-            nativeIntentsManagedAssets,
-            nativeIntentsCatalog,
-            nativeConfidentialDestinations
-          ) !== null)
       const targetToken =
-        destination ?? (swap.tokenOut && canKeepTarget(swap.tokenOut) ? swap.tokenOut : null)
+        destination ??
+        (!shieldSwapSelected && isZecToken(swap.tokenOut) ? swap.tokenIn : swap.tokenOut)
       if (targetScope) {
-        const preferences = useSwapPreferences.getState()
-        preferences.setSavedSwapToken(targetScope, 'in', { assetId: zecAssetId, symbol: 'ZEC' })
-        if (destination) preferences.setSavedSwapToken(targetScope, 'out', destination)
+        useSwapPreferences.getState().setSavedTokenSelection(targetScope, {
+          tokenInId: zec.assetId,
+          tokenInSymbol: zec.symbol,
+          tokenOutId: targetToken?.assetId ?? null,
+          tokenOutSymbol: targetToken?.symbol
+        })
       }
       quoteRequestSequence.current += 1
       reviewAfterQuoteRefresh.current = null
@@ -5726,26 +5569,27 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       setQuoteResult(null)
       setRheaReview(null)
       setLiveQuoteKey(null)
-      setQuoteReceivedAt(null)
       lastRequestedQuoteKey.current = null
       swap.setAmountOut('')
       swap.setDepositAddress('')
       swap.setQuoteError(null)
       swap.setIsQuoting(false)
-      if (zec) swap.selectTokenPairForModeChange(zec, targetToken)
-      else swap.clearTokenPairForFlow()
-      setMaxSelected(false)
+      swap.selectTokenPair(zec, targetToken)
+      clearMaximum()
       if (shieldSwapSelected) setSourceMode('main')
       setFundingSource(source)
-      shieldSourceInitialized.current = true
-      if (shieldSwapSelected)
-        setShieldZecSource(source === 'shielded' ? 'native-shielded' : 'native-transparent')
+      setSelectedSourceAddress(address)
+      const nativeSource: ShieldSwapZecSourceKind = `native-${source}`
+      if (shieldSwapSelected) {
+        shieldSourceInitialized.current = true
+        setShieldZecSource(nativeSource)
+      }
       const params = new URLSearchParams(searchParams)
       params.delete('nativeZecDestination')
       if ((!useSharedSwapPair || shieldSwapSelected) && targetToken)
         params.set('destination', targetToken.assetId)
       else params.delete('destination')
-      if (!useSharedSwapPair) params.set('source', zecAssetId)
+      if (!useSharedSwapPair) params.set('source', zec.assetId)
       else params.delete('source')
       params.delete('assetId')
       params.set(
@@ -5754,7 +5598,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       )
       if (shieldSwapSelected) {
         params.delete('fundingSource')
-        params.set('shieldZecSource', source === 'shielded' ? 'native' : 'native-transparent')
+        params.set('shieldZecSource', shieldSwapZecSourceParam(nativeSource))
       } else {
         params.set('fundingSource', source)
         params.delete('shieldZecSource')
@@ -5766,6 +5610,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       navigate(`/swap?${params.toString()}`, { replace: true })
     },
     [
+      clearMaximum,
       discardPreparedQuoteTransfer,
       setSourceMode,
       swap,
@@ -5778,10 +5623,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       sourceMode,
       shieldSwapSelected,
       useSharedSwapPair,
-      portfolio,
-      nativeIntentsManagedAssets,
-      nativeIntentsCatalog,
-      nativeConfidentialDestinations,
       navigate
     ]
   )
@@ -5814,13 +5655,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         externalRecipient: requiresRecipientAddress
       })
       const selectorZcashFundingSource =
-        type === 'in'
-          ? fundingSource
-          : privateSwapRequested
-            ? 'shielded'
-            : ordinarySwapRequested && !shieldSwapSelected
-              ? 'transparent'
-              : zecDestinationType
+        type === 'in' ? fundingSource : privateSwapRequested ? 'shielded' : zecDestinationType
       const filterDestinations = (tokens: readonly RheaSwapToken[]) =>
         filterSelectableSwapDestinationTokens({
           tokens,
@@ -5857,8 +5692,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       const filterSources = (tokens: readonly RheaSwapToken[]) =>
         tokens.filter(
           token =>
-            (!ordinarySwapRequested || shieldPickerRows.length === 0 || !isZecToken(token)) &&
-            (!ordinarySwapRequested || !isZecToken(token) || hasManagedZcashDestination) &&
+            (!ordinarySwapRequested ||
+              !isZecToken(token) ||
+              (zecSourceRows.length === 0 && hasManagedZcashDestination)) &&
             (!privateSwapRequested || isSelectablePrivateSource(token))
         )
       await openModal({
@@ -5873,12 +5709,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           >
             <SwapTokenSelector
               scopeNetwork={currentNetwork}
+              spotPriceNetwork={ordinarySwapRequested ? currentNetwork : undefined}
               onScopeInvalidated={() => resolve(undefined)}
               openingWalletPointer={{ walletId: currentWalletId, accountId: currentAccountId }}
               filterLocalTokens={type === 'out' ? visibleDestinations : filterSources}
               formatListSymbol={type === 'out' ? formatSwapReceiveSymbol : undefined}
               tokenSearchFields={type === 'out' ? swapReceiveTokenSearchFields : undefined}
-              availableNetworks={getEnabledSwapChains(selectionSwapChains).map(chain => ({
+              availableNetworks={getSwapDisplayChains(selectionSwapChains).map(chain => ({
                 id: chain.blockchain,
                 label: formatChainName(chain.blockchain),
                 iconChain: chain.blockchain
@@ -5887,38 +5724,26 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               accountScope={effectiveAccount}
               extraItems={
                 ordinarySwapRequested && type === 'in'
-                  ? nativeZecPickerRows
-                      .filter(
-                        row =>
-                          (!privateSwapRequested &&
-                            row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID) ||
-                          row.key === SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
+                  ? sortShieldSwapPickerRows(
+                      zecSourceRows.filter(
+                        row => !privateSwapRequested || row.zcashFundingSource === 'shielded'
                       )
-                      .map(
-                        (row): TokenSelectorExtraItem => ({
-                          ...shieldTokenSelectionItem(row, balancesHidden),
-                          blockchain: 'zec',
-                          searchTerms: [
-                            'ZEC',
-                            'Zcash',
-                            row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                              ? 'transparent'
-                              : 'shield'
-                          ],
-                          selected:
-                            row.key === SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
-                              ? swap.isZecSource && fundingSource === 'shielded'
-                              : swap.isZecSource && fundingSource === 'transparent',
-                          onSelect: () => {
-                            resolve(undefined)
-                            selectNativeZecSource(
-                              row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                                ? 'transparent'
-                                : 'shielded'
-                            )
-                          }
-                        })
-                      )
+                    ).map(
+                      (row): TokenSelectorExtraItem => ({
+                        ...shieldTokenSelectionItem(row, balancesHidden),
+                        blockchain: 'zec',
+                        searchTerms: row.searchTerms,
+                        selected: swap.isZecSource && row === selectedSource,
+                        onSelect: () => {
+                          resolve(undefined)
+                          selectNativeZecSource(
+                            row.zcashFundingSource,
+                            undefined,
+                            row.option.address
+                          )
+                        }
+                      })
+                    )
                   : undefined
               }
               resolveItems={
@@ -5926,13 +5751,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   ? catalogTokens => {
                       const zec = catalogTokens.find(isZecToken)
                       if (!zec) return { tokens: catalogTokens, extraItems: [] }
-                      const rows = !swap.isZecSource
-                        ? zecDestinationPickerRows.filter(
-                            row =>
-                              !privateSwapRequested ||
-                              row.key === SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
-                          )
-                        : []
+                      const rows =
+                        !swap.isZecSource && hasManagedZcashDestination
+                          ? zecDestinationRows.filter(
+                              row => !privateSwapRequested || row.zcashFundingSource === 'shielded'
+                            )
+                          : []
                       return {
                         tokens: rows.length
                           ? catalogTokens.filter(token => !isZecToken(token))
@@ -5941,26 +5765,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                           (row): TokenSelectorExtraItem => ({
                             ...shieldTokenSelectionItem(row, balancesHidden),
                             blockchain: 'zec',
-                            searchTerms: [
-                              'ZEC',
-                              'Zcash',
-                              row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                                ? 'transparent'
-                                : 'shield'
-                            ],
+                            searchTerms: row.searchTerms,
                             selected:
-                              isZecDestination &&
-                              zecDestinationType ===
-                                (row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                                  ? 'transparent'
-                                  : 'shielded'),
+                              isZecDestination && zecDestinationType === row.zcashFundingSource,
                             onSelect: () => {
                               resolve(undefined)
-                              swap.setAddressType(
-                                row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                                  ? 'transparent'
-                                  : 'shielded'
-                              )
+                              swap.setAddressType(row.zcashFundingSource)
                               swap.selectTokenOut(zec)
                             }
                           })
@@ -5979,23 +5789,17 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               }
               catalogDirection={type === 'in' ? 'from' : 'cross-chain-to'}
               loadTokens={(filter, onTokens, isCancelled) =>
-                swap
-                  .loadSelectorTokens(
-                    type === 'in' ? 'from' : 'cross-chain-to',
-                    tokens =>
-                      onTokens(
-                        type === 'out' ? visibleDestinations(tokens) : filterSources(tokens)
-                      ),
-                    isCancelled,
-                    getEnabledSwapChains(selectionSwapChains)
-                      .filter(
-                        chain => filter.network === 'all' || chain.blockchain === filter.network
-                      )
-                      .map(chain => chain.tokenListChainId)
-                  )
-                  .then(tokens =>
-                    type === 'out' ? visibleDestinations(tokens) : filterSources(tokens)
-                  )
+                swap.loadSelectorTokens(
+                  type === 'in' ? 'from' : 'cross-chain-to',
+                  tokens =>
+                    onTokens(type === 'out' ? visibleDestinations(tokens) : filterSources(tokens)),
+                  isCancelled,
+                  getSwapDisplayChains(selectionSwapChains)
+                    .filter(
+                      chain => filter.network === 'all' || chain.blockchain === filter.network
+                    )
+                    .map(chain => chain.tokenListChainId)
+                )
               }
               balanceScope={
                 walletSourcesScope &&
@@ -6010,9 +5814,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                       zcashAvailable:
                         type === 'in'
                           ? zcashAvailableBalance
-                          : selectorZcashFundingSource === 'transparent'
-                            ? getFundingBalance(storeBalance, 'transparent').available
-                            : storeBalance?.available || '0',
+                          : getFundingBalance(storeBalance, selectorZcashFundingSource).available,
                       evmExecutionMode: selectorBalanceMode
                     }
                   : undefined
@@ -6050,7 +5852,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   return
                 }
                 reviewAfterQuoteRefresh.current = null
-                setMaxSelected(false)
+                clearMaximum()
                 if (type === 'in') {
                   swap.selectTokenIn(token)
                 } else if (
@@ -6070,6 +5872,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     [
       swap,
       canSwitchTokens,
+      clearMaximum,
       handleSwitchTokens,
       effectiveWalletId,
       effectiveAccountId,
@@ -6093,14 +5896,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       isSelectablePrivateSource,
       enabledSwapChains,
       selectionSwapChains,
-      shieldPickerRows,
-      nativeZecPickerRows,
-      zecDestinationPickerRows,
+      zecSourceRows,
+      zecDestinationRows,
+      selectedSource,
       isZecDestination,
       zecDestinationType,
-      nativeIntentsManagedAssets,
-      nativeIntentsCatalog,
-      nativeConfidentialDestinations,
       balancesHidden,
       shieldNativeZecSwap,
       shieldSwapSelected,
@@ -6111,7 +5911,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
 
   const handleRecipientAddressChange = useCallback(
     (value: string) => {
-      if (ordinarySwapRequested || privateSwapRequested) return
+      if (ordinarySwapRequested) return
       const address = value.trim()
       reviewAfterQuoteRefresh.current = null
       const managed = resolveManagedSwapRecipient({
@@ -6123,7 +5923,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         isEvm: walletDestinationTarget?.kind === 'evm'
       })
       setUseCustomRecipient(crossChainSendRequested || privateTransferRequested || managed === null)
-      if (managed === 'shielded' || managed === 'transparent') {
+      if (isFundingSource(managed)) {
         swap.setAddressType(managed)
       } else if (managed === 'main' || managed === 'private') {
         setDestinationMode(managed)
@@ -6142,7 +5942,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       isZecDestination,
       ordinarySwapRequested,
       privateTransferRequested,
-      privateSwapRequested,
       setDestinationMode,
       swap,
       walletDestinationTarget,
@@ -6176,7 +5975,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           onSelect={address => {
             if (
               activeRecipientContext.current !== context ||
-              (isZecDestination && !isValidSwapZcashRecipient(address, currentNetwork))
+              (isZecDestination && !isZcashPaymentAddress(address, currentNetwork))
             )
               return
             handleRecipientAddressChange(address)
@@ -6198,13 +5997,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     walletSourcesScope
   ])
 
+  const retryInputQuote = () => {
+    reviewAfterQuoteRefresh.current =
+      prepareRequoteKey.current === liveQuoteRequest?.key
+        ? createSwapQuoteRefreshTarget(liveQuoteRequest)
+        : null
+    swap.setQuoteError(null)
+    swap.setIsQuoting(true)
+    setQuoteRefreshTick(current => current + 1)
+  }
+
   const invalidateQuoteForSettings = () => {
     reviewAfterQuoteRefresh.current = null
     quoteRequestSequence.current += 1
     setQuoteResult(null)
     setRheaReview(null)
     setLiveQuoteKey(null)
-    setQuoteReceivedAt(null)
     swap.setAmountOut('')
     swap.setDepositAddress('')
   }
@@ -6230,13 +6038,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         return
       }
       setQuoteResult(selected)
-      setQuoteReceivedAt(selected.receivedAt)
       swap.setAmountOut(formatBaseUnitDecimalAmount(selected.estimatedOut, tokenOut.decimals))
     } catch (error) {
       if (sequence === quoteRequestSequence.current) {
         setQuoteResult(null)
         setLiveQuoteKey(null)
-        setQuoteReceivedAt(null)
         swap.setAmountOut('')
         const quoteFailure = getRheaSwapQuoteFailure(error)
         setQuoteRetryable(quoteFailure.retryable)
@@ -6253,7 +6059,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     lastRequestedQuoteKey.current = null
     setQuoteResult(null)
     setLiveQuoteKey(null)
-    setQuoteReceivedAt(null)
     swap.setAmountOut('')
     swap.setDepositAddress('')
     setQuoteRefreshTick(current => current + 1)
@@ -6262,14 +6067,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const handleReturnToInput = useCallback(() => {
     if (feeConfirmationInFlight.current) return
     setRefreshedNativeFeeScope(null)
-    combinedSwapConsent.current = null
-    setCombinedApprovalNetwork(null)
+    setCombinedApprovalContext(null)
     setBackgroundCombinedProgress(null)
     setCustomReviewFee(null)
     quoteRequestSequence.current += 1
     resetQuoteReview()
     reviewAfterQuoteRefresh.current = null
-    setApprovalReviewScope(null)
+    setApprovalRecovery(null)
     setIsPrivateFundingSubmitting(false)
     void discardPreparedQuoteTransfer()
     if (privateBalanceTransferRequested) {
@@ -6278,6 +6082,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     }
     setViewStep('input')
   }, [discardPreparedQuoteTransfer, goBack, privateBalanceTransferRequested, resetQuoteReview])
+
+  const handleEditAfterApprovalFailure = () => {
+    if (
+      backgroundCombinedProgress?.status !== 'approval-failed' ||
+      !combinedApprovalContext ||
+      feeConfirmationInFlight.current
+    )
+      return
+    void rheaSwapClient.discard(combinedApprovalContext.quoteHandle).catch(console.error)
+    handleReturnToInput()
+    setRheaReview(null)
+    setTransferPreparationError(null)
+    setSwapFeeError(null)
+    prepareRequoteKey.current = null
+    handleRefreshProviderRoutes()
+  }
 
   const returnFromPublicPrivacySend = () => {
     quoteRequestSequence.current += 1
@@ -6300,7 +6120,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     if (maxSelected) query.set('maximum', '1')
     if (swap.isZecSource) {
       query.set('provider', 'zcash-shield')
-      query.set('from', 'transparent')
+      query.set('from', fundingSource)
+      query.set('fundingSource', fundingSource)
+      if (publicPrivacySendRoute.sourceAddress)
+        query.set('sourceAddress', publicPrivacySendRoute.sourceAddress)
     }
     navigate(`/send?${query.toString()}`, { replace: true })
   }
@@ -6317,53 +6140,17 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     setQuoteResult(null)
     setRheaReview(null)
     setLiveQuoteKey(null)
-    setQuoteReceivedAt(null)
     lastRequestedQuoteKey.current = null
     swap.setAmountOut('')
     swap.setDepositAddress('')
     swap.setQuoteError(null)
     swap.setIsQuoting(false)
     setSourceMode(mode)
-    if (mode === 'private' && !ordinarySwapRequested && walletSourcesScope)
-      setDestinationModeSelection({ scope: walletSourcesScope, mode: 'private' })
-    setMaxSelected(false)
+    clearMaximum()
     swap.updateAmountIn('')
   }
 
-  const updateShieldZecSourceInUrl = useCallback(
-    (kind: ShieldSwapZecSourceKind, sourceAssetId: string) => {
-      const params = new URLSearchParams(searchParams)
-      params.delete('assetId')
-      if (!useSharedSwapPair) params.set('source', sourceAssetId)
-      else params.delete('source')
-      if (shieldNativeZecSwap && kind === 'intents') params.delete('destination')
-      params.set('balanceDomain', 'shield')
-      params.set('shieldZecSource', shieldSwapZecSourceParam(kind))
-      if (effectiveWalletId && effectiveAccountId) {
-        params.set('sourceWalletId', effectiveWalletId)
-        params.set('sourceAccountId', effectiveAccountId)
-      }
-      navigate(`/swap?${params.toString()}`, { replace: true })
-    },
-    [
-      effectiveAccountId,
-      effectiveWalletId,
-      navigate,
-      searchParams,
-      shieldNativeZecSwap,
-      useSharedSwapPair
-    ]
-  )
-
-  const activateShieldNativeZecSwap = useCallback(() => {
-    selectNativeZecSource('shielded')
-  }, [selectNativeZecSource])
-
-  const activateShieldIntentsZecSwap = useCallback(() => {
-    const sourceAssetId = shieldZecSourceOptions.find(
-      option => option.kind === 'intents'
-    )?.intentsWalletAssetId
-    if (!sourceAssetId) return
+  const activateShieldIntentsZecSwap = (sourceAssetId: string) => {
     if (swapPreferenceScope)
       useSwapPreferences
         .getState()
@@ -6371,32 +6158,32 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     shieldSourceInitialized.current = true
     setShieldZecSource('intents')
     setShieldSwapSelected(true)
-    updateShieldZecSourceInUrl('intents', sourceAssetId)
-  }, [shieldZecSourceOptions, swapPreferenceScope, updateShieldZecSourceInUrl])
-
-  useEffect(() => {
-    const parsed = parseShieldSwapZecSourceParam(searchParams.get('shieldZecSource'))
-    if (parsed && accountNetworksReady) {
-      shieldSourceInitialized.current = true
-      setShieldZecSource(parsed)
+    const params = new URLSearchParams(searchParams)
+    params.delete('provider')
+    params.delete('assetId')
+    if (!useSharedSwapPair) params.set('source', sourceAssetId)
+    else params.delete('source')
+    params.set('balanceDomain', 'shield')
+    params.set('shieldZecSource', 'intents')
+    if (effectiveWalletId && effectiveAccountId) {
+      params.set('sourceWalletId', effectiveWalletId)
+      params.set('sourceAccountId', effectiveAccountId)
     }
-  }, [searchParams, accountNetworksReady])
+    navigate(`/swap?${params.toString()}`, { replace: true })
+  }
 
   useEffect(() => {
-    if (!shieldNativeZecSwap || !ordinarySwapRequested) return
-    setFundingSource(shieldZecSource === 'native-transparent' ? 'transparent' : 'shielded')
-    const zec = swap.sourceTokens.find(isZecToken)
-    if (zec && swap.tokenIn?.assetId !== zec.assetId) swap.selectTokenIn(zec, false)
+    if (!shieldNativeZecSwap || !ordinarySwapRequested || !swap.selectionReady || swap.isZecSource)
+      return
+    const zec = swap.getNativeZecSource()
+    if (zec) swap.selectTokenIn(zec, false)
   }, [
-    swap.isZecSource,
-    swap.tokenOut,
     shieldNativeZecSwap,
-    shieldZecSource,
     ordinarySwapRequested,
-    swap.tokenIn?.assetId,
-    swap.selectTokenIn,
-    swap.sourceTokens,
-    swap.tokens
+    swap.selectionReady,
+    swap.isZecSource,
+    swap.getNativeZecSource,
+    swap.selectTokenIn
   ])
 
   const [balanceDomainPending, startBalanceDomainTransition] = useTransition()
@@ -6440,31 +6227,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       shieldReviewing ||
       isPreparingReview ||
       isSending ||
-      resumingApprovalReview
+      recoveringApproval
     )
       return
     lastRequestedBalanceDomain.current = domain
     startBalanceDomainTransition(() => {
       applyBalanceDomainChange(domain)
     })
-  }
-
-  const handleDestinationModeChange = (mode: QuoteDepositExecutionMode) => {
-    if (!privateSwapRequested || mode === destinationMode) return
-    if (mode === 'private' && (!swap.tokenOut || !supportsPrivateDestination(swap.tokenOut))) return
-    quoteRequestSequence.current += 1
-    reviewAfterQuoteRefresh.current = null
-    void discardPreparedQuoteTransfer()
-    setQuoteResult(null)
-    setRheaReview(null)
-    setLiveQuoteKey(null)
-    setQuoteReceivedAt(null)
-    lastRequestedQuoteKey.current = null
-    swap.setAmountOut('')
-    swap.setDepositAddress('')
-    swap.setQuoteError(null)
-    swap.setIsQuoting(false)
-    setDestinationMode(mode)
   }
 
   const sourceAccountAction =
@@ -6482,11 +6251,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             className: fundingSourceSheetClassName,
             body: resolve => (
               <FundingSourceSelector
-                options={getFundingSourceOptions(
-                  storeBalance,
-                  currentAccount.addresses,
-                  currentWallet?.keySource
-                )}
+                options={zcashOptions}
                 selectedType={fundingSource}
                 onSelect={source => {
                   if (scope !== getActiveAccountScopeKey()) return
@@ -6501,12 +6266,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                     quoteRequestSequence.current += 1
                     void discardPreparedQuoteTransfer()
                     setFundingSource(source)
+                    setSelectedSourceAddress(undefined)
                     setQuoteResult(null)
                     setLiveQuoteKey(null)
-                    setQuoteReceivedAt(null)
                     lastRequestedQuoteKey.current = null
                     reviewAfterQuoteRefresh.current = null
-                    setMaxSelected(false)
+                    clearMaximum()
                     swap.updateAmountIn('')
                     swap.setDepositAddress('')
                     swap.setQuoteError(null)
@@ -6519,18 +6284,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           })
         }}
       >
-        <span className="truncate" title={currentAccount?.addresses[fundingSource]}>
-          {formatSortAddress(currentAccount?.addresses[fundingSource] ?? '')}
+        <span className="truncate" title={zcashSourceAddress}>
+          {formatSortAddress(zcashSourceAddress ?? '')}
         </span>
-        <span
-          className={
-            fundingSource === 'shielded'
-              ? 'shrink-0 rounded-full bg-success/10 px-1.5 py-0.5 text-[10px] text-success'
-              : 'shrink-0 rounded-full bg-white/7 px-1.5 py-0.5 text-[10px] text-muted'
-          }
-        >
-          {fundingSource === 'shielded' ? 'Shield' : 'Transparent'}
-        </span>
+        <ZcashFundingBadge address={zcashSourceAddress} source={fundingSource} />
         <Icon icon="lucide:chevron-down" width={12} className="shrink-0" />
       </button>
     ) : viewStep === 'input' &&
@@ -6569,141 +6326,128 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     }
   }
 
-  const resumingApprovalReview =
-    walletSourcesScope !== null && approvalReviewScope === walletSourcesScope
-  const showCombinedSwapProgress = Boolean(backgroundCombinedProgress && combinedApprovalNetwork)
+  const managedApproval = combinedApprovalNetwork && backgroundCombinedProgress
+  const automaticApproval =
+    ordinarySwapRequested &&
+    viewStep === 'approval-pending' &&
+    !submittedApproval?.awaitingHardwareSignature
+      ? submittedApproval
+      : null
+  const showSwapSubmission =
+    ordinarySwapRequested && viewStep === 'review' && sendPhase === 'submitting'
+  const showSwapProgress = Boolean(
+    (managedApproval || automaticApproval || showSwapSubmission || recoveringApproval) &&
+    swap.tokenIn &&
+    swap.tokenOut
+  )
 
   // Render content based on view step
   const renderContent = () => {
-    if (backgroundCombinedProgress && combinedApprovalNetwork && swap.tokenIn && swap.tokenOut) {
-      const managed = backgroundCombinedProgress
+    if (showSwapProgress && swap.tokenIn && swap.tokenOut) {
+      const recoveryError = recoveringApproval && approvalRecovery.error
+      const approvalOrigin = automaticApproval?.graph.segments.find(
+        segment => segment.role === 'origin'
+      )
+      const reviewedApprovalChain =
+        showSwapSubmission && pendingRheaEvmAfterApproval && preparedQuoteTransfer?.family === 'evm'
+          ? preparedQuoteTransfer.source.chain.chain
+          : null
+      const approvalChain = automaticApproval
+        ? walletOwnedSource?.chain.chain
+        : reviewedApprovalChain
+      const approvalNetwork =
+        combinedApprovalNetwork ??
+        (approvalChain && {
+          chainId: approvalChain.id,
+          networkName: approvalChain.displayName
+        })
+      const broadcast = managedApproval?.status === 'broadcast' ? managedApproval : null
+      const automaticApprovalIssue = automaticApproval && approvalError
+      const approvalFailed =
+        automaticApprovalIssue?.approvalFailed || managedApproval?.status === 'approval-failed'
+      const approvalConfirmed =
+        automaticApprovalIssue || (managedApproval && managedApproval.status !== 'approving')
+      let beforeSubmission: ComponentProps<typeof SwapStatusDisplay>['beforeSubmission'] = broadcast
+        ? undefined
+        : { kind: 'submitting' }
+      if (automaticApprovalIssue) {
+        const { message: error, approvalFailed } = automaticApprovalIssue
+        beforeSubmission = approvalFailed
+          ? { kind: 'approval-failed', error, onEdit: handleReturnToInput }
+          : {
+              kind: 'retry',
+              error,
+              onEdit: handleReturnToInput,
+              disabled: isPreparingReview || !liveQuoteRequest || walletSourcesLoading,
+              onRetry: () => void handleContinueAfterApproval()
+            }
+      } else if (recoveryError) {
+        beforeSubmission = {
+          kind: 'retry',
+          error: recoveryError,
+          onEdit: handleReturnToInput,
+          disabled:
+            !liveQuoteRequest ||
+            liveQuoteRequest.key !== approvalRecovery?.requestKey ||
+            hasInsufficientFunds ||
+            isPreparingReview ||
+            swap.isQuoting,
+          onRetry: () => {
+            setApprovalRecovery(
+              current => current && { ...current, reuseQuote: false, error: null }
+            )
+          }
+        }
+      } else if (managedApproval?.status === 'approval-failed') {
+        beforeSubmission = {
+          kind: 'approval-failed',
+          error: managedApproval.message,
+          onEdit: handleEditAfterApprovalFailure
+        }
+      } else if (managedApproval?.status === 'review-required' && !combinedReviewReason) {
+        beforeSubmission = {
+          kind: 'review-required',
+          error: managedApproval.message,
+          continueDisabled: isPreparingReview || !liveQuoteRequest || walletSourcesLoading,
+          onContinue: resumeCombinedApproval
+        }
+      }
       return (
         <SwapStatusDisplay
           network={currentNetwork}
           status={null}
-          actionName={crossChainSendRequested ? 'Send' : 'Swap'}
+          actionName={crossChainSendRequested ? 'Cross-chain Send' : 'Swap'}
           tokenInSymbol={swap.tokenIn.symbol}
           tokenOutSymbol={formatSwapReceiveSymbol(swap.tokenOut)}
           amountIn={swap.amountIn}
-          amountOut={swap.amountOut}
-          originChain={swap.tokenIn.blockchain}
+          amountOut={recoveringApproval ? approvalRecovery.amountOut : swap.amountOut}
+          originChain={swap.tokenIn.blockchain || getChainFromAssetId(swap.tokenIn.assetId)}
           destinationChain={swap.tokenOut.blockchain}
-          router={quoteResult?.router}
-          approvalProgress={{
-            ...combinedApprovalNetwork,
-            transactionHash: managed.approvalHash,
-            status:
-              managed.status === 'approving'
-                ? 'confirming'
-                : managed.status === 'approval-failed'
-                  ? 'failed'
-                  : 'confirmed'
-          }}
-          beforeSubmission={{
-            error: 'message' in managed ? managed.message : null,
-            continueDisabled: isPreparingReview || !liveQuoteRequest || walletSourcesLoading,
-            onContinue:
-              managed.status === 'review-required'
-                ? () => {
-                    setBackgroundCombinedProgress(null)
-                    setCombinedApprovalNetwork(null)
-                    setApprovalReviewScope(walletSourcesScope)
-                    resetQuoteReview()
-                    void refreshExpiredReview()
+          originTxHash={broadcast?.swapHash}
+          router={recoveringApproval ? approvalRecovery.router : swapResultRouter}
+          internalDestination={internalDestination}
+          reviewDetails={reviewDetails}
+          signedOrder={rheaSigningReview?.kind === 'evm-signature'}
+          approvalProgress={
+            recoveringApproval
+              ? approvalRecovery?.approval
+              : approvalNetwork
+                ? {
+                    ...approvalNetwork,
+                    transactionHash:
+                      managedApproval?.approvalHash ?? approvalOrigin?.evidence?.transactionHash,
+                    status: approvalFailed
+                      ? 'failed'
+                      : approvalConfirmed
+                        ? 'confirmed'
+                        : 'confirming'
                   }
                 : undefined
-          }}
-          onClose={backgroundApprovalPending ? goBack : handleReturnToInput}
-          onViewActivity={() =>
-            navigate(
-              homeActivityPath(
-                activityDomain,
-                managed.status === 'broadcast' ? managed.swapId : undefined
-              )
-            )
           }
+          beforeSubmission={beforeSubmission}
+          onClose={backgroundApprovalPending ? goBack : handleReturnToInput}
+          onViewActivity={() => navigate(homeActivityPath(activityDomain, broadcast?.swapId))}
         />
-      )
-    }
-    if (viewStep === 'input' && resumingApprovalReview) {
-      const message = swap.quoteError || transferPreparationError
-      const retryPreparation = () => {
-        if (!liveQuoteRequest) return
-        reviewAfterQuoteRefresh.current = createSwapQuoteRefreshTarget(liveQuoteRequest)
-        setTransferPreparationError(null)
-        swap.setQuoteError(null)
-        setQuoteRefreshTick(current => current + 1)
-      }
-      if (!crossChainSendRequested && swap.tokenIn && swap.tokenOut) {
-        return (
-          <SwapReviewView
-            tokenIn={swap.tokenIn}
-            tokenOut={swap.tokenOut}
-            amountIn={swap.amountIn}
-            amountOut={swap.amountOut}
-            fromFiat={swap.fromFiat}
-            toFiat={swap.toFiat}
-            recipient={resolvedRecipientAddress ?? ''}
-            minAmountOut="0"
-            priceImpact={undefined}
-            slippage={swap.slippage}
-            quoteRefreshing
-            isLoading={!message}
-            feeUnavailable
-            onRefreshQuote={retryPreparation}
-            onConfirm={() => {}}
-            onCancel={handleReturnToInput}
-            preparationError={message}
-            onRetryPreparation={retryPreparation}
-            actionStatus={
-              <p role="status" className="mb-3 text-center text-xs text-muted">
-                Approval confirmed · Step 2 of 2
-              </p>
-            }
-          />
-        )
-      }
-      return (
-        <div className="flex min-h-0 flex-1 flex-col px-5 pt-6">
-          <p className="text-sm font-medium">
-            {crossChainSendRequested ? 'Send' : 'Step 2 · Swap'}
-          </p>
-          <p className="mt-3 text-sm text-muted">
-            {swap.tokenIn && swap.tokenOut
-              ? `${swap.amountIn} ${formatSymbol(swap.tokenIn.symbol)} → ${formatSwapReceiveSymbol(swap.tokenOut)}`
-              : crossChainSendRequested
-                ? 'Refreshing send quote'
-                : 'Refreshing swap quote'}
-          </p>
-          {message ? (
-            <TransactionNotice
-              message={message}
-              onRetry={() => {
-                if (!liveQuoteRequest) return
-                reviewAfterQuoteRefresh.current = createSwapQuoteRefreshTarget(liveQuoteRequest)
-                setTransferPreparationError(null)
-                swap.setQuoteError(null)
-                setQuoteRefreshTick(current => current + 1)
-              }}
-              className="mt-5"
-            />
-          ) : (
-            <p role="status" className="mt-5 inline-flex items-center gap-2 text-sm text-muted">
-              <Icon icon="lucide:loader-circle" width={16} className="animate-spin" />
-              Refreshing quote
-            </p>
-          )}
-          <div className="page-footer mt-auto">
-            <Button
-              variant="secondary"
-              size="wallet"
-              className="w-full"
-              onClick={handleReturnToInput}
-            >
-              {crossChainSendRequested ? 'Back to Send' : 'Back to Swap'}
-            </Button>
-          </div>
-        </div>
       )
     }
     if (viewStep === 'approval-pending' && submittedApproval && swap.tokenIn) {
@@ -6714,15 +6458,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           networkName={walletOwnedSource?.chain.chain.displayName}
           network={currentNetwork}
           isSend={crossChainSendRequested}
-          error={approvalError}
+          error={approvalError?.message ?? null}
           loading={isPreparingReview}
           disabled={isPreparingReview || !liveQuoteRequest || walletSourcesLoading}
-          continuingAutomatically={Boolean(combinedSwapConsent.current) && !approvalError}
-          awaitingHardwareSignature={submittedApproval.signer !== undefined}
-          onContinue={() => {
-            combinedSwapConsent.current = null
-            void handleContinueAfterApproval()
-          }}
+          awaitingHardwareSignature={submittedApproval.awaitingHardwareSignature === true}
+          onContinue={() => void handleContinueAfterApproval()}
           onOpenActivity={() =>
             navigate(homeActivityPath(activityDomain, submittedApproval.graph.root.id))
           }
@@ -6751,8 +6491,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           recipient=""
           recipientLabel="NEAR Confidential account"
           sourceAccount={{
-            address: currentAccount?.addresses[fundingSource],
-            badge: fundingSource === 'shielded' ? 'Shield' : 'Transparent'
+            address: zcashSourceAddress,
+            badge: swapFundingSource
           }}
           destinationAccount={{
             badge: 'Confidential'
@@ -6818,7 +6558,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               acceptQuoteReview(nativeReviewScope, review.quoteId)
           }}
           isLoading={isSending}
-          submitting={isSending}
+          submitting={sendPhase === 'submitting'}
           onCancel={handleReturnToInput}
           onConfirm={() => void handleConfirmSwap()}
         />
@@ -7060,7 +6800,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 : undefined
             })}
             confirming={isSending || isPreparingReview || refreshingMaximumReview}
-            submitting={isSending}
+            submitting={sendPhase === 'submitting'}
             onCancel={
               publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput
             }
@@ -7134,13 +6874,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         <SwapReviewView
           sourceAccount={{
             name: accountDisplayName,
-            address: swap.isZecSource
-              ? currentAccount?.addresses[fundingSource]
-              : walletOwnedSource?.refundAddress,
+            address: sourceAddress,
             badge: swap.isZecSource
-              ? fundingSource === 'shielded'
-                ? 'Shield'
-                : 'Transparent'
+              ? fundingSource
               : executionSourceMode === 'private'
                 ? 'Incognito'
                 : 'Public'
@@ -7149,16 +6885,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             name: requiresRecipientAddress ? undefined : accountDisplayName,
             address: reviewedQuote.recipient,
             badge: requiresRecipientAddress
-              ? isZecDestination &&
-                isValidSwapZcashRecipient(reviewedQuote.recipient, currentNetwork)
-                ? detectAddressType(reviewedQuote.recipient) === 'shielded'
-                  ? 'Shield'
-                  : 'Transparent'
+              ? isZecDestination && isZcashPaymentAddress(reviewedQuote.recipient, currentNetwork)
+                ? detectAddressType(reviewedQuote.recipient)
                 : undefined
               : isZecDestination
-                ? zecDestinationType === 'shielded'
-                  ? 'Shield'
-                  : 'Transparent'
+                ? zecDestinationType
                 : destinationMode === 'private'
                   ? 'Incognito'
                   : 'Public'
@@ -7199,7 +6930,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           slippage={swap.slippage}
           onConfirm={handleConfirmSwap}
           isLoading={isSending || isPreparingReview || refreshingMaximumReview}
-          submitting={isSending}
+          submitting={sendPhase === 'submitting'}
           preparationError={transferPreparationError}
           onRetryPreparation={retryPreparation}
           confirmLabel={
@@ -7211,7 +6942,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   ? 'Confirm'
                   : undefined
           }
-          feeTier={swap.isZecSource ? feeTier : undefined}
+          feeTier={swap.isZecSource && feeEstimate.fastAvailable ? feeTier : undefined}
           onFeeTierChange={swap.isZecSource ? setFeeTier : undefined}
           feeByTier={swap.isZecSource ? displayedFeeByTier : undefined}
           feeLoadingByTier={swap.isZecSource ? displayedFeeLoadingByTier : undefined}
@@ -7222,7 +6953,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             feeEstimate.retry()
           }}
           fundingSource={swap.isZecSource ? fundingSource : undefined}
-          sourceNetworkFee={sourceNetworkFee}
+          sourceNetworkFee={
+            swap.isZecSource && !feeEstimate.fastAvailable
+              ? { amount: networkFee, symbol: 'ZEC' }
+              : sourceNetworkFee
+          }
           combinedNetworkFee={combinedNetworkFee}
           sourceFeeControl={sourceFeeControl}
           sourceTransferDetails={
@@ -7252,8 +6987,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                     pendingRheaEvmAfterApproval.approval.amountRaw,
                     swap.tokenIn.decimals
                   ),
-                  symbol: swap.tokenIn.symbol,
-                  signsOrder: rheaReview.execution.kind === 'evm-signature'
+                  symbol: swap.tokenIn.symbol
                 }
               : undefined
           }
@@ -7264,12 +6998,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       )
     }
 
-    const hasWalletSource = swap.isZecSource
-      ? Boolean(currentAccount?.addresses[fundingSource] && currentAccount.addresses.transparent)
-      : Boolean(walletOwnedSource)
     const canGetQuote = shieldNativeZecSwap
-      ? hasWalletSource && nativeIntentsQuoteReady && !swap.isQuoting
-      : hasWalletSource &&
+      ? nativeIntentsQuoteReady && !swap.isQuoting
+      : (swap.isZecSource || Boolean(walletOwnedSource)) &&
         !crossChainPrivateSourceUnavailable &&
         liveQuoteRequest !== null &&
         liveQuoteKey === liveQuoteRequest.key &&
@@ -7280,6 +7011,27 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         ? swapFeeError
         : null
     const canRetryWithLowFee = currentSwapFeeError !== null && networkFeeTier !== 'low'
+    const inputQuoteError =
+      quoteRetryable && !liveQuoteRequest && !nativeIntentsRequest ? null : swap.quoteError
+    const quoteSelectionSettled =
+      swap.selectionReady &&
+      !swap.catalogError &&
+      !swap.areTokensLoading &&
+      !walletSourcesLoading &&
+      !accountNetworksLoading &&
+      !walletActionMode.loading &&
+      !destinationWalletActionMode.loading &&
+      (shieldNativeZecSwap
+        ? nativeIntentsCatalogSettled && !awaitingNativeDestinationRestore
+        : !swap.destinationTokensLoading)
+    const missingQuoteRoute =
+      ordinarySwapRequested &&
+      quoteSelectionSettled &&
+      !hasInsufficientFunds &&
+      !hasInvalidWalletAmount &&
+      safeBig(swap.amountIn).gt(0) &&
+      Boolean(swap.tokenOut || activeSharedPair || requestedDestinationAssetId) &&
+      !(shieldNativeZecSwap ? nativeIntentsRequest : liveQuoteRequest)
     const feeLoading =
       swap.isZecSource &&
       !hasInsufficientFunds &&
@@ -7333,7 +7085,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         sendDestinationCatalog?.key === sendDestinationCatalogKey &&
         destinationDescriptor &&
         sendDestinationCatalog.failedChainIds.includes(destinationDescriptor.tokenListChainId)
-          ? (sendDestinationCatalog.error ?? 'Could not load tokens on this network.')
+          ? 'Could not load tokens on this network.'
           : null
       const destinationTokenMissing = Boolean(
         selectedSendDestination &&
@@ -7396,7 +7148,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             )
             if (!destination) return
             reviewAfterQuoteRefresh.current = null
-            setMaxSelected(false)
+            clearMaximum()
             setSendDestinationSelection({
               scope: sendDestinationSelectionScope,
               chainId: destination.chain.chain.id
@@ -7439,7 +7191,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                     ? destinationCatalogError
                     : destinationTokenMissing
                       ? `${formatSymbol(lockedSourceToken?.symbol ?? '')} is not available on ${destinationChain?.chain.displayName ?? 'this network'}. Choose another network.`
-                      : swap.quoteError
+                      : inputQuoteError
           }
           recipientError={
             recipientError ??
@@ -7453,9 +7205,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             swap.destinationTokensLoading && swap.destinationTokens.length === 0
           }
           hasInsufficientFunds={hasInsufficientFunds}
-          maxDisabled={
-            !resolvedRecipientAddress || !walletOwnedSource || safeBig(maximumButtonAmount).lte(0)
-          }
+          maxDisabled={!resolvedRecipientAddress || !walletOwnedSource || selectableAmount === null}
           maxDisabledReason={
             walletOwnedSource && BigInt(walletOwnedSource.asset.balance.availableRaw) === 0n
               ? 'No available balance'
@@ -7469,10 +7219,10 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           routerName={activeQuote?.routerName}
           onAmountChange={value => {
             reviewAfterQuoteRefresh.current = null
-            setMaxSelected(false)
+            clearMaximum()
             swap.updateAmountIn(value)
           }}
-          onMaxClick={walletOwnedSource ? applyMaximum : undefined}
+          onMaxClick={walletOwnedSource ? selectMaximum : undefined}
           onRecipientChange={handleRecipientAddressChange}
           onSelectRecipient={recipientChainId ? handleSelectRecipient : undefined}
           onRetryCatalog={() => {
@@ -7489,13 +7239,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   !swap.areTokensLoading
                 ? () => swap.retryTokenCatalog()
                 : swap.quoteError && quoteRetryable && (liveQuoteRequest || nativeIntentsRequest)
-                  ? () => {
-                      reviewAfterQuoteRefresh.current = null
-                      expiredPrepareRetryKey.current = null
-                      swap.setQuoteError(null)
-                      swap.setIsQuoting(true)
-                      setQuoteRefreshTick(current => current + 1)
-                    }
+                  ? retryInputQuote
                   : undefined
           }
           onReview={() => void reviewLiveQuote()}
@@ -7505,10 +7249,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     const providerQuote = liveQuoteRequest?.key === liveQuoteKey ? quoteResult : null
     return (
       <SwapInputView
-        tokenIn={sharedSourceMatches ? swap.tokenIn : null}
-        tokenOut={
-          sharedDestinationMatches && !awaitingNativeDestinationRestore ? swap.tokenOut : null
-        }
+        tokenIn={displayedSourceToken}
+        tokenOut={awaitingNativeDestinationRestore ? null : displayedDestinationToken}
         tokenInAssetId={displaySharedPair?.tokenInId ?? undefined}
         tokenOutAssetId={displaySharedPair?.tokenOutId ?? undefined}
         tokenInSymbol={
@@ -7527,8 +7269,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         reverseUnavailableReason={reverseUnavailableReason}
         switchingTokens={swap.isSwitchingTokens}
         amountIn={swap.amountIn}
-        estimatedOut={unsupportedPrivateDestination ? '' : swap.displayOut}
-        isEstimatedOut={swap.isEstimatedOut}
+        estimatedOut={unsupportedPrivateDestination ? '' : swap.amountOut}
         fromFiat={swap.fromFiat}
         toFiat={unsupportedPrivateDestination ? '' : swap.toFiat}
         rate={unsupportedPrivateDestination ? '' : swap.rate}
@@ -7599,20 +7340,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             ? 'Add an Ed25519 key to use this feature.'
             : nearIncognitoFundingError
               ? nearIncognitoFundingError
-              : activeSharedPair &&
-                  safeBig(swap.amountIn).gt(0) &&
-                  swap.selectionReady &&
-                  !swap.catalogError &&
-                  !swap.areTokensLoading &&
-                  !walletSourcesLoading &&
-                  (shieldNativeZecSwap
-                    ? nativeIntentsCatalogSettled
-                    : !swap.destinationTokensLoading) &&
-                  (!swap.tokenIn ||
-                    !swap.tokenOut ||
-                    unsupportedPrivateDestination ||
-                    !sharedPairMatches)
-                ? SWAP_QUOTE_DISPLAY_ERROR
+              : missingQuoteRoute || unsupportedPrivateDestination
+                ? NO_SWAP_ROUTE_NOTICE
                 : shieldSwapSelected &&
                     !accountNetworksLoading &&
                     !(shieldNativeZecSwap
@@ -7633,49 +7362,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                         ? recipientNetworkSupported
                           ? 'Receive account unavailable for this asset.'
                           : 'This destination network is unavailable in this wallet.'
-                        : unsupportedPrivateDestination
-                          ? privateSwapRequested &&
-                            destinationMode === 'private' &&
+                        : crossChainSendRequested &&
                             swap.tokenOut &&
-                            supportsPrivateDestination(swap.tokenOut, 'main')
-                            ? 'Incognito account unavailable for this destination.'
-                            : 'Select a supported destination asset.'
-                          : crossChainSendRequested &&
-                              swap.tokenOut &&
-                              resolvedRecipientAddress &&
-                              !crossChainSendRecipientReady
-                            ? 'Enter a valid address on the destination network.'
+                            resolvedRecipientAddress &&
+                            !crossChainSendRecipientReady
+                          ? 'Enter a valid address on the destination network.'
+                          : isPrivateFunding &&
+                              !swap.destinationTokensLoading &&
+                              !privateFundingDestinationToken
+                            ? 'This asset is not available for Confidential funding.'
                             : isPrivateFunding &&
-                                !swap.destinationTokensLoading &&
-                                !privateFundingDestinationToken
-                              ? 'This asset is not available for Confidential funding.'
-                              : shieldNativeZecSwap &&
-                                  swap.tokenOut &&
-                                  !walletSourcesLoading &&
-                                  nativeIntentsCatalogSettled &&
-                                  !awaitingNativeDestinationRestore &&
-                                  (nativeConfidentialDestinationTokens.length === 0 ||
-                                    initializedNativeDestinationScope.current ===
-                                      swapPreferenceScope) &&
-                                  !resolveNativeZecIntentsDestination(
-                                    swap.tokenOut,
-                                    portfolio,
-                                    currentNetwork,
-                                    nativeIntentsManagedAssets,
-                                    nativeIntentsCatalog,
-                                    nativeConfidentialDestinations
-                                  )
-                                ? SWAP_QUOTE_DISPLAY_ERROR
-                                : isPrivateFunding &&
-                                    quoteResult &&
-                                    privateFundingMinimumRaw &&
-                                    /^\d+$/.test(privateFundingMinimumRaw) &&
-                                    BigInt(quoteResult.minAmountOut) <
-                                      BigInt(privateFundingMinimumRaw)
-                                  ? `Increase the amount to receive enough ${swap.tokenOut?.symbol ?? 'Gas'}`
-                                  : (reverseError ??
-                                    currentSwapFeeError?.message ??
-                                    swap.quoteError)
+                                quoteResult &&
+                                privateFundingMinimumRaw &&
+                                /^\d+$/.test(privateFundingMinimumRaw) &&
+                                BigInt(quoteResult.minAmountOut) < BigInt(privateFundingMinimumRaw)
+                              ? `Increase the amount to receive enough ${swap.tokenOut?.symbol ?? 'Gas'}`
+                              : (reverseError ?? currentSwapFeeError?.message ?? inputQuoteError)
         }
         onEnableReceiveNetwork={
           ordinarySwapRequested &&
@@ -7696,9 +7398,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 )
             : undefined
         }
-        maxDisabled={safeBig(maximumButtonAmount).lte(0)}
+        maxDisabled={selectableAmount === null}
         maxDisabledReason={
-          safeBig(maximumButtonAmount).lte(0)
+          selectableAmount === null
             ? 'No available balance'
             : ordinarySwapRequested && !shieldNativeZecSwap && !resolvedRecipientAddress
               ? 'Receive account unavailable'
@@ -7730,11 +7432,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         insufficientMessage={zcashAmountErrorCopy}
         walletManagedRefundAddress={resolvedRefundAddress || undefined}
         feeIsApproximate={feeIsApproximate}
-        sourceAddress={
-          swap.isZecSource
-            ? currentAccount?.addresses[fundingSource]
-            : walletOwnedSource?.refundAddress
-        }
+        sourceAddress={sourceAddress}
         sourceBadge={
           privateSwapRequested
             ? 'Incognito'
@@ -7744,20 +7442,18 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 ? executionSourceMode === 'private'
                   ? 'Incognito'
                   : 'Public'
-                : fundingSource === 'transparent'
-                  ? 'Transparent'
-                  : 'Shield'
+                : fundingSource
         }
         onAmountInChange={value => {
           reviewAfterQuoteRefresh.current = null
-          setMaxSelected(false)
+          clearMaximum()
           swap.updateAmountIn(value)
         }}
         focusAmountOnMount={ordinarySwapRequested}
         amountFocusToken={
           ordinarySwapRequested && amountFocusToken > 0 ? amountFocusToken : undefined
         }
-        onMaxClick={swap.isZecSource || walletOwnedSource ? applyMaximum : undefined}
+        onMaxClick={swap.isZecSource || walletOwnedSource ? selectMaximum : undefined}
         onRecipientAddressChange={handleRecipientAddressChange}
         onSelectRecipientFromWallet={recipientChainId ? handleSelectRecipient : undefined}
         onSelectToken={type => {
@@ -7783,13 +7479,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   void reviewLiveQuote('low').catch(() => {})
                 }
               : swap.quoteError && quoteRetryable && (liveQuoteRequest || nativeIntentsRequest)
-                ? () => {
-                    reviewAfterQuoteRefresh.current = null
-                    expiredPrepareRetryKey.current = null
-                    swap.setQuoteError(null)
-                    swap.setIsQuoting(true)
-                    setQuoteRefreshTick(current => current + 1)
-                  }
+                ? retryInputQuote
                 : undefined
         }
         retryQuoteLabel={canRetryWithLowFee && !reverseError ? 'Try Low fee' : undefined}
@@ -7807,20 +7497,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   ? 'Incognito'
                   : 'Public'
                 : isZecDestination && !requiresRecipientAddress
-                  ? zecDestinationType === 'shielded'
-                    ? 'Shield'
-                    : 'Transparent'
+                  ? zecDestinationType
                   : undefined
         }
         destinationAssetLocked={isPrivateFunding || privateTransferRequested}
         sourceAssetLocked={privateTransferRequested || crossChainSendRequested}
         hideSwitchAssets={isPrivateFunding || privateTransferRequested || crossChainSendRequested}
         hideReceiveAddress={isPrivateFunding || ordinarySwapRequested}
-        onSelectDestinationAccount={
-          !ordinarySwapRequested && privateSwapRequested && walletDestinationTarget?.kind === 'evm'
-            ? () => setDestinationSelectorOpen(true)
-            : undefined
-        }
         actionLabel={
           isPrivateFunding
             ? privateFundingRequestId
@@ -7898,10 +7581,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         currentAccountId === effectiveAccountId &&
         (storageV2Account?.networks.some(network => network.chain.family === 'zcash') ??
           Boolean(currentAccount?.addresses.shielded)) &&
-        getFundingSourceOptions(storeBalance, currentAccount?.addresses ?? {}, zcashKeySource).some(
-          source => source.type === 'shielded' && !source.disabledReason
-        )))
-  const ordinarySwapInput = ordinarySwapRequested && viewStep === 'input' && !resumingApprovalReview
+        zcashOptions.some(source => source.type === 'shielded' && !source.disabledReason)))
+  const ordinarySwapInput = ordinarySwapRequested && viewStep === 'input' && !recoveringApproval
   const swapControlsDisabled = balanceDomainPending || shieldBusy || isPreparingReview || isSending
 
   return (
@@ -7910,89 +7591,84 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         sharedSendLayout && crossChainSendMode === 'public' ? 'contents' : 'page-container'
       }
     >
-      {showCombinedSwapProgress && (
+      {showSwapProgress && (
         <PageHeader title={crossChainSendRequested ? 'Cross-chain Send' : 'Swap'} />
       )}
-      {!showCombinedSwapProgress &&
-        !shieldReviewing &&
-        (viewStep === 'review' || (resumingApprovalReview && viewStep === 'input')) && (
-          <div className="flex h-14 shrink-0 items-center justify-between bg-background px-5">
-            <h1 className="min-w-0 truncate text-lg font-medium leading-[23px]">
-              {crossChainSendRequested &&
-              viewStep === 'review' &&
-              pendingRheaEvmAfterApproval &&
-              !pendingRheaEvmAfterApproval.combined
-                ? 'Token approval'
-                : publicPrivacySendRequested || crossChainSendRequested
-                  ? 'Confirm Send'
-                  : balanceAction
-                    ? `Confirm ${balanceAction}`
-                    : lockedAssetFlowRequested
-                      ? 'Transfer'
-                      : 'Confirm Swap'}
-            </h1>
-            <button
-              type="button"
-              aria-label="Close"
-              disabled={isSending}
-              onClick={
-                publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput
-              }
-              className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background hover:bg-accent"
-            >
-              <Icon icon="lucide:x" width={22} height={22} />
-            </button>
-          </div>
-        )}
-      {!showCombinedSwapProgress &&
-        !shieldReviewing &&
-        viewStep !== 'review' &&
-        !(resumingApprovalReview && viewStep === 'input') && (
-          <PageHeader
-            title={
-              crossChainSendRequested && viewStep === 'input' ? (
-                <TransactionModeDropdown
-                  action="Send"
-                  value={crossChainSendMode}
-                  options={
-                    crossChainSendMode === 'public' && crossChainSendShieldAvailable
-                      ? ['public', 'shield']
-                      : [crossChainSendMode]
-                  }
-                  onChange={mode => {
-                    if (mode === 'shield') returnFromCrossChainSend('shield')
-                  }}
-                  disabled={crossChainDraftPending || isPreparingReview || isSending}
-                />
-              ) : ordinarySwapInput ? (
-                <TransactionModeDropdown
-                  action="Swap"
-                  value={committedBalanceDomain}
-                  options={availableBalanceDomains}
-                  onChange={handleBalanceDomainChange}
-                  disabled={swapControlsDisabled}
-                />
-              ) : viewStep === 'approval-pending' ? (
-                'Token approval'
-              ) : publicPrivacySendRequested || crossChainSendRequested ? (
-                'Send'
-              ) : lockedAssetFlowRequested ? (
-                'Transfer'
-              ) : (
-                'Swap'
-              )
-            }
-            {...(viewStep === 'approval-pending' ? {} : getHeaderProps())}
-            rightContent={
-              viewStep === 'input' ? (
-                <SwapSettingsButton
-                  disabled={swapControlsDisabled || crossChainDraftPending}
-                  onChange={invalidateQuoteForSettings}
-                />
-              ) : undefined
-            }
-          />
-        )}
+      {!showSwapProgress && !shieldReviewing && viewStep === 'review' && (
+        <div className="flex h-14 shrink-0 items-center justify-between bg-background px-5">
+          <h1 className="min-w-0 truncate text-lg font-medium leading-[23px]">
+            {(ordinarySwapRequested || crossChainSendRequested) &&
+            viewStep === 'review' &&
+            pendingRheaEvmAfterApproval &&
+            !pendingRheaEvmAfterApproval.combined
+              ? 'Token approval'
+              : publicPrivacySendRequested || crossChainSendRequested
+                ? 'Confirm Send'
+                : balanceAction
+                  ? `Confirm ${balanceAction}`
+                  : lockedAssetFlowRequested
+                    ? 'Transfer'
+                    : 'Confirm Swap'}
+          </h1>
+          <button
+            type="button"
+            aria-label="Close"
+            disabled={isSending}
+            onClick={publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background hover:bg-accent"
+          >
+            <Icon icon="lucide:x" width={22} height={22} />
+          </button>
+        </div>
+      )}
+      {!showSwapProgress && !shieldReviewing && viewStep !== 'review' && (
+        <PageHeader
+          title={
+            crossChainSendRequested && viewStep === 'input' ? (
+              <TransactionModeDropdown
+                action="Send"
+                labels={sendModeLabels}
+                value={crossChainSendMode}
+                options={
+                  crossChainSendMode === 'public' && crossChainSendShieldAvailable
+                    ? ['public', 'shield']
+                    : [crossChainSendMode]
+                }
+                onChange={mode => {
+                  if (mode === 'shield') returnFromCrossChainSend('shield')
+                }}
+                disabled={crossChainDraftPending || isPreparingReview || isSending}
+              />
+            ) : ordinarySwapInput ? (
+              <TransactionModeDropdown
+                action="Swap"
+                labels={swapModeLabels}
+                value={committedBalanceDomain}
+                options={availableBalanceDomains}
+                onChange={handleBalanceDomainChange}
+                disabled={swapControlsDisabled}
+              />
+            ) : viewStep === 'approval-pending' ? (
+              'Token approval'
+            ) : publicPrivacySendRequested || crossChainSendRequested ? (
+              'Send'
+            ) : lockedAssetFlowRequested ? (
+              'Transfer'
+            ) : (
+              'Swap'
+            )
+          }
+          {...(viewStep === 'approval-pending' ? {} : getHeaderProps())}
+          rightContent={
+            viewStep === 'input' ? (
+              <SwapSettingsButton
+                disabled={swapControlsDisabled || crossChainDraftPending}
+                onChange={invalidateQuoteForSettings}
+              />
+            ) : undefined
+          }
+        />
+      )}
       <div className="contents" inert={balanceDomainPending} aria-busy={balanceDomainPending}>
         {ordinarySwapRequested &&
           (visitedShieldScope === shieldPanelScope || confidentialShieldSwapActive) && (
@@ -8004,30 +7680,21 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 active={confidentialShieldSwapActive}
                 portfolio={portfolio}
                 portfolioLoading={walletSourcesLoading}
+                rankingPrices={cachedAssetPrices}
                 tokens={shieldCatalogTokens}
                 sharedPair={displaySharedPair}
                 preferenceScope={swapPreferencesHydrated ? swapPreferenceScope : null}
                 onRefreshPortfolio={refreshShieldPortfolio}
                 amountFocusToken={amountFocusToken}
                 onStateChange={handleShieldFormStateChange}
-                onSelectNativeZecSwap={destination =>
-                  selectNativeZecSource('shielded', destination)
-                }
-                onSelectTransparentZecSwap={destination =>
-                  selectNativeZecSource('transparent', destination)
-                }
-                nativeZecAddresses={
-                  hasManagedZcashDestination ? currentAccount?.addresses : undefined
-                }
-                nativeZecTransparentRaw={
-                  shieldPickerRows.find(row => row.key === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID)
-                    ?.availableRaw ?? null
-                }
+                onSelectNativeZecSwap={selectNativeZecSource}
+                nativeZecSourceRows={zecSourceRows}
+                nativeZecDestinations={hasManagedZcashDestination ? zcashOptions : undefined}
               />
             </div>
           )}
-        {ordinarySwapRequested && confidentialShieldSwapActive ? null : legacyShieldSwapRequested ||
-          publicPrivacySendUnavailable ||
+        {ordinarySwapRequested &&
+        confidentialShieldSwapActive ? null : publicPrivacySendUnavailable ||
           crossChainWithdrawUnavailable ||
           crossChainSendUnavailable ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-8 text-center">
@@ -8043,31 +7710,23 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                   className="w-full"
                   tone="warning"
                   message={
-                    legacyShieldSwapRequested
-                      ? 'This Swap link is unavailable.'
-                      : publicPrivacySendUnavailable ||
-                        crossChainWithdrawUnavailable ||
-                        crossChainSendUnavailable
+                    publicPrivacySendUnavailable ||
+                    crossChainWithdrawUnavailable ||
+                    crossChainSendUnavailable
                   }
                 />
                 <Button
                   variant="outline"
                   className="mt-5"
                   onClick={
-                    legacyShieldSwapRequested
-                      ? () => navigate('/swap', { replace: true })
-                      : publicPrivacySendRequested
-                        ? returnFromPublicPrivacySend
-                        : crossChainWithdrawRequested
-                          ? goBack
-                          : () => navigate('/send')
+                    publicPrivacySendRequested
+                      ? returnFromPublicPrivacySend
+                      : crossChainWithdrawRequested
+                        ? goBack
+                        : () => navigate('/send')
                   }
                 >
-                  {legacyShieldSwapRequested
-                    ? 'Back to Swap'
-                    : crossChainWithdrawRequested
-                      ? 'Back'
-                      : 'Back to Send'}
+                  {crossChainWithdrawRequested ? 'Back' : 'Back to Send'}
                 </Button>
               </>
             )}
@@ -8193,24 +7852,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           symbol={swap.tokenIn?.symbol}
         />
       )}
-      {privateSwapRequested && !ordinarySwapRequested && (
-        <ExecutionAccountSelectorDialog
-          open={destinationSelectorOpen}
-          onOpenChange={setDestinationSelectorOpen}
-          value={destinationMode}
-          onSelect={handleDestinationModeChange}
-          privateAvailable={Boolean(swap.tokenOut && supportsPrivateDestination(swap.tokenOut))}
-          mainAddress={
-            walletDestinationTarget?.kind === 'evm' ? walletDestinationTarget.address : undefined
-          }
-          privateAddress={destinationPrivateExecutionAddress}
-          purpose="destination"
-        />
-      )}
       {shieldDestinationPickerOpen && shieldNativeZecSwap && swap.isZecSource && (
         <TokenSelectorDialog open onOpenChange={setShieldDestinationPickerOpen}>
           <ShieldTokenPicker
             rows={shieldDestinationPickerRows}
+            spotPriceNetwork={currentNetwork}
             balancesHidden={balancesHidden}
             loading={!shieldDestinationPickerReady}
             emptyMessage="No tokens found"
@@ -8221,7 +7867,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               )
               if (!token) return
               reviewAfterQuoteRefresh.current = null
-              setMaxSelected(false)
+              clearMaximum()
               swap.selectTokenOut(token)
               setShieldDestinationPickerOpen(false)
             }}
@@ -8232,29 +7878,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         {shieldZecPickerOpen && (
           <ShieldTokenPicker
             rows={shieldPickerRows}
+            spotPriceNetwork={ordinarySwapRequested ? currentNetwork : undefined}
             policy="all"
             balancesHidden={balancesHidden}
             initialNetwork={shieldPickerNetwork}
             loading={!shieldPickerReady}
-            selectedKey={
-              shieldZecSource === 'native-shielded'
-                ? SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID
-                : shieldZecSource === 'native-transparent'
-                  ? SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
-                  : SHIELD_SWAP_ZEC_INTENTS_SELECTION_ID
-            }
-            onSelect={({ key: selectionId }) => {
-              if (selectionId === SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID)
-                selectNativeZecSource('transparent')
-              else if (selectionId === SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID)
-                activateShieldNativeZecSwap()
-              else if (selectionId === SHIELD_SWAP_ZEC_INTENTS_SELECTION_ID)
-                activateShieldIntentsZecSwap()
+            selectedKey={selectedSource?.key}
+            onSelect={({ key }) => {
+              const native = zecSourceRows.find(row => row.key === key)
+              if (native)
+                selectNativeZecSource(native.zcashFundingSource, undefined, native.option.address)
+              else if (key === shieldZecSourceOption?.key) activateShieldIntentsZecSwap(key)
               else {
                 setShieldZecSource('intents')
                 shieldSourceInitialized.current = true
                 const params = new URLSearchParams({
-                  source: selectionId,
+                  source: key,
                   balanceDomain: 'shield',
                   shieldZecSource: 'intents'
                 })

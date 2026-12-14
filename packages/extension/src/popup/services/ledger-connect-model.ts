@@ -40,6 +40,13 @@ export function ledgerSelectedPaths(accounts: readonly LedgerPublicAccount[]) {
   return paths
 }
 
+export function ledgerPickerFamilies(
+  selected: readonly LedgerChainFamily[],
+  registered: readonly LedgerChainFamily[]
+): readonly LedgerChainFamily[] {
+  return selected.filter(family => !registered.includes(family))
+}
+
 export function parseLedgerAccountIndex(value: string): number | null {
   const parsed = parseLedgerDerivationIndex(value)
   return parsed.ok ? parsed.index : null
@@ -71,6 +78,12 @@ export function ledgerCatalogWallets(catalog: AccountNetworksCatalogView | null)
     })
   }
   return [...wallets.values()]
+}
+export function ledgerAccountChoiceLabel(
+  walletName: string,
+  account: { readonly index: number; readonly name: string }
+): string {
+  return account.name === walletName ? `Account ${account.index + 1}` : account.name
 }
 export function ledgerLogicalAccountIndex(
   selection: string,

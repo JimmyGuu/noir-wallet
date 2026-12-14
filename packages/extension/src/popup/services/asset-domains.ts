@@ -47,8 +47,25 @@ export function getAssetShieldProvider(asset: PortfolioAssetView): ShieldProvide
   }
 }
 
+function completeRawParts(totalRaw: string, parts: readonly (string | undefined)[]): boolean {
+  return (
+    parts.every(part => part !== undefined) &&
+    parts.reduce<bigint>((sum, part) => sum + BigInt(part ?? '0'), 0n) === BigInt(totalRaw)
+  )
+}
+
 export function getAssetDomainRaw(asset: PortfolioAssetView, domain: AssetDomain): string | null {
-  return selectDomainBalanceRaw(asset, domain)
+  // NEAR splits stay on the portfolio policy. Zcash public raw includes Bonsai.
+  if (domainBalanceFamily(asset) !== 'zcash') return selectDomainBalanceRaw(asset, domain)
+  const { balance } = asset
+  if (domain === 'all') return balance.totalRaw
+  if (domain === 'private') return '0'
+  const bonsai = balance.bonsaiRaw ?? '0'
+  if (!completeRawParts(balance.totalRaw, [balance.transparentRaw, balance.shieldedRaw, bonsai])) {
+    return null
+  }
+  if (domain === 'public') return (BigInt(balance.transparentRaw!) + BigInt(bonsai)).toString()
+  return balance.shieldedRaw ?? null
 }
 
 export function selectHomeActionSource(
@@ -69,11 +86,27 @@ export function selectHomeActionSource(
   return selected ? { asset: selected.asset, chain: selected.chain } : null
 }
 
-function projectDisplayAsset(asset: PortfolioAssetView, totalRaw: string): PortfolioAssetView {
+function projectDisplayAsset(
+  asset: PortfolioAssetView,
+  totalRaw: string,
+  pendingRaw = '0'
+): PortfolioAssetView {
   return Object.freeze({
     ...asset,
-    balance: Object.freeze({ ...asset.balance, totalRaw, pendingRaw: '0' })
+    balance: Object.freeze({ ...asset.balance, totalRaw, pendingRaw })
   })
+}
+
+export function publicZecRows(asset: PortfolioAssetView) {
+  const { transparentRaw, bonsaiRaw, transparentPendingRaw, bonsaiPendingRaw } = asset.balance
+  if (transparentRaw === undefined || bonsaiRaw === undefined) return undefined
+  return [
+    { source: 'bonsai', asset: projectDisplayAsset(asset, bonsaiRaw, bonsaiPendingRaw) },
+    {
+      source: 'transparent',
+      asset: projectDisplayAsset(asset, transparentRaw, transparentPendingRaw)
+    }
+  ] as const
 }
 
 export function projectPortfolioForDomain(

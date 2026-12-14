@@ -8,11 +8,13 @@ import { SecretPhraseBackupBanner } from './components/shell/SecretPhraseBackupB
 import { ModalProvider } from './provider/ModalManager'
 import { DialogProvider } from './hooks/useDialog'
 import { RouteLoadingSkeleton } from './components/common/RouteLoadingSkeleton'
-import { WalletInitializing } from './components/ui/wallet-initializing'
-import { BlockingWalletFailure } from './components/shell/BlockingWalletFailure'
-import { PageHeader } from './components/common/PageHeader'
+import { WalletInitializing, WalletStartupRetry } from './components/ui/wallet-initializing'
 import { useAppRouting } from './hooks/useAppRouting'
+import { useAccountSwitch } from './hooks/useAccountSwitch'
 import { usePersistedExtensionContextSync } from './hooks/usePersistedExtensionContextSync'
+import { useBonsaiEnabled } from './hooks/usePortfolioSnapshot'
+import { ZcashFundingLabelsContext } from './components/zcash/ZcashFundingBadge'
+import { bonsaiFundingLabels, zcashFundingLabels } from './services/account-network-presentation'
 import { useAccountDataStore, buildAccountKey } from '@/store/account-data-store'
 import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
@@ -58,6 +60,7 @@ import { NearAccessKeyExportPage } from './pages/near/access-keys/NearAccessKeyE
 import { Send } from './pages/transactions/Send'
 import { DepositWithdraw } from './pages/transactions/DepositWithdraw'
 import { ShieldFundsPage, UnshieldFundsPage } from './pages/transactions/ShieldFunds'
+import { QuantumSafeMigrationPage } from './pages/transactions/QuantumSafeMigration'
 import { TransactionOutcome } from './pages/transactions/TransactionOutcome'
 import { AssetDetail } from './pages/portfolio/AssetDetail'
 import { ShieldProviderDetail } from './pages/portfolio/ShieldProviderDetail'
@@ -103,7 +106,6 @@ import {
   resolveNearFeatureRuntimePolicy,
   resolveSolanaFeatureRuntimePolicy
 } from '@/core/chains/feature-runtime-policy'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 
 const LedgerConnect = lazy(() =>
   import('./pages/hardware/LedgerConnect').then(module => ({
@@ -120,8 +122,6 @@ const NearLedgerAccessKey = lazy(() =>
 )
 import { useActiveAccountNetworks } from './hooks/useActiveAccountNetworks'
 import { useSoftwareWalletLocale } from './i18n/software-wallet-locale'
-import { useTranslation } from './i18n'
-import { onboardingMessages } from './i18n/onboarding-messages'
 
 const multichainSendEnabled =
   resolveEvmFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled ||
@@ -166,16 +166,6 @@ function ImportWalletEntry() {
   return null
 }
 
-function MainnetOnlyEntry() {
-  const { replace } = useNavigate()
-
-  useEffect(() => {
-    replace('/')
-  }, [replace])
-
-  return null
-}
-
 function VotingCapabilityEntry({ children }: { children: ReactNode }) {
   const { replace } = useNavigate()
   const { activeAccount, loading } = useActiveAccountNetworks()
@@ -192,10 +182,12 @@ function VotingCapabilityEntry({ children }: { children: ReactNode }) {
   return children
 }
 
-function AppRoutes() {
+function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
+  const accountSwitch = useAccountSwitch()
+
   return (
-    <Routes>
-      <Route path="/" element={<Home />} />
+    <Routes location={location}>
+      <Route path="/" element={<Home {...accountSwitch} />} />
 
       {/* Onboarding Routes */}
       <Route path="/onboarding">
@@ -220,7 +212,10 @@ function AppRoutes() {
       <Route path="/unshield" element={<UnshieldFundsPage />} />
       <Route path="/transaction-result" element={<TransactionOutcome />} />
       <Route path="/asset-detail" element={<AssetDetail />} />
-      <Route path="/account-list" element={<AccountList />} />
+      <Route
+        path="/account-list"
+        element={<AccountList onSwitchAccount={accountSwitch.onSwitchAccount} />}
+      />
       <Route path="/account-detail" element={<AccountDetail />} />
       <Route path="/near-access-keys" element={<NearAccessKeysPage />} />
       <Route path="/near-access-keys/add" element={<NearAccessKeyAddPage />} />
@@ -306,10 +301,7 @@ function AppRoutes() {
       <Route path="/update" element={<Update />} />
 
       <Route path="/view-seed-phrase" element={<ViewSeedPhrase />} />
-      <Route
-        path="/swap"
-        element={DEFAULT_NETWORK === 'mainnet' ? <Swap /> : <MainnetOnlyEntry />}
-      />
+      <Route path="/swap" element={<Swap />} />
       <Route path="/approval" element={<Approval />} />
     </Routes>
   )
@@ -317,8 +309,8 @@ function AppRoutes() {
 
 function AppContent() {
   const softwareWalletLocale = useSoftwareWalletLocale()
-  const { t: onboardingText } = useTranslation(onboardingMessages, softwareWalletLocale ?? 'en')
-  const { isLoading, initializationFailure, retryInitialization } = useAppRouting()
+  const routing = useAppRouting()
+  const { isLoading, initializationFailure } = routing
   const location = useLocation()
   const { navigate } = useNavigate()
   const sidePanelWindowId = useRef<number | null>(null)
@@ -409,28 +401,13 @@ function AppContent() {
     }
   }, [reloadTransactions])
 
-  if (initializationFailure) {
-    const isUpgradeFailure = initializationFailure === 'upgrade'
-
-    return (
-      <div lang={softwareWalletLocale} className="page-container">
-        <PageHeader />
-        <BlockingWalletFailure
-          title={onboardingText(isUpgradeFailure ? 'upgradeFailed' : 'startupFailed')}
-          description={onboardingText(isUpgradeFailure ? 'upgradeLocked' : 'startupUnavailable')}
-          assurance={onboardingText(isUpgradeFailure ? 'upgradeAssurance' : 'startupDataRetained')}
-          isRetrying={isLoading}
-          retryLabel={onboardingText('retry')}
-          onRetry={() => void retryInitialization()}
-        />
-      </div>
-    )
-  }
+  if (initializationFailure) return <WalletStartupRetry />
 
   if (isLoading) {
     return <WalletInitializing />
   }
 
+  const migration = location.pathname === '/quantum-safe'
   const content = (
     <div className="flex h-full min-h-full w-full flex-col bg-background">
       <TestnetModeBanner />
@@ -446,7 +423,8 @@ function AppContent() {
           new URLSearchParams(location.search).get('backup') === '1'
         ) && <SecretPhraseBackupBanner />}
       <div lang={softwareWalletLocale} className="flex min-h-0 flex-1 items-center justify-center">
-        <AppRoutes />
+        <AppRoutes location={migration ? (location.state?.backgroundLocation ?? '/') : location} />
+        {migration && <QuantumSafeMigrationPage />}
       </div>
     </div>
   )
@@ -455,6 +433,8 @@ function AppContent() {
 }
 
 function App() {
+  const network = useWalletStore(state => state.currentNetwork)
+  const labels = useBonsaiEnabled(network) ? bonsaiFundingLabels : zcashFundingLabels
   // Extract initial path from URL hash for dApp windows
   const getInitialPath = () => {
     const hash = window.location.hash.slice(1) // Remove leading '#'
@@ -475,24 +455,26 @@ function App() {
   const isEvmWalletChoice = initialPath.split('?')[0] === '/evm-wallet-choice'
 
   return (
-    <RouterProvider initialPath={initialPath}>
-      <ModalProvider>
-        <DialogProvider>
-          {isEvmWalletChoice ? (
-            <div className="flex h-full w-full items-center justify-center bg-background">
-              <Routes>
-                <Route path="/evm-wallet-choice" element={<EvmWalletChoice />} />
-              </Routes>
-            </div>
-          ) : (
-            <>
-              <AppContent />
-              <ToastContainer />
-            </>
-          )}
-        </DialogProvider>
-      </ModalProvider>
-    </RouterProvider>
+    <ZcashFundingLabelsContext.Provider value={labels}>
+      <RouterProvider initialPath={initialPath}>
+        <ModalProvider>
+          <DialogProvider>
+            {isEvmWalletChoice ? (
+              <div className="flex h-full w-full items-center justify-center bg-background">
+                <Routes>
+                  <Route path="/evm-wallet-choice" element={<EvmWalletChoice />} />
+                </Routes>
+              </div>
+            ) : (
+              <>
+                <AppContent />
+                <ToastContainer />
+              </>
+            )}
+          </DialogProvider>
+        </ModalProvider>
+      </RouterProvider>
+    </ZcashFundingLabelsContext.Provider>
   )
 }
 

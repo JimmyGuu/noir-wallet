@@ -11,8 +11,7 @@ import './index.css'
 import { initializeRuntimeNetwork } from '@/lib/runtime-network'
 import { LocaleProvider } from './i18n'
 import { getBrowserWalletLocale, readLocalePreference } from './i18n/locale'
-import { createTranslator } from './i18n/messages'
-import { shellMessages } from './i18n/shell-messages'
+import { WalletStartupRetry } from './components/ui/wallet-initializing'
 
 // Navigation and action icons must remain available without the Iconify API.
 addCollection(walletUiIcons)
@@ -42,19 +41,12 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap().catch(async error => {
-  console.error('[Popup] Network initialization failed:', error)
+  console.error('[Popup] Initialization failed:', error)
   const preference = await initialPreferenceReady
   const locale = preference === 'browser' ? browserLocale : preference
-  const t = createTranslator(shellMessages, locale)
   ReactDOM.createRoot(document.getElementById('root')!).render(
-    <main
-      lang={locale}
-      className="flex min-h-screen items-center justify-center bg-background p-6 text-center text-foreground"
-    >
-      <div>
-        <h1 className="text-lg font-semibold">{t('walletUnavailable')}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t('networkStartupFailed')}</p>
-      </div>
+    <main lang={locale}>
+      <WalletStartupRetry />
     </main>
   )
 })

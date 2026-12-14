@@ -1,5 +1,6 @@
 import type { AccountData, Network, WalletItem } from '@/types'
 import {
+  firstProjectedAccount,
   isAccountChainEnabled,
   isAccountNetworkEnabled,
   parseSelectedChainIds,
@@ -120,9 +121,9 @@ function filterDeleted(
       .find(wallet => wallet.id === state.currentWalletId)
       ?.accounts.some(account => account.id === state.currentAccountId)
   ) {
-    const next = wallets.find(wallet => wallet.accounts.length > 0)
-    state.currentWalletId = next?.id ?? null
-    state.currentAccountId = next?.accounts[0]?.id ?? null
+    const next = firstProjectedAccount(wallets)
+    state.currentWalletId = next?.walletId ?? null
+    state.currentAccountId = next?.accountId ?? null
   }
   if (state.accountDisplayNames) {
     state.accountDisplayNames = Object.fromEntries(

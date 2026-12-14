@@ -39,9 +39,7 @@ export function useAppRouting() {
   const hasProjectedWallet = useWalletStore(state => state.wallets.length > 0)
   const [hasCatalogWallet, setHasCatalogWallet] = useState(false)
   const hasAnyWallet = hasProjectedWallet || hasCatalogWallet
-  const [initializationFailure, setInitializationFailure] = useState<'upgrade' | 'startup' | null>(
-    null
-  )
+  const [initializationFailure, setInitializationFailure] = useState(false)
 
   const { setCurrentAccount } = useWalletStore()
   const { autoLockMs, loadSettings } = useSettingsStore()
@@ -233,14 +231,8 @@ export function useAppRouting() {
    * Handles both normal popup and dApp-triggered windows
    */
   const checkWalletStatus = async () => {
-    let initializationPhase: 'upgrade' | 'startup' = 'upgrade'
-
-    setIsLoading(true)
-
     try {
       await prepareWalletStoreForUse()
-      initializationPhase = 'startup'
-      setInitializationFailure(null)
       await loadSettings()
 
       if (isUpdatePage.current) {
@@ -335,7 +327,7 @@ export function useAppRouting() {
       }
     } catch (error) {
       console.error('[useAppRouting] Initialization error:', error)
-      setInitializationFailure(initializationPhase)
+      setInitializationFailure(true)
     } finally {
       setIsLoading(false)
     }
@@ -426,7 +418,6 @@ export function useAppRouting() {
 
   return {
     isLoading,
-    initializationFailure,
-    retryInitialization: checkWalletStatus
+    initializationFailure
   }
 }

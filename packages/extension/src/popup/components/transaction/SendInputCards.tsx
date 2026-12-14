@@ -53,6 +53,7 @@ export function TransferMaximumButton({
 
 export interface SendFormAdapter {
   readonly amount: ComponentProps<typeof SendAmountInput> & {
+    readonly fiatValue?: string
     readonly notice?: TransactionNoticeContent | null
   }
   readonly memo?: {
@@ -102,8 +103,16 @@ export function SendFormView({
 }) {
   return (
     <>
-      <div className="page-content min-h-0 space-y-4 !px-4 pt-4">
-        <SendRecipientSection {...adapter.recipient} />
+      <div
+        className={cn(
+          'page-content min-h-0 space-y-4 !px-4',
+          adapter.asset.sourceLabel ? 'pt-8' : 'pt-4'
+        )}
+      >
+        <SendRecipientSection
+          {...adapter.recipient}
+          zcashLayout={Boolean(adapter.asset.sourceLabel)}
+        />
         <SendAmountRow {...adapter} />
         {adapter.memo && <SendMemoSection {...adapter.memo} />}
         {children}
@@ -174,8 +183,9 @@ function SendRecipientSection({
   feedback,
   notice,
   describedBy,
+  zcashLayout,
   ...field
-}: SendFormAdapter['recipient']) {
+}: SendFormAdapter['recipient'] & { readonly zcashLayout: boolean }) {
   const noticeId = notice ? `${field.id}-error` : undefined
   const { t } = useSendCopy()
   const networkLabel = (
@@ -183,8 +193,8 @@ function SendRecipientSection({
       {network.icon && (
         <ChainIcon
           chain={network.icon}
-          width={16}
-          height={16}
+          width={zcashLayout ? 20 : 16}
+          height={zcashLayout ? 20 : 16}
           className="shrink-0 rounded"
           showTooltip={false}
         />
@@ -193,8 +203,13 @@ function SendRecipientSection({
     </>
   )
   return (
-    <div className="space-y-2">
-      <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+    <div className={cn('space-y-2', zcashLayout && 'pb-3')}>
+      <div
+        className={cn(
+          'flex min-w-0 items-center justify-between gap-2 text-xs',
+          zcashLayout && 'min-h-6'
+        )}
+      >
         <SendFieldLabel>{t('sendTo')}</SendFieldLabel>
         {network.onSelect ? (
           <button
@@ -223,14 +238,16 @@ function SendRecipientSection({
   )
 }
 
-function SendAmountRow({
-  amount: { notice, ...amount },
+export function SendAmountRow({
+  amount: { fiatValue, notice, ...amount },
   asset,
   balance,
   maximum
 }: Pick<SendFormAdapter, 'amount' | 'asset' | 'balance' | 'maximum'>) {
   const { t } = useSendCopy()
   const noticeId = notice ? `${amount.testId ?? 'send-amount-card'}-error` : undefined
+  const twoLineAsset = Boolean(asset.sourceLabel)
+  const hasFiat = fiatValue !== undefined && (!twoLineAsset || Boolean(amount.value))
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center justify-between gap-2 text-sm">
@@ -256,14 +273,32 @@ function SendAmountRow({
           <TransferMaximumButton {...maximum} />
         </div>
       </div>
-      <div className="flex min-h-14 min-w-0 items-center gap-2 rounded-[10px] border border-white/10 bg-wallet-surface px-4 focus-within:border-white/35">
-        <div className="min-w-0 flex-1">
+      <div
+        className={cn(
+          'min-h-14 min-w-0 items-center gap-x-2 rounded-[10px] border border-white/10 bg-wallet-surface px-4 focus-within:border-white/35',
+          hasFiat && !twoLineAsset ? 'grid grid-cols-[minmax(0,1fr)_auto] pt-1.5 pb-0.5' : 'flex',
+          twoLineAsset && 'pr-2'
+        )}
+      >
+        <div
+          className={cn(
+            'min-w-0',
+            twoLineAsset ? 'flex-1 py-1.5' : hasFiat ? 'col-span-2 h-7' : 'h-12 flex-1'
+          )}
+        >
           <SendAmountInput
             {...amount}
+            compact={twoLineAsset}
             describedBy={[amount.describedBy, noticeId].filter(Boolean).join(' ') || undefined}
           />
+          {twoLineAsset && hasFiat && (
+            <div className="truncate text-xs text-muted tabular-nums">{fiatValue}</div>
+          )}
         </div>
-        <div className="min-w-0 max-w-[55%] shrink-0">
+        {hasFiat && !twoLineAsset && (
+          <div className="truncate text-xs text-muted tabular-nums">{fiatValue}</div>
+        )}
+        <div className={cn('min-w-0 shrink-0', !hasFiat && 'max-w-[55%]')}>
           <SendAssetHeader {...asset} />
         </div>
       </div>
@@ -508,21 +543,27 @@ function SendAmountInput({
   ariaLabel,
   value,
   onChange,
+  onFocus,
+  onBlur,
   invalid,
   describedBy,
   testId = 'send-amount-card',
-  disabled
+  disabled,
+  compact
 }: {
   readonly ariaLabel: string
   readonly value: string
   readonly onChange: (value: string) => void
+  readonly onFocus?: () => void
+  readonly onBlur?: () => void
   readonly invalid?: boolean
   readonly describedBy?: string
   readonly testId?: string
   readonly disabled?: boolean
+  readonly compact?: boolean
 }) {
   return (
-    <div data-testid={testId} className="w-full min-w-0">
+    <div data-testid={testId} className="size-full min-w-0">
       <input
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
@@ -530,9 +571,14 @@ function SendAmountInput({
         disabled={disabled}
         inputMode="decimal"
         value={value}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onChange={event => onChange(event.target.value)}
         placeholder="0"
-        className="h-12 w-full min-w-0 bg-transparent font-sans text-xl font-medium tabular-nums text-foreground outline-none placeholder:text-muted/45"
+        className={cn(
+          'size-full min-w-0 bg-transparent font-sans font-medium tabular-nums text-foreground outline-none placeholder:text-muted/45',
+          compact ? 'h-6 text-base max-[350px]:text-sm' : 'text-xl'
+        )}
       />
     </div>
   )
@@ -541,6 +587,7 @@ function SendAmountInput({
 function SendAssetHeader({
   assetId,
   symbol,
+  sourceLabel,
   icon,
   networkName,
   nativeChain,
@@ -551,6 +598,7 @@ function SendAssetHeader({
 }: {
   readonly assetId?: string
   readonly symbol: string
+  readonly sourceLabel?: ReactNode
   readonly icon?: string
   readonly networkName: string
   readonly nativeChain?: 'zcash' | 'bitcoin' | 'solana' | 'near'
@@ -568,9 +616,16 @@ function SendAssetHeader({
         icon={icon}
         nativeChain={nativeChain}
         blockchain={blockchain ?? nativeChain}
-        size={24}
+        size={sourceLabel ? 28 : 24}
       />
-      <span className="max-w-28 truncate">{symbol}</span>
+      {sourceLabel ? (
+        <span className="flex min-w-0 flex-col items-start leading-none">
+          <span className="text-base">{symbol}</span>
+          <span className="whitespace-nowrap text-[10px] text-muted">{sourceLabel}</span>
+        </span>
+      ) : (
+        <span className="max-w-28 truncate">{symbol}</span>
+      )}
       {onSelectAsset && <Icon icon="lucide:chevron-down" width={15} height={15} />}
     </>
   )
@@ -584,7 +639,10 @@ function SendAssetHeader({
             ariaLabel ? copy(ariaLabel) : t('selectAsset', { symbol, network: networkName })
           }
           disabled={disabled}
-          className="wallet-interactive inline-flex h-9 max-w-full min-w-0 items-center gap-2 rounded-full bg-wallet-surface px-2.5 text-sm font-medium enabled:hover:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
+          className={cn(
+            'wallet-interactive inline-flex h-9 max-w-full min-w-0 items-center gap-2 bg-wallet-surface text-sm font-medium enabled:hover:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50',
+            sourceLabel ? 'rounded-md px-1.5' : 'rounded-full px-2.5'
+          )}
         >
           {content}
         </button>

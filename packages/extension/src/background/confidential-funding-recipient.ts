@@ -2,6 +2,8 @@ import { isAddress } from 'viem'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { getZcashChainId } from '@/core/chains/registry'
+import type { ConfidentialFundingPurpose } from '@/core/services/confidential-funding'
+import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import type { Network } from '@/types'
 
 function isCanonicalNearAccount(address: string): boolean {
@@ -13,11 +15,15 @@ function isCanonicalNearAccount(address: string): boolean {
 }
 
 export function isValidExternalRecipient(
-  address: string,
+  address: unknown,
   destinationChainId: string,
-  network: Network
+  network: Network,
+  purpose?: ConfidentialFundingPurpose
 ): boolean {
+  if (typeof address !== 'string') return false
   if (destinationChainId === getZcashChainId(network)) {
+    if (purpose === 'native-zec-swap' && hasTransparentIncludingUnifiedEncoding(address, network))
+      return true
     try {
       return parseZcashAddress(address, network).address === address
     } catch {

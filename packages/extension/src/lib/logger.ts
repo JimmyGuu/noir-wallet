@@ -1,9 +1,10 @@
 import { wordlist } from '@scure/bip39/wordlists/english'
-import { SerialTaskQueue } from './async-utils'
+import { SerialTaskQueue, withTimeout } from './async-utils'
+import { withLegacyDiagnosticLogs } from './diagnostic-log-migration'
 
 const debugLogsEnabled = typeof __DEBUG_LOGS__ !== 'boolean' || __DEBUG_LOGS__
 
-export const developmentConsoleErrors =
+const developmentConsoleErrors =
   typeof __BUILD_CHANNEL__ !== 'undefined' && __BUILD_CHANNEL__ === 'development'
 
 export function developmentErrorArgs(error: unknown): unknown[] {
@@ -30,11 +31,11 @@ export function createDebugRequestId(scope: string): string {
 }
 
 export function traceDebugStage<T>(
-  requestId: string,
+  requestId: string | undefined,
   stage: string,
   operation: () => Promise<T>
 ): Promise<T> {
-  if (!debugLogsEnabled) return operation()
+  if (!debugLogsEnabled || !requestId) return operation()
 
   const startedAt = performance.now()
   return operation().then(
@@ -54,8 +55,12 @@ export function traceDebugStage<T>(
   )
 }
 
-export function logDebugTiming(requestId: string, stage: string, startedAt: number): void {
-  if (!debugLogsEnabled) return
+export function logDebugTiming(
+  requestId: string | undefined,
+  stage: string,
+  startedAt: number
+): void {
+  if (!debugLogsEnabled || !requestId) return
   console.log(`[Timing] ${requestId} ${stage} ${Math.round(performance.now() - startedAt)}ms`)
 }
 
@@ -194,10 +199,10 @@ function redactRecoveryPhrases(value: string): string {
   return result + value.slice(cursor)
 }
 
-export type DiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error'
-export type DiagnosticLogSource = 'background' | 'popup' | 'offscreen' | 'worker'
+type DiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error'
+type DiagnosticLogSource = 'background' | 'popup' | 'offscreen' | 'worker'
 
-export interface DiagnosticLogDraft {
+interface DiagnosticLogDraft {
   source: DiagnosticLogSource
   level: DiagnosticLogLevel
   message: string
@@ -217,7 +222,7 @@ function utf8Length(value: string): number {
   return encoder.encode(value).byteLength
 }
 
-export function truncateDiagnosticText(value: string, maxBytes: number): string {
+function truncateDiagnosticText(value: string, maxBytes: number): string {
   if (utf8Length(value) <= maxBytes) return value
   const suffix = '...[Truncated]'
   const bytes = encoder.encode(value)
@@ -238,8 +243,8 @@ function redactText(input: string): string {
       '$1=[Recovery phrase redacted]'
     )
     .replace(
-      /["']?\b(seed(?:\s*phrase)?|mnemonic|password|passphrase|private[\s_-]*key|spending[\s_-]*key|viewing[\s_-]*key|ufvk|ciphertext|key[\s_-]*material|credential|signature|memo|auth(?:orization)?[\s_-]*token|access[\s_-]*token|refresh[\s_-]*token)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/gi,
-      '$1=[Redacted]'
+      /["']?\b(seed(?:\s*phrase)?|mnemonic|password|passphrase|private[\s_-]*key|spending[\s_-]*key|viewing[\s_-]*key|ufvk|ciphertext|key[\s_-]*material|credential|signature|memo|auth(?:orization)?[\s_-]*token|access[\s_-]*token|refresh[\s_-]*token)\b["']?\s*[:=]\s*(?:(\[Recovery phrase redacted\])|\[Redacted\]|"[^"]*"|'[^']*'|[^\s,;)}\]]+)/gi,
+      (_match, key, recoveryPlaceholder) => `${key}=${recoveryPlaceholder ?? '[Redacted]'}`
     )
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [Redacted]')
     .replace(/\buview(?:test)?1[a-z0-9]+\b/gi, '[Viewing key redacted]')
@@ -254,7 +259,7 @@ function redactText(input: string): string {
     .replace(/-?\d+(?:\.\d+)?\s*(?:ZEC|zatoshis?|USD)\b/gi, '[Redacted amount]')
     .replace(/\b(?:https?|wss?):\/\/[^\s)\]}>,]+/gi, '[URL]')
     .replace(
-      /\b(?:u1|utest1|zs1|ztestsapling1|t1|t2|t3|tm)[a-zA-Z0-9]{28,}\b/g,
+      /\b(?:(?:[tz]?u|tex)(?:test)?1|zs1|ztestsapling1|t1|t2|t3|tm)[a-z0-9]{28,}\b/gi,
       '[Redacted address]'
     )
     .replace(/\b(?:bc1|tb1|bcrt1)[a-z0-9]{25,90}\b/gi, '[Redacted address]')
@@ -342,7 +347,7 @@ function parseDiagnosticLogDraft(value: unknown): DiagnosticLogDraft | null {
   return {
     source: draft.source as DiagnosticLogSource,
     level: draft.level as DiagnosticLogLevel,
-    message: truncateDiagnosticText(draft.message, DIAGNOSTIC_LOG_MAX_ENTRY_BYTES),
+    message: draft.message,
     timestamp: draft.timestamp as number,
     sequence: draft.sequence as number,
     ...(draft.contextId ? { contextId: draft.contextId } : {})
@@ -351,9 +356,11 @@ function parseDiagnosticLogDraft(value: unknown): DiagnosticLogDraft | null {
 
 const DIRECTORY_NAME = 'noir-diagnostics-v1'
 const SALT_FILE = 'fingerprint-salt'
+const MIGRATION_FILE = 'indexeddb-migration.jsonl'
 const SEGMENT_SIZE = 100
 const SEGMENT_COUNT = DIAGNOSTIC_LOG_MAX_ENTRIES / SEGMENT_SIZE
 const WRITE_BATCH_DELAY_MS = 20
+const DIAGNOSTIC_EXPORT_TIMEOUT_MS = 15_000
 
 interface DiagnosticLogEntry extends DiagnosticLogDraft {
   id: number
@@ -376,6 +383,7 @@ let pendingEntries: PendingEntry[] = []
 let writeTimer: ReturnType<typeof setTimeout> | undefined
 let nextId: number | undefined
 let saltPromise: Promise<string> | undefined
+let migrationComplete = false
 
 async function openDiagnosticDirectory(): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory()
@@ -416,14 +424,17 @@ function segmentFilename(index: number): string {
   return `entries-${index}.jsonl`
 }
 
+function parseEntry(value: unknown): DiagnosticLogEntry | null {
+  const draft = parseDiagnosticLogDraft(value)
+  if (!draft || draft.timestamp <= 0 || draft.timestamp > 8.64e15) return null
+  const { id } = value as { id?: unknown }
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return null
+  return { ...draft, id }
+}
+
 function parseRecord(line: string): DiagnosticLogEntry | null {
   try {
-    const value: unknown = JSON.parse(line)
-    const draft = parseDiagnosticLogDraft(value)
-    if (!draft) return null
-    const { id } = value as { id?: unknown }
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return null
-    return { ...draft, id }
+    return parseEntry(JSON.parse(line))
   } catch {
     return null
   }
@@ -456,11 +467,114 @@ function getNextId(entries: DiagnosticLogEntry[]): number {
   return entries.reduce((next, entry) => Math.max(next, entry.id + 1), 0)
 }
 
+function retainedEntries(entries: DiagnosticLogEntry[]): DiagnosticLogEntry[] {
+  const oldestId = getNextId(entries) - DIAGNOSTIC_LOG_MAX_ENTRIES
+  return entries
+    .filter(entry => entry.id >= oldestId)
+    .sort((left, right) => left.timestamp - right.timestamp || left.id - right.id)
+}
+
+function serializeEntries(entries: Iterable<DiagnosticLogEntry>): string {
+  return `${Array.from(entries, entry => JSON.stringify(entry)).join('\n')}\n`
+}
+
+function sanitizeStoredEntry(entry: DiagnosticLogEntry): DiagnosticLogEntry {
+  return { ...entry, message: sanitizeDiagnosticMessage(entry.message) }
+}
+
+function mergeLegacyEntries(
+  legacy: DiagnosticLogEntry[],
+  existing: DiagnosticLogEntry[]
+): DiagnosticLogEntry[] {
+  const identity = ({ id: _id, ...draft }: DiagnosticLogEntry): string => JSON.stringify(draft)
+  const retained = existing.map(sanitizeStoredEntry)
+  const copies = new Map<string, number>()
+  for (const entry of retained) {
+    const key = identity(entry)
+    copies.set(key, (copies.get(key) ?? 0) + 1)
+  }
+  for (const entry of legacy.map(sanitizeStoredEntry)) {
+    const key = identity(entry)
+    const count = copies.get(key) ?? 0
+    if (count) copies.set(key, count - 1)
+    else retained.push(entry)
+  }
+  return retained
+    .sort((left, right) => left.timestamp - right.timestamp || left.id - right.id)
+    .slice(-DIAGNOSTIC_LOG_MAX_ENTRIES)
+    .map((entry, id) => ({ ...entry, id }))
+}
+
+async function removeFile(directory: FileSystemDirectoryHandle, name: string): Promise<void> {
+  try {
+    await directory.removeEntry(name)
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+  }
+}
+
+function isFingerprintSalt(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 16
+}
+
+async function migrateDiagnosticStorage(directory: FileSystemDirectoryHandle): Promise<void> {
+  if (migrationComplete) return
+  await withLegacyDiagnosticLogs(async legacy => {
+    if (isFingerprintSalt(legacy?.salt)) {
+      const { salt } = legacy
+      await navigator.locks.request(`${DIRECTORY_NAME}:${SALT_FILE}`, async () => {
+        if ((await readFile(directory, SALT_FILE)) !== salt) {
+          await writeFile(directory, SALT_FILE, salt)
+        }
+      })
+    }
+
+    const checkpoint = await readFile(directory, MIGRATION_FILE)
+    let entries: DiagnosticLogEntry[] = []
+    if (checkpoint) {
+      const records = checkpoint.trimEnd().split('\n').map(parseRecord)
+      if (
+        records.length > DIAGNOSTIC_LOG_MAX_ENTRIES ||
+        !records.every((entry, id): entry is DiagnosticLogEntry => entry?.id === id)
+      ) {
+        throw new Error('Invalid diagnostic migration checkpoint')
+      }
+      entries = records.map(sanitizeStoredEntry)
+    } else if (legacy?.rows.length) {
+      const rows = legacy.rows.map(parseEntry).filter(entry => entry !== null)
+      if (rows.length) {
+        entries = mergeLegacyEntries(rows, retainedEntries(await readEntries(directory)))
+        await writeFile(directory, MIGRATION_FILE, serializeEntries(entries))
+      }
+    }
+
+    if (entries.length) {
+      for (let index = 0; index < SEGMENT_COUNT; index++) {
+        const start = index * SEGMENT_SIZE
+        const name = segmentFilename(index)
+        if (start < entries.length) {
+          await writeFile(
+            directory,
+            name,
+            serializeEntries(entries.slice(start, start + SEGMENT_SIZE))
+          )
+        } else {
+          await removeFile(directory, name)
+        }
+      }
+    }
+
+    if (legacy && (legacy.rows.length || legacy.salt !== undefined)) await legacy.clear()
+    await removeFile(directory, MIGRATION_FILE)
+  })
+  migrationComplete = true
+}
+
 async function readOrCreateSalt(): Promise<string> {
   return navigator.locks.request(`${DIRECTORY_NAME}:${SALT_FILE}`, async () => {
     const directory = await openDiagnosticDirectory()
     const existing = await readFile(directory, SALT_FILE)
-    if (/^[0-9a-f-]{36}$/.test(existing)) return existing
+    if (isFingerprintSalt(existing)) return existing
     const salt = crypto.randomUUID()
     await writeFile(directory, SALT_FILE, salt)
     return salt
@@ -506,6 +620,7 @@ async function sendDiagnosticLog(
 
 async function writeBatch(batch: PendingEntry[]): Promise<void> {
   const directory = await openDiagnosticDirectory()
+  await migrateDiagnosticStorage(directory)
   let id = (nextId ??= getNextId(await readEntries(directory)))
   for (let offset = 0; offset < batch.length; ) {
     const index = segmentIndex(id)
@@ -522,8 +637,7 @@ async function writeBatch(batch: PendingEntry[]): Promise<void> {
       })
     )
     for (const entry of entries) slots.set(entry.id % SEGMENT_SIZE, entry)
-    const text = Array.from(slots.values(), entry => JSON.stringify(entry)).join('\n')
-    await writeFile(directory, segmentFilename(index), `${text}\n`)
+    await writeFile(directory, segmentFilename(index), serializeEntries(slots.values()))
     id += group.length
     nextId = id
     offset += group.length
@@ -564,14 +678,12 @@ export function appendDiagnosticLog(
   })
 }
 
-export function exportDiagnosticLogs(): Promise<{ text: string; filename: string; count: number }> {
+function exportDiagnosticLogs(): Promise<{ text: string; filename: string; count: number }> {
   flushPendingEntries()
   return writeQueue.run(async () => {
-    const entries = await readEntries(await openDiagnosticDirectory())
-    const oldestId = getNextId(entries) - DIAGNOSTIC_LOG_MAX_ENTRIES
-    const retained = entries
-      .filter(entry => entry.id >= oldestId)
-      .sort((left, right) => left.timestamp - right.timestamp || left.id - right.id)
+    const directory = await openDiagnosticDirectory()
+    await migrateDiagnosticStorage(directory)
+    const retained = retainedEntries(await readEntries(directory))
     const exportedAt = new Date()
     const lines = [
       'Noir Wallet Diagnostics',
@@ -678,14 +790,8 @@ class WalletLogger {
   }
 
   error(msg: string, walletId?: string, accountId?: string, error?: unknown): void {
+    console.error(this.getPrefix(walletId, accountId), msg, ...(error === undefined ? [] : [error]))
     this.persist('error', msg, walletId, accountId, error)
-    if (!debugLogsEnabled) return
-    const prefix = this.getPrefix(walletId, accountId)
-    if (isServiceWorker && !developmentConsoleErrors) {
-      console.warn(prefix, '[ERROR]', sanitizeDiagnosticMessage(msg))
-    } else {
-      console.error(prefix, sanitizeDiagnosticMessage(msg), ...developmentErrorArgs(error))
-    }
   }
 
   getPrefix(walletId?: string, accountId?: string): string {
@@ -700,10 +806,6 @@ class WalletLogger {
 
   getSyncPrefix(walletId: string, accountId: string): string {
     return this.formatPrefix(this.accountWalletCache.get(accountId) ?? walletId, accountId)
-  }
-
-  getWalletLabel(walletId: string): string {
-    return this.walletNameCache.get(walletId) || walletId.slice(0, 6)
   }
 
   private formatPrefix(walletId: string, accountId?: string): string {
@@ -778,12 +880,15 @@ function writeForwardedLog(
 
   if (
     debugLogsEnabled &&
-    (source === 'offscreen' || walletId || level === 'warn' || level === 'error')
+    level !== 'error' &&
+    (source === 'offscreen' || walletId || level === 'warn')
   ) {
-    const consoleLevel = level === 'warn' || level === 'error' || level === 'info' ? level : 'log'
+    const consoleLevel = level === 'warn' || level === 'info' ? level : 'log'
     const prefix = walletId ? logger.getPrefix(walletId) : `[Worker ${consoleLevel.toUpperCase()}]`
-    const text = source === 'worker' ? message.replace(/^\[Worker\]\s*/, '') : message
-    console[consoleLevel](prefix, sanitizeDiagnosticMessage(text))
+    const text = sanitizeDiagnosticMessage(
+      source === 'worker' ? message.replace(/^\[Worker\]\s*/, '') : message
+    )
+    console[consoleLevel](prefix, text)
   }
   return true
 }
@@ -845,15 +950,20 @@ export function offscreenWarn(message: string, walletId?: string): void {
 }
 
 export function offscreenError(message: string, error: unknown, walletId?: string): void {
-  const detail = error instanceof Error ? error.message : String(error)
-  forwardOffscreenLog('error', `${message}: ${detail}`, walletId)
+  console.error('[Offscreen]', message, error)
+  void sendDiagnosticLog(
+    {
+      source: 'offscreen',
+      level: 'error',
+      message: serializeDiagnosticArgs([`Offscreen: ${message}`, error]),
+      timestamp: Date.now(),
+      sequence: offscreenDiagnosticSequence++
+    },
+    walletId ? { walletId } : undefined
+  ).catch(() => {})
 }
 
-function forwardOffscreenLog(
-  level: 'log' | 'warn' | 'error',
-  message: string,
-  walletId?: string
-): void {
+function forwardOffscreenLog(level: 'log' | 'warn', message: string, walletId?: string): void {
   const safeMessage = sanitizeDiagnosticMessage(message)
   const formattedMessage = `Offscreen: ${safeMessage}`
 
@@ -875,7 +985,7 @@ function forwardOffscreenLog(
       payload: { level, walletId, message: formattedMessage }
     })
     .catch(() => {
-      console[level](`[${walletId.slice(0, 6)}]`, formattedMessage)
+      if (debugLogsEnabled) console[level](`[${walletId.slice(0, 6)}]`, formattedMessage)
     })
 }
 
@@ -897,23 +1007,29 @@ export function relayWorkerLogs(worker: Worker | null): void {
 type WorkerLogLevel = 'log' | 'warn' | 'error' | 'info'
 
 export function installWorkerLogForwarding(getWalletId: () => string | undefined): void {
-  if (!__DEBUG_LOGS__) return
-
-  const levels: readonly WorkerLogLevel[] = ['log', 'warn', 'error', 'info']
+  const levels: readonly WorkerLogLevel[] = debugLogsEnabled
+    ? ['log', 'warn', 'error', 'info']
+    : ['error']
   for (const level of levels) {
     const original = console[level]
     console[level] = (...args: unknown[]) => {
+      if (level === 'error') original.apply(console, args)
       const walletId = getWalletId()
       const message = serializeDiagnosticArgs(args)
-      if (developmentConsoleErrors && (level === 'error' || level === 'warn')) {
+      if (level === 'warn' && developmentConsoleErrors) {
         original.apply(console, args)
-      } else if (!walletId) {
+      } else if (level !== 'error' && !walletId) {
         original.call(console, message)
       }
 
       if (typeof self !== 'undefined' && typeof postMessage !== 'undefined') {
         try {
-          self.postMessage({ type: 'WORKER_LOG', level, message, walletId, timestamp: Date.now() })
+          self.postMessage({
+            type: 'WORKER_LOG',
+            level,
+            message,
+            walletId
+          })
         } catch {}
       }
     }
@@ -921,7 +1037,11 @@ export function installWorkerLogForwarding(getWalletId: () => string | undefined
 }
 
 export async function downloadDiagnosticLogs(): Promise<number> {
-  const result = (await chrome.runtime.sendMessage({ type: 'EXPORT_DIAGNOSTIC_LOGS' })) as
+  const result = (await withTimeout(
+    chrome.runtime.sendMessage({ type: 'EXPORT_DIAGNOSTIC_LOGS' }),
+    DIAGNOSTIC_EXPORT_TIMEOUT_MS,
+    'Diagnostic log export'
+  )) as
     | {
         success?: boolean
         text?: string

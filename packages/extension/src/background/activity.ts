@@ -35,10 +35,7 @@ import {
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
 import { listEvmHistoryCacheByScope } from '@/infrastructure/chains/evm/evm-activity-history-cache'
 import { BASE_ACROSS_CHAIN_ID } from '@/infrastructure/chains/evm/evm-base-across-receipts'
-import {
-  filterTrackedEvmTokenActivity,
-  hasObservedEvmReceipt
-} from '@/infrastructure/chains/evm/evm-indexed-activity'
+import { hasObservedEvmReceipt } from '@/infrastructure/chains/evm/evm-indexed-activity'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
 import {
@@ -53,7 +50,6 @@ import { getBitcoinAccountPreferences } from './bitcoin-account-preferences'
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import { credentialSession } from './credential-session'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
-import { refreshZcashReceiveConfirmations } from './zcash-receive-confirmations'
 import { recoverRheaWithdrawActivity } from './rhea-swap'
 
 const ACTIVITY_REFRESH_TTL_MS = 5 * 60_000
@@ -281,9 +277,6 @@ export function createBackgroundActivityCoordinator(
     bitcoinCustomRpcUrl,
     endpointSettings
   })
-  const trackedEvmTokenAssetIds = new Set(
-    evmHistorySources.flatMap(source => source.trackedErc20AssetIds)
-  )
   const bitcoinDiscovery = bitcoinHistory ? new IndexedDbBitcoinDiscoveryRepository() : undefined
 
   const receiptRefreshes = new Map<string, Promise<void>>()
@@ -549,13 +542,9 @@ export function createBackgroundActivityCoordinator(
         if (selected) onHistoryRead(scope, record.chainId, selected.accountMode)
       }
     }
-    const supportedItems = items.flatMap(item => {
-      const supported = filterTrackedEvmTokenActivity(item, trackedEvmTokenAssetIds)
-      return supported ? [supported] : []
-    })
     return historyPageCount > 1
-      ? mergeActivityHistoryItems([], supportedItems, 10_000)
-      : Object.freeze(supportedItems)
+      ? mergeActivityHistoryItems([], items, 10_000)
+      : Object.freeze(items)
   }
 
   const loadCachedEvmItems = async (
@@ -599,9 +588,7 @@ export function createBackgroundActivityCoordinator(
         record.retryAfter
       )
       for (const item of record.items) {
-        const supported = filterTrackedEvmTokenActivity(item, trackedEvmTokenAssetIds)
-        if (!supported) continue
-        items.push(scopeEvmActivityMode(supported, mode))
+        items.push(scopeEvmActivityMode(item, mode))
       }
     }
     return Object.freeze({
@@ -988,10 +975,7 @@ export function createBackgroundActivityCoordinator(
         options.includeSupplemental !== false &&
         (!options.chainIds || options.chainIds.includes(getZcashChainId(network)))
       ) {
-        await Promise.allSettled([
-          discoverZcashReceipts?.(scope),
-          refreshZcashReceiveConfirmations(network, scope.keyDomainId, scope.accountId)
-        ])
+        await discoverZcashReceipts?.(scope).catch(() => {})
       }
       return loadTransactions(buildAccountKey(network, scope.keyDomainId, scope.accountId))
     },

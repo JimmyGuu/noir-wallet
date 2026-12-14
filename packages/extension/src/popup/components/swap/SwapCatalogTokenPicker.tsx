@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react'
 import type { SwapToken } from '@/core/services/intents-api'
-import type { FundingSource } from '@/types'
+import type { FundingSource, Network } from '@/types'
+import { resolveCatalogPriceAssetId } from '@/core/prices/catalog-price-identity'
+import { getZcashChainId } from '@/core/chains/registry'
 import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
-import { Icon } from '@iconify/react'
 import { RHEA_SWAP_CHAIN_CATALOG } from '@/core/services/rhea-swap'
 import type { InspectedTokenAddress } from '@/popup/services/token-address-discovery'
 import { formatChainName, formatSymbol } from '@/lib/format'
@@ -48,20 +49,16 @@ export interface SwapCatalogTokenPickerProps {
   pricesByTokenKey?: ReadonlyMap<string, string>
   zcashFundingSource?: FundingSource
   catalogLoading?: boolean
-  catalogError?: boolean
-  onRetryCatalog?: () => void
-  stableCatalogOrder?: boolean
   excludeAssetId?: string
   emptyMessage?: string
   unavailableNetworks?: readonly Readonly<{ id: string; label: string; iconChain: string }>[]
   availableNetworks?: readonly TokenSelectorNetwork[]
   onFilterChange?: (filter: { readonly search: string; readonly network: string }) => void
   onDiscoveredToken?: (result: InspectedTokenAddress) => string | void
-  balanceLoadStates?: ReadonlyMap<string, 'loading' | 'error'>
-  onRetryBalances?: () => void
   extraItems?: readonly TokenSelectorExtraItem[]
   formatListSymbol?: (token: SwapToken) => string
   tokenSearchFields?: (token: SwapToken) => TokenSearchFields
+  spotPriceNetwork?: Network
 }
 
 export function SwapCatalogTokenPicker({
@@ -74,20 +71,16 @@ export function SwapCatalogTokenPicker({
   pricesByTokenKey,
   zcashFundingSource,
   catalogLoading = false,
-  catalogError = false,
-  onRetryCatalog,
-  stableCatalogOrder = false,
   excludeAssetId,
   emptyMessage = 'No tokens found',
   unavailableNetworks = [],
   availableNetworks,
   onFilterChange,
   onDiscoveredToken,
-  balanceLoadStates,
-  onRetryBalances,
   extraItems = [],
   formatListSymbol,
-  tokenSearchFields
+  tokenSearchFields,
+  spotPriceNetwork
 }: SwapCatalogTokenPickerProps) {
   const currentNetwork = useWalletStore(state => state.currentNetwork)
   const currentWalletId = useWalletStore(state => state.currentWalletId)
@@ -152,7 +145,7 @@ export function SwapCatalogTokenPicker({
     const searching = Boolean(deferredSearch.trim())
     const searchRanks = new Map<SwapToken, number>()
     const previous =
-      stableCatalogOrder && !searching && previousRows.current?.filter === filterKey
+      !searching && previousRows.current?.filter === filterKey
         ? new Map(previousRows.current.keys.map((key, index) => [key, index]))
         : undefined
     const ranked = [
@@ -207,7 +200,6 @@ export function SwapCatalogTokenPicker({
     balances,
     pricesByTokenKey,
     selectionTraceId,
-    stableCatalogOrder,
     filterKey,
     tokenKey,
     selectedTokenKey,
@@ -281,6 +273,17 @@ export function SwapCatalogTokenPicker({
         queryKey: filterKey
       }}
       rows={rows}
+      spotPrices={
+        spotPriceNetwork && {
+          network: spotPriceNetwork,
+          assetId: row =>
+            'onSelect' in row
+              ? row.blockchain === 'zec'
+                ? `${getZcashChainId(spotPriceNetwork)}/slip44:133`
+                : undefined
+              : resolveCatalogPriceAssetId(row, spotPriceNetwork, 'rhea')
+        }
+      }
       toItem={toItem}
       isDisabled={row => 'onSelect' in row && Boolean(row.disabledReason)}
       selectedKey={
@@ -301,33 +304,6 @@ export function SwapCatalogTokenPicker({
               onAdded: onDiscoveredToken
             }
           : undefined
-      }
-      status={
-        <>
-          {catalogLoading && search.trim().length > 0 && (
-            <p role="status" className="mt-2 text-xs text-muted">
-              Searching tokens...
-            </p>
-          )}
-          {catalogError && onRetryCatalog && (
-            <button
-              type="button"
-              onClick={onRetryCatalog}
-              className="mt-2 flex items-center gap-1 text-xs text-primary"
-            >
-              <Icon icon="lucide:refresh-cw" width={14} height={14} /> Retry token search
-            </button>
-          )}
-          {onRetryBalances && [...(balanceLoadStates?.values() ?? [])].includes('error') && (
-            <button
-              type="button"
-              onClick={onRetryBalances}
-              className="mt-2 flex items-center gap-1 text-xs text-primary"
-            >
-              <Icon icon="lucide:refresh-cw" width={14} height={14} /> Retry balances
-            </button>
-          )}
-        </>
       }
     />
   )

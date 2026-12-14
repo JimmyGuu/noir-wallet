@@ -6,10 +6,8 @@ import type { TransactionId } from '@/core/transactions/domain'
 import { mapTransactionGraphToActivityItem } from '@/core/activity'
 import { formatChainTransactionExplorerUrl } from '@/popup/services/chain-explorer'
 import { useWalletStore } from '@/store/wallet-store'
-import {
-  ActivityTransactionBody,
-  buildActivityTransactionView
-} from '@/popup/components/transaction/ActivityTransactionBody'
+import { ActivityTransactionBody } from '@/popup/components/transaction/ActivityTransactionBody'
+import { buildActivityTransactionView } from '@/popup/services/activity-transaction-model'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { Button } from '@/popup/components/ui/button'
 import { PageHeader } from '@/popup/components/common/PageHeader'
@@ -61,7 +59,6 @@ export function OnchainTransactionResult({
   const network = useWalletStore(state => state.currentNetwork)
   const [graph, setGraph] = useState(submission.graph)
   const [activity, setActivity] = useState<OnchainTransferActivity | null>(null)
-  const [refreshFailed, setRefreshFailed] = useState(false)
   const [resuming, setResuming] = useState(false)
   const [resumeError, setResumeError] = useState(false)
   const initialStatus =
@@ -91,7 +88,6 @@ export function OnchainTransactionResult({
       try {
         const next = await client.getTransferActivity(graph)
         if (!active) return
-        setRefreshFailed(false)
         if (next) {
           setActivity(current => {
             const currentSnapshot = current ?? {
@@ -102,8 +98,8 @@ export function OnchainTransactionResult({
           })
           if (next.status === 'final' || next.status === 'failed') return
         }
-      } catch {
-        if (active) setRefreshFailed(true)
+      } catch (error) {
+        if (active) console.error('[Transaction] Status refresh failed', error)
       }
       if (active) timer = setTimeout(poll, 2_000)
     }
@@ -197,7 +193,8 @@ export function OnchainTransactionResult({
       if (next.status === 'broadcast') {
         setActivity({ status: 'broadcast', updatedAt: Date.now() })
       }
-    } catch {
+    } catch (error) {
+      console.error('[Transaction] Resume failed', error)
       setResumeError(true)
     } finally {
       setResuming(false)
@@ -242,7 +239,9 @@ export function OnchainTransactionResult({
           <ActivityTransactionBody view={activityView} showAmountsAsDetails />
           {status === 'failed' && presentation.tone === 'error' && (
             <TransactionResultDetailRow label={t('failureReason')}>
-              {copy(getOnchainTransactionFailureLabel(activity?.failureCode))}
+              {copy(
+                getOnchainTransactionFailureLabel(activity?.failureCode ?? graph.root.failure?.code)
+              )}
             </TransactionResultDetailRow>
           )}
           {total && (
@@ -251,11 +250,6 @@ export function OnchainTransactionResult({
             </TransactionResultDetailRow>
           )}
 
-          {refreshFailed && status !== 'final' && status !== 'failed' && (
-            <p role="status" className="mt-3 text-center text-xs text-muted">
-              {t('statusDelayed')}
-            </p>
-          )}
           {resultAction === 'retry' ? (
             <InlineError
               className="mt-3"

@@ -50,7 +50,7 @@ const dappHandlerSource = readFileSync(
 
 describe('Cross-chain transaction lifecycle regressions', () => {
   it('notifies the popup before a lightweight post-broadcast refresh', () => {
-    const completionMessage = backgroundSource.indexOf("type: 'ZCASH_TX_COMPLETED'")
+    const completionMessage = backgroundSource.indexOf('transactionRecorder.publishCompletion(')
     const backgroundRefresh = backgroundSource.indexOf(
       'void refreshAfterOnChainBroadcast',
       completionMessage
@@ -166,10 +166,7 @@ describe('Cross-chain transaction lifecycle regressions', () => {
   })
 
   it('tracks Zcash destination confirmations to spendability and cancels on cleanup', () => {
-    assert.match(
-      resultPageSource,
-      /pollingTransactionConfirmations\([\s\S]*?SPENDABILITY_CONFIRMATIONS/
-    )
+    assert.match(resultPageSource, /pollingTransactionConfirmations\([\s\S]*?ZCASH_CONFIRMATIONS/)
     assert.match(resultPageSource, /controller\.abort\(\)/)
   })
 })

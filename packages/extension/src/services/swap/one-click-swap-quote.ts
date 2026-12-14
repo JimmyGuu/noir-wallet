@@ -1,14 +1,15 @@
-import {
-  NOIR_SWAP_APP_FEES,
-  NOIR_SWAP_REFERRAL,
-  getConfidentialFundingNetworkConfig
-} from '@/config/intents'
+import { NOIR_SWAP_REFERRAL } from '@/config/intents'
 import {
   FetchHttpError,
-  FetchTimeoutError,
   FetchResponseTooLargeError,
+  FetchTimeoutError,
   fetchWithTimeout
 } from '@/lib/fetch-utils'
+import { logger } from '@/lib/logger'
+import {
+  getRheaSwapMinimumAmountMessage,
+  NO_SWAP_ROUTE_NOTICE
+} from '@/core/services/rhea-swap/rhea-swap-error'
 import { assertMainnetProtocolFeature } from '@/lib/runtime-network'
 import { isNymTunnelError } from '@/core/nym/private-fetch-relay'
 import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '@/core/zcash/wallet-rpc-errors'
@@ -34,10 +35,16 @@ function getSwapQuoteErrorMessage(error: unknown): string {
   if (error instanceof FetchHttpError) {
     if (error.status === 429) return 'Swap service is busy. Please try again shortly.'
     if (error.status >= 500) return 'Swap quotes are temporarily unavailable. Please try again.'
-    return error.detail || 'Unable to get a swap quote. Please try again.'
+    return (
+      getRheaSwapMinimumAmountMessage(error.detail || error.message) ??
+      (error.detail || NO_SWAP_ROUTE_NOTICE)
+    )
   }
   if (error instanceof TypeError) return 'Unable to connect to the swap service. Please try again.'
-  return error instanceof Error ? error.message : 'Unable to get a swap quote. Please try again.'
+  return (
+    getRheaSwapMinimumAmountMessage(error instanceof Error ? error.message : '') ??
+    NO_SWAP_ROUTE_NOTICE
+  )
 }
 
 /**
@@ -46,8 +53,6 @@ function getSwapQuoteErrorMessage(error: unknown): string {
 export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
   assertMainnetProtocolFeature('Swap')
   try {
-    const oneClickApiUrl = getConfidentialFundingNetworkConfig('mainnet')?.oneClickApiUrl
-    if (!oneClickApiUrl) throw new Error('Near Intents quote is unavailable')
     const requestBody = createOneClickQuoteRequest({
       originAsset: params.originAsset,
       destinationAsset: params.destinationAsset,
@@ -60,15 +65,14 @@ export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
       recipientType: 'DESTINATION_CHAIN',
       depositType: 'ORIGIN_CHAIN',
       referral: NOIR_SWAP_REFERRAL,
-      slippageTolerance: params.slippageTolerance ?? 50,
-      appFees: NOIR_SWAP_APP_FEES
+      slippageTolerance: params.slippageTolerance ?? 50
     })
 
     const response = await requestOneClickQuote(
-      oneClickApiUrl,
       requestBody,
       (url, init) => fetchWithTimeout(url, { ...init, timeoutMs: 20000, maxBytes: 1024 * 1024 }),
-      { viewer: params.viewer, signal: params.signal }
+      { viewer: params.viewer, signal: params.signal },
+      __RHEA_SWAP_ACCESS_TOKEN__
     )
 
     const data = await response.json()
@@ -101,13 +105,11 @@ export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
         }
       }
       return parseQuoteSuccessResponse(data)
-    } else {
-      return {
-        quoteStatus: 'error',
-        message: data?.message || 'Failed to get quote'
-      }
     }
+    throw new Error(typeof data?.message === 'string' ? data.message : 'Missing 1Click quote')
   } catch (error) {
+    if (!params.signal?.aborted)
+      logger.error('[1Click] Quote request failed', undefined, undefined, error)
     return {
       quoteStatus: 'error',
       message: getSwapQuoteErrorMessage(error)

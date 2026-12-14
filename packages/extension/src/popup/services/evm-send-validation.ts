@@ -3,19 +3,11 @@ import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
 import { normalizeZcashTransparentRecipient } from '@/core/zcash/address'
 import { formatInsufficientBalance } from '@/lib/format'
+import { InsufficientBalanceError } from '@/lib/errors'
+import { assertRoutableAssetId } from './send-transfer-model'
 import { EvmWalletClientError } from './evm-wallet-client'
 
 export type EvmSendSourceMode = 'main' | 'private'
-
-function assertRoutableAssetId(assetId: string): void {
-  if (!assetId || assetId.length > 512 || /[\u0000-\u001f\u007f]/.test(assetId)) {
-    throw new Error('Invalid EVM asset route')
-  }
-}
-
-function isPositiveRouteAmount(amount: string): boolean {
-  return /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount)
-}
 
 function appendTransferAmount(
   query: URLSearchParams,
@@ -120,6 +112,10 @@ export function buildPrivateEvmTransferPath(input: {
   })
   if (input.maximum) query.set('maximum', '1')
   return `/swap?${query.toString()}`
+}
+
+function isPositiveRouteAmount(amount: string): boolean {
+  return /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount)
 }
 
 function canonicalNearAccountId(value: string): string | null {
@@ -321,7 +317,7 @@ export function resolveEvmNativeMaximumAmount(
     throw new Error('Invalid EVM maximum amount input')
   }
   const maximum = BigInt(availableRaw) - BigInt(maximumFeeRaw)
-  if (maximum <= 0n) throw new Error(formatInsufficientBalance(nativeSymbol))
+  if (maximum <= 0n) throw new InsufficientBalanceError(nativeSymbol)
   return maximum.toString()
 }
 export function getEvmSendPrepareError(error: unknown, nativeSymbol?: string): string {
@@ -335,7 +331,7 @@ export function getEvmSendPrepareError(error: unknown, nativeSymbol?: string): s
     return 'An earlier transaction needs attention. Open Activity in this balance mode and choose Recover transaction.'
   }
   if (error.code === 'nonce-queue-unavailable') {
-    return 'Unable to verify the send queue. Open Activity in this balance mode and choose Recover transaction.'
+    return 'Check your pending transactions in Activity before sending.'
   }
   if (error.code === 'account-unavailable') return 'This wallet does not have an EVM account.'
   if (error.code === 'expired') return 'The review expired. Prepare the transfer again.'

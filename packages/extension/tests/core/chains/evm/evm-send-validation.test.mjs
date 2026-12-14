@@ -5,12 +5,9 @@ import {
   buildAddToPrivateEvmPath,
   buildMoveToMainEvmPath,
   buildPrivateEvmTransferPath,
-  buildPublicPrivateEvmSendPath,
   buildPrivateGasFundingPath,
   getEvmSendPrepareError,
   getEvmTokenFeeBalanceError,
-  parsePublicPrivateEvmSendDraft,
-  parsePublicPrivateEvmSwapRoute,
   resolveEvmNativeMaximumAmount
 } from '../../../../src/popup/services/evm-send-validation.ts'
 import { EvmWalletClientError } from '../../../../src/popup/services/evm-wallet-client.ts'

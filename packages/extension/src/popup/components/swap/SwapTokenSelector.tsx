@@ -1,6 +1,6 @@
 import { findCatalogPrice } from '@/core/prices/catalog-price-identity'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RHEA_SWAP_CHAIN_CATALOG, type RheaSwapToken } from '@/core/services/rhea-swap'
+import type { RheaSwapToken } from '@/core/services/rhea-swap'
 import { isZecToken, type SwapToken } from '@/core/services/intents-api'
 import type { Network } from '@/types'
 import { useWalletStore } from '@/store/wallet-store'
@@ -17,6 +17,7 @@ import {
 import { usePortfolioSnapshot } from '@/popup/hooks/usePortfolioSnapshot'
 import type { AdditionalReceiveTargetsView } from '@/popup/services/receive-targets-client'
 import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
+import { retrySwapRead } from '@/popup/services/rhea-swap-client'
 import {
   buildWalletSwapSourceBalances,
   swapTokenBalanceKey
@@ -28,6 +29,7 @@ import { findAssetPrice } from '@/core/prices'
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { resolveRheaSwapCanonicalAssetId } from '@/core/services/rhea-swap/rhea-swap-asset-identity'
 import {
+  getSwapChainCatalog,
   mergeTokenCatalogs,
   readCachedTokenCatalogByChain
 } from '@/popup/services/swap-catalog-loading'
@@ -68,7 +70,7 @@ interface SwapTokenSelectorProps extends Omit<
     filter: SelectorFilter,
     onTokens: (tokens: readonly RheaSwapToken[]) => void,
     isCancelled: () => boolean
-  ) => Promise<readonly RheaSwapToken[]>
+  ) => Promise<void>
   readonly onSelect: (token: RheaSwapToken) => void
   readonly balanceScope?: SwapBalanceScope
   readonly resolveItems?: (tokens: readonly RheaSwapToken[]) => Readonly<{
@@ -112,8 +114,6 @@ export function SwapTokenSelector({
   const [catalogTokens, setTokens] = useState(initialTokens)
   const [filter, setFilter] = useState<SelectorFilter>({ search: '', network: 'all' })
   const [loadingNetwork, setLoadingNetwork] = useState<string | null>(null)
-  const [catalogErrorKey, setCatalogErrorKey] = useState<string | null>(null)
-  const [retryRequest, setRetryRequest] = useState(0)
   const handleFilterChange = useCallback((next: SelectorFilter) => {
     if (scopeInvalidated.current) return
     setFilter(current =>
@@ -169,7 +169,7 @@ export function SwapTokenSelector({
     () =>
       props.availableNetworks?.flatMap(network => {
         if (network.disabledReason) return []
-        const chain = RHEA_SWAP_CHAIN_CATALOG.find(candidate => candidate.blockchain === network.id)
+        const chain = getSwapChainCatalog().find(candidate => candidate.blockchain === network.id)
         return chain ? [chain.tokenListChainId] : []
       }),
     [props.availableNetworks]
@@ -261,14 +261,21 @@ export function SwapTokenSelector({
     [resolvedItems.extraItems]
   )
   useEffect(() => {
-    if (!walletId || !accountId || scopedReceiveTargets) return
+    if (scopeInvalidated.current || !walletId || !accountId || scopedReceiveTargets) return
     let cancelled = false
-    void receiveTargetsClient
-      .getAdditionalTargets({ keyDomainId: walletId, accountId })
+    const isCurrent = () => !cancelled && !scopeInvalidated.current
+    void retrySwapRead(
+      () => receiveTargetsClient.getAdditionalTargets({ keyDomainId: walletId, accountId }),
+      isCurrent,
+      () => true
+    )
       .then(targets => {
-        if (!cancelled) setReceiveTargetsSnapshot({ scope: balanceScope?.scopeKey, value: targets })
+        if (isCurrent())
+          setReceiveTargetsSnapshot({ scope: balanceScope?.scopeKey, value: targets })
       })
-      .catch(() => {})
+      .catch(error => {
+        if (isCurrent()) console.error(error)
+      })
     return () => {
       cancelled = true
     }
@@ -328,7 +335,6 @@ export function SwapTokenSelector({
   )
   useEffect(() => {
     const { search, network } = filter
-    const requestKey = `${network}:${search}`
     // A selected chain needs its catalog even before the user types a search.
     if (
       scopeInvalidated.current ||
@@ -340,12 +346,9 @@ export function SwapTokenSelector({
     }
     let cancelled = false
     setLoadingNetwork(network)
-    setCatalogErrorKey(null)
-    let received = false
     const returnedNetworks = new Set<string>()
     const accept = (next: readonly RheaSwapToken[]) => {
       if (cancelled || scopeInvalidated.current) return
-      received = true
       for (const token of next) {
         if (!token.isDisplaySeed) returnedNetworks.add(token.blockchain)
       }
@@ -354,9 +357,8 @@ export function SwapTokenSelector({
     }
     void loadTokensRef
       .current(filter, accept, () => cancelled || scopeInvalidated.current)
-      .then(next => {
+      .then(() => {
         if (cancelled || scopeInvalidated.current) return
-        if (!received) accept(next)
         for (const returned of returnedNetworks) loadedNetworks.current.add(returned)
         const availableNetworks = (props.availableNetworks ?? []).filter(
           option => !option.disabledReason
@@ -368,21 +370,18 @@ export function SwapTokenSelector({
         )
           loadedNetworks.current.add('all')
       })
-      .catch(() => {
-        if (!cancelled && !scopeInvalidated.current) setCatalogErrorKey(requestKey)
-      })
+      .catch(console.error)
       .finally(() => {
         if (!cancelled && !scopeInvalidated.current) setLoadingNetwork(null)
       })
     return () => {
       cancelled = true
     }
-  }, [filter, retryRequest])
+  }, [filter])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SwapCatalogTokenPicker
         {...props}
-        stableCatalogOrder
         tokenKey={swapTokenKey}
         tokens={resolvedItems.tokens}
         extraItems={guardedExtraItems}
@@ -390,8 +389,6 @@ export function SwapTokenSelector({
         balances={balances}
         pricesByTokenKey={pricesByTokenKey}
         catalogLoading={loadingNetwork === filter.network}
-        catalogError={catalogErrorKey === `${filter.network}:${filter.search}`}
-        onRetryCatalog={() => setRetryRequest(current => current + 1)}
         onFilterChange={handleFilterChange}
         onDiscoveredToken={result => {
           if (scopeInvalidated.current) return 'Account changed'
