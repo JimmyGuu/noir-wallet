@@ -418,6 +418,26 @@ test('releases inputs when self-change PSBT construction fails', async () => {
   ])
 })
 
+test('releases inputs if repeated previous transaction data exceeds the PSBT limit', async () => {
+  const { funding, state } = context()
+  funding.addOutput(funding.outs[0].script, funding.outs[0].value)
+  funding.setWitness(0, [Buffer.alloc(760_000)])
+  const observation = state.observations[0]
+  observation.utxos = [0, 1].map(outputIndex => ({
+    ...observation.utxos[0],
+    transactionId: funding.getId(),
+    outputIndex
+  }))
+  const testHarness = harness({
+    discovery: state,
+    rawTransactions: [[funding.getId(), funding.toHex()]]
+  })
+  const plan = testHarness.coordinator.prepare(prepareInput(testHarness, { mode: 'max' }))
+  await expect(plan.then(() => 'prepared')).rejects.toThrow(/PSBT exceeds/)
+  expect(testHarness.calls.filter(([name]) => name === 'raw-transaction')).toHaveLength(1)
+  expect(testHarness.calls).toContainEqual(['release-inputs', transactionId])
+})
+
 test('does not hide failed input cleanup after preparation aborts', async () => {
   const testHarness = harness({ changeOutputPosition: 'middle', releaseThrows: true })
 

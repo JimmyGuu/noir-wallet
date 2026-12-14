@@ -2,6 +2,7 @@ import { address, networks, payments, Psbt, Transaction } from 'bitcoinjs-lib'
 import { Buffer } from 'buffer'
 import {
   BITCOIN_MAINNET_CHAIN_ID,
+  BITCOIN_MAXIMUM_PSBT_BASE64_LENGTH,
   BITCOIN_MAXIMUM_SELECTION_UTXOS,
   bitcoinDustSats,
   detectBitcoinAddressType,
@@ -18,7 +19,6 @@ import {
 
 const BITCOIN_RBF_SEQUENCE = 0xfffffffd
 const MAXIMUM_LOCK_TIME = 0x7fffffff
-const MAXIMUM_PSBT_BASE64_LENGTH = 2_000_000
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -63,7 +63,7 @@ export function parseBitcoinPsbt(value: unknown, chainId: PreparedBitcoinPsbt['c
   if (
     typeof value !== 'string' ||
     value.length === 0 ||
-    value.length > MAXIMUM_PSBT_BASE64_LENGTH ||
+    value.length > BITCOIN_MAXIMUM_PSBT_BASE64_LENGTH ||
     value.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
   ) {

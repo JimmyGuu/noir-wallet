@@ -4,6 +4,7 @@ import { Buffer } from 'buffer'
 import type { DerivedBitcoinAddress } from '@/core/chains/bitcoin'
 import {
   BITCOIN_MAINNET_CHAIN_ID,
+  BITCOIN_MAXIMUM_PSBT_BASE64_LENGTH,
   BITCOIN_MAXIMUM_SELECTION_UTXOS,
   bitcoinAccountRootFromPath,
   bitcoinDustSats,
@@ -480,7 +481,12 @@ export function buildBitcoinPsbt(input: BuildBitcoinPsbtInput): PreparedBitcoinP
 
   const psbt = new Psbt({ network: bitcoinNetwork(selection.chainId) })
   psbt.setVersion(2).setLocktime(lockTime)
+  let previousBytes = 0
   for (const utxo of selection.selectedUtxos) {
+    previousBytes += previousTransactions.get(utxo.transactionId)?.byteLength() ?? 0
+    if (previousBytes > (BITCOIN_MAXIMUM_PSBT_BASE64_LENGTH / 4) * 3) {
+      failInvalidBitcoinTransaction('Bitcoin PSBT exceeds the size limit')
+    }
     addInput(psbt, selection, utxo, masterFingerprint, previousTransactions)
   }
 
@@ -507,6 +513,10 @@ export function buildBitcoinPsbt(input: BuildBitcoinPsbtInput): PreparedBitcoinP
   if (changeOutputPosition === 'last' && changeOutput) psbt.addOutput(changeOutput)
 
   const unsignedTransaction = Transaction.fromBuffer(psbt.data.globalMap.unsignedTx.toBuffer())
+  const psbtBase64 = psbt.toBase64()
+  if (psbtBase64.length > BITCOIN_MAXIMUM_PSBT_BASE64_LENGTH) {
+    failInvalidBitcoinTransaction('Bitcoin PSBT exceeds the size limit')
+  }
   const recipientOutputIndex = changeOutputPosition === 'first' ? 1 : 0
   const changeOutputIndex =
     changeOutputPosition === null ? null : changeOutputPosition === 'first' ? 0 : 1
@@ -515,7 +525,7 @@ export function buildBitcoinPsbt(input: BuildBitcoinPsbtInput): PreparedBitcoinP
     chainId: selection.chainId,
     accountIndex: selection.accountIndex,
     addressType: selection.addressType,
-    psbtBase64: psbt.toBase64(),
+    psbtBase64,
     unsignedTransactionId: unsignedTransaction.getId(),
     transactionVersion: 2,
     lockTime,
