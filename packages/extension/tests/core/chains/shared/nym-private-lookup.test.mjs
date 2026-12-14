@@ -454,6 +454,13 @@ for (const [directGroup, historyRoute, statusRoute] of [
     ])
     assert.equal(history.status, historyRoute === 'relay' ? 'error' : 'notfound')
     assert.equal(status.status, statusRoute === 'relay' ? 'error' : 'notfound')
+    const local = { rpcUrl: 'https://localhost:9067' }
+    const category = historyRoute === 'relay' ? 'transparentHistory' : 'transactionLookup'
+    const localResult = await lookupTransaction(local, TXID, undefined, category)
+    assert.equal(localResult.status, 'notfound')
+    assert.deepEqual(calls.slice(2), [
+      ['direct', `${local.rpcUrl}/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTransaction`]
+    ])
   })
 }
 

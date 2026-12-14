@@ -5398,7 +5398,7 @@ test.describe('confidential funding persisted recovery', () => {
     return { h, plan, evmSigner, oldPayload: row.signedPayload }
   }
 
-  async function nearUnshieldRecovery(appFees) {
+  async function nearUnshieldRecovery(appFees, minAmountOut = '980') {
     const { h, plan, evmSigner, oldPayload } = await stuckNearUnshield(60_000)
     const newDeposit = 'c'.repeat(64)
     const deadline = new Date(120_000).toISOString()
@@ -5429,7 +5429,7 @@ test.describe('confidential funding persisted recovery', () => {
         quote: {
           amountIn: input.amountRaw,
           amountOut: '990',
-          minAmountOut: '980',
+          minAmountOut,
           depositAddress: newDeposit,
           deadline
         }
@@ -5504,11 +5504,12 @@ test.describe('confidential funding persisted recovery', () => {
   }
 
   test('requires a new review if NEAR unshield recovery changes a fee or its recipient', async () => {
-    for (const platform of [
-      { ...reviewedNearFees[1], fee: 11 },
-      { ...reviewedNearFees[1], recipient: 'other.near' }
+    for (const [platform, minimum] of [
+      [{ ...reviewedNearFees[1], fee: 11 }, '980'],
+      [{ ...reviewedNearFees[1], fee: 11 }, '979'],
+      [{ ...reviewedNearFees[1], recipient: 'other.near' }, '980']
     ]) {
-      const { h, plan, signs } = await nearUnshieldRecovery([reviewedNearFees[0], platform])
+      const { h, plan, signs } = await nearUnshieldRecovery([reviewedNearFees[0], platform], minimum)
       const result = await h.restart().continuePlan(plan.planId)
       expect(result).toMatchObject({ phase: 'failed', errorStatus: 'QUOTE_CHANGED' })
       expect(signs).toHaveLength(0)

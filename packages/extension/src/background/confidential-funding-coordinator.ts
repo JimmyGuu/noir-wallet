@@ -5596,12 +5596,7 @@ export class ConfidentialFundingCoordinator {
     for (const row of targets) {
       const quote = await this.quoteBound(this.directSpendQuoteInput(plan, viewer))
       const order = quote.oneClickOrder
-      if (
-        !order ||
-        !confidentialOwnerOrderMatches(quote, viewer) ||
-        BigInt(quote.quote.amountOut) < BigInt(plan.minimumOutputRaw) ||
-        BigInt(quote.quote.minAmountOut) < BigInt(plan.minimumOutputRaw)
-      ) {
+      if (!order || !confidentialOwnerOrderMatches(quote, viewer)) {
         await this.scheduleMonitoring()
         return { action: 'wait' }
       }
@@ -5633,6 +5628,13 @@ export class ConfidentialFundingCoordinator {
             errorStatus: 'QUOTE_CHANGED'
           })
         }
+      }
+      if (
+        BigInt(quote.quote.amountOut) < BigInt(plan.minimumOutputRaw) ||
+        BigInt(quote.quote.minAmountOut) < BigInt(plan.minimumOutputRaw)
+      ) {
+        await this.scheduleMonitoring()
+        return { action: 'wait' }
       }
       const identity = await this.requirePlanIdentity(plan)
       const signingChainId = this.directSpendSigningChainId(plan)

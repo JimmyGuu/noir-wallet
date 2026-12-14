@@ -15,6 +15,7 @@ import {
   type NymRelayResponse
 } from '../core/nym/private-fetch-relay.ts'
 import { traceNymRequest } from '../core/nym/route-log.ts'
+import { classifyNymRequest } from '../core/nym/route-policy.ts'
 import { readNymRouting } from '../infrastructure/chains/nym-private-broadcast-preferences.ts'
 import { FetchHttpError, fetchJsonWithTimeout, jsonRequestInit } from './fetch-utils.ts'
 import type { NetworkConfig } from '@/config/networks'
@@ -94,7 +95,10 @@ async function transactionHeightTransport(category: NymRouteCategory) {
   const routing = await readNymRouting()
   const group = NYM_CATEGORY_GROUPS[category]
   const fetcher = createNymRoutedFetch(nymDirectFetch, {
-    classify: () => ({ route: 'nym', kind: category, group }) as const,
+    classify: request => {
+      const decision = classifyNymRequest(request)
+      return decision.route === 'direct' ? decision : { ...decision, kind: category, group }
+    },
     readRouting: async () => routing,
     tunnelFetch: nymPrivateFetch,
     trace: traceNymRequest
