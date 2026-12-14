@@ -10,7 +10,7 @@ import {
   getBundledInitialProductAssetDefinitions,
   getZcashChainId
 } from '../../../../src/core/chains/registry/index'
-import { readZcashPortfolioSource } from '../../../../src/infrastructure/chains/zcash/zcash-balance-reader'
+import { readZcashPortfolioSource } from '../../../../src/infrastructure/chains/zcash/index'
 import { getZcashPrivacyBalanceDisplay } from '../../../../src/popup/services/asset-detail-balance'
 
 const chainId = getZcashChainId('mainnet')

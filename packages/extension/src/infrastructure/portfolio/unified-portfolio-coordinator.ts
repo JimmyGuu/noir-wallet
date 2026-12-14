@@ -12,7 +12,7 @@ import {
 import type { ActiveEvmPortfolioSource } from '@/infrastructure/chains/evm'
 import type { ActiveBitcoinPortfolioSource } from '@/infrastructure/chains/bitcoin'
 import type { ActiveSingleChainPortfolioSource } from './single-chain-portfolio-coordinator'
-import { readZcashPortfolioSource } from '@/infrastructure/chains/zcash'
+import { zcashChainModule } from '@/infrastructure/chains/zcash'
 import type { StorageV2GenerationId, StorageV2ReadRepository } from '@/ports/repositories'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 
@@ -225,7 +225,7 @@ export class UnifiedPortfolioCoordinator {
       sources.push(
         atSynchronousStage('zcash-source', () => {
           const state = this.options.readZcashState({ ...scope, chainId: zcashAccount.chain.id })
-          return readZcashPortfolioSource({
+          return zcashChainModule.portfolio.readSource({
             chainId: zcashAccount.chain.id,
             chainAccount: zcashAccount.chainAccount,
             chains: this.options.chains,

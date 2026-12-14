@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
-import { attestZcashLightwalletdEndpoint } from '../../../../src/infrastructure/chains/zcash/zcash-network-attestation'
+import { attestZcashLightwalletdEndpoint } from '../../../../src/infrastructure/chains/zcash/index'
 
 function lightwalletdInfoResponse(chainName) {
   const name = new TextEncoder().encode(chainName)

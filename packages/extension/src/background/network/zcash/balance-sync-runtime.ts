@@ -1,7 +1,7 @@
 import { FOREGROUND_ZCASH_PROBE_PORT } from '@/config/extension'
 import { WALLET_CONFIG } from '@/config/wallet'
 import { isAccountNetworkEnabled } from '@/core/wallet/account-network-selection'
-import { fetchZcashChainTip } from '@/infrastructure/chains/zcash/zcash-chain-tip'
+import { zcashChainModule } from '@/infrastructure/chains/zcash'
 import { DedupPromise } from '@/lib/async-utils'
 import { hasWalletDb } from '@/lib/indexed-db'
 import { DEFAULT_NETWORK, getNetworkConfig, getZcashRpcPoolKey } from '@/lib/runtime-network'
@@ -135,7 +135,7 @@ async function requestPeriodicBalanceSync(
       }
       try {
         networkHeight = await probe.run(
-          () => fetchZcashChainTip(currentNetwork, rpcConfig),
+          () => zcashChainModule.chainTip.read(currentNetwork, rpcConfig),
           height => {
             routineTip = { key, height, observedAt: Date.now() }
           }

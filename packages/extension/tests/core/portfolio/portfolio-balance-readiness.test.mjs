@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  buildPortfolioReadModel,
-  parsePortfolioReadModel
-} from '../../../src/core/portfolio/index'
+import { buildPortfolioReadModel, parsePortfolioReadModel } from '../../../src/core/portfolio/index'
 import {
   createAssetRegistry,
   createEvmBitcoinChainRegistry,
@@ -12,7 +9,7 @@ import {
   getBundledInitialProductAssetDefinitions,
   getZcashChainId
 } from '../../../src/core/chains/registry/index'
-import { readZcashPortfolioSource } from '../../../src/infrastructure/chains/zcash/zcash-balance-reader'
+import { readZcashPortfolioSource } from '../../../src/infrastructure/chains/zcash/index'
 import { EvmPortfolioCoordinator } from '../../../src/infrastructure/chains/evm/evm-portfolio-coordinator'
 import { getPortfolioChainBalanceStatus } from '../../../src/popup/services/portfolio-presentation'
 

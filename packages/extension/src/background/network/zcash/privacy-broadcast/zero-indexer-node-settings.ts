@@ -1,6 +1,5 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { attestZcashLightwalletdEndpoint } from '@/infrastructure/chains/zcash/zcash-network-attestation'
-import { probeZeroIndexerEndpoint } from '@/infrastructure/chains/zcash/zero-indexer-probe'
+import { zcashChainModule } from '@/infrastructure/chains/zcash'
 import {
   readZeroIndexerEnabled,
   ZERO_INDEXER_NODES_STORAGE_KEY,
@@ -54,7 +53,7 @@ async function verifyZcashRpcEndpoint(
   network: ZeroIndexerNetwork
 ): Promise<number> {
   const started = performance.now()
-  await attestZcashLightwalletdEndpoint({ baseUrl: endpoint.url, network })
+  await zcashChainModule.endpoint.attest({ baseUrl: endpoint.url, network })
   return Math.max(0, Math.round(performance.now() - started))
 }
 
@@ -233,7 +232,7 @@ async function refreshZeroIndexerNodeStatus(): Promise<ZeroIndexerNodeStatus> {
       try {
         const latencyMs = endpoint.id.startsWith('custom:')
           ? await verifyZcashRpcEndpoint(endpoint, network)
-          : await probeZeroIndexerEndpoint(endpoint.url)
+          : await zcashChainModule.zeroIndexer.probe(endpoint.url)
         return { endpoint, index, probe: { status: 'ok' as const, latencyMs } }
       } catch {
         return { endpoint, index, probe: { status: 'unreachable' as const } }

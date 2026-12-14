@@ -1,5 +1,6 @@
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import type { ChainFamily } from '@/core/chains/registry/capabilities'
+import type { PortfolioSourceSnapshot } from '@/core/portfolio'
 
 export type ChainModuleFamily = Exclude<ChainFamily, 'tron'>
 
@@ -40,8 +41,8 @@ export interface ChainMonitor {
   handleAlarm(): Promise<unknown>
 }
 
-export interface ChainPortfolioContributor {
-  readonly [name: string]: unknown
+export interface ChainPortfolioContributor<TRead = unknown> {
+  readSource(input: TRead): PortfolioSourceSnapshot
 }
 
 export interface ChainActivityContributor {
@@ -50,14 +51,23 @@ export interface ChainActivityContributor {
 
 export interface ChainModule<
   F extends ChainModuleFamily = ChainModuleFamily,
-  TAttest extends readonly unknown[] = readonly unknown[]
+  TAttest extends readonly unknown[] = readonly unknown[],
+  TPortfolioRead = unknown,
+  TChainTip extends readonly unknown[] = readonly unknown[],
+  TZeroIndexerProbe extends readonly unknown[] = readonly unknown[]
 > {
   readonly family: F
   readonly featureFlag: ChainFeatureFlagValue
   readonly endpoint?: {
     attest(...input: TAttest): Promise<void>
   }
-  readonly portfolio?: ChainPortfolioContributor
+  readonly portfolio?: ChainPortfolioContributor<TPortfolioRead>
+  readonly chainTip?: {
+    read(...input: TChainTip): Promise<number>
+  }
+  readonly zeroIndexer?: {
+    probe(...input: TZeroIndexerProbe): Promise<number>
+  }
   readonly activity?: ChainActivityContributor
   readonly monitor?: {
     readonly alarm: string
