@@ -1,37 +1,42 @@
 /**
  * /BN254Monitor's post-quantum tab (?view=pq): where Noir already signs with
- * post-quantum keys, then how far each chain has got in replacing its elliptic-curve signatures.
- * The table lists the chains in Noir and those coming soon; every other chain PQ Tracker follows
- * folds into one line until asked for. The stages, the corrections and the rules for Noir's own
+ * post-quantum keys, then how far each chain has got in replacing its elliptic-curve signatures,
+ * on PQ Tracker's eight parts. Every chain PQ Tracker follows is listed, Noir's first, then those
+ * coming soon; a filter and a search narrow the list, and a chain opens to what works today, where
+ * it is heading, its next milestone and its sources. The stages, the corrections and the rules for Noir's own
  * status are in privacy/pq.ts; the figures come with the rest of the market document, and the
  * snapshot saved with the site stands in until the privacy-data Worker answers.
  */
-import { useId, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { formatDay } from './privacy/format'
 import {
+  METRIC_LABELS,
   NU8_EXPECTED,
   NU8_HEIGHT,
   PQTRACKER_CHAINS,
   STAGE_LABELS,
   ZIP_2005_URL,
-  accountStages,
   applyOverrides,
   evmAccounts,
+  furthestStage,
   groupChains,
+  matchesPqSearch,
   partLabel,
   quantumSafeZec,
   schemeFamilies,
   stageStep,
-  type PqSide,
+  type PqScope,
   type QuantumSafeZec
 } from './privacy/pq'
 import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from './privacy/pq-snapshot'
 import {
+  PQ_METRICS,
   PQ_STAGES,
   type BonsaiFlags,
   type MarketDocument,
   type PqChain,
   type PqData,
+  type PqMetric,
   type PqPart
 } from './privacy/types'
 
@@ -39,6 +44,12 @@ import {
 const STALE_AFTER_MS = 7 * 24 * 60 * 60_000
 /** Schemes a row names before "+N" */
 const SCHEMES_SHOWN = 2
+
+const SCOPES: readonly (readonly [PqScope, string])[] = [
+  ['all', 'All'],
+  ['noir', 'In Noir'],
+  ['soon', 'Coming soon']
+]
 
 const ZEC_TAG: Readonly<Record<QuantumSafeZec, string>> = {
   'before-nu8': 'With NU8',
@@ -96,9 +107,9 @@ function evmText(data: PqData): string {
   return `Noir signs with secp256k1 ECDSA, as every EVM wallet does. ${stages}.`
 }
 
-function Meter({ step, follows = false }: { step: number; follows?: boolean }) {
+function Meter({ step, kind }: { step: number; kind?: 'follow' | 'na' }) {
   return (
-    <span className={`pd-pq-meter s${step}${follows ? ' is-follow' : ''}`} aria-hidden="true">
+    <span className={`pd-pq-meter s${step}${kind ? ` is-${kind}` : ''}`} aria-hidden="true">
       {PQ_STAGES.map((stage, index) => (
         <i key={stage} className={index < step ? 'on' : undefined} />
       ))}
@@ -106,71 +117,156 @@ function Meter({ step, follows = false }: { step: number; follows?: boolean }) {
   )
 }
 
-function Part({ part, side }: { part: PqPart; side: PqSide }) {
-  const step = stageStep(part, side)
-  const done = side === 'consensus' && part === 'not-applicable'
-  const quiet = part === 'follows-l1' || (part === 'not-applicable' && !done)
+function Part({ part, metric }: { part: PqPart; metric: PqMetric }) {
+  const done = metric === 'consensus' && part === 'not-applicable'
+  const na = part === 'not-applicable' && !done
+  const quiet = na || part === 'follows-l1'
   return (
     <span className="pd-pq-part">
-      <span className="pd-pq-k">{side === 'accounts' ? 'Accounts' : 'Consensus'}</span>
-      {quiet && part !== 'follows-l1' ? null : (
-        <Meter step={step} follows={part === 'follows-l1'} />
-      )}
-      <span className={done ? 'pd-pq-st is-done' : quiet ? 'pd-pq-st is-quiet' : 'pd-pq-st'}>
-        {partLabel(part, side)}
+      <span className="pd-pq-k">{METRIC_LABELS[metric]}</span>
+      <Meter
+        step={stageStep(part, metric)}
+        kind={part === 'follows-l1' ? 'follow' : na ? 'na' : undefined}
+      />
+      <span
+        className={done ? 'pd-pq-st is-done' : quiet ? 'pd-pq-st is-quiet' : 'pd-pq-st'}
+        title={partLabel(part, metric)}
+      >
+        {partLabel(part, metric)}
       </span>
     </span>
   )
 }
 
-function ChainRow({ chain }: { chain: PqChain }) {
+function Schemes({ chain }: { chain: PqChain }) {
   const schemes = schemeFamilies(chain.schemes)
   const extra = schemes.length - SCHEMES_SHOWN
+  if (schemes.length === 0) return <span className="pd-pq-none">No scheme named yet</span>
   return (
-    <li className="pd-pq-row">
-      <span className="pd-pq-chain">
-        <a href={`${PQTRACKER_CHAINS}${chain.id}/`} target="_blank" rel="noopener noreferrer">
-          {chain.name}
-        </a>
-        <small>
-          {chain.symbol} · {chain.layer}
-        </small>
-      </span>
-      <span className="pd-pq-scheme">
-        <span className="pd-pq-k">Post-quantum scheme</span>
-        {schemes.length === 0 ? (
-          <span className="pd-pq-none">None named yet</span>
-        ) : (
-          <>
-            {schemes.slice(0, SCHEMES_SHOWN).join(', ')}
-            {extra > 0 ? <span className="pd-pq-none"> +{extra}</span> : null}
-          </>
-        )}
-      </span>
-      <Part part={chain.accounts} side="accounts" />
-      <Part part={chain.consensus} side="consensus" />
-      <span className="pd-pq-next">
-        <span className="pd-pq-k">Next milestone</span>
-        {chain.next.label ? (
-          <>
-            <b>{chain.next.label}</b>
-            <small>{chain.next.date ?? 'No date set'}</small>
-          </>
-        ) : (
-          <b>{chain.next.date ?? 'No date set'}</b>
-        )}
-      </span>
+    <>
+      {schemes.slice(0, SCHEMES_SHOWN).join(', ')}
+      {extra > 0 ? <span className="pd-pq-none"> +{extra}</span> : null}
+    </>
+  )
+}
+
+/** What a chain opens to: what works today, where it is heading, the milestone and the sources */
+function ChainDetails({ chain, id }: { chain: PqChain; id: string }) {
+  return (
+    <div className="pd-pq-detail" id={id}>
+      <div>
+        <p className="pd-k">Usable today</p>
+        <p>{chain.usable ?? 'PQ Tracker has no note on this yet.'}</p>
+        <p className="pd-k pd-k-gap">Direction</p>
+        <p>{chain.direction ?? 'PQ Tracker has no note on this yet.'}</p>
+      </div>
+      <div>
+        <p className="pd-k">Next milestone</p>
+        <p>
+          <b>{chain.next.label ?? chain.next.date ?? 'No date set'}</b>
+          {chain.next.label ? ` · ${chain.next.date ?? 'No date set'}` : null}
+        </p>
+        {chain.next.deliverable ? <p>{chain.next.deliverable}</p> : null}
+        <p className="pd-k pd-k-gap">Post-quantum schemes</p>
+        <p>{chain.schemes.length > 0 ? chain.schemes.join(', ') : 'None named yet'}</p>
+      </div>
+      <div>
+        <p className="pd-k">Sources</p>
+        <ul className="pd-src">
+          {chain.sources.map(source => (
+            <li key={source.url}>
+              <a href={source.url} target="_blank" rel="noopener noreferrer">
+                {source.label}
+              </a>
+              {source.date ? <span className="pd-pq-none"> · {formatDay(source.date)}</span> : null}
+            </li>
+          ))}
+          <li>
+            <a href={`${PQTRACKER_CHAINS}${chain.id}/`} target="_blank" rel="noopener noreferrer">
+              Every source on PQ Tracker
+            </a>
+          </li>
+        </ul>
+        <p className="pd-verified">Checked by PQ Tracker {formatDay(chain.checked)}</p>
+      </div>
+    </div>
+  )
+}
+
+function ChainRow({
+  chain,
+  open,
+  onToggle
+}: {
+  chain: PqChain
+  open: boolean
+  onToggle: () => void
+}) {
+  const detailId = `pq-${chain.id}-details`
+  return (
+    <li className={`pd-pq-item${open ? ' is-open' : ''}`}>
+      <button
+        type="button"
+        className="pd-pq-row"
+        aria-expanded={open}
+        aria-controls={detailId}
+        onClick={onToggle}
+      >
+        <span className="pd-pq-chain">
+          <b>{chain.name}</b>
+          <small>
+            {chain.symbol} · {chain.layer} · Furthest: {STAGE_LABELS[furthestStage(chain)]}
+          </small>
+          <small className="pd-pq-scheme">
+            <Schemes chain={chain} />
+          </small>
+        </span>
+        <span className="pd-pq-parts">
+          {PQ_METRICS.map(metric => (
+            <Part key={metric} part={chain.parts[metric]} metric={metric} />
+          ))}
+        </span>
+        <span className="pd-pq-next">
+          <span className="pd-pq-k">Next milestone</span>
+          {chain.next.label ? (
+            <>
+              <b>{chain.next.label}</b>
+              <small>{chain.next.date ?? 'No date set'}</small>
+            </>
+          ) : (
+            <b>{chain.next.date ?? 'No date set'}</b>
+          )}
+        </span>
+        <span className="pd-chev" aria-hidden="true" />
+      </button>
+      {open ? <ChainDetails chain={chain} id={detailId} /> : null}
     </li>
   )
 }
 
 export function PqReadiness({ market, now }: { market: MarketDocument; now: number }) {
-  const otherId = useId()
-  const [showOther, setShowOther] = useState(false)
+  const [scope, setScope] = useState<PqScope>('all')
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
   const { data, applied } = applyOverrides(market.pq ?? PQ_SNAPSHOT)
   const bonsai = market.bonsai ?? BONSAI_SNAPSHOT
   const zcash = quantumSafeZec(market.zecstats?.height ?? null, bonsai)
   const { noir, soon, other } = groupChains(data)
+  const groups = useMemo(
+    () =>
+      [
+        { title: 'In Noir', chains: noir, scopes: ['all', 'noir'] },
+        { title: 'Coming soon to Noir', chains: soon, scopes: ['all', 'soon'] },
+        { title: 'Other chains', chains: other, scopes: ['all'] }
+      ]
+        .filter(group => group.scopes.includes(scope))
+        .map(group => ({
+          title: group.title,
+          chains: group.chains.filter(chain => matchesPqSearch(chain, query))
+        }))
+        .filter(group => group.chains.length > 0),
+    [noir, soon, other, scope, query]
+  )
   const stale = now - Date.parse(data.fetchedAt) > STALE_AFTER_MS
   return (
     <section id="post-quantum" className="wrap-n pd-title pd-pq" aria-labelledby="pd-pq-title">
@@ -220,53 +316,73 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
         ))}
       </p>
 
-      <div className="pd-pq-row pd-pq-head" aria-hidden="true">
-        <span>Chain</span>
-        <span>Post-quantum scheme</span>
-        <span>Accounts</span>
-        <span>Consensus</span>
-        <span>Next milestone</span>
-      </div>
-      <h3 className="pd-pq-group">In Noir</h3>
-      <ul className="pd-pq-rows">
-        {noir.map(chain => (
-          <ChainRow key={chain.id} chain={chain} />
-        ))}
-      </ul>
-      <h3 className="pd-pq-group">Coming soon to Noir</h3>
-      <ul className="pd-pq-rows">
-        {soon.map(chain => (
-          <ChainRow key={chain.id} chain={chain} />
-        ))}
-      </ul>
-      <div className="pd-pq-group pd-pq-fold">
-        <h3>
-          Other chains <small>{other.length} more, tracked by PQ Tracker</small>
-        </h3>
-        <p className="pd-pq-sum">
-          Accounts:{' '}
-          {accountStages(other).map(({ part, count }, index) => (
-            <span key={part}>
-              {index > 0 ? ' · ' : null}
-              <b>{count}</b> {partLabel(part, 'accounts').toLowerCase()}
-            </span>
+      <div className="pd-filters">
+        <div className="pd-chips" role="group" aria-label="Chains">
+          {SCOPES.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`pd-chip${scope === key ? ' is-on' : ''}`}
+              aria-pressed={scope === key}
+              onClick={() => setScope(key)}
+            >
+              {label}
+              <span>
+                {key === 'all' ? data.chains.length : key === 'noir' ? noir.length : soon.length}
+              </span>
+            </button>
           ))}
-        </p>
-        <button
-          type="button"
-          className="pd-link"
-          aria-expanded={showOther}
-          aria-controls={otherId}
-          onClick={() => setShowOther(open => !open)}
-        >
-          {showOther ? 'Show fewer' : `Show all ${other.length}`}
-        </button>
+        </div>
+        <div className="pd-tools">
+          <label className="pd-search">
+            <span className="sr-only">Search chains</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              type="search"
+              value={query}
+              placeholder="Search chain, symbol or scheme"
+              onChange={event => setQuery(event.target.value)}
+            />
+          </label>
+        </div>
       </div>
-      <ul id={otherId} className="pd-pq-rows" hidden={!showOther}>
-        {other.map(chain => (
-          <ChainRow key={chain.id} chain={chain} />
-        ))}
-      </ul>
+
+      {groups.length > 0 ? (
+        groups.map(group => (
+          <div key={group.title}>
+            <h3 className="pd-pq-group">
+              {group.title} <small>{group.chains.length}</small>
+            </h3>
+            <ul className="pd-pq-rows">
+              {group.chains.map(chain => (
+                <ChainRow
+                  key={chain.id}
+                  chain={chain}
+                  open={open === chain.id}
+                  onToggle={() => setOpen(current => (current === chain.id ? null : chain.id))}
+                />
+              ))}
+            </ul>
+          </div>
+        ))
+      ) : (
+        <div className="pd-empty">
+          <p>No chain matches this search.</p>
+          <button
+            type="button"
+            className="pd-link"
+            onClick={() => {
+              setQuery('')
+              setScope('all')
+            }}
+          >
+            Reset
+          </button>
+        </div>
+      )}
 
       <p className="pd-pq-source">
         Stages and milestones:{' '}

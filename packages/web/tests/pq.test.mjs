@@ -14,8 +14,10 @@ import {
   accountStages,
   applyOverrides,
   evmAccounts,
+  furthestStage,
   groupChains,
   isDay,
+  matchesPqSearch,
   parseBonsai,
   parsePqTracker,
   partLabel,
@@ -26,6 +28,7 @@ import {
   stageStep
 } from '../src/home/privacy/pq.ts'
 import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from '../src/home/privacy/pq-snapshot.ts'
+import { PQ_METRICS } from '../src/home/privacy/types.ts'
 
 const AT = '2026-12-14T10:00:00.000Z'
 const NO_NEEDS = { defillama: [], coingecko: [], zecstats: false, flows: [] }
@@ -41,7 +44,16 @@ function trackerChain(id, accounts, consensus, extra = {}) {
     symbol: id.slice(0, 3).toUpperCase(),
     layer: ['base', 'arbitrum', 'polygon', 'starknet'].includes(id) ? 'l2' : 'l1',
     lastVerified: '2026-12-14',
-    components: { accounts: { stage: accounts }, consensus: { stage: consensus } },
+    components: {
+      accounts: { stage: accounts },
+      consensus: { stage: consensus },
+      legacyRetirement: { stage: 'research' },
+      appsAndContracts: { stage: 'research' },
+      dataLayer: { stage: 'not-applicable' },
+      proofsAndPrivacy: { stage: 'research' },
+      bridgesAndSettlement: { stage: 'research' },
+      network: { stage: 'research' }
+    },
     keys: { pqSchemes: [{ name: 'ML-DSA-65', family: 'lattice' }] },
     nextMilestone: { shortLabel: 'None', dateLabel: 'No date set' },
     ...extra
@@ -61,7 +73,22 @@ function tracker(extraChains = []) {
             { name: 'SLH-DSA-SHA2-128s' }
           ]
         },
-        nextMilestone: { shortLabel: 'Joint devnet & PQ goal', dateLabel: '14 Dec 2026 / Q1 2027' }
+        nextMilestone: {
+          shortLabel: 'Joint devnet & PQ goal',
+          dateLabel: '14 Dec 2026 / Q1 2027',
+          deliverable: 'A joint devnet with post-quantum signatures.'
+        },
+        usableToday: 'Nothing on Mainnet yet.',
+        pqDirection: '  Hash-based   signatures first. ',
+        sources: [
+          { label: 'Roadmap', url: 'https://example.com/roadmap', date: '2026-12-01' },
+          { label: 'No link', url: 'javascript:alert(1)' },
+          { label: 'Devnet', url: 'https://example.com/devnet', date: 'soon' },
+          ...Array.from({ length: 8 }, (_, index) => ({
+            label: `More ${index}`,
+            url: `https://example.com/${index}`
+          }))
+        ]
       }),
       trackerChain('bnb-chain', 'devnet-verified', 'devnet-verified'),
       trackerChain('base', 'research-only', 'l1-dependent'),
@@ -94,21 +121,45 @@ test('PQ Tracker’s chains are read into the stages the page shows', () => {
     name: 'Ethereum',
     symbol: 'ETH',
     layer: 'L1',
-    accounts: 'devnet',
-    consensus: 'devnet',
+    parts: {
+      accounts: 'devnet',
+      consensus: 'devnet',
+      legacy: 'research',
+      apps: 'research',
+      data: 'not-applicable',
+      proofs: 'research',
+      bridges: 'research',
+      network: 'research'
+    },
     schemes: ['leanSPHINCS', 'ML-DSA-44', 'ML-DSA-65', 'SLH-DSA-SHA2-128s'],
-    next: { label: 'Joint devnet & PQ goal', date: '14 Dec 2026 / Q1 2027' },
+    next: {
+      label: 'Joint devnet & PQ goal',
+      date: '14 Dec 2026 / Q1 2027',
+      deliverable: 'A joint devnet with post-quantum signatures.'
+    },
+    usable: 'Nothing on Mainnet yet.',
+    direction: 'Hash-based signatures first.',
+    // Only https links, at most five; a date that is not a day is dropped
+    sources: [
+      { label: 'Roadmap', url: 'https://example.com/roadmap', date: '2026-12-01' },
+      { label: 'Devnet', url: 'https://example.com/devnet', date: null },
+      { label: 'More 0', url: 'https://example.com/0', date: null },
+      { label: 'More 1', url: 'https://example.com/1', date: null },
+      { label: 'More 2', url: 'https://example.com/2', date: null }
+    ],
     checked: '2026-12-14'
   })
-  assert.equal(chain('base').accounts, 'research')
-  assert.equal(chain('base').consensus, 'follows-l1')
+  assert.equal(chain('base').parts.accounts, 'research')
+  assert.equal(chain('base').parts.consensus, 'follows-l1')
   assert.equal(chain('base').layer, 'L2')
-  assert.equal(chain('zcash').consensus, 'not-applicable')
-  assert.equal(chain('near').accounts, 'mainnet')
+  assert.equal(chain('zcash').parts.consensus, 'not-applicable')
+  assert.equal(chain('near').parts.accounts, 'mainnet')
+  assert.equal(chain('kaia').usable, null)
+  assert.deepEqual(chain('kaia').sources, [])
   assert.deepEqual(chain('arbitrum').schemes, [])
   // A milestone with no name keeps its date; "Next, no date set" reads as no date
-  assert.deepEqual(chain('kaia').next, { label: null, date: 'No date set' })
-  assert.deepEqual(chain('polygon').next, { label: null, date: 'No date set' })
+  assert.deepEqual(chain('kaia').next, { label: null, date: 'No date set', deliverable: null })
+  assert.deepEqual(chain('polygon').next, { label: null, date: 'No date set', deliverable: null })
   // A long text from the source is cut rather than stretching the table
   const long = parsePqTracker(
     tracker([trackerChain('tezos', 'research', 'research', { name: 'T'.repeat(300) })]),
@@ -116,6 +167,24 @@ test('PQ Tracker’s chains are read into the stages the page shows', () => {
   )
   assert.ok(long.chains.at(-1).name.length <= 120)
   assert.ok(long.chains.at(-1).name.endsWith('…'))
+})
+
+test('a chain without one of the eight parts is refused', () => {
+  const partial = trackerChain('tezos', 'research', 'research')
+  delete partial.components.network
+  assert.equal(parsePqTracker(tracker([partial]), AT), null)
+})
+
+test('a chain’s furthest stage skips parts with nothing to replace, and search reads names and schemes', () => {
+  const data = parsePqTracker(tracker(), AT)
+  const chain = id => data.chains.find(item => item.id === id)
+  // Zcash's consensus has nothing to replace; its accounts are on a public testnet
+  assert.equal(furthestStage(chain('zcash')), 'public-testnet')
+  assert.equal(furthestStage(chain('kaia')), 'research')
+  assert.ok(matchesPqSearch(chain('ethereum'), 'eth'))
+  assert.ok(matchesPqSearch(chain('ethereum'), 'sphincs'))
+  assert.ok(matchesPqSearch(chain('kaia'), '  '))
+  assert.ok(!matchesPqSearch(chain('kaia'), 'sphincs'))
 })
 
 test('a file with a stage we do not know, a missing chain of ours or a repeated id is refused', () => {
@@ -135,7 +204,18 @@ test('a file with a stage we do not know, a missing chain of ours or a repeated 
 test('stored stages and flags survive a round trip and anything else is refused', () => {
   const data = parsePqTracker(tracker(), AT)
   assert.deepEqual(readPq(JSON.parse(JSON.stringify(data))), data)
-  assert.equal(readPq({ ...data, chains: [{ ...data.chains[0], accounts: 'soon' }] }), null)
+  const first = data.chains[0]
+  assert.equal(
+    readPq({ ...data, chains: [{ ...first, parts: { ...first.parts, accounts: 'soon' } }] }),
+    null
+  )
+  assert.equal(
+    readPq({
+      ...data,
+      chains: [{ ...first, sources: [{ label: 'x', url: 'http://x', date: null }] }]
+    }),
+    null
+  )
   assert.equal(readPq(null), null)
   const flags = parseBonsai(
     { chains: [{ id: 'zcash-mainnet', bonsaiEnabled: { chromeStore: false, nonStore: true } }] },
@@ -248,8 +328,8 @@ test('a correction changes only the stage it names, and says so', () => {
   }
   const { data: corrected, applied } = applyOverrides(data, [override])
   assert.deepEqual(applied, [override])
-  assert.equal(corrected.chains.find(chain => chain.id === 'polygon').accounts, 'devnet')
-  assert.equal(data.chains.find(chain => chain.id === 'polygon').accounts, 'research')
+  assert.equal(corrected.chains.find(chain => chain.id === 'polygon').parts.accounts, 'devnet')
+  assert.equal(data.chains.find(chain => chain.id === 'polygon').parts.accounts, 'research')
   // Once PQ Tracker agrees, the correction does nothing
   const agreed = applyOverrides(corrected, [override])
   assert.deepEqual(agreed.applied, [])
@@ -260,7 +340,7 @@ test('every correction names a chain, a stage, a primary source and the day it w
   const ids = new Set(PQ_SNAPSHOT.chains.map(chain => chain.id))
   for (const override of PQ_OVERRIDES) {
     assert.ok(ids.has(override.chain), override.chain)
-    assert.ok(['accounts', 'consensus'].includes(override.part), override.part)
+    assert.ok(PQ_METRICS.includes(override.part), override.part)
     assert.ok(new URL(override.source).protocol === 'https:', override.source)
     assert.ok(isDay(override.checked), override.checked)
   }

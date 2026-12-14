@@ -250,6 +250,35 @@ export const PQ_STAGES: readonly PqStage[] = [
  */
 export type PqPart = PqStage | 'not-applicable' | 'follows-l1'
 
+/** The eight parts of a chain PQ Tracker grades, in its order */
+export type PqMetric =
+  | 'accounts'
+  | 'consensus'
+  | 'legacy'
+  | 'apps'
+  | 'data'
+  | 'proofs'
+  | 'bridges'
+  | 'network'
+export const PQ_METRICS: readonly PqMetric[] = [
+  'accounts',
+  'consensus',
+  'legacy',
+  'apps',
+  'data',
+  'proofs',
+  'bridges',
+  'network'
+]
+
+/** A source PQ Tracker cites for a chain */
+export interface PqSource {
+  readonly label: string
+  readonly url: string
+  /** YYYY-MM-DD, when the source gives one */
+  readonly date: string | null
+}
+
 /** A chain's post-quantum progress, as PQ Tracker grades it */
 export interface PqChain {
   /** PQ Tracker's id, also its page: pqtracker.xyz/chains/<id>/ */
@@ -257,13 +286,22 @@ export interface PqChain {
   readonly name: string
   readonly symbol: string
   readonly layer: 'L1' | 'L2'
-  /** Whether users can move their funds to post-quantum signatures through their wallets */
-  readonly accounts: PqPart
-  /** Whether validators sign with post-quantum keys */
-  readonly consensus: PqPart
+  /** Where each part stands; accounts is whether users can move funds to post-quantum signatures */
+  readonly parts: Readonly<Record<PqMetric, PqPart>>
   /** The post-quantum signature schemes the chain has chosen or proposed */
   readonly schemes: readonly string[]
-  readonly next: { readonly label: string | null; readonly date: string | null }
+  readonly next: {
+    readonly label: string | null
+    readonly date: string | null
+    /** What the milestone is meant to deliver */
+    readonly deliverable: string | null
+  }
+  /** What a user can do about quantum risk on the chain today */
+  readonly usable: string | null
+  /** Where the chain's post-quantum work is heading */
+  readonly direction: string | null
+  /** The first few sources PQ Tracker cites; its chain page has the rest */
+  readonly sources: readonly PqSource[]
   /** When PQ Tracker last checked the chain against its primary sources, YYYY-MM-DD */
   readonly checked: string
 }

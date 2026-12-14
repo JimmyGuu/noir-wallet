@@ -929,78 +929,98 @@ button.pd-row:focus-visible {
   align-items: center;
   gap: 6px;
 }
+.pd-pq .pd-filters {
+  margin-bottom: 4px;
+}
 .pd-pq-rows {
   margin: 0;
   padding: 0;
   list-style: none;
 }
+.pd-pq-item {
+  border-bottom: 1px solid var(--hair);
+}
+.pd-pq-item.is-open,
+.pd-pq-row:hover {
+  background: var(--row);
+}
+/* A chain: its name, its eight parts in two rows of four, its next milestone */
 .pd-pq-row {
   display: grid;
-  grid-template-columns: 1.3fr 1.4fr 1.5fr 1.5fr 2.2fr;
-  gap: 16px;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 190px) 16px;
+  gap: 24px;
   align-items: center;
-  padding: 12px 8px;
-  border-bottom: 1px solid var(--hair);
+  width: 100%;
+  padding: 16px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: 14px;
+  text-align: left;
+  cursor: pointer;
 }
-.pd-pq-head {
-  padding: 0 8px 12px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  color: var(--mute);
+.pd-pq-row:focus-visible {
+  outline-offset: -2px;
+}
+.pd-pq-item.is-open .pd-chev::before {
+  transform: translateY(1px) rotate(-135deg);
 }
 .pd-pq-group {
   margin: 0;
-  padding: 22px 8px 8px;
+  padding: 26px 8px 10px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
   font-weight: 600;
   color: var(--sub);
 }
 .pd-pq-group small {
-  margin-left: 8px;
+  margin-left: 6px;
   font-size: 13px;
   font-weight: 400;
   color: var(--mute);
 }
-.pd-pq-chain a,
+.pd-pq-chain b,
 .pd-pq-chain small,
 .pd-pq-next b,
 .pd-pq-next small {
   display: block;
 }
-.pd-pq-chain a {
-  color: #fff;
+.pd-pq-chain b {
+  font-size: 15px;
   font-weight: 500;
+  color: #fff;
 }
 .pd-pq-chain small,
 .pd-pq-next small {
+  margin-top: 3px;
   font-size: 12px;
   color: var(--mute);
 }
-.pd-pq-next b {
-  font-weight: 500;
-}
-.pd-pq-scheme {
-  font-size: 13px;
+.pd-pq-chain .pd-pq-scheme {
   color: var(--sub);
+}
+.pd-pq-next b {
+  font-size: 13px;
+  font-weight: 500;
 }
 .pd-pq-none {
   color: var(--mute);
 }
-.pd-pq-part {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.pd-pq-parts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
 }
-/* Each cell names its column for screen readers; phones show the names, as there is no header */
+.pd-pq-part {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
 .pd-pq-k {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+  display: block;
+  font-size: 11px;
+  color: var(--mute);
 }
 .pd-pq-meter {
   display: inline-flex;
@@ -1031,14 +1051,16 @@ button.pd-row:focus-visible {
 .pd-pq-meter.s6 i.on {
   background: var(--mint);
 }
-.pd-pq-meter.is-follow i {
+.pd-pq-meter:is(.is-follow, .is-na) i {
   height: 4px;
   border: 1px dashed #4a4a4a;
   background: none;
 }
 .pd-pq-st {
-  font-size: 13px;
+  overflow: hidden;
+  font-size: 12px;
   color: var(--sub);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .pd-pq-st.is-done {
@@ -1047,32 +1069,30 @@ button.pd-row:focus-visible {
 .pd-pq-st.is-quiet {
   color: var(--mute);
 }
-.pd-pq-fold {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 24px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--hair);
+.pd-pq-detail {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 36px;
+  padding: 4px 8px 26px;
 }
-.pd-pq-fold h3 {
+.pd-pq-detail p {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-.pd-pq-sum {
-  flex: 1;
-  margin: 0;
-  font-weight: 400;
-  color: var(--mute);
-}
-.pd-pq-sum b {
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--sub);
 }
-.pd-pq-fold .pd-link {
-  margin-top: 0;
-  font-size: 13px;
+.pd-pq-detail p + p:not(.pd-k) {
+  margin-top: 6px;
+}
+.pd-pq-detail .pd-k {
+  margin-bottom: 6px;
+}
+.pd-pq-detail .pd-k-gap {
+  margin-top: 18px;
+}
+.pd-pq-detail b {
+  font-weight: 500;
+  color: #fff;
 }
 .pd-pq-source {
   margin-top: 28px;
@@ -1080,75 +1100,63 @@ button.pd-row:focus-visible {
   line-height: 1.6;
   color: var(--mute);
 }
+@media (max-width: 1199px) {
+  .pd-pq-row {
+    grid-template-columns: minmax(0, 170px) minmax(0, 1fr) 16px;
+  }
+  .pd-pq-next {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .pd-pq-row .pd-chev {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
 @media (max-width: 999px) {
   .pd-pq-answers {
     grid-template-columns: 1fr;
     gap: 20px;
   }
+  .pd-pq-detail {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pd-pq-detail > :last-child {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 759px) {
-  .pd-pq-head {
-    display: none;
-  }
   .pd-pq-row {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px 12px;
-    padding: 14px 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 16px 0;
+  }
+  .pd-pq-next {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .pd-pq-row .pd-chev {
+    display: none;
   }
   .pd-pq-group {
     padding-right: 0;
     padding-left: 0;
   }
-  .pd-pq-chain {
-    display: flex;
-    grid-column: 1 / -1;
-    align-items: baseline;
-    gap: 8px;
+  .pd-pq-parts {
+    gap: 10px 8px;
   }
-  .pd-pq-chain a,
-  .pd-pq-chain small {
-    display: inline;
+  .pd-pq-meter {
+    gap: 1px;
   }
-  .pd-pq-scheme {
-    display: none;
+  .pd-pq-meter i {
+    width: 8px;
   }
-  .pd-pq-part {
-    flex-wrap: wrap;
-    gap: 4px 8px;
+  .pd-pq-st {
+    font-size: 11px;
   }
-  .pd-pq-part .pd-pq-k,
-  .pd-pq-next .pd-pq-k {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip: auto;
-    white-space: normal;
-    font-size: 12px;
-    color: var(--mute);
-  }
-  .pd-pq-part .pd-pq-k {
-    flex-basis: 100%;
-  }
-  .pd-pq-next {
-    display: flex;
-    grid-column: 1 / -1;
-    flex-wrap: wrap;
-    gap: 0 8px;
-    font-size: 13px;
-  }
-  .pd-pq-next b,
-  .pd-pq-next small {
-    display: inline;
-  }
-  .pd-pq-next small {
-    font-size: 13px;
-  }
-  .pd-pq-sum {
-    flex-basis: 100%;
-    order: 2;
-  }
-  .pd-pq-fold .pd-link {
-    order: 3;
+  .pd-pq-detail {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 0 0 22px;
   }
 }

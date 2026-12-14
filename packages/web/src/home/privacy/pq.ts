@@ -14,11 +14,14 @@
  * globals.
  */
 import {
+  PQ_METRICS,
   PQ_STAGES,
   type BonsaiFlags,
   type PqChain,
   type PqData,
+  type PqMetric,
   type PqPart,
+  type PqSource,
   type PqStage
 } from './types'
 
@@ -69,17 +72,43 @@ const TRACKER_STAGES: Readonly<Record<string, PqPart>> = {
   'not-applicable': 'not-applicable'
 }
 
-const PARTS: ReadonlySet<string> = new Set<PqPart>([...PQ_STAGES, 'not-applicable', 'follows-l1'])
-/** Longer text from a source is cut, so a stray paragraph cannot stretch the table */
-const MAX_TEXT = 120
+/** PQ Tracker's names for the eight parts, in its JSON */
+const TRACKER_PARTS: Readonly<Record<PqMetric, string>> = {
+  accounts: 'accounts',
+  consensus: 'consensus',
+  legacy: 'legacyRetirement',
+  apps: 'appsAndContracts',
+  data: 'dataLayer',
+  proofs: 'proofsAndPrivacy',
+  bridges: 'bridgesAndSettlement',
+  network: 'network'
+}
 
-export type PqSide = 'accounts' | 'consensus'
+/** The parts as the page names them */
+export const METRIC_LABELS: Readonly<Record<PqMetric, string>> = {
+  accounts: 'Accounts',
+  consensus: 'Consensus',
+  legacy: 'Legacy keys',
+  apps: 'Apps',
+  data: 'Data',
+  proofs: 'Proofs',
+  bridges: 'Bridges',
+  network: 'Network'
+}
+
+const PARTS: ReadonlySet<string> = new Set<PqPart>([...PQ_STAGES, 'not-applicable', 'follows-l1'])
+/** Longer names from a source are cut, so a stray paragraph cannot stretch the table */
+const MAX_TEXT = 120
+/** The details a chain opens to are cut at this length */
+const MAX_DETAIL = 1000
+/** Sources kept per chain; PQ Tracker's chain page lists them all */
+const SOURCES_KEPT = 5
 
 /** A stage checked against a primary source and found out of date on PQ Tracker */
 export interface PqOverride {
   /** PQ Tracker's chain id */
   readonly chain: string
-  readonly part: PqSide
+  readonly part: PqMetric
   readonly stage: PqPart
   /** The primary source that shows the stage */
   readonly source: string
@@ -106,11 +135,36 @@ export function isDay(value: unknown): value is string {
   )
 }
 
-function text(value: unknown): string | null {
+function text(value: unknown, max = MAX_TEXT): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.replace(/\s+/g, ' ').trim()
   if (trimmed === '') return null
-  return trimmed.length > MAX_TEXT ? `${trimmed.slice(0, MAX_TEXT - 1).trimEnd()}…` : trimmed
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd()}…` : trimmed
+}
+
+function detail(value: unknown): string | null {
+  return text(value, MAX_DETAIL)
+}
+
+function isHttps(value: unknown): value is string {
+  return typeof value === 'string' && /^https:\/\/[^\s]+$/.test(value)
+}
+
+function trackerSources(value: unknown): PqSource[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .flatMap(source => {
+      if (!isRecord(source) || !isHttps(source.url)) return []
+      const label = text(source.label)
+      return label
+        ? [{ label, url: source.url, date: isDay(source.date) ? source.date : null }]
+        : []
+    })
+    .slice(0, SOURCES_KEPT)
+}
+
+function isNullableText(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
 }
 
 function isPart(value: unknown): value is PqPart {
@@ -128,8 +182,10 @@ function trackerChain(value: unknown): PqChain | null {
   const id = value.id
   const name = text(value.name)
   const symbol = text(value.symbol)
-  const accounts = trackerStage(value.components.accounts)
-  const consensus = trackerStage(value.components.consensus)
+  const components = value.components
+  const parts = Object.fromEntries(
+    PQ_METRICS.map(metric => [metric, trackerStage(components[TRACKER_PARTS[metric]])])
+  ) as Record<PqMetric, PqPart | null>
   if (
     typeof id !== 'string' ||
     !/^[a-z0-9-]+$/.test(id) ||
@@ -137,8 +193,7 @@ function trackerChain(value: unknown): PqChain | null {
     !symbol ||
     (value.layer !== 'l1' && value.layer !== 'l2') ||
     !isDay(value.lastVerified) ||
-    !accounts ||
-    !consensus
+    PQ_METRICS.some(metric => parts[metric] === null)
   ) {
     return null
   }
@@ -157,13 +212,16 @@ function trackerChain(value: unknown): PqChain | null {
     name,
     symbol,
     layer: value.layer === 'l1' ? 'L1' : 'L2',
-    accounts,
-    consensus,
+    parts: parts as Record<PqMetric, PqPart>,
     schemes,
     next: {
       label: label === 'None' ? null : label,
-      date: date && /^next, no date set$/i.test(date) ? 'No date set' : date
+      date: date && /^next, no date set$/i.test(date) ? 'No date set' : date,
+      deliverable: detail(milestone.deliverable)
     },
+    usable: detail(value.usableToday),
+    direction: detail(value.pqDirection),
+    sources: trackerSources(value.sources),
     checked: value.lastVerified
   }
 }
@@ -206,26 +264,47 @@ export function readPq(value: unknown): PqData | null {
       typeof chain.name !== 'string' ||
       typeof chain.symbol !== 'string' ||
       (chain.layer !== 'L1' && chain.layer !== 'L2') ||
-      !isPart(chain.accounts) ||
-      !isPart(chain.consensus) ||
+      !isRecord(chain.parts) ||
+      !PQ_METRICS.every(metric => isPart((chain.parts as Record<string, unknown>)[metric])) ||
       !Array.isArray(chain.schemes) ||
       !chain.schemes.every(scheme => typeof scheme === 'string') ||
       !isRecord(chain.next) ||
-      (chain.next.label !== null && typeof chain.next.label !== 'string') ||
-      (chain.next.date !== null && typeof chain.next.date !== 'string') ||
+      !isNullableText(chain.next.label) ||
+      !isNullableText(chain.next.date) ||
+      !isNullableText(chain.next.deliverable) ||
+      !isNullableText(chain.usable) ||
+      !isNullableText(chain.direction) ||
+      !Array.isArray(chain.sources) ||
+      !chain.sources.every(
+        source =>
+          isRecord(source) &&
+          typeof source.label === 'string' &&
+          isHttps(source.url) &&
+          (source.date === null || isDay(source.date))
+      ) ||
       !isDay(chain.checked)
     ) {
       return null
     }
+    const parts = chain.parts as Record<PqMetric, PqPart>
     chains.push({
       id: chain.id,
       name: chain.name,
       symbol: chain.symbol,
       layer: chain.layer,
-      accounts: chain.accounts,
-      consensus: chain.consensus,
+      parts: Object.fromEntries(PQ_METRICS.map(metric => [metric, parts[metric]])) as Record<
+        PqMetric,
+        PqPart
+      >,
       schemes: chain.schemes as string[],
-      next: { label: chain.next.label, date: chain.next.date },
+      next: {
+        label: chain.next.label,
+        date: chain.next.date,
+        deliverable: chain.next.deliverable
+      },
+      usable: chain.usable,
+      direction: chain.direction,
+      sources: (chain.sources as PqSource[]).map(({ label, url, date }) => ({ label, url, date })),
       checked: chain.checked
     })
   }
@@ -288,8 +367,8 @@ export function applyOverrides(
   const chains = data.chains.map(chain => {
     let next = chain
     for (const override of overrides) {
-      if (override.chain === chain.id && next[override.part] !== override.stage) {
-        next = { ...next, [override.part]: override.stage }
+      if (override.chain === chain.id && next.parts[override.part] !== override.stage) {
+        next = { ...next, parts: { ...next.parts, [override.part]: override.stage } }
         applied.push(override)
       }
     }
@@ -302,14 +381,14 @@ export function applyOverrides(
  * How far a part has got, from 0 (follows Ethereum, or nothing to show) to 6 (on by default). A
  * consensus with nothing to replace is already post-quantum, so it counts as done.
  */
-export function stageStep(part: PqPart, side: PqSide): number {
-  if (part === 'not-applicable') return side === 'consensus' ? PQ_STAGES.length : 0
+export function stageStep(part: PqPart, metric: PqMetric): number {
+  if (part === 'not-applicable') return metric === 'consensus' ? PQ_STAGES.length : 0
   if (part === 'follows-l1') return 0
   return PQ_STAGES.indexOf(part) + 1
 }
 
-export function partLabel(part: PqPart, side: PqSide): string {
-  if (part === 'not-applicable') return side === 'consensus' ? 'Already PQ' : 'Not applicable'
+export function partLabel(part: PqPart, metric: PqMetric): string {
+  if (part === 'not-applicable') return metric === 'consensus' ? 'Already PQ' : 'Not applicable'
   if (part === 'follows-l1') return 'Follows L1'
   return STAGE_LABELS[part]
 }
@@ -329,8 +408,8 @@ export function groupChains(data: PqData): PqGroups {
     .filter(chain => !listed.has(chain.id))
     .sort(
       (a, b) =>
-        stageStep(b.accounts, 'accounts') - stageStep(a.accounts, 'accounts') ||
-        stageStep(b.consensus, 'consensus') - stageStep(a.consensus, 'consensus') ||
+        stageStep(b.parts.accounts, 'accounts') - stageStep(a.parts.accounts, 'accounts') ||
+        stageStep(b.parts.consensus, 'consensus') - stageStep(a.parts.consensus, 'consensus') ||
         a.name.localeCompare(b.name, 'en')
     )
   return { noir: pick(NOIR_CHAINS), soon: pick(COMING_SOON), other }
@@ -339,7 +418,9 @@ export function groupChains(data: PqData): PqGroups {
 /** How many chains have their accounts at each stage, furthest along first */
 export function accountStages(chains: readonly PqChain[]): { part: PqPart; count: number }[] {
   const counts = new Map<PqPart, number>()
-  for (const chain of chains) counts.set(chain.accounts, (counts.get(chain.accounts) ?? 0) + 1)
+  for (const chain of chains) {
+    counts.set(chain.parts.accounts, (counts.get(chain.parts.accounts) ?? 0) + 1)
+  }
   return [...counts]
     .map(([part, count]) => ({ part, count }))
     .sort((a, b) => stageStep(b.part, 'accounts') - stageStep(a.part, 'accounts'))
@@ -350,11 +431,40 @@ export function evmAccounts(data: PqData): { part: PqPart; chains: PqChain[] }[]
   const groups = new Map<PqPart, PqChain[]>()
   for (const id of NOIR_EVM_CHAINS) {
     const chain = data.chains.find(candidate => candidate.id === id)
-    if (chain) groups.set(chain.accounts, [...(groups.get(chain.accounts) ?? []), chain])
+    if (chain) {
+      groups.set(chain.parts.accounts, [...(groups.get(chain.parts.accounts) ?? []), chain])
+    }
   }
   return [...groups]
     .map(([part, chains]) => ({ part, chains }))
     .sort((a, b) => stageStep(b.part, 'accounts') - stageStep(a.part, 'accounts'))
+}
+
+/**
+ * The furthest stage any part of a chain has reached, as PQ Tracker's "highest stage": a part
+ * with nothing to replace or one that follows Ethereum does not count
+ */
+export function furthestStage(chain: PqChain): PqStage {
+  let best = 0
+  for (const metric of PQ_METRICS) {
+    const part = chain.parts[metric]
+    if (part !== 'not-applicable' && part !== 'follows-l1') {
+      best = Math.max(best, PQ_STAGES.indexOf(part))
+    }
+  }
+  return PQ_STAGES[best]
+}
+
+/** Which chains the table shows */
+export type PqScope = 'all' | 'noir' | 'soon'
+
+/** Whether a chain matches a search: its name, symbol or a post-quantum scheme */
+export function matchesPqSearch(chain: PqChain, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return true
+  return [chain.name, chain.symbol, ...chain.schemes].some(value =>
+    value.toLowerCase().includes(needle)
+  )
 }
 
 /**

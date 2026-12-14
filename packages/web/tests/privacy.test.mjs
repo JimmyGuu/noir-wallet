@@ -101,10 +101,21 @@ const PQ = {
       name: 'Zcash',
       symbol: 'ZEC',
       layer: 'L1',
-      accounts: 'public-testnet',
-      consensus: 'not-applicable',
+      parts: {
+        accounts: 'public-testnet',
+        consensus: 'not-applicable',
+        legacy: 'draft-spec',
+        apps: 'not-applicable',
+        data: 'not-applicable',
+        proofs: 'draft-spec',
+        bridges: 'research',
+        network: 'public-testnet'
+      },
       schemes: ['Bonsai'],
-      next: { label: 'NU8 on Mainnet', date: '17 Dec 2026 (expected)' },
+      next: { label: 'NU8 on Mainnet', date: '17 Dec 2026 (expected)', deliverable: null },
+      usable: 'Bonsai addresses on Testnet.',
+      direction: null,
+      sources: [{ label: 'ZIP 280', url: 'https://zips.z.cash/zip-0280', date: null }],
       checked: '2026-12-14'
     }
   ]
