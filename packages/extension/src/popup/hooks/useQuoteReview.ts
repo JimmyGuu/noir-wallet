@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  beginQuoteReviewSession,
   canReviewQuote,
   compareQuoteTerms,
   isQuoteReviewAccepted,
@@ -40,8 +41,8 @@ export function useQuoteReview() {
 
   const begin = useCallback(
     (scope: string, baseline: QuoteTerms, indicativeQuoteHandle?: string) => {
-      if (current.current?.scope !== scope)
-        update({ scope, baseline, indicativeQuoteHandle, candidate: null })
+      const next = beginQuoteReviewSession(current.current, scope, baseline, indicativeQuoteHandle)
+      if (next !== current.current) update(next)
     },
     [update]
   )

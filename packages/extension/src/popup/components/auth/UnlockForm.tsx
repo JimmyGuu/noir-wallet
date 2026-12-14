@@ -16,10 +16,20 @@ import {
   getUnlockFailureFeedback,
   type UnlockFeedback
 } from '@/popup/services/unlock-failure-message'
-import { useOnboardingTranslation } from '../onboarding/useOnboardingTranslation'
-import { useTranslation } from '@/popup/i18n'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation, type MessageKey, type Translator } from '@/i18n'
+import type { WalletLocale } from '@/i18n/locale'
+import { onboardingMessages } from '@/i18n/messages/onboarding'
 import { BlockingWalletFailure } from '../shell/BlockingWalletFailure'
+
+const onboardingEnglish = new Map<string, string>(
+  Object.entries(onboardingMessages).map(([key, value]) => [value[0], key])
+)
+
+function unlockErrorText(message: string, locale: WalletLocale, t: Translator): string {
+  if (locale === 'en') return message
+  const key = onboardingEnglish.get(message)
+  return key ? t(`onboarding.${key}` as MessageKey) : t('onboarding.retryUnlock')
+}
 
 interface UnlockFormProps {
   onUnlockSuccess?: () => void | Promise<void>
@@ -44,8 +54,7 @@ export function UnlockForm({
   description,
   headerContent
 }: UnlockFormProps) {
-  const { t, locale, errorText } = useOnboardingTranslation()
-  const { t: shellText } = useTranslation(shellMessages, locale)
+  const { t, locale } = useTranslation()
   const { replace } = useNavigate()
   const [password, setPassword] = useState('')
   const [feedback, setFeedback] = useState<UnlockFeedback | null>(null)
@@ -135,7 +144,7 @@ export function UnlockForm({
   const handleUnlock = async () => {
     if (isLoading || isAccountLocked) return
     if (!password) {
-      setFeedback({ kind: 'password', message: t('emptyPassword') })
+      setFeedback({ kind: 'password', key: 'onboarding.emptyPassword' })
       return
     }
 
@@ -165,20 +174,8 @@ export function UnlockForm({
       } else if (result.isLocked) {
         setIsAccountLocked(true)
         setLockRemainingSeconds(Math.ceil((result.lockRemainingMs || 0) / 1000))
-        setFeedback({ kind: 'password', message: t('tooManyAttempts') })
       } else {
-        const failure = getUnlockFailureFeedback(result)
-        const message =
-          result.failure === 'credential_missing'
-            ? t('missingCredential')
-            : result.failure === 'credential_invalid'
-              ? t('invalidCredential')
-              : result.failure === 'operation_failed'
-                ? t('unlockFailed')
-                : result.remainingAttempts !== undefined && result.remainingAttempts <= 2
-                  ? t('remainingAttempts', { count: result.remainingAttempts })
-                  : t('incorrectPassword')
-        setFeedback({ kind: failure.kind, message })
+        setFeedback(getUnlockFailureFeedback(result))
       }
     } catch (err) {
       const restored = await Promise.race([
@@ -193,7 +190,7 @@ export function UnlockForm({
       }
       setFeedback({
         kind: 'form',
-        message: errorText(classifyError(err).userMessage, 'unlockFailed')
+        message: unlockErrorText(classifyError(err).userMessage, locale, t)
       })
     } finally {
       setIsLoading(false)
@@ -202,17 +199,16 @@ export function UnlockForm({
 
   const handleForgotPassword = async () => {
     const confirmed = await openModal<boolean>({
-      title: t('resetWallet'),
-      lang: locale,
-      closeLabel: shellText('close'),
+      title: t('onboarding.resetWallet'),
+      closeLabel: t('common.close'),
       body: resolve => (
         <div className="space-y-4">
           <div className="space-y-2">
-            <p className="text-sm text-muted">{t('resetRestore')}</p>
-            <p className="text-sm text-muted">{t('resetRemovesWallet')}</p>
+            <p className="text-sm text-muted">{t('onboarding.resetRemovesWallet')}</p>
+            <p className="text-sm text-muted">{t('onboarding.resetRestore')}</p>
           </div>
 
-          <WarningBox>{t('resetWarning')}</WarningBox>
+          <WarningBox>{t('onboarding.resetWarning')}</WarningBox>
 
           <DialogFooter className="pt-2">
             <Button
@@ -221,7 +217,7 @@ export function UnlockForm({
                 resolve(false)
               }}
             >
-              {t('cancel')}
+              {t('common.cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -229,7 +225,7 @@ export function UnlockForm({
                 resolve(true)
               }}
             >
-              {t('resetWallet')}
+              {t('onboarding.resetWallet')}
             </Button>
           </DialogFooter>
         </div>
@@ -243,7 +239,7 @@ export function UnlockForm({
         await zcashWalletRuntimeClient.reset()
         replace('/onboarding')
       } catch {
-        setFeedback({ kind: 'form', message: t('resetFailed') })
+        setFeedback({ kind: 'form', key: 'onboarding.resetFailed' })
       } finally {
         setIsLoading(false)
       }
@@ -253,15 +249,17 @@ export function UnlockForm({
   if (walletUpgradeFailed) {
     return (
       <BlockingWalletFailure
-        title={t('upgradeFailed')}
-        description={upgradeFailureDetail ?? t('upgradeLocked')}
-        assurance={t('upgradeAssurance')}
+        title={t('onboarding.upgradeFailed')}
+        description={upgradeFailureDetail ?? t('onboarding.upgradeLocked')}
+        assurance={t('onboarding.upgradeAssurance')}
         isRetrying={isLoading}
-        retryLabel={t('retry')}
+        retryLabel={t('common.retry')}
         onRetry={handleUnlock}
       />
     )
   }
+  const feedbackText =
+    feedback && 'key' in feedback ? t(feedback.key, feedback.values) : feedback?.message
 
   return (
     <div className="flex flex-col h-full">
@@ -270,12 +268,12 @@ export function UnlockForm({
 
         {showWalletIcon && !headerContent && (
           <div className="mb-6">
-            <img src={WalletIcon} alt={t('wallet')} />
+            <img src={WalletIcon} alt={t('onboarding.wallet')} />
           </div>
         )}
 
         <h1 className="text-lg font-semibold text-center mb-2">
-          {title ?? t('enterPasswordTitle')}
+          {title ?? t('onboarding.enterPasswordTitle')}
         </h1>
         {description && (
           <p className="text-sm text-muted-foreground text-center mb-6">{description}</p>
@@ -286,14 +284,14 @@ export function UnlockForm({
             <PasswordInput
               value={password}
               onChange={setPassword}
-              placeholder={t('enterPassword')}
-              error={feedback?.kind === 'password' ? feedback.message : undefined}
+              placeholder={t('onboarding.enterPassword')}
+              error={feedback?.kind === 'password' ? feedbackText : undefined}
               onEnter={handleUnlock}
               disabled={isAccountLocked || isLoading}
             />
             <div role="status">
               {feedback?.kind === 'form' && (
-                <p className="mt-2 text-sm text-muted-foreground">{feedback.message}</p>
+                <p className="mt-2 text-sm text-muted-foreground">{feedbackText}</p>
               )}
             </div>
           </div>
@@ -302,7 +300,7 @@ export function UnlockForm({
             <div className="p-3 bg-destructive/10 rounded-lg border border-destructive/20">
               <p className="text-sm text-destructive text-center">
                 <span aria-hidden="true">🔒 </span>
-                {t('lockCountdown', { seconds: lockRemainingSeconds })}
+                {t('onboarding.lockCountdown', { seconds: lockRemainingSeconds })}
               </p>
             </div>
           )}
@@ -318,7 +316,7 @@ export function UnlockForm({
               disabled={isLoading}
               className="flex-1 h-[45px]"
             >
-              {t('cancel')}
+              {t('common.cancel')}
             </Button>
           )}
           <Button
@@ -327,7 +325,9 @@ export function UnlockForm({
             isLoading={isLoading}
             className={`h-[45px] ${showCancelButton ? 'flex-1' : 'w-full'}`}
           >
-            {isAccountLocked ? t('lockedButton', { seconds: lockRemainingSeconds }) : t('unlock')}
+            {isAccountLocked
+              ? t('onboarding.lockedButton', { seconds: lockRemainingSeconds })
+              : t('onboarding.unlock')}
           </Button>
         </div>
 
@@ -336,7 +336,7 @@ export function UnlockForm({
             onClick={handleForgotPassword}
             className="w-full text-center text-sm text-primary hover:text-primary/80 transition-colors py-2 disabled:pointer-events-none disabled:opacity-50"
           >
-            {t('forgotPassword')}
+            {t('onboarding.forgotPassword')}
           </button>
         )}
       </div>

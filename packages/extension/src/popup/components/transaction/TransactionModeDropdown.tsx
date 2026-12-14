@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import { Icon } from '@iconify/react'
 import type { BalanceDomain } from '@/popup/components/account/BalanceDomainTabs'
 import {
@@ -36,9 +36,11 @@ export function TransactionModeDropdown<Mode extends string>({
   readonly onChange: (mode: Mode) => void
   readonly disabled?: boolean
 }) {
-  const { t } = useSendCopy()
-  const getLabel = (mode: Mode) =>
-    action === 'Swap' ? labels[mode] : mode === 'public' ? t('publicSend') : `${labels[mode]} Send`
+  const { t } = useTranslation()
+  const getLabel = (mode: Mode) => {
+    if (action !== 'Send') return labels[mode]
+    return mode === 'public' ? t('send.publicSend') : `${labels[mode]} Send`
+  }
   const title = getLabel(value)
 
   if (options.length < 2) return <span className="block truncate">{title}</span>
@@ -63,7 +65,7 @@ export function TransactionModeDropdown<Mode extends string>({
       <DropdownMenuContent
         align="center"
         className="min-w-44"
-        aria-label={action === 'Send' ? t('sendMode') : `${action} mode`}
+        aria-label={action === 'Send' ? t('send.sendMode') : `${action} mode`}
       >
         <DropdownMenuRadioGroup
           value={value}

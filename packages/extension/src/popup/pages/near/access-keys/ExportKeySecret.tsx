@@ -1,5 +1,4 @@
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { SecretTextBlock } from '@/popup/components/secret/SecretTextBlock'
 import { WarningBox } from '@/popup/components/ui/WarningBox'
 import { Button } from '@/popup/components/ui/button'
@@ -18,22 +17,22 @@ export function ExportKeySecret({
   readonly onVisibleChange: (visible: boolean) => void
   readonly onCopy: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const format = exportFormatKey(publicKey)
   return (
     <>
       <div className="page-content space-y-4">
-        <WarningBox>{t('exportWarning')}</WarningBox>
+        <WarningBox>{t('nearAccessKey.exportWarning')}</WarningBox>
         <SecretTextBlock
           value={privateKey}
           visible={visible}
           onVisibleChange={onVisibleChange}
-          formatLabel={format ? t(format) : undefined}
+          formatLabel={format ? t(`nearAccessKey.${format}`) : undefined}
         />
       </div>
       <div className="page-footer">
         <Button type="button" className="h-[45px] w-full" onClick={onCopy}>
-          {t('copyPrivateKey')}
+          {t('nearAccessKey.copyPrivateKey')}
         </Button>
       </div>
     </>

@@ -15,9 +15,21 @@ import { assertAccepted, unwrap, type RuntimeMessenger } from './transport'
 
 export function createEvmClient(send: RuntimeMessenger) {
   return Object.freeze({
-    getEvmTransactionPlan: async (quoteHandle: string): Promise<RheaSwapEvmTransactionPlan> =>
+    getEvmTransactionPlan: async (
+      quoteHandle: string,
+      options?: {
+        readonly binding?: RheaSwapTransactionBinding
+        readonly executionMode?: 'main' | 'private'
+      }
+    ): Promise<RheaSwapEvmTransactionPlan> =>
       unwrap(
-        await send({ type: 'swap/evm', action: 'plan', quoteHandle }),
+        await send({
+          type: 'swap/evm',
+          action: 'plan',
+          quoteHandle,
+          ...(options?.binding ? { binding: options.binding } : {}),
+          ...(options?.executionMode ? { executionMode: options.executionMode } : {})
+        }),
         parseRheaSwapEvmTransactionPlan
       ),
     getEvmSignaturePlan: async (quoteHandle: string): Promise<RheaSwapEvmSignaturePlan> =>

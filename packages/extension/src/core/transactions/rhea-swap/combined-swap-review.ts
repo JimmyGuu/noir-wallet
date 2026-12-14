@@ -10,6 +10,24 @@ export interface CombinedSwapFeeLimit {
   readonly maxFeePerGasWei: bigint
 }
 
+// The review screen reserves this before the post-approval swap gas is known.
+const UNESTIMATED_COMBINED_SWAP_GAS = 500_000n
+
+function positiveRaw(value: string | undefined): bigint | null {
+  if (value === undefined || !/^[1-9]\d*$/.test(value)) return null
+  const amount = BigInt(value)
+  return amount > 0n ? amount : null
+}
+
+export function reviewedCombinedSwapGasLimit(plan: {
+  readonly gasLimit?: string
+  readonly walletGasLimit?: string
+}): bigint {
+  return (
+    positiveRaw(plan.gasLimit) ?? positiveRaw(plan.walletGasLimit) ?? UNESTIMATED_COMBINED_SWAP_GAS
+  )
+}
+
 export function getCombinedApprovalReviewIssue({
   binding,
   quote,
@@ -74,11 +92,23 @@ export function assessCombinedSwapFee(
 }
 
 export function getReviewedCombinedSwapFeeLimit(
-  plan: RheaSwapEvmTransactionPlan,
+  plan: RheaSwapEvmTransactionPlan & { readonly walletGasLimit?: string },
   approval: EvmTransactionSummary['fields'],
   budgetWei: string
 ): CombinedSwapFeeLimit | null {
-  const fee = assessCombinedSwapFee(plan, approval, budgetWei)
+  const fee = assessCombinedSwapFee(
+    {
+      transaction: {
+        ...plan.transaction,
+        gasLimit: reviewedCombinedSwapGasLimit({
+          gasLimit: plan.transaction.gasLimit,
+          walletGasLimit: plan.walletGasLimit
+        }).toString()
+      }
+    },
+    approval,
+    budgetWei
+  )
   if (fee.kind !== 'combined') return null
   const { limit } = fee
   return limit.approvalFeeWei + limit.swapFeeWei === BigInt(budgetWei) ? limit : null

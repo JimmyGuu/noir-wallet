@@ -2,6 +2,7 @@ import * as secp256k1 from '@bitcoinerlab/secp256k1'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import { initEccLib, networks, payments } from 'bitcoinjs-lib'
+import { bitcoinFundingTransaction } from '../../../helpers/bitcoin-funding.ts'
 
 import { parseTransactionId } from '../../../../src/core/transactions/domain/index'
 import { BitcoinTransferPreparationCoordinator } from '../../../../src/infrastructure/chains/bitcoin/index'
@@ -37,6 +38,7 @@ function keyMaterial(digit, change, addressIndex) {
 
 function context() {
   const sender = keyMaterial(1, false, 0)
+  const funding = bitcoinFundingTransaction(sender.address)
   const unused = keyMaterial(2, false, 1)
   const discoveredChange = keyMaterial(3, true, 0)
   const recipient = keyMaterial(5, false, 0)
@@ -87,7 +89,7 @@ function context() {
     observations: [
       observation(sender.derived, true, [
         {
-          transactionId: 'a'.repeat(64),
+          transactionId: funding.getId(),
           outputIndex: 0,
           valueRaw: '100000',
           status: {
@@ -103,7 +105,7 @@ function context() {
     ],
     updatedAt: 2_000
   }
-  return { sender, recipient, chainAccount, state }
+  return { sender, recipient, chainAccount, state, funding }
 }
 
 function harness(options = {}) {
@@ -151,6 +153,15 @@ function harness(options = {}) {
       getFeeEstimates: async () => {
         if (options.feeEstimatesThrow) throw new Error('fee estimates must not be requested')
         return { 6: 2 }
+      },
+      getRawTransaction: async transactionId => {
+        calls.push(['raw-transaction', transactionId])
+        const rawTransactions = new Map(
+          options.rawTransactions ?? [[current.funding.getId(), current.funding.toHex()]]
+        )
+        const rawTransactionHex = rawTransactions.get(transactionId)
+        if (rawTransactionHex === undefined) throw new Error('missing Bitcoin previous transaction')
+        return rawTransactionHex
       }
     },
     inputReservations,
@@ -200,6 +211,7 @@ test('prepares a fee-bound PSBT from the active address and returns change to it
   expect(testHarness.calls.map(call => call[0])).toEqual([
     'derive-signer',
     'assert-chain',
+    'raw-transaction',
     'reserve-inputs'
   ])
   expect(() => parsePreparedBitcoinPsbt(plan.prepared)).not.toThrow()
@@ -209,6 +221,7 @@ test('spends Ledger receive children together and reserves a change child on the
   const baseline = context()
   const root = "m/84'/0'/5'"
   const second = keyMaterial(7, false, 1)
+  const secondFunding = bitcoinFundingTransaction(second.address)
   const change = keyMaterial(8, true, 1)
   const withRoot = derived => ({
     ...derived,
@@ -234,7 +247,7 @@ test('spends Ledger receive children together and reserves a change child on the
         activity: { confirmedTransactionCount: 1, mempoolTransactionCount: 0, used: true },
         utxos: [
           {
-            transactionId: 'c'.repeat(64),
+            transactionId: secondFunding.getId(),
             outputIndex: 0,
             valueRaw: '100000',
             status: {
@@ -272,6 +285,10 @@ test('spends Ledger receive children together and reserves a change child on the
   const changeCalls = []
   const testHarness = harness({
     discovery,
+    rawTransactions: [
+      [baseline.funding.getId(), baseline.funding.toHex()],
+      [secondFunding.getId(), secondFunding.toHex()]
+    ],
     derivedSigner: { ...withRoot(baseline.sender.derived), masterFingerprint: '0x01020304' },
     changeReservations: {
       reserve: async input => {
@@ -325,6 +342,7 @@ test('prepares Max without allocating a change address', async () => {
   expect(testHarness.calls.map(call => call[0])).toEqual([
     'derive-signer',
     'assert-chain',
+    'raw-transaction',
     'reserve-inputs'
   ])
 })
@@ -340,7 +358,7 @@ test('excludes inputs reserved by another transaction before coin selection', as
         addressType: 'p2wpkh',
         transactionId: 'transaction:bitcoin:other',
         state: 'committed',
-        outpoints: [{ transactionId: 'a'.repeat(64), outputIndex: 0 }],
+        outpoints: [{ transactionId: current.funding.getId(), outputIndex: 0 }],
         createdAt: 2_500,
         updatedAt: 2_500
       }
@@ -359,6 +377,7 @@ test('excludes inputs reserved by another transaction before coin selection', as
   expect(alreadyCommitted.calls.map(call => call[0])).toEqual([
     'derive-signer',
     'assert-chain',
+    'raw-transaction',
     'reserve-inputs'
   ])
 })
@@ -393,9 +412,30 @@ test('releases inputs when self-change PSBT construction fails', async () => {
   expect(testHarness.calls.map(call => call[0])).toEqual([
     'derive-signer',
     'assert-chain',
+    'raw-transaction',
     'reserve-inputs',
     'release-inputs'
   ])
+})
+
+test('releases inputs if repeated previous transaction data exceeds the PSBT limit', async () => {
+  const { funding, state } = context()
+  funding.addOutput(funding.outs[0].script, funding.outs[0].value)
+  funding.setWitness(0, [Buffer.alloc(760_000)])
+  const observation = state.observations[0]
+  observation.utxos = [0, 1].map(outputIndex => ({
+    ...observation.utxos[0],
+    transactionId: funding.getId(),
+    outputIndex
+  }))
+  const testHarness = harness({
+    discovery: state,
+    rawTransactions: [[funding.getId(), funding.toHex()]]
+  })
+  const plan = testHarness.coordinator.prepare(prepareInput(testHarness, { mode: 'max' }))
+  await expect(plan.then(() => 'prepared')).rejects.toThrow(/PSBT exceeds/)
+  expect(testHarness.calls.filter(([name]) => name === 'raw-transaction')).toHaveLength(1)
+  expect(testHarness.calls).toContainEqual(['release-inputs', transactionId])
 })
 
 test('does not hide failed input cleanup after preparation aborts', async () => {

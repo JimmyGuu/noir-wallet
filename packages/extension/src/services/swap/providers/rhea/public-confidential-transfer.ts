@@ -23,7 +23,10 @@ import type {
   NearIntentsViewer
 } from '@/services/clients/near-intents/types'
 import { backgroundSwapTokenCatalog } from '@/services/swap/token-catalog'
-import { confidentialQuoteAppFeeBps } from '@/core/transactions/confidential-funding'
+import {
+  confidentialQuoteAppFeeBps,
+  fingerprintConfidentialValue
+} from '@/core/transactions/confidential-funding'
 import {
   isEvmNativeQuoteAddress,
   resolveRheaSwapCanonicalAssetId
@@ -50,6 +53,7 @@ import type {
 } from '@/services/clients/near-intents/private/viewer'
 import {
   parseConfidentialNearIntentsStatus,
+  readConfidentialQuoteAppFees,
   type ConfidentialFundingApi
 } from '@/services/clients/near-intents/private/client'
 import type {
@@ -192,6 +196,9 @@ export class PublicConfidentialTransfer {
         estimatedOut: result.quote.amountOut,
         minAmountOut: result.quote.minAmountOut,
         appFeeBps: confidentialQuoteAppFeeBps(result),
+        appFeesFingerprint: await fingerprintConfidentialValue(
+          readConfidentialQuoteAppFees(result)
+        ),
         expiresAt: Date.parse(result.quote.deadline),
         bridge: {
           provider: NEAR_CONFIDENTIAL_BRIDGE,
@@ -272,7 +279,11 @@ export class PublicConfidentialTransfer {
     const { amountIn, amountOut, minAmountOut, depositAddress, depositMemo, timeEstimate } =
       result.quote
     const quotedFeeBps = quote.route.raw.appFeeBps
-    if (typeof quotedFeeBps === 'number' && quotedFeeBps !== confidentialQuoteAppFeeBps(result)) {
+    if (
+      quotedFeeBps !== confidentialQuoteAppFeeBps(result) ||
+      quote.route.raw.appFeesFingerprint !==
+        (await fingerprintConfidentialValue(readConfidentialQuoteAppFees(result)))
+    ) {
       throw new Error('Confidential transfer fees changed. Get a new quote.')
     }
     if (depositMemo || !depositAddress)

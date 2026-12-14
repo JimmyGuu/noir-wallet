@@ -473,21 +473,27 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     configurable: true,
     value: { request: async (_name, operation) => operation() }
   })
-  const api = new ConfidentialFundingApi('', '')
+  const api = new ConfidentialFundingApi('', { send: 'send-token', swap: 'swap-token' })
   Date.now = () => originalNow() + clockOffsetMs
   globalThis.fetch = async (url, init) => {
     if (url === `${ONE_CLICK_API_URL}/quote`) {
       const quoteRequest = JSON.parse(init.body)
+      const fee = new Headers(init.headers).get('Authentication') === 'Bearer swap-token' ? 20 : 2
+      const echoedFees = Array.isArray(quoteRequest.appFees)
+        ? quoteRequest.appFees
+        : [{ recipient: 'noir_swap.near', fee }]
+      if (quoteRequest.appFees !== undefined) {
+        expect(quoteRequest.appFees).toEqual([
+          { recipient: 'noir_swap.near', fee: quoteRequest.appFees[0]?.fee }
+        ])
+      }
       quoteRequests.push(quoteRequest)
       const bonsaiRefund = quoteRequest.refundTo === bonsaiReceiver
       return Response.json({
         code: 0,
         data: {
           correlationId: 'quote-one',
-          quoteRequest: {
-            ...quoteRequest,
-            ...(quoteRequest.appFees ? { appFees: quoteRequest.appFees } : {})
-          },
+          quoteRequest: { ...quoteRequest, appFees: echoedFees },
           quote: {
             amountIn: quoteRequest.amount,
             amountOut: quoteRequest.amount,
@@ -738,15 +744,16 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     bonsaiEnabled = true
     expect(await restored.claimSpend(bonsaiSpend)).toBe(bonsaiReview.expiresAt)
     bonsaiEnabled = false
-    expect(readNativeZecIntentsStatusViewer(quoteBinding, 'mainnet')).toEqual(shieldedViewer)
+    expect(readNativeZecNearIntentsStatusViewer(quoteBinding, 'mainnet')).toEqual(shieldedViewer)
     expect(() =>
-      readNativeZecIntentsStatusViewer(
+      readNativeZecNearIntentsStatusViewer(
         { ...quoteBinding, refundTo: otherBonsaiReceiver },
         'mainnet'
       )
     ).toThrow('Native ZEC 1Click order binding is invalid')
+    bonsaiEnabled = true
     expect((await restored.get(bonsaiReview.quoteId)).quoteBinding).toEqual(quoteBinding)
-    await markNativeZecIntentsSwapTerminal(quoteBinding, bonsaiSpend.transactionId, 'REFUNDED')
+    await markNativeZecNearIntentsSwapTerminal(quoteBinding, bonsaiSpend.transactionId, 'REFUNDED')
     expect(values.get(`native_zec_intents_swap:${bonsaiReview.quoteId}`).terminalStatus).toBe(
       'REFUNDED'
     )

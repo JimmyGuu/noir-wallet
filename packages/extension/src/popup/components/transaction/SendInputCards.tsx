@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import { Icon } from '@iconify/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { formatSortAddress } from '@/lib/format'
@@ -29,15 +29,15 @@ export function TransferMaximumButton({
   title,
   appearance = 'neutral'
 }: TransferMaximumControl & { readonly appearance?: 'neutral' | 'compact' }) {
-  const { t, copy } = useSendCopy()
+  const { t } = useTranslation()
   return (
     <button
       type="button"
-      aria-label={t('max')}
+      aria-label={t('send.max')}
       aria-pressed={selected}
       aria-busy={loading || undefined}
       disabled={disabled}
-      title={title === undefined ? undefined : copy(title)}
+      title={title}
       onClick={onClick}
       className={cn(
         'wallet-interactive inline-flex shrink-0 items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-medium text-muted disabled:opacity-40',
@@ -46,7 +46,7 @@ export function TransferMaximumButton({
       )}
     >
       {loading && <Icon icon="lucide:loader-circle" className="size-3 animate-spin" aria-hidden />}
-      {t('max')}
+      {t('send.max')}
     </button>
   )
 }
@@ -134,16 +134,21 @@ export function SendFormActions({
   readonly disabled: boolean
   readonly loading?: boolean
   readonly continueLabel?: string
-  readonly privacy?: { readonly checked: boolean; readonly onChange: () => void }
+  readonly privacy?: {
+    readonly checked: boolean
+    readonly onChange: () => void
+    readonly label?: string
+  }
 }) {
-  const { t, copy } = useSendCopy()
+  const { t } = useTranslation()
+  const privacyLabel = privacy?.label ?? t('send.sendPrivately')
   return (
     <>
       {privacy && (
         <button
           type="button"
           role="switch"
-          aria-label={copy('Send privately')}
+          aria-label={privacyLabel}
           aria-checked={privacy.checked}
           onClick={privacy.onChange}
           className={cn(
@@ -152,7 +157,7 @@ export function SendFormActions({
           )}
         >
           <Icon icon="lucide:shield-check" width={15} height={15} className="text-primary" />
-          {copy('Send privately')}
+          {privacyLabel}
           <Switch checked={privacy.checked} size="sm" />
         </button>
       )}
@@ -163,7 +168,7 @@ export function SendFormActions({
         isLoading={loading}
         onClick={onContinue}
       >
-        {continueLabel ? copy(continueLabel) : t('continue')}
+        {continueLabel ?? t('send.continue')}
       </Button>
     </>
   )
@@ -187,7 +192,7 @@ function SendRecipientSection({
   ...field
 }: SendFormAdapter['recipient'] & { readonly zcashLayout: boolean }) {
   const noticeId = notice ? `${field.id}-error` : undefined
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   const networkLabel = (
     <>
       {network.icon && (
@@ -210,11 +215,11 @@ function SendRecipientSection({
           zcashLayout && 'min-h-6'
         )}
       >
-        <SendFieldLabel>{t('sendTo')}</SendFieldLabel>
+        <SendFieldLabel>{t('send.sendTo')}</SendFieldLabel>
         {network.onSelect ? (
           <button
             type="button"
-            aria-label={network.selectorLabel ?? t('selectNetwork', { network: network.name })}
+            aria-label={network.selectorLabel ?? t('send.selectNetwork', { network: network.name })}
             onClick={network.onSelect}
             disabled={network.disabled}
             className="wallet-interactive inline-flex min-w-0 items-center gap-1.5 hover:text-primary disabled:opacity-50"
@@ -244,17 +249,17 @@ export function SendAmountRow({
   balance,
   maximum
 }: Pick<SendFormAdapter, 'amount' | 'asset' | 'balance' | 'maximum'>) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   const noticeId = notice ? `${amount.testId ?? 'send-amount-card'}-error` : undefined
   const twoLineAsset = Boolean(asset.sourceLabel)
   const hasFiat = fiatValue !== undefined && (!twoLineAsset || Boolean(amount.value))
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center justify-between gap-2 text-sm">
-        <SendFieldLabel>{t('amount')}</SendFieldLabel>
+        <SendFieldLabel>{t('send.amount')}</SendFieldLabel>
         <div className="flex max-w-[70%] min-w-0 items-center gap-2 text-xs text-muted">
           <span className="min-w-0 truncate">
-            {t('balance')}{' '}
+            {t('send.balance')}{' '}
             <span
               data-testid={balance.testId}
               title={balance.hidden ? undefined : (balance.value ?? undefined)}
@@ -317,17 +322,17 @@ function SendMemoSection({
   onChange,
   notice
 }: NonNullable<SendFormAdapter['memo']>) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   const noticeId = notice ? `${id}-error` : undefined
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between px-1">
         <label htmlFor={id} className="text-xs text-muted">
-          {t('addMemoOptional')}
+          {t('send.addMemoOptional')}
         </label>
         {invalid && (
           <button type="button" onClick={() => onChange('')} className="text-xs text-primary">
-            {t('clear')}
+            {t('send.clear')}
           </button>
         )}
       </div>
@@ -338,7 +343,7 @@ function SendMemoSection({
         aria-invalid={invalid || undefined}
         aria-describedby={noticeId}
         onChange={event => onChange(event.target.value)}
-        placeholder={t('addMemo')}
+        placeholder={t('send.addMemo')}
         rows={2}
         className="w-full resize-none rounded-xl border border-border/60 bg-card/50 px-4 py-3 text-sm placeholder:text-muted/50 focus:border-primary/50 focus:outline-none disabled:opacity-40"
       />
@@ -347,7 +352,7 @@ function SendMemoSection({
       )}
       {value && (
         <p className="mt-1 px-1 text-right text-xs text-muted">
-          {t('memoBytes', { count: byteLength, limit: maxBytes })}
+          {t('send.memoBytes', { count: byteLength, limit: maxBytes })}
         </p>
       )}
     </div>
@@ -373,37 +378,37 @@ export function SendRouteInfoCard({
   readonly extra?: ReactNode
   readonly estimatedReceive?: { readonly value: string; readonly symbol: string }
 }) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   return (
     <div className="space-y-3 rounded-lg border border-white/15 px-4 py-4 text-xs">
       {provider !== undefined && (
         <div className="flex min-h-5 items-center justify-between gap-3">
-          <span className="text-muted">{t('provider')}</span>
+          <span className="text-muted">{t('send.provider')}</span>
           <div className="min-w-0 text-right">{provider}</div>
         </div>
       )}
       {fee !== undefined && (
         <div className="flex min-h-5 items-center justify-between gap-3">
-          <span className="text-muted">{t('fee')}</span>
+          <span className="text-muted">{t('send.fee')}</span>
           <div className="min-w-0 text-right">{fee}</div>
         </div>
       )}
       {networkFee !== undefined && (
         <div className="flex min-h-5 items-center justify-between gap-3">
-          <span className="text-muted">{t('networkFee')}</span>
+          <span className="text-muted">{t('send.networkFee')}</span>
           <div className="min-w-0 text-right">{networkFee}</div>
         </div>
       )}
       {registration !== undefined && (
         <div className="flex min-h-5 items-center justify-between gap-3">
-          <span className="text-muted">{t('registration')}</span>
+          <span className="text-muted">{t('send.registration')}</span>
           <div className="min-w-0 text-right">{registration}</div>
         </div>
       )}
       {networkFeeNotice && <TransactionNotice {...networkFeeNotice} presentation="field" />}
       {time !== undefined && (
         <div className="flex min-h-5 items-center justify-between gap-3">
-          <span className="text-muted">{t('estimatedTime')}</span>
+          <span className="text-muted">{t('send.estimatedTime')}</span>
           <div className="min-w-0 text-right">{time}</div>
         </div>
       )}
@@ -423,7 +428,7 @@ export function SendRecipientInputCard({
   value,
   onChange,
   placeholder,
-  label = 'Send to',
+  label,
   hideLabel = false,
   variant = 'outline',
   invalid = false,
@@ -449,7 +454,8 @@ export function SendRecipientInputCard({
   readonly selectedName?: string
   readonly onSelectRecipient?: () => void
 }) {
-  const { t, copy } = useSendCopy()
+  const { t } = useTranslation()
+  const recipientLabel = label ?? t('send.sendTo')
   return (
     <div className={cn('space-y-1.5', variant === 'filled' && 'space-y-3')}>
       <div
@@ -466,7 +472,7 @@ export function SendRecipientInputCard({
             hideLabel && 'sr-only'
           )}
         >
-          {copy(label)}
+          {recipientLabel}
         </label>
         {selectedName && (
           <span className="min-w-0 truncate text-xs text-muted" title={selectedName}>
@@ -476,14 +482,14 @@ export function SendRecipientInputCard({
       </div>
       <Input
         id={id}
-        aria-label={copy(label)}
+        aria-label={recipientLabel}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         disabled={disabled}
         readOnly={readOnly}
         value={value}
         onChange={event => onChange(event.target.value)}
-        placeholder={copy(placeholder)}
+        placeholder={placeholder}
         autoFocus={autoFocus}
         spellCheck={false}
         className={cn(
@@ -496,8 +502,8 @@ export function SendRecipientInputCard({
           onSelectRecipient ? (
             <button
               type="button"
-              aria-label={t('selectRecipient')}
-              title={t('selectRecipient')}
+              aria-label={t('send.selectRecipient')}
+              title={t('send.selectRecipient')}
               onClick={onSelectRecipient}
               className={cn(
                 'flex size-10 items-center justify-center rounded-xl text-foreground transition-colors',
@@ -607,7 +613,7 @@ function SendAssetHeader({
   readonly disabled?: boolean
   readonly ariaLabel?: string
 }) {
-  const { t, copy } = useSendCopy()
+  const { t } = useTranslation()
   const content = (
     <>
       <TokenIcon
@@ -635,9 +641,7 @@ function SendAssetHeader({
         <button
           type="button"
           onClick={onSelectAsset}
-          aria-label={
-            ariaLabel ? copy(ariaLabel) : t('selectAsset', { symbol, network: networkName })
-          }
+          aria-label={ariaLabel ?? t('send.selectAsset', { symbol, network: networkName })}
           disabled={disabled}
           className={cn(
             'wallet-interactive inline-flex h-9 max-w-full min-w-0 items-center gap-2 bg-wallet-surface text-sm font-medium enabled:hover:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50',

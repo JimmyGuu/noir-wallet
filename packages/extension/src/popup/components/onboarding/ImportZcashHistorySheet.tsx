@@ -23,9 +23,7 @@ import { getFullZcashRecoveryBirthdayHeight } from '@/core/wallet/birthday-heigh
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { classifyError } from '@/lib/errors'
 import { LatestAttempt } from '@/lib/async-utils'
-import { useOnboardingTranslation } from './useOnboardingTranslation'
-import { useTranslation } from '@/popup/i18n'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation } from '@/i18n'
 import dayjs from '@/lib/dayjs'
 import {
   getImportZcashHistoryDefaults,
@@ -42,8 +40,7 @@ class ZcashHistoryValidationError extends Error {
 }
 
 export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => void }) {
-  const { t, locale, errorText } = useOnboardingTranslation()
-  const { t: shellText } = useTranslation(shellMessages, locale)
+  const { t, locale } = useTranslation()
   const { navigate, replace } = useNavigate()
   const {
     flowMode,
@@ -68,11 +65,7 @@ export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => v
   )
   const [syncHeight, setSyncHeight] = useState(initialSelection.syncHeight)
   const [isImporting, setIsImporting] = useState(false)
-  const [error, setError] = useState<
-    | { key: ValidationErrorKey }
-    | { message: string; fallback: 'importFailed' | 'recoveryDateFailed' }
-    | null
-  >(null)
+  const [error, setError] = useState<{ key: ValidationErrorKey } | { message: string } | null>(null)
   const [retryable, setRetryable] = useState(false)
   const continueAttempts = useRef(new LatestAttempt())
 
@@ -158,7 +151,7 @@ export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => v
         if (path) replace(path)
         else {
           const message = useOnboardingStore.getState().error
-          if (message) setError({ message, fallback: 'importFailed' })
+          if (message) setError({ message })
         }
         return
       }
@@ -167,11 +160,7 @@ export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => v
       if (!continueAttempts.current.isCurrent(attempt)) return
       const classified = classifyError(cause)
       const validationError = cause instanceof ZcashHistoryValidationError
-      setError(
-        validationError
-          ? { key: cause.key }
-          : { message: classified.userMessage, fallback: 'recoveryDateFailed' }
-      )
+      setError(validationError ? { key: cause.key } : { message: classified.userMessage })
       setRetryable(!validationError && classified.retryable)
     } finally {
       if (continueAttempts.current.isCurrent(attempt)) setIsImporting(false)
@@ -189,12 +178,13 @@ export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => v
         position="bottom"
         scroll="body"
         className="gap-0 p-0"
-        lang={locale}
-        closeLabel={shellText('close')}
+        closeLabel={t('common.close')}
       >
         <DialogHeader className="shrink-0 px-5 pb-4 pt-5">
-          <DialogTitle className="sr-only">{t('zcashSetup')}</DialogTitle>
-          <DialogDescription className="pr-8">{t('zcashReceivedBefore')}</DialogDescription>
+          <DialogTitle className="sr-only">{t('onboarding.zcashSetup')}</DialogTitle>
+          <DialogDescription className="pr-8">
+            {t('onboarding.zcashReceivedBefore')}
+          </DialogDescription>
         </DialogHeader>
 
         <fieldset
@@ -224,17 +214,19 @@ export function ImportZcashHistorySheet({ onClose }: { readonly onClose: () => v
             <InlineError
               message={
                 'key' in error
-                  ? t(error.key, { height: fullRecoveryHeight.toLocaleString(locale) })
-                  : errorText(error.message, error.fallback)
+                  ? t(`onboarding.${error.key}`, {
+                      height: fullRecoveryHeight.toLocaleString(locale)
+                    })
+                  : error.message
               }
               onRetry={retryable ? () => void handleContinue() : undefined}
-              retryLabel={t('retry')}
+              retryLabel={t('common.retry')}
               retrying={isImporting}
               className="mb-3"
             />
           )}
           <Button onClick={handleContinue} disabled={isImporting} isLoading={isImporting}>
-            {t('continue')}
+            {t('onboarding.continue')}
           </Button>
         </DialogFooter>
       </DialogContent>

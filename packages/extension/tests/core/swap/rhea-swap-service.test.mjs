@@ -102,7 +102,7 @@ test('uses the Near Intents route and refund owner for all basic confidential qu
   const originalFetch = globalThis.fetch
   let referral
   let destination = usdc
-  let feeChangedInBuild = false
+  let buildFees
   let expectedToken = 'send-jwt'
   let shieldRefundAddress
   let wrongBuildRefund = false
@@ -130,25 +130,23 @@ test('uses the Near Intents route and refund owner for all basic confidential qu
         userChainFamily: 'evm'
       })
     }
-    const walletFee = { recipient: 'noir_swap.near', fee: expectedToken === 'swap-jwt' ? 20 : 2 }
-    if (referral === 'noir_swap') expect(body.appFees).toBeUndefined()
-    else if (body.appFees) expect(body.appFees).toEqual([walletFee])
-    else expect(body.dry).toBe(true)
-    const echoedFees = feeChangedInBuild
-      ? [{ recipient: 'noir_swap.near', fee: 4 }]
-      : (body.appFees ??
-        (referral === 'noir_swap' && expectedToken === 'swap-jwt' ? [walletFee] : []))
+    if (referral === 'noir_swap') {
+      expect(body).not.toHaveProperty('appFees')
+    } else {
+      expect(body.appFees).toEqual([{ recipient: 'noir_swap.near', fee: 2 }])
+    }
+    const fee = expectedToken === 'swap-jwt' ? 20 : 2
     return Response.json({
       correlationId: 'public-confidential-quote',
       quoteRequest: {
         ...body,
-        appFees: echoedFees,
+        appFees: !body.dry && buildFees ? buildFees : [{ recipient: 'noir_swap.near', fee }],
         ...(!body.dry && wrongBuildRefund ? { refundTo: request.sender } : {})
       },
       quote: {
         amountIn: body.amount,
-        amountOut: body.appFees ? '999800' : '1000000',
-        minAmountOut: body.appFees ? '994801' : '995000',
+        amountOut: '999800',
+        minAmountOut: '994801',
         deadline: body.deadline,
         depositAddress: body.dry ? undefined : depositAddress
       }
@@ -182,9 +180,9 @@ test('uses the Near Intents route and refund owner for all basic confidential qu
       const quote = await service.quote(request, undefined, { ...scope, purpose })
       const privateRefund = purpose === 'private-dapp-transfer'
       expect(quote).toMatchObject({
-        estimatedOut: privateRefund ? '1000000' : '999800',
-        minAmountOut: privateRefund ? '995000' : '994801',
-        appFeeBps: privateRefund ? 0 : 2
+        estimatedOut: '999800',
+        minAmountOut: '994801',
+        appFeeBps: 2
       })
       const review = await service.prepare(quote.quoteHandle)
       const prepared = await service.readPreparedBuild(quote.quoteHandle)
@@ -319,9 +317,15 @@ test('uses the Near Intents route and refund owner for all basic confidential qu
       { ...scope, purpose: 'private-swap' }
     )
     expect(privateSwap.appFeeBps).toBe(20)
-    feeChangedInBuild = true
-    await expect(service.prepare(privateSwap.quoteHandle)).rejects.toThrow('fees changed')
-    feeChangedInBuild = false
+    for (const fees of [
+      [{ recipient: 'noir_swap.near', fee: 4 }],
+      [{ recipient: 'other.near', fee: 20 }],
+      []
+    ]) {
+      buildFees = fees
+      await expect(service.prepare(privateSwap.quoteHandle)).rejects.toThrow('fees changed')
+    }
+    buildFees = undefined
     await expect(service.prepare(privateSwap.quoteHandle)).resolves.toMatchObject({ appFeeBps: 20 })
   } finally {
     globalThis.fetch = originalFetch
@@ -376,15 +380,14 @@ test('quotes a NEAR public-private move through Near Intents and pays the solver
     } else {
       expect(body).toMatchObject({ user: request.sender, userChainFamily: 'near' })
     }
-    if (body.appFees) expect(body.appFees).toEqual(fees)
-    else expect(body.dry).toBe(true)
-    const appFees = body.appFees ?? []
+    expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
+    expect(body.appFees).toEqual([{ recipient: 'noir_swap.near', fee: 2 }])
     return Response.json({
       correlationId: 'near-public-confidential-quote',
-      quoteRequest: { ...body, appFees },
+      quoteRequest: { ...body, appFees: fees },
       quote: {
         amountIn: body.amount,
-        amountOut: body.appFees ? '999800' : '1000000',
+        amountOut: '999800',
         minAmountOut: '994801',
         deadline: body.deadline,
         depositAddress: body.dry ? undefined : depositAddress
@@ -493,7 +496,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
       confidentiality: 'basic',
       depositMode: 'SIMPLE'
     })
-    expect(body.appFees).toBeUndefined()
+    expect(body).not.toHaveProperty('appFees')
     if (body.dry) {
       expect(body.user).toBeUndefined()
       expect(body.userChainFamily).toBeUndefined()
@@ -535,7 +538,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
     })
     await service.prepare(quote.quoteHandle)
     const prepared = await service.readPreparedBuild(quote.quoteHandle)
-    expect(bodies.filter(body => body.dry)).toHaveLength(2)
+    expect(bodies.filter(body => body.dry)).toHaveLength(1)
     expect(bodies.filter(body => !body.dry)).toHaveLength(1)
     expect(prepared.deposit?.viewer).toEqual({
       chainFamily: 'evm',
@@ -574,6 +577,9 @@ test('Quantum-Safe RHEA funding uses the selected receiver for refunds and the e
         async quote(input) {
           pricingRequests.push(input)
           return {
+            quoteRequest: {
+              appFees: [{ recipient: 'noir_swap.near', fee: input.feePurpose === 'swap' ? 20 : 2 }]
+            },
             quote: {
               amountIn: input.amountRaw,
               amountOut: '99000000',
@@ -735,7 +741,10 @@ test('a late wallet Swap quote stays with its account while the next account get
     accountId,
     active: true,
     networks: [
-      { chainId: getZcashChainId('mainnet'), addresses: [{ value: sender }] },
+      {
+        chainId: getZcashChainId('mainnet'),
+        addresses: [{ value: sender, scheme: 'zcash-transparent-p2pkh' }]
+      },
       { chainId: 'near:mainnet', addresses: [{ value: recipient }] }
     ]
   })
@@ -2909,6 +2918,7 @@ test('EVM plan accepts only an exact ERC-20 approval followed by its bound swap 
   let submittedOrders = 0
   let reportBody
   const reportClient = new RheaSwapCatalogClient({
+    accessTokens: getRheaAccessTokens(),
     fetch: async (url, init) => {
       expect(new URL(url).pathname).toBe('/crosschain/swap/report')
       reportBody = JSON.parse(init.body)

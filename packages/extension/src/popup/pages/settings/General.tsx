@@ -2,15 +2,12 @@ import { Icon } from '@iconify/react'
 import { PageHeader } from '../../components/common/PageHeader'
 import { useSettingsStore, AUTO_LOCK_OPTIONS } from '@/store/settings-store'
 import { useEffect, useState } from 'react'
-import { useLocalePreference, useTranslation } from '@/popup/i18n'
-import { parseLocalePreference } from '@/popup/i18n/locale'
-import { settingsMessages } from '@/popup/i18n/settings-messages'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useLocalePreference, useTranslation } from '@/i18n'
+import { parseLocalePreference } from '@/i18n/locale'
 
 export function General() {
   const { autoLockMs, setAutoLockMs, loadSettings } = useSettingsStore()
-  const { locale, t } = useTranslation(settingsMessages)
-  const { t: shellText } = useTranslation(shellMessages)
+  const { locale, t } = useTranslation()
   const { preference, setPreference } = useLocalePreference()
   const [savingLanguage, setSavingLanguage] = useState(false)
   const [languageSaveFailed, setLanguageSaveFailed] = useState(false)
@@ -42,12 +39,12 @@ export function General() {
   }
 
   return (
-    <div className="page-container" lang={locale}>
-      <PageHeader title={t('general')} backLabel={shellText('back')} showBack />
+    <div className="page-container">
+      <PageHeader title={t('settings.general')} showBack />
 
       <div className="page-content space-y-6">
         <div>
-          <label className="block text-sm text-muted mb-3">{t('autoLock')}</label>
+          <label className="block text-sm text-muted mb-3">{t('settings.autoLock')}</label>
           <div className="grid grid-cols-3 gap-2">
             {AUTO_LOCK_OPTIONS.map(option => (
               <button
@@ -70,7 +67,7 @@ export function General() {
         </div>
 
         <div>
-          <label className="block text-sm text-muted mb-3">{t('theme')}</label>
+          <label className="block text-sm text-muted mb-3">{t('settings.theme')}</label>
           <div className="flex gap-2">
             {themes.map(theme => (
               <button
@@ -82,7 +79,7 @@ export function General() {
                     : 'border-white/10 bg-card text-muted'
                 } opacity-50 cursor-not-allowed`}
               >
-                <span className="text-sm">{t(theme)}</span>
+                <span className="text-sm">{t(`settings.${theme}`)}</span>
               </button>
             ))}
           </div>
@@ -90,7 +87,7 @@ export function General() {
 
         <div>
           <label htmlFor="wallet-language" className="mb-3 block text-sm text-muted">
-            {t('language')}
+            {t('settings.language')}
           </label>
           <div className="relative">
             <select
@@ -101,7 +98,7 @@ export function General() {
               aria-describedby={languageSaveFailed ? 'wallet-language-error' : undefined}
               className="wallet-interactive w-full appearance-none rounded-xl border border-white/10 bg-card py-4 pl-4 pr-10 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
             >
-              <option value="browser">{t('followBrowser')}</option>
+              <option value="browser">{t('settings.followBrowser')}</option>
               <option value="en" lang="en">
                 English
               </option>
@@ -122,7 +119,7 @@ export function General() {
           </div>
           {languageSaveFailed && (
             <p id="wallet-language-error" role="alert" className="mt-2 text-xs text-danger">
-              {t('languageSaveFailed')}
+              {t('settings.languageSaveFailed')}
             </p>
           )}
         </div>

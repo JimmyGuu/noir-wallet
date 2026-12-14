@@ -24,6 +24,7 @@ export interface NearImportAccountPageData {
   readonly implicitMlDsaFullAccess: boolean | null
   readonly implicitEd25519FullAccess: boolean | null
   readonly truncated: boolean
+  readonly namedLookup: 'ready' | 'unavailable'
   readonly namedAccounts: readonly NearImportNamedAccountView[]
   readonly boundImplicitAccounts: readonly NearImportBoundImplicitAccountView[]
   readonly existingAccount: NearImportExistingAccount | null
@@ -103,6 +104,8 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
     return null
   }
   if (result.implicitExists && result.implicitEd25519FullAccess === null) return null
+  const namedLookup = result.namedLookup
+  if (namedLookup !== 'ready' && namedLookup !== 'unavailable') return null
   if (
     typeof result.truncated !== 'boolean' ||
     !Array.isArray(result.namedAccounts) ||
@@ -124,6 +127,7 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
     implicitMlDsaFullAccess: result.implicitMlDsaFullAccess,
     implicitEd25519FullAccess: result.implicitEd25519FullAccess,
     truncated: result.truncated,
+    namedLookup,
     namedAccounts,
     boundImplicitAccounts,
     existingAccount

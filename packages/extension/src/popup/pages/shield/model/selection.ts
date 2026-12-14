@@ -2,6 +2,7 @@ import Big from '@/lib/big'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
+import { getNearMoveChainIds } from '@/core/chains/near/near-incognito-move'
 import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
 import { getZcashChainId } from '@/core/chains/registry'
 import { isNewWalletFamilyEnabled } from '@/core/chains/feature-runtime-policy'
@@ -33,7 +34,7 @@ import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-fla
 import { getConfidentialZcashTransferRecipients } from '@/popup/services/zcash-self-transfer'
 import { getShieldTransferChainIds, listShieldFundingAssets } from './transfer'
 import { resolveManagedNearIntentsCatalog } from '@/services/clients/near-intents/asset-manager-client'
-import { accountShieldLoginKind } from './login'
+import { accountShieldLoginKind, canAuthorizeNearConfidentialShield } from './login'
 
 const available = (action: ShieldAction, ctx: ShieldContext): readonly ShieldProviderId[] =>
   listShieldProviders()
@@ -159,6 +160,17 @@ export function getQuickShieldAssets(input: {
   const shieldLoginKind = accountShieldLoginKind(account, ctx.nearMessageKey)
   const nearAddressShield = shieldLoginKind === 'near' || shieldLoginKind === 'near-ledger'
   const nearConfidentialChain = nearAddressShield && canManageNearConfidential(ctx)
+  // An EVM principal still deposits its own NEAR public balance. The NEAR
+  // account sends the deposit; the confidential recipient stays the EVM session.
+  const nearPublicDepositChains =
+    !nearAddressShield &&
+    canAuthorizeNearConfidentialShield(account, ctx.network === 'mainnet', ctx.nearMessageKey)
+      ? getNearMoveChainIds({
+          account,
+          mainnet: ctx.network === 'mainnet',
+          enabledFlags
+        })
+      : []
   const walletSource = account.walletSource
   const nativeZcashEnabled =
     isNewWalletFamilyEnabled('zcash', enabledFlags) &&
@@ -183,7 +195,8 @@ export function getQuickShieldAssets(input: {
           account,
           ctx.network === 'mainnet' && isNewWalletFamilyEnabled('evm', enabledFlags)
         )),
-    ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : [])
+    ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : []),
+    ...nearPublicDepositChains
   ])
   const nearAssets = new Set(
     nearChains.size || nearZcashEnabled

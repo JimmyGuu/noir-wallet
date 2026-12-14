@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type ReactNode
+} from 'react'
 import {
   LOCALE_STORAGE_KEY,
   parseLocalePreference,
@@ -7,10 +15,15 @@ import {
   type LocalePreference,
   type WalletLocale
 } from './locale'
-import { createTranslator, type MessageCatalog } from './messages'
+import { createTranslator, english, type Translator } from './translator'
+
+export type { MessageKey, Translator } from './translator'
 
 const PreferenceContext = createContext<LocalePreference>('browser')
-const LocaleContext = createContext<WalletLocale>('en')
+const TranslationContext = createContext<{ locale: WalletLocale; t: Translator }>({
+  locale: 'en',
+  t: english
+})
 
 export function LocaleProvider({
   initialPreference,
@@ -22,6 +35,12 @@ export function LocaleProvider({
   children: ReactNode
 }) {
   const [preference, setPreference] = useState(initialPreference)
+  const locale = preference === 'browser' ? browserLocale : preference
+  const translation = useMemo(() => ({ locale, t: createTranslator(locale) }), [locale])
+
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
 
   useEffect(() => {
     let active = true
@@ -52,9 +71,7 @@ export function LocaleProvider({
 
   return (
     <PreferenceContext.Provider value={preference}>
-      <LocaleContext.Provider value={preference === 'browser' ? browserLocale : preference}>
-        {children}
-      </LocaleContext.Provider>
+      <TranslationContext.Provider value={translation}>{children}</TranslationContext.Provider>
     </PreferenceContext.Provider>
   )
 }
@@ -63,16 +80,6 @@ export function useLocalePreference() {
   return { preference: useContext(PreferenceContext), setPreference: writeLocalePreference }
 }
 
-export function useLocale() {
-  return useContext(LocaleContext)
-}
-
-export function useTranslation<Catalog extends MessageCatalog>(
-  messages: Catalog,
-  localeOverride?: WalletLocale
-) {
-  const preferredLocale = useLocale()
-  const locale = localeOverride ?? preferredLocale
-  const t = useMemo(() => createTranslator(messages, locale), [messages, locale])
-  return { locale, t }
+export function useTranslation() {
+  return useContext(TranslationContext)
 }

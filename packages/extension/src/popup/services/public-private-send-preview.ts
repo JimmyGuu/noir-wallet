@@ -1,6 +1,10 @@
 import { ZEC_ZCASH_ASSET } from '@/services/clients/near-intents/assets'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
-import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
+import {
+  NEAR_MAINNET_CHAIN_ID,
+  NEAR_MAINNET_NATIVE_ASSET_ID,
+  nearProtocolAssetIdFromWalletAsset
+} from '@/core/chains/near/near-portfolio-assets'
 import {
   nearDirectCatalogToken,
   nearDirectQuoteAsset
@@ -304,9 +308,18 @@ function isPositiveRouteAmount(amount: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount)
 }
 
-function normalizePublicPrivateSendRecipient(assetId: string, recipient: string): string | null {
+function normalizePublicPrivateSendRecipient(
+  { assetId, network }: PublicPrivateSendScope,
+  recipient: string
+): string | null {
   if (assetId === ZEC_ZCASH_ASSET) {
     return normalizeZcashTransparentRecipient(recipient, 'mainnet')
+  }
+  if (assetId.startsWith(`${NEAR_MAINNET_CHAIN_ID}/`)) {
+    return network === 'mainnet' &&
+      (assetId === NEAR_MAINNET_NATIVE_ASSET_ID || nearProtocolAssetIdFromWalletAsset(assetId))
+      ? canonicalNearAccountId(recipient)
+      : null
   }
   return /^eip155:[1-9][0-9]*\//.test(assetId) &&
     /^0x[0-9a-fA-F]{40}$/.test(recipient) &&
@@ -352,7 +365,7 @@ export function buildPublicPrivateSendPath(
     PublicPrivateFunding
 ): string {
   assertRoutableAssetId(input.assetId)
-  const recipient = normalizePublicPrivateSendRecipient(input.assetId, input.recipient)
+  const recipient = normalizePublicPrivateSendRecipient(input, input.recipient)
   const funding = publicPrivateFunding(input, input.fundingSource, input.sourceAddress)
   if (
     !recipient ||
@@ -403,10 +416,7 @@ function parseScopedPublicPrivacyDraft(
     'amount'
   ]
   if (required.some(key => searchParams.getAll(key).length !== 1)) return null
-  const recipient = normalizePublicPrivateSendRecipient(
-    scope.assetId,
-    searchParams.get('recipient') ?? ''
-  )
+  const recipient = normalizePublicPrivateSendRecipient(scope, searchParams.get('recipient') ?? '')
   const amount = searchParams.get('amount') ?? ''
   const funding = publicPrivateFunding(
     scope,

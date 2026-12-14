@@ -5,50 +5,47 @@ import { Button } from '../../components/ui/button'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { SidebarModeToggle } from '@/popup/components/shell/SidebarModeToggle'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
-import { useTranslation } from '@/popup/i18n'
-import { settingsMessages } from '@/popup/i18n/settings-messages'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation } from '@/i18n'
 
 export function Settings() {
   const { navigate } = useNavigate()
   const { activeAccount } = useActiveAccountNetworks()
-  const { locale, t } = useTranslation(settingsMessages)
-  const { t: shellText } = useTranslation(shellMessages)
+  const { t } = useTranslation()
 
   const menuItems = [
     {
-      label: t('addressBook'),
+      label: t('settings.addressBook'),
       icon: 'lucide:contact-round',
       action: () => navigate('/address-book')
     },
     {
-      label: t('dappConnections'),
+      label: t('settings.dappConnections'),
       icon: 'lucide:link',
       action: () => navigate('/dapp-connections')
     },
-    { label: t('general'), icon: 'lucide:heart', action: () => navigate('/general') },
+    { label: t('settings.general'), icon: 'lucide:heart', action: () => navigate('/general') },
     {
-      label: t('securityPrivacy'),
+      label: t('settings.securityPrivacy'),
       icon: 'lucide:shield-check',
       action: () => navigate('/security-privacy')
     },
-    { label: t('networks'), icon: 'lucide:radio', action: () => navigate('/networks') },
+    { label: t('settings.networks'), icon: 'lucide:radio', action: () => navigate('/networks') },
     {
-      label: t('defaultEvmWallet'),
+      label: t('settings.defaultEvmWallet'),
       icon: 'lucide:wallet',
       action: () => navigate('/default-evm-wallet')
     },
     {
-      label: t('developerSettings'),
+      label: t('settings.developerSettings'),
       icon: 'lucide:code',
       action: () => navigate('/developer-settings')
     },
     ...(activeAccount?.walletSource.kind === 'software' &&
     activeAccount.networks.some(network => network.chain.family === 'zcash')
-      ? [{ label: t('voting'), icon: 'lucide:vote', action: () => navigate('/voting') }]
+      ? [{ label: t('settings.voting'), icon: 'lucide:vote', action: () => navigate('/voting') }]
       : []),
-    { label: t('help'), icon: 'lucide:circle-help', action: () => navigate('/help') },
-    { label: t('about'), icon: 'lucide:info', action: () => navigate('/about') }
+    { label: t('settings.help'), icon: 'lucide:circle-help', action: () => navigate('/help') },
+    { label: t('settings.about'), icon: 'lucide:info', action: () => navigate('/about') }
   ]
 
   const handleLock = async () => {
@@ -57,8 +54,8 @@ export function Settings() {
   }
 
   return (
-    <div className="page-container" lang={locale}>
-      <PageHeader title={t('settings')} backLabel={shellText('back')} showBack />
+    <div className="page-container">
+      <PageHeader title={t('settings.settings')} showBack />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4">
         <SidebarModeToggle />
@@ -84,7 +81,7 @@ export function Settings() {
           className="w-full font-normal text-danger hover:text-danger"
         >
           <Icon icon="lucide:lock" width={16} height={16} className="mr-2" />
-          {t('lockWallet')}
+          {t('settings.lockWallet')}
         </Button>
       </div>
     </div>

@@ -4,7 +4,7 @@
  * `{ ok, result }` or `{ ok: false, error }` into catalog keys.
  */
 import { request } from '@/lib/runtime-request'
-import type { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import type { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 
 export type NearAccessKeyCopyKey = keyof typeof nearAccessKeyMessages
 

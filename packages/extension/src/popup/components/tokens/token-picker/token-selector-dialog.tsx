@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from '@/i18n'
 import { PageHeader } from '../../common/PageHeader'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog'
 import { TokenPicker, type TokenPickerProps } from './index'
 
 export function TokenSelectorContent({
-  title = 'Select Token',
+  title: customTitle,
   onBack,
   children
 }: {
@@ -12,6 +13,8 @@ export function TokenSelectorContent({
   readonly onBack: () => void
   readonly children: ReactNode
 }) {
+  const { t } = useTranslation()
+  const title = customTitle ?? t('common.selectToken')
   return (
     <>
       <DialogTitle className="sr-only">{title}</DialogTitle>
@@ -44,7 +47,7 @@ export function TokenSelectorDialog<Row>(
   props: TokenSelectorDialogBase & TokenPickerProps<Row> & { readonly leading?: ReactNode }
 ): ReactNode
 export function TokenSelectorDialog<Row>(props: TokenSelectorDialogProps<Row>) {
-  const title = props.title ?? 'Select Token'
+  const { t } = useTranslation()
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
@@ -53,8 +56,8 @@ export function TokenSelectorDialog<Row>(props: TokenSelectorDialogProps<Row>) {
         showCloseButton={false}
         className="gap-0 p-0"
       >
-        <DialogDescription className="sr-only">Choose an asset</DialogDescription>
-        <TokenSelectorContent title={title} onBack={() => props.onOpenChange(false)}>
+        <DialogDescription className="sr-only">{t('common.chooseAsset')}</DialogDescription>
+        <TokenSelectorContent title={props.title} onBack={() => props.onOpenChange(false)}>
           {hasCustomContent(props) ? (
             props.children
           ) : (

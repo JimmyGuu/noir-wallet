@@ -425,6 +425,25 @@ function keepsFrozenConfidentialQuote(plan: {
   )
 }
 
+async function directSpendFeesMatch(
+  plan: ConfidentialFundingPlan,
+  quote: ConfidentialQuote
+): Promise<boolean> {
+  const fees = readConfidentialQuoteAppFees(quote)
+  if (
+    keepsFrozenConfidentialQuote(plan) &&
+    (await fingerprintDirectConfidentialApproval(readConfidentialQuoteAppFees(plan.swapQuote))) !==
+      (await fingerprintDirectConfidentialApproval(fees))
+  ) {
+    return false
+  }
+  return (
+    plan.operation !== 'withdraw' ||
+    !plan.reviewedAppFeesFingerprint ||
+    plan.reviewedAppFeesFingerprint === (await fingerprintDirectConfidentialApproval([fees]))
+  )
+}
+
 function confidentialSpendViewer(signerId: string): NearIntentsViewer {
   return isConfidentialEvmSigner(signerId)
     ? { chainFamily: 'evm', walletAddress: signerId, signingMode: 'public' }
@@ -5607,21 +5626,12 @@ export class ConfidentialFundingCoordinator {
         },
         this.now()
       )
-      if (
-        keepsFrozenConfidentialQuote(plan) &&
-        (await fingerprintDirectConfidentialApproval(
-          readConfidentialQuoteAppFees(plan.swapQuote)
-        )) !== (await fingerprintDirectConfidentialApproval(readConfidentialQuoteAppFees(quote)))
-      ) {
-        throw new Error('Shield swap fees changed. Review the transfer again.')
-      }
-      if (
-        plan.operation === 'withdraw' &&
-        plan.reviewedAppFeesFingerprint &&
-        plan.reviewedAppFeesFingerprint !==
-          (await fingerprintDirectConfidentialApproval([readConfidentialQuoteAppFees(quote)]))
-      ) {
-        throw new Error('Shield withdraw fees changed. Review the transfer again.')
+      if (!(await directSpendFeesMatch(plan, quote))) {
+        throw new Error(
+          plan.operation === 'withdraw'
+            ? 'Shield withdraw fees changed. Review the transfer again.'
+            : 'Shield swap fees changed. Review the transfer again.'
+        )
       }
       if (
         !quote.quote.depositAddress ||
@@ -5755,12 +5765,7 @@ export class ConfidentialFundingCoordinator {
     for (const row of targets) {
       const quote = await this.quoteBound(this.directSpendQuoteInput(plan, viewer))
       const order = quote.oneClickOrder
-      if (
-        !order ||
-        !confidentialOwnerOrderMatches(quote, viewer) ||
-        BigInt(quote.quote.amountOut) < BigInt(plan.minimumOutputRaw) ||
-        BigInt(quote.quote.minAmountOut) < BigInt(plan.minimumOutputRaw)
-      ) {
+      if (!order || !confidentialOwnerOrderMatches(quote, viewer)) {
         await this.scheduleMonitoring()
         return { action: 'wait' }
       }
@@ -5781,6 +5786,25 @@ export class ConfidentialFundingCoordinator {
         },
         this.now()
       )
+      if (!(await directSpendFeesMatch(plan, quote))) {
+        await this.applyGraphStatus(plan, `withdraw:${row.sequence}`, 'failed')
+        await this.applyGraphStatus(plan, 'relay', 'failed')
+        return {
+          action: 'stop',
+          plan: await this.updatePlan(plan, {
+            phase: 'failed',
+            resumePhase: undefined,
+            errorStatus: 'QUOTE_CHANGED'
+          })
+        }
+      }
+      if (
+        BigInt(quote.quote.amountOut) < BigInt(plan.minimumOutputRaw) ||
+        BigInt(quote.quote.minAmountOut) < BigInt(plan.minimumOutputRaw)
+      ) {
+        await this.scheduleMonitoring()
+        return { action: 'wait' }
+      }
       const identity = await this.requirePlanIdentity(plan)
       const signingChainId = this.directSpendSigningChainId(plan)
       const generated = await this.options.api.generateIntent({

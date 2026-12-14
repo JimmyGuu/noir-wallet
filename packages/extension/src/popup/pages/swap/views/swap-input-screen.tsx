@@ -91,6 +91,7 @@ export function renderSwapInput({
     expiredPrepareRetryKey,
     feeIsApproximate,
     initializedNativeDestinationScope,
+    nativeDestinationScope,
     isZecDestination,
     lockedSourceToken,
     maximumButtonAmount,
@@ -134,7 +135,6 @@ export function renderSwapInput({
     storageV2Account,
     supportsPrivateDestination,
     swapFeeError,
-    swapPreferenceScope,
     unsupportedPrivateDestination,
     walletOwnedSource,
     walletSourcesLoading,
@@ -430,8 +430,8 @@ export function renderSwapInput({
       reverseUnavailableReason={reverseUnavailableReason}
       switchingTokens={swap.isSwitchingTokens}
       amountIn={swap.amountIn}
-      estimatedOut={unsupportedPrivateDestination ? '' : swap.displayOut}
-      isEstimatedOut={swap.isEstimatedOut}
+      estimatedOut={unsupportedPrivateDestination ? '' : swap.amountOut}
+      isEstimatedOut={false}
       fromFiat={swap.fromFiat}
       toFiat={unsupportedPrivateDestination ? '' : swap.toFiat}
       rate={unsupportedPrivateDestination ? '' : swap.rate}
@@ -554,7 +554,7 @@ export function renderSwapInput({
           nativeNearIntentsCatalogSettled &&
           !awaitingNativeDestinationRestore &&
           (nativeConfidentialDestinationTokens.length === 0 ||
-            initializedNativeDestinationScope.current === swapPreferenceScope) &&
+            initializedNativeDestinationScope === nativeDestinationScope) &&
           !resolveNativeZecNearIntentsDestination(
             swap.tokenOut,
             portfolio,
@@ -605,7 +605,7 @@ export function renderSwapInput({
       sourceAssetsLoading={swap.areTokensLoading && swap.sourceTokens.length === 0}
       destinationAssetsLoading={
         shieldNativeZecSwap && swap.isZecSource
-          ? awaitingNativeDestinationRestore || nativeNearIntentsCatalog.length === 0
+          ? awaitingNativeDestinationRestore
           : crossChainSendRequested
             ? swap.destinationTokensLoading && swap.destinationTokens.length === 0
             : swap.destinationTokensLoading && swap.destinationTokens.length === 0

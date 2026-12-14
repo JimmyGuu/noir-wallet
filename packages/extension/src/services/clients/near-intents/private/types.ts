@@ -50,6 +50,7 @@ export type ConfidentialQuoteInput = {
   readonly refundType: 'ORIGIN_CHAIN' | 'CONFIDENTIAL_INTENTS'
   readonly recipientType: 'CONFIDENTIAL_INTENTS' | 'DESTINATION_CHAIN'
   readonly slippageBps: number
+  readonly feePurpose?: 'send' | 'swap'
   readonly settlement?: 'cluster' | 'onchain-transfer' | 'private-withdrawal'
 } & (
   | { readonly dry: true; readonly viewer?: never }

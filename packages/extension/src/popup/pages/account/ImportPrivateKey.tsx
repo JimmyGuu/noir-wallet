@@ -4,6 +4,7 @@ import { ANALYTICS_EVENTS, sendAnalyticsEvent } from '@/lib/analytics'
 import { getResponseErrorMessage } from '@/lib/errors'
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@iconify/react'
+import { InlineError } from '../../components/common/InlineError'
 import { PageHeader } from '../../components/common/PageHeader'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -22,7 +23,7 @@ import {
   parsePrivateKeyPreview,
   type PrivateKeyAddressPreview
 } from '@/popup/services/private-key-preview'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { NearAccountDiscoveryList } from '@/popup/components/near/NearAccountDiscoveryList'
 import {
   defaultNearDiscoverySelection,
@@ -65,7 +66,7 @@ const AVAILABLE_FAMILIES = FAMILY_OPTIONS.filter(option => option.enabled).map(
 )
 const AVAILABLE_FAMILY_SET = new Set<PrivateKeyImportChainFamily>(AVAILABLE_FAMILIES)
 export function ImportPrivateKey() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { replace, goBack } = useNavigate()
   const networkMode = useWalletStore(state =>
     state.currentNetwork === 'testnet' ? 'testnet' : 'mainnet'
@@ -281,7 +282,7 @@ export function ImportPrivateKey() {
   return (
     <div className="page-container">
       <PageHeader
-        title={showingNearAccounts ? t('nearAccountKindLabel') : 'Import private key'}
+        title={showingNearAccounts ? t('onboarding.nearAccountKindLabel') : 'Import private key'}
         showBack
         onBack={showingNearAccounts ? returnToPrivateKey : goBack}
       />
@@ -434,6 +435,23 @@ export function ImportPrivateKey() {
               const implicitAccountId = preview.nearDiscovery?.implicitAccountId
               if (!implicitAccountId) return
               void importNearAccounts([implicitAccountId])
+            }}
+          />
+        )}
+        {preview?.nearDiscovery?.namedLookup === 'unavailable' && (
+          <InlineError
+            className="mt-3"
+            message={t('onboarding.nearNamedAccountsUnavailable')}
+            retryLabel={t('common.retry')}
+            onRetry={() => {
+              void loadPreview()
+                .then(nextPreview => {
+                  setPreview(nextPreview)
+                  setSelectedAccountIds(current => keepSelectableAccounts(nextPreview, current))
+                })
+                .catch(reason => {
+                  setError(reason instanceof Error ? reason.message : 'Private-key preview failed')
+                })
             }}
           />
         )}

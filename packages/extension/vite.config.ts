@@ -167,6 +167,8 @@ export default defineConfig({
     __CUSTOM_ANALYTICS_PASSWORD__: JSON.stringify(customAnalyticsPassword),
     __RHEA_SWAP_ACCESS_TOKEN__: JSON.stringify(rheaSwapAccessToken),
     __RHEA_SEND_ACCESS_TOKEN__: JSON.stringify(rheaSendAccessToken),
+    // Empty selects ONE_CLICK_API_BASE. Dev does not apply define replacements.
+    __CONFIDENTIAL_ONE_CLICK_API_URL__: JSON.stringify(''),
     __ENABLED_CHAIN_FEATURE_FLAGS__: JSON.stringify(enabledChainFeatureFlags),
     __NYM_PRIVATE_BROADCAST__: JSON.stringify(nymPrivateBroadcastEnabled),
     'import.meta.env.NOIR_PROVIDER_ICON_DATA_URL': JSON.stringify(providerIconDataUrl),

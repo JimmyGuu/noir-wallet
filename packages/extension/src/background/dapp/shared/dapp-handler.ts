@@ -10,11 +10,7 @@ import {
   type ConnectedDApp
 } from '../../../core/dapp/dapp-manager'
 import { shouldAutoConnectDApp } from '@/core/dapp/first-party-policy'
-import {
-  syncScheduler,
-  withSyncPriority,
-  withTxSyncPause
-} from '../../network/zcash/sync-scheduler'
+import { syncScheduler, withTxSyncPause } from '../../network/zcash/sync-scheduler'
 import type { ZcashWalletCore } from '@/core/zcash/wallet-core'
 import type { AccountData, SendTransactionParams, WalletItem } from '@/types'
 import { toZcashProviderBalance } from '@/core/wallet/balance-summary'
@@ -1596,22 +1592,20 @@ export class DAppHandler {
       throw new Error('User rejected the signature request')
     }
 
-    const result = await withSyncPriority(() =>
-      this.runBoundZcashIdentityOperation(
-        origin,
-        { walletId, accountId, revision: authorizationRevision },
-        walletCore => {
-          const account = useWalletStore.getState().getAccount(walletId, accountId)
-          if (!account) throw new Error('Wallet account no longer available')
-          return signApprovedDAppMessage(
-            walletCore,
-            message,
-            account.derivationIndex,
-            options?.signingMode,
-            SIGNING_ACCOUNT_INDEX
-          )
-        }
-      )
+    const result = await this.runBoundZcashIdentityOperation(
+      origin,
+      { walletId, accountId, revision: authorizationRevision },
+      walletCore => {
+        const account = useWalletStore.getState().getAccount(walletId, accountId)
+        if (!account) throw new Error('Wallet account no longer available')
+        return signApprovedDAppMessage(
+          walletCore,
+          message,
+          account.derivationIndex,
+          options?.signingMode,
+          SIGNING_ACCOUNT_INDEX
+        )
+      }
     )
     trackEvent(ANALYTICS_EVENTS.DAPP_MESSAGE_SIGNED, {
       pageId: PAGE_IDS.DAPP,

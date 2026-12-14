@@ -15,7 +15,7 @@ export function createEvm(deps: SwapMessageHandlerDeps) {
     'swap/evm|plan|'(message, _sender, sendResponse) {
       return respondRhea(
         'swap/evm|plan|',
-        rhea.readEvmPlan(quoteHandle(message)),
+        rhea.readEvmPlan(quoteHandle(message), message.binding, message.executionMode),
         sendResponse,
         'result'
       )

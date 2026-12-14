@@ -12,10 +12,10 @@ import {
   syncActiveRpcEndpointPreferencesFromStorage
 } from '../../../../src/infrastructure/chains/rpc-endpoints'
 import {
+  fetchLatestBlockHeight,
   fetchStandardMarginalFee,
   getManagedRpcEndpointOptions,
   parseRpcRegistryDocument,
-  probeRpcEndpoint,
   setActiveRpcRegistryDocument
 } from '../../../../src/infrastructure/chains/rpc-registry-client'
 import {
@@ -176,9 +176,9 @@ test('uses managed Bitcoin, Solana, and NEAR endpoints only for their matching n
   }
 })
 
-test('measures only a functional gRPC-Web endpoint', async () => {
-  const endpoint = { id: 'primary', label: 'Primary', url: 'https://rpc.example.com' }
-  const data = Uint8Array.from([0, 0, 0, 0, 1, 1])
+test('reads the latest gRPC-Web height and rejects HTML returned with HTTP 200', async () => {
+  const url = 'https://rpc.example.com'
+  const data = Uint8Array.from([0, 0, 0, 0, 2, 0x08, 42])
   const trailers = new TextEncoder().encode('grpc-status: 0\r\n')
   const body = new Uint8Array(data.length + 5 + trailers.length)
   body.set(data)
@@ -187,26 +187,26 @@ test('measures only a functional gRPC-Web endpoint', async () => {
   body.set(trailers, data.length + 5)
 
   await expect(
-    probeRpcEndpoint(
-      endpoint,
+    fetchLatestBlockHeight(
+      url,
       async () =>
         new Response(body, {
           status: 200,
           headers: { 'content-type': 'application/grpc-web+proto' }
         })
     )
-  ).resolves.toBeGreaterThanOrEqual(0)
+  ).resolves.toBe(42)
 
   await expect(
-    probeRpcEndpoint(
-      endpoint,
+    fetchLatestBlockHeight(
+      url,
       async () =>
         new Response('<html>proxy error</html>', {
           status: 200,
           headers: { 'content-type': 'text/html' }
         })
     )
-  ).rejects.toThrow('RPC probe returned text/html')
+  ).rejects.toThrow('RPC GetLatestBlock returned text/html')
 })
 
 test('reads a bounded standard marginal fee from the selected gRPC-Web endpoint', async () => {

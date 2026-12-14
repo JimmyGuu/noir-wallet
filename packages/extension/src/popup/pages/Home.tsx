@@ -114,8 +114,7 @@ import {
   isAccountNetworkEnabled,
   isRetainedV1ZcashOnlyAccount
 } from '@/core/wallet/account-network-selection'
-import { useTranslation } from '@/popup/i18n'
-import { portfolioMessages } from '@/popup/i18n/portfolio-messages'
+import { useTranslation } from '@/i18n'
 
 const evmOperationsEnabled = resolveEvmFeatureRuntimePolicy(
   __ENABLED_CHAIN_FEATURE_FLAGS__
@@ -127,7 +126,7 @@ export function Home({
   onSwitchAccount,
   onSwitchSettled
 }: ReturnType<typeof useAccountSwitch>) {
-  const { t: navCopy } = useTranslation(portfolioMessages)
+  const { t } = useTranslation()
   const { confirm } = useDialog()
   const navigate = useNavigate()
   const location = useLocation()
@@ -892,8 +891,8 @@ export function Home({
             <PopoverTrigger asChild>
               <button
                 type="button"
-                aria-label={navCopy('openMenu')}
-                title={navCopy('menu')}
+                aria-label={t('portfolio.openMenu')}
+                title={t('portfolio.menu')}
                 className="wallet-interactive flex size-7 items-center justify-center rounded-md hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
               >
                 <Icon icon="lucide:menu" width={21} height={21} />
@@ -920,7 +919,7 @@ export function Home({
                   className="wallet-interactive flex h-10 w-full items-center gap-3 rounded-md px-3 text-left text-sm hover:bg-white/5 active:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Icon icon={icon} width={16} height={16} />
-                  {navCopy(label)}
+                  {t(`portfolio.${label}`)}
                 </button>
               ))}
             </PopoverContent>
@@ -982,12 +981,8 @@ export function Home({
           {accountNetworksError && !accountResolving && !storageV2Account && (
             <InlineError
               className="mb-4 px-5"
-              message={
-                assetDomain === 'public'
-                  ? navCopy('loadAddressesFailed')
-                  : 'Unable to load account addresses'
-              }
-              retryLabel={assetDomain === 'public' ? navCopy('retry') : 'Retry'}
+              message={t('portfolio.loadAddressesFailed')}
+              retryLabel={t('common.retry')}
               retrying={accountNetworksLoading}
               onRetry={() => void refreshAccountNetworks()}
             />
@@ -1002,7 +997,7 @@ export function Home({
               <>
                 <WalletActionButton
                   icon={<WalletActionIcon action="deposit" />}
-                  label="Deposit"
+                  label={t('portfolio.deposit')}
                   disabled={!accountActionsReady || !moveAndSwapActions.canDepositWithdraw}
                   onClick={() =>
                     navigate.navigate(
@@ -1012,7 +1007,7 @@ export function Home({
                 />
                 <WalletActionButton
                   icon={<WalletActionIcon action="withdraw" />}
-                  label="Withdraw"
+                  label={t('portfolio.withdraw')}
                   disabled={!accountActionsReady || !moveAndSwapActions.canDepositWithdraw}
                   onClick={() =>
                     navigate.navigate(
@@ -1025,7 +1020,7 @@ export function Home({
               <>
                 <WalletActionButton
                   icon={<WalletActionIcon action="send" shielded={isShieldView} />}
-                  label="Send"
+                  label={t('common.send')}
                   disabled={
                     !accountActionsReady ||
                     (isShieldView
@@ -1036,7 +1031,7 @@ export function Home({
                 />
                 <WalletActionButton
                   icon={<WalletActionIcon action="receive" shielded={isShieldView} />}
-                  label="Receive"
+                  label={t('portfolio.receive')}
                   disabled={
                     !accountActionsReady ||
                     (isShieldView
@@ -1079,7 +1074,7 @@ export function Home({
             )}
             <WalletActionButton
               icon={<WalletActionIcon action="swap" />}
-              label="Swap"
+              label={t('portfolio.swap')}
               disabled={
                 !supportsSwap ||
                 !accountActionsReady ||
@@ -1129,15 +1124,11 @@ export function Home({
           >
             <div className="home-portfolio-tabs sticky top-0 z-10 flex h-10 shrink-0 items-center gap-3 bg-background px-[17px]">
               <PageTabsList className="h-full flex-1 gap-9">
-                <PageTabsTrigger value="assets">
-                  {assetDomain === 'public' ? navCopy('tokens') : 'Tokens'}
-                </PageTabsTrigger>
+                <PageTabsTrigger value="assets">{t('portfolio.tokens')}</PageTabsTrigger>
                 <PageTabsTrigger value={showProviders ? 'providers' : 'dapp'}>
                   {showProviders ? 'Providers' : 'DApps'}
                 </PageTabsTrigger>
-                <PageTabsTrigger value="activity">
-                  {assetDomain === 'public' ? navCopy('activity') : 'Activity'}
-                </PageTabsTrigger>
+                <PageTabsTrigger value="activity">{t('portfolio.activity')}</PageTabsTrigger>
               </PageTabsList>
               {showInlineSyncProgress && (
                 <ZcashSyncProgress
@@ -1242,12 +1233,8 @@ export function Home({
                 ) : !multichainPortfolio && portfolioLoadStatus === 'error' ? (
                   <InlineError
                     className="mx-5 my-3"
-                    message={
-                      assetDomain === 'public'
-                        ? navCopy('loadPortfolioFailed')
-                        : 'Unable to load portfolio'
-                    }
-                    retryLabel={assetDomain === 'public' ? navCopy('retry') : 'Retry'}
+                    message={t('portfolio.loadPortfolioFailed')}
+                    retryLabel={t('common.retry')}
                     onRetry={() => void refreshPortfolio(true)}
                   />
                 ) : (
@@ -1303,19 +1290,13 @@ export function Home({
                       className="wallet-interactive mx-4 mb-6 flex min-h-[73px] w-[calc(100%-2rem)] flex-col justify-center rounded-lg border border-border bg-wallet-surface px-3 text-left hover:bg-accent active:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <span className="flex w-full items-center justify-between gap-2">
-                        <span className="text-base font-medium">
-                          {assetDomain === 'public' ? navCopy('addNetworks') : 'Add More Networks'}
-                        </span>
+                        <span className="text-base font-medium">{t('portfolio.addNetworks')}</span>
                         <span className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary">
-                          {assetDomain === 'public' ? navCopy('addNow') : 'Add now'}{' '}
+                          {t('portfolio.addNow')}{' '}
                           <Icon icon="lucide:chevron-right" width={14} height={14} />
                         </span>
                       </span>
-                      <span className="mt-1 text-xs text-muted">
-                        {assetDomain === 'public'
-                          ? navCopy('moreNetworks')
-                          : 'Ethereum, BNB Chain, Base and more…'}
-                      </span>
+                      <span className="mt-1 text-xs text-muted">{t('portfolio.moreNetworks')}</span>
                     </button>
                   </div>
                 )}

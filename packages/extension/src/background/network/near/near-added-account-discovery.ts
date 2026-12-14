@@ -61,6 +61,7 @@ async function recoverExistingNearAccount(input: {
       }),
       ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl })
     })
+    if (discovered.namedLookup === 'unavailable') return false
     candidates = discovered.candidates
   } catch {
     // A failed lookup still offers the named account page.

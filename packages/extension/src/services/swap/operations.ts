@@ -13,6 +13,7 @@ import type { RheaSwapService } from '@/services/swap/providers/rhea/service'
 import type { RheaSwapSolanaCoordinator } from '@/services/swap/providers/rhea/solana'
 import type { PrivateQuotePurpose } from '@/services/swap/providers/rhea/model'
 import type { BackgroundSwapService } from './runtime'
+import { estimateSwapGasAfterApproval } from '@/background/swap/evm-gas-estimate'
 import { quoteAccountSwap, resolveAccountSwapQuote } from './account-quote'
 
 const RHEA_UNAVAILABLE = 'RHEA Swap is unavailable in this build or network'
@@ -117,10 +118,33 @@ export function createRheaSwapOperations(deps: RheaSwapOperationDeps) {
       if (!required) return unavailable(RHEA_UNAVAILABLE)
       return runScopedSwap(quoteHandle, () => required.service.prepare(quoteHandle))
     },
-    readEvmPlan(quoteHandle: string) {
+    readEvmPlan(quoteHandle: string, binding: unknown, executionMode: unknown) {
       const required = requireRhea()
       if (!required) return unavailable(RHEA_UNAVAILABLE)
-      return runScopedSwap(quoteHandle, () => required.service.readEvmTransactionPlan(quoteHandle))
+      const mode =
+        executionMode === 'main' || executionMode === 'private' ? executionMode : undefined
+      if (binding === undefined) {
+        return runScopedSwap(
+          quoteHandle,
+          () => required.service.readEvmTransactionPlan(quoteHandle),
+          mode
+        )
+      }
+      return Promise.resolve(binding)
+        .then(value => parseRheaSwapTransactionBinding(value))
+        .then(parsed =>
+          runScopedSwap(
+            quoteHandle,
+            () =>
+              required.service.estimateEvmTransactionPlan(
+                quoteHandle,
+                parsed.executionId,
+                (plan, sender) => estimateSwapGasAfterApproval(parsed, plan, sender)
+              ),
+            mode,
+            parsed
+          )
+        )
     },
     readEvmSignaturePlan(quoteHandle: string) {
       const required = requireRhea()

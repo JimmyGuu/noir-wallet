@@ -26,7 +26,7 @@ import {
   type NearDiscoveryBalanceView,
   type NearImportPageSelection
 } from '@/popup/components/near/near-account-ui-model'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { Button } from '@/popup/components/ui/button'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import { useNavigate } from '@/popup/provider/Router'
@@ -63,7 +63,7 @@ function randomNearAccountNameBytes(size: number): Uint8Array {
 }
 
 export function NearImportAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { replace } = useNavigate()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [data, setData] = useState<NearImportAccountPageData | null>(null)
@@ -558,10 +558,26 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
 
   const choices = view ? (
     <div className="mb-5">
-      <div role="radiogroup" aria-label={t('nearAccountKindLabel')} className="grid gap-3">
+      {data?.namedLookup === 'unavailable' && !failed && (
+        <InlineError
+          className="mb-3"
+          message={t('onboarding.nearNamedAccountsUnavailable')}
+          retryLabel={t('common.retry')}
+          onRetry={() => {
+            setReady(false)
+            setAttempt(value => value + 1)
+          }}
+        />
+      )}
+      <div
+        role="radiogroup"
+        aria-label={t('onboarding.nearAccountKindLabel')}
+        className="grid gap-3"
+      >
         {view.rows.map(row => {
           const selected = selection !== null && sameSelection(row.selection, selection)
-          const title = row.labelKey !== null ? t(row.labelKey) : (row.accountId ?? '')
+          const title =
+            row.labelKey !== null ? t(`onboarding.${row.labelKey}`) : (row.accountId ?? '')
           const address =
             row.selection.type === 'implicit' || row.selection.type === 'bound-implicit'
               ? row.accountId
@@ -623,12 +639,14 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
                   )}
                 </span>
               </button>
-              {row.hintKey && <p className="mt-2 text-xs text-danger">{t(row.hintKey)}</p>}
+              {row.hintKey && (
+                <p className="mt-2 text-xs text-danger">{t(`onboarding.${row.hintKey}`)}</p>
+              )}
               {row.balance?.status === 'error' && (
                 <InlineError
                   className="mt-1"
-                  message={t('nearBalanceUnavailable')}
-                  retryLabel={t('retry')}
+                  message={t('onboarding.nearBalanceUnavailable')}
+                  retryLabel={t('common.retry')}
                   onRetry={() => setAttempt(value => value + 1)}
                 />
               )}
@@ -636,10 +654,12 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
           )
         })}
       </div>
-      {view.truncated && <p className="mt-3 text-xs text-muted">{t('nearDiscoveryTruncated')}</p>}
+      {view.truncated && (
+        <p className="mt-3 text-xs text-muted">{t('onboarding.nearDiscoveryTruncated')}</p>
+      )}
       {view.showPrivateKeyImportWarning && (
         <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
-          {t('nearMnemonicPrivateKeyImportWarning')}
+          {t('onboarding.nearMnemonicPrivateKeyImportWarning')}
         </p>
       )}
     </div>
@@ -648,7 +668,7 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
   return (
     <div className="page-container">
       <PageHeader
-        title={t('nearAccountKindLabel')}
+        title={t('onboarding.nearAccountKindLabel')}
         showBack={deferred && !walletCommitted}
         backDisabled={busy}
       />
@@ -656,8 +676,8 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
       {ready && failed && (
         <div className="page-content">
           <InlineError
-            message={t('addressesFailed')}
-            retryLabel={t('retry')}
+            message={t('onboarding.addressesFailed')}
+            retryLabel={t('common.retry')}
             onRetry={() => {
               setFailed(false)
               setReady(false)
@@ -688,8 +708,8 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
             {choices}
             {errorView && (
               <InlineError
-                message={t(errorView.messageKey)}
-                retryLabel={t('retry')}
+                message={t(`onboarding.${errorView.messageKey}`)}
+                retryLabel={t('common.retry')}
                 onRetry={errorView.retry ? continueSelection : undefined}
               />
             )}
@@ -702,7 +722,7 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
               isLoading={busy}
               onClick={continueSelection}
             >
-              {t(action ? nearImportPageButtonKey(action) : 'continue')}
+              {t(`onboarding.${action ? nearImportPageButtonKey(action) : 'continue'}`)}
             </Button>
           </div>
         </>
@@ -751,6 +771,7 @@ function pageView(data: NearImportAccountPageData) {
     implicitAlreadyImported: data.implicitAlreadyImported,
     implicitEd25519FullAccess: data.implicitEd25519FullAccess,
     truncated: data.truncated,
+    namedLookup: data.namedLookup,
     namedAccounts: data.namedAccounts.map(account => ({
       accountId: account.accountId,
       balanceYocto: account.balanceYocto,
@@ -767,9 +788,9 @@ function pageView(data: NearImportAccountPageData) {
 }
 
 function RowBalance({ balance }: { readonly balance: NearDiscoveryBalanceView }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   if (balance.status === 'added') {
-    return <span className="shrink-0 text-xs text-muted">{t('nearAdded')}</span>
+    return <span className="shrink-0 text-xs text-muted">{t('onboarding.nearAdded')}</span>
   }
   if (balance.status === 'loading' || balance.status === 'error') {
     return (

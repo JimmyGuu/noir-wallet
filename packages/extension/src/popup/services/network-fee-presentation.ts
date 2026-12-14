@@ -1,11 +1,8 @@
 import { FEE_TIERS, type FeeTier } from '@/config/fee'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { staticFeeFallbackZats } from '@/core/zcash/fee-policy'
-import {
-  getNetworkFeeTierLabel,
-  NETWORK_FEE_TIERS,
-  type NetworkFeeTier
-} from '@/core/transactions/domain'
+import { NETWORK_FEE_TIERS, type NetworkFeeTier } from '@/core/transactions/domain'
+import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin/bitcoin-fee-tier'
 import {
   formatEvmPriorityFeeGwei,
   formatEvmWeiAsGwei,
@@ -65,13 +62,10 @@ export async function estimateNetworkFeeTierPreviews(
 
 export interface FeeOption<T extends string> {
   readonly id: T
-  readonly label: string
-  readonly caption?: string
+  readonly targetBlocks?: number
   readonly preview?: NetworkFeePreview
   readonly loading?: boolean
 }
-
-const bitcoinWait = { low: '~24 blocks', standard: '~6 blocks', fast: '~2 blocks' } as const
 
 export function networkFeeOptions(
   chainFamily: 'bitcoin' | 'evm',
@@ -80,8 +74,7 @@ export function networkFeeOptions(
 ): readonly FeeOption<NetworkFeeTier>[] {
   return NETWORK_FEE_TIERS.map(id => ({
     id,
-    label: getNetworkFeeTierLabel(id),
-    caption: chainFamily === 'bitcoin' ? bitcoinWait[id] : undefined,
+    targetBlocks: chainFamily === 'bitcoin' ? bitcoinFeeTargetBlocks(id) : undefined,
     preview: previews[id],
     loading: loading && !previews[id]
   }))
@@ -120,11 +113,10 @@ export function zcashFeeOptions({
   readonly loading?: boolean
   readonly loadingByTier?: Record<FeeTier, boolean>
 }): readonly FeeOption<FeeTier>[] {
-  return FEE_TIERS.map(({ id, label }) => {
+  return FEE_TIERS.map(({ id }) => {
     const fee = fees[id]
     return {
       id,
-      label,
       preview:
         fee === null
           ? undefined

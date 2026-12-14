@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 import { cn } from '@/lib/utils'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { WalletPasswordField } from '@/popup/components/auth/WalletPasswordField'
 import { Button } from '@/popup/components/ui/button'
@@ -49,7 +48,7 @@ export function SensitivePasswordSheet({
   readonly layout?: 'default' | 'choices'
   readonly frame?: 'default' | 'mnemonic'
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const secret = appearance === 'secret'
   const mnemonic = frame === 'mnemonic' && !secret
   const choices = layout === 'choices' && !secret
@@ -69,10 +68,10 @@ export function SensitivePasswordSheet({
       ))}
       <WalletPasswordField
         id="sensitive-wallet-password"
-        label={t('walletPassword')}
+        label={t('nearAccessKey.walletPassword')}
         value={password}
         disabled={busy}
-        invalid={errorMessage === t('incorrectPassword')}
+        invalid={errorMessage === t('nearAccessKey.incorrectPassword')}
         onChange={onPassword}
         onEnter={onConfirm}
       />
@@ -85,7 +84,7 @@ export function SensitivePasswordSheet({
           disabled={busy}
           onClick={onClose}
         >
-          {t('cancel')}
+          {t('nearAccessKey.cancel')}
         </Button>
         <Button
           type="submit"
@@ -94,7 +93,7 @@ export function SensitivePasswordSheet({
           disabled={password.length === 0 || busy}
           isLoading={busy}
         >
-          {confirmLabel ?? t('confirm')}
+          {confirmLabel ?? t('nearAccessKey.confirm')}
         </Button>
       </div>
     </form>
@@ -130,7 +129,7 @@ export function SensitivePasswordSheet({
         }
         aria-describedby={undefined}
         onBack={busy ? undefined : onBack}
-        backLabel={t('cancel')}
+        backLabel={t('nearAccessKey.cancel')}
       >
         {secret ? (
           <button

@@ -143,6 +143,7 @@ export function useSendEntry() {
     zcashKeySource,
     zcashEnabled,
     confidentialEnabled,
+    effectiveAccount,
     effectiveWalletId,
     effectiveAccountId,
     model,

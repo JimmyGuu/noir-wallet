@@ -124,3 +124,68 @@ test('does not move to a backup when the Nym tunnel could not carry the request'
   )
   expect(calls).toEqual([endpoints[0].url, endpoints[0].url])
 })
+
+test('a hung endpoint yields before the overall deadline so the next endpoint can answer', async () => {
+  const calls = []
+  const started = Date.now()
+  let secondRequestedAt = 0
+  const rpcFetch = createJsonRpcFailoverFetch(
+    endpoints,
+    async () => {},
+    async (url, init) => {
+      calls.push(url)
+      if (url === endpoints[0].url) {
+        const signal = init?.signal
+        await new Promise((resolve, reject) => {
+          if (!signal) {
+            reject(new Error('missing abort signal'))
+            return
+          }
+          if (signal.aborted) {
+            reject(signal.reason)
+            return
+          }
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+        return new Response(null, { status: 500 })
+      }
+      secondRequestedAt = Date.now()
+      return Response.json({ jsonrpc: '2.0', id: 1, result: 7 })
+    }
+  )
+
+  await expect(
+    rpcFetch(endpoints[0].url, request('getBalance'), { timeoutMs: 400, maxBytes: 1024 })
+  ).resolves.toHaveProperty('body.result', 7)
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+  expect(secondRequestedAt - started).toBeLessThan(400)
+})
+
+test('every hung endpoint still reports the caller deadline', async () => {
+  const calls = []
+  const rpcFetch = createJsonRpcFailoverFetch(
+    endpoints,
+    async () => {},
+    async (url, init) => {
+      calls.push(url)
+      const signal = init?.signal
+      await new Promise((resolve, reject) => {
+        if (!signal) {
+          reject(new Error('missing abort signal'))
+          return
+        }
+        if (signal.aborted) {
+          reject(signal.reason)
+          return
+        }
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+      return new Response(null, { status: 500 })
+    }
+  )
+
+  await expect(
+    rpcFetch(endpoints[0].url, request('getBalance'), { timeoutMs: 400, maxBytes: 1024 })
+  ).rejects.toThrow('Request timed out after 400ms')
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+})

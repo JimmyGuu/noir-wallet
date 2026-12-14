@@ -137,28 +137,12 @@ export async function fetchRpcRegistry(fetchFunction?: typeof fetch): Promise<Rp
   return registry
 }
 
-export async function probeRpcEndpoint(
-  endpoint: RpcEndpointOption,
-  fetchFunction?: typeof fetch,
-  timeoutMs = RPC_PROBE_TIMEOUT_MS
-): Promise<number> {
-  const startedAt = performance.now()
-  await fetchGrpcWebData(
-    endpoint.url,
-    'GetLatestBlock',
-    new Uint8Array(5),
-    fetchFunction,
-    timeoutMs,
-    undefined,
-    'probe'
-  )
-  return Math.round(performance.now() - startedAt)
-}
-
 export async function fetchTransactionHeight(
   rpcUrl: string,
   txid: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fetchFunction?: typeof fetch,
+  timeoutMs = RPC_PROBE_TIMEOUT_MS
 ): Promise<number | null> {
   if (!/^[0-9a-f]{64}$/i.test(txid)) throw new Error('Invalid Zcash transaction ID')
   const request = Uint8Array.from([0, 0, 0, 0, 34, 0x1a, 32, ...hexToBytes(txid).reverse()])
@@ -166,8 +150,8 @@ export async function fetchTransactionHeight(
     rpcUrl,
     'GetTransaction',
     request,
-    undefined,
-    RPC_PROBE_TIMEOUT_MS,
+    fetchFunction,
+    timeoutMs,
     signal
   )
   if (!frames.length) return null
@@ -292,8 +276,7 @@ async function fetchGrpcWebData(
   body: Uint8Array,
   fetchFunction: typeof fetch | undefined,
   timeoutMs: number,
-  signal?: AbortSignal,
-  requestLabel = method
+  signal?: AbortSignal
 ): Promise<Uint8Array[]> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('RPC request timed out')
   try {
@@ -319,18 +302,18 @@ async function fetchGrpcWebData(
       }
     )
     if (response.status !== 200) {
-      throw new Error(`RPC ${requestLabel} returned HTTP ${response.status}`)
+      throw new Error(`RPC ${method} returned HTTP ${response.status}`)
     }
     const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
     if (!/^application\/grpc-web(?:\+proto)?(?:;|$)/.test(contentType)) {
-      throw new Error(`RPC ${requestLabel} returned ${contentType || 'no content type'}`)
+      throw new Error(`RPC ${method} returned ${contentType || 'no content type'}`)
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer())
     const headerStatus = response.headers.get('grpc-status')
     if (headerStatus && headerStatus !== '0') {
       if (method === 'GetTransaction' && headerStatus === '5' && !bytes.length) return []
-      throw new Error(`RPC ${requestLabel} returned gRPC status ${headerStatus}`)
+      throw new Error(`RPC ${method} returned gRPC status ${headerStatus}`)
     }
     return parseSuccessfulGrpcWebResponse(bytes, method === 'GetTransaction')
   } catch (error) {

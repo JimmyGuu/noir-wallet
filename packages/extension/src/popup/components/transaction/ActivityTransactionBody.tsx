@@ -18,8 +18,8 @@ import type {
 import { AmountDisplay } from '../common/AmountDisplay'
 import { ChainIcon } from '../common/ChainIcon'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../common/CopyToast'
-import { DetailRow as BaseDetailRow, type DetailRowProps } from '../common/DetailRow'
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { DetailRow } from '../common/DetailRow'
+import { useTranslation } from '@/i18n'
 import { AccountDomainBadge } from '../account/AccountDomainBadge'
 import { PrivateAddressWarningDialog } from '../account/PrivateAddressWarningDialog'
 import { useZcashFundingLabels, ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
@@ -195,10 +195,11 @@ export function ActivityTransactionHero({ view }: { readonly view: ActivityTrans
 }
 
 export function ActivityTransactionRoute({ view }: { readonly view: ActivityTransactionView }) {
+  const { t } = useTranslation()
   const swap = view.swap
   if (!swap)
     return (
-      <DetailRow label="Network">
+      <DetailRow label={t('send.network')}>
         <ActivityNetworkLabel alias={view.primaryChainIconAlias} name={view.primaryNetworkName} />
       </DetailRow>
     )
@@ -206,7 +207,7 @@ export function ActivityTransactionRoute({ view }: { readonly view: ActivityTran
     swap.sourceNetwork === swap.destinationNetwork &&
     (!view.isCrossChain || isOwnedAccountTransfer(swap))
   return showSingleNetwork ? (
-    <DetailRow label="Network">
+    <DetailRow label={t('send.network')}>
       <ActivityNetworkLabel alias={swap.sourceChainIconAlias} name={swap.sourceNetwork} />
     </DetailRow>
   ) : (
@@ -291,11 +292,6 @@ function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTran
   )
 }
 
-function DetailRow({ label, children }: DetailRowProps) {
-  const { copy } = useSendCopy()
-  return <BaseDetailRow label={copy(label)}>{children}</BaseDetailRow>
-}
-
 export function ActivityTransactionStatus({ view }: { readonly view: ActivityTransactionView }) {
   return (
     <>
@@ -306,10 +302,11 @@ export function ActivityTransactionStatus({ view }: { readonly view: ActivityTra
 }
 
 function ActivityTransactionCancellation({ view }: { readonly view: ActivityTransactionView }) {
+  const { t } = useTranslation()
   const cancellation = getActivityCancellationPresentation(view.item)
   return (
     cancellation && (
-      <DetailRow label="Cancellation">
+      <DetailRow label={t('send.cancellation')}>
         <span
           className={cn(
             'pl-2 text-right text-sm',
@@ -330,8 +327,9 @@ function ActivityStatusRow({
   readonly label: string
   readonly tone: ActivityTransactionView['statusTone']
 }) {
+  const { t } = useTranslation()
   return (
-    <DetailRow label="Status">
+    <DetailRow label={t('send.status')}>
       <span
         data-activity-status-value
         className={cn('text-sm', getTransactionStatusToneClassName(tone))}
@@ -394,6 +392,7 @@ export function ActivityTransactionParties({
 }) {
   const { copyToClipboard, showToast, copyFailed, isCopied } = useCopyToClipboard()
   const [privateCopyAddress, setPrivateCopyAddress] = useState<string | null>(null)
+  const { t } = useTranslation()
   const sender = view?.senderAddress ?? fallback?.senderAddress
   const recipient = view?.recipient ?? fallback?.recipient
   const toLabel = view?.toLabel ?? fallback?.toLabel
@@ -406,11 +405,11 @@ export function ActivityTransactionParties({
   return (
     <>
       {view?.fromLabel ? (
-        <DetailRow label="From">
+        <DetailRow label={t('send.from')}>
           <span className="text-sm">{view.fromLabel}</span>
         </DetailRow>
       ) : sender && (view?.item.kind !== 'shield' || view.item.snapshot?.shield) ? (
-        <DetailRow label="From">
+        <DetailRow label={t('send.from')}>
           <AddressValue
             address={sender}
             url={
@@ -424,16 +423,16 @@ export function ActivityTransactionParties({
           />
         </DetailRow>
       ) : fallback ? (
-        <DetailRow label="From">
+        <DetailRow label={t('send.from')}>
           <ActivityDetailPlaceholder />
         </DetailRow>
       ) : null}
       {toLabel ? (
-        <DetailRow label="To">
+        <DetailRow label={t('send.to')}>
           <span className="text-sm">{toLabel}</span>
         </DetailRow>
       ) : recipient && (view?.item.kind !== 'shield' || view.swap) ? (
-        <DetailRow label={fallback ? 'To' : (view?.recipientLabel ?? 'To')}>
+        <DetailRow label={fallback ? t('send.to') : (view?.recipientLabel ?? t('send.to'))}>
           <span className="inline-flex min-w-0 max-w-[220px] items-center gap-2">
             {view?.approvalTokenSymbol && (
               <span className="shrink-0 text-sm">{view.approvalTokenSymbol}</span>
@@ -453,11 +452,11 @@ export function ActivityTransactionParties({
           </span>
         </DetailRow>
       ) : receiveDomain === 'public' || receiveDomain === 'shield' ? (
-        <DetailRow label="To">
+        <DetailRow label={t('send.to')}>
           <AccountDomainBadge domain={receiveDomain} />
         </DetailRow>
       ) : fallback ? (
-        <DetailRow label="To">
+        <DetailRow label={t('send.to')}>
           <ActivityDetailPlaceholder />
         </DetailRow>
       ) : null}
@@ -688,6 +687,7 @@ export function ActivityTransactionProgress({
 }
 
 function ActivityTransactionAmountDetails({ view }: { readonly view: ActivityTransactionView }) {
+  const { t } = useTranslation()
   const { swap } = view
   const destination = swap?.hideDestinationCredit ? null : swap?.destination
   const receiveLabel = view.isShieldSend
@@ -713,7 +713,9 @@ function ActivityTransactionAmountDetails({ view }: { readonly view: ActivityTra
     return view.changes.map(change => (
       <DetailRow
         key={`${change.direction}:${change.assetId}`}
-        label={singleChange ? 'Amount' : change.direction === 'incoming' ? 'Received' : 'Sent'}
+        label={
+          singleChange ? t('send.amount') : change.direction === 'incoming' ? 'Received' : 'Sent'
+        }
       >
         <AmountDisplay
           value={change.value}
@@ -730,7 +732,7 @@ function ActivityTransactionAmountDetails({ view }: { readonly view: ActivityTra
   return (
     <>
       {amount && (
-        <DetailRow label="Amount">
+        <DetailRow label={t('send.amount')}>
           <AmountDisplay {...amount} className="text-sm" />
         </DetailRow>
       )}
@@ -857,6 +859,7 @@ export function ActivityTransactionBody({
   readonly showAccountRoute?: boolean
   readonly showAmountsAsDetails?: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <>
       {!showAmountsAsDetails && <ActivityTransactionHero view={view} />}
@@ -864,7 +867,7 @@ export function ActivityTransactionBody({
         {showAmountsAsDetails && <ActivityTransactionAmountDetails view={view} />}
         <ActivityTransactionRoute view={view} />
         {showDate && (
-          <DetailRow label="Date">
+          <DetailRow label={t('send.date')}>
             <span className="max-w-[220px] text-right text-sm">
               {new Date(view.item.createdAt).toLocaleString()}
             </span>

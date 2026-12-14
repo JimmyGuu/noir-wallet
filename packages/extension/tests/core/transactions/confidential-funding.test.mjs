@@ -1630,7 +1630,7 @@ test.describe('confidential funding safety rules', () => {
           quoteRequest: {
             ...request,
             recipient: tamper ? refundTo : request.recipient,
-            ...(omitTransferFee ? { appFees: [] } : {})
+            ...(request.dry ? {} : { appFees: omitTransferFee ? [] : [transferFee] })
           },
           quote: {
             amountIn: request.amount,
@@ -1646,27 +1646,24 @@ test.describe('confidential funding safety rules', () => {
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const input = { originAsset: asset, signerId, refundTo, slippageBps: 125, viewer }
       const quote = await api.quoteFlexibleDeposit(input)
       expect(requests.map(request => [request.dry, request.amount, request.swapType])).toEqual([
         [true, '1', 'FLEX_INPUT'],
-        [true, '38500000000002', 'FLEX_INPUT'],
         [false, '38500000000002', 'FLEX_INPUT']
       ])
-      expect(requests.map(request => request.slippageTolerance)).toEqual([125, 125, 125])
-      expect(requests.map(request => request.appFees)).toEqual([
-        undefined,
-        undefined,
-        [transferFee]
-      ])
+      expect(requests.map(request => request.slippageTolerance)).toEqual([125, 125])
+      expect(requests.map(request => request.appFees)).toEqual([[transferFee], [transferFee]])
       expect(quote.quoteRequest.appFees).toEqual([transferFee])
       expect(requests[0].user).toBeUndefined()
       expect(requests[0].userChainFamily).toBeUndefined()
-      expect(requests[1]).toMatchObject({ refundTo, refundType: 'ORIGIN_CHAIN' })
-      expect(requests[1].user).toBeUndefined()
-      expect(requests[1].userChainFamily).toBeUndefined()
-      expect(requests[2]).toMatchObject({ user: refundTo, userChainFamily: 'evm' })
+      expect(requests[1]).toMatchObject({
+        refundTo,
+        refundType: 'ORIGIN_CHAIN',
+        user: refundTo,
+        userChainFamily: 'evm'
+      })
       expect(quote.oneClickOrder).toEqual({
         depositAddress: quote.quote.depositAddress,
         depositMemo,
@@ -1679,14 +1676,13 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       })
       tamper = true
       await expect(api.quoteFlexibleDeposit(input)).rejects.toThrow(
-        'Confidential provider fee quote is invalid'
+        'Flexible external Shield quote does not match the requested route'
       )
       tamper = false
       drySucceeds = true
       const discovered = await api.quoteFlexibleDeposit(input)
-      expect(requests.slice(-3).map(request => [request.dry, request.amount])).toEqual([
+      expect(requests.slice(-2).map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, '38500000000002'],
         [false, '38500000000002']
       ])
       expect(discovered.quote).toMatchObject({
@@ -1699,7 +1695,9 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
       finalMinimumTooHigh = false
       omitTransferFee = true
-      await expect(api.quoteFlexibleDeposit(input)).rejects.toThrow('app fees do not match')
+      await expect(api.quoteFlexibleDeposit(input)).rejects.toThrow(
+        'Confidential quote is missing the wallet fee recipient'
+      )
     } finally {
       globalThis.fetch = originalFetch
     }
@@ -1727,7 +1725,10 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       return new Response(
         JSON.stringify({
           correlationId: 'flex-zero-floor',
-          quoteRequest: request,
+          quoteRequest: {
+            ...request,
+            ...(request.dry ? {} : { appFees: [transferFee] })
+          },
           quote: {
             amountIn: request.amount,
             minAmountIn: tenthToken,
@@ -1741,7 +1742,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const input = {
         originAsset: 'nep141:wrap.near',
         signerId,
@@ -1753,10 +1754,9 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const quote = await api.quoteFlexibleDeposit(input)
       expect(requests.map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, buffered],
         [false, buffered]
       ])
-      expect(requests.map(request => request.appFees)).toEqual([undefined, undefined, [transferFee]])
+      expect(requests.map(request => request.appFees)).toEqual([[transferFee], [transferFee]])
       expect(quote.quote).toMatchObject({ amountIn: buffered, minAmountIn: tenthToken })
       followUpFails = true
       const failedAt = requests.length
@@ -1765,7 +1765,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
       expect(requests.slice(failedAt).map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, buffered]
+        [false, buffered]
       ])
     } finally {
       globalThis.fetch = originalFetch
@@ -1804,7 +1804,10 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       return new Response(
         JSON.stringify({
           correlationId: 'flex-zero-floor-retry',
-          quoteRequest: request,
+          quoteRequest: {
+            ...request,
+            ...(request.dry ? {} : { appFees: [transferFee] })
+          },
           quote: {
             amountIn: request.amount,
             minAmountIn: namedFloor,
@@ -1818,7 +1821,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const input = {
         originAsset: 'nep141:wrap.near',
         signerId,
@@ -1830,14 +1833,12 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const quote = await api.quoteFlexibleDeposit(input)
       expect(requests.map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, tenthBuffered],
-        [true, namedBuffered],
+        [false, tenthBuffered],
         [false, namedBuffered]
       ])
       expect(requests.map(request => request.appFees)).toEqual([
-        undefined,
-        undefined,
-        undefined,
+        [transferFee],
+        [transferFee],
         [transferFee]
       ])
       expect(quote.quote).toMatchObject({ amountIn: namedBuffered, minAmountIn: namedFloor })
@@ -1848,7 +1849,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
       expect(requests.slice(failedAt).map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, tenthBuffered]
+        [false, tenthBuffered]
       ])
     } finally {
       globalThis.fetch = originalFetch
@@ -1870,7 +1871,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       await expect(
         api.quoteFlexibleDeposit({
           originAsset: 'nep141:eth.omft.near',
@@ -1887,7 +1888,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       ).rejects.toThrow('Amount is too low for bridge, try at least 99900000000003')
       expect(requests.map(request => [request.dry, request.amount])).toEqual([
         [true, '1'],
-        [true, buffered]
+        [false, buffered]
       ])
     } finally {
       globalThis.fetch = originalFetch
@@ -1923,7 +1924,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         status: 200
       })
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       await expect(api.getStatus('deposit-address', '1')).resolves.toMatchObject({
         status: 'PROCESSING',
         transactionHash: hash
@@ -1941,6 +1942,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
     const depositAddress = '0x4444444444444444444444444444444444444444'
     const inactiveAt = new Date(Date.now() + 30_000).toISOString()
     const viewer = { chainFamily: 'evm', walletAddress: sender, signingMode: 'private' }
+    const destinationHash = `0x${'ab'.repeat(32)}`
     let changeRecipient = false
     globalThis.fetch = async (url, init) => {
       if (url === `${ONE_CLICK_API_URL}/status?depositAddress=${depositAddress}`) {
@@ -1997,7 +1999,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const input = { asset, amountOutRaw: '1000', sender, recipient, slippageBps: 100, viewer }
       await expect(api.quoteExactOutput(input)).resolves.toMatchObject({
         minimumInputRaw: '1010',
@@ -2076,40 +2078,30 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
     let providerFee
     let echoedFees
     globalThis.fetch = async (url, init) => {
-      if (url === 'https://example.test/api/swap/confidential-app-fee') {
-        expect(new Headers(init.headers).get('Authorization')).toBe(
-          `Bearer ${getRheaAccessTokens().swap}`
-        )
-        return Response.json({
-          code: 0,
-          data: {
-            confidentialAppFeeBps: transferFee.fee,
-            confidentialAppFeeRecipient: transferFee.recipient,
-            confidentialPlatformFeeBps: 0,
-            confidentialPlatformFeeRecipient: ''
-          }
-        })
-      }
       expect(url).toBe(`${ONE_CLICK_API_URL}/quote`)
       const request = JSON.parse(init.body)
+      if (request.appFees !== undefined) {
+        expect(request.appFees).toEqual(
+          request.depositType === 'CONFIDENTIAL_INTENTS' &&
+            request.refundType === 'CONFIDENTIAL_INTENTS' &&
+            request.recipientType === 'CONFIDENTIAL_INTENTS' &&
+            request.originAsset !== request.destinationAsset
+            ? [swapFee]
+            : [transferFee]
+        )
+      }
       const auth = new Headers(init.headers).get('Authentication')
       requests.push({ request, auth })
-      const appFees = request.appFees
-        ? (echoedFees ?? [
-            ...request.appFees,
-            ...(providerFee &&
-            !request.appFees.some(fee => fee.recipient === providerFee.recipient)
-              ? [providerFee]
-              : [])
-          ])
-        : providerFee
-          ? [providerFee]
-          : undefined
+      const walletFee =
+        request.referral === 'noir_swap' && request.recipientType === 'CONFIDENTIAL_INTENTS'
+          ? swapFee
+          : transferFee
+      const appFees = echoedFees ?? [walletFee, ...(providerFee ? [providerFee] : [])]
       return Response.json({
         correlationId: 'quote-1',
         quoteRequest: {
           ...request,
-          ...(appFees ? { appFees } : {})
+          appFees
         },
         quote: {
           amountIn: request.amount,
@@ -2120,7 +2112,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       })
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const withdrawal = {
         referral: 'noir_send',
         originAsset: 'nep141:eth.omft.near',
@@ -2143,10 +2135,9 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       expect(sendQuote.quoteRequest.appFees).toEqual([transferFee])
       expect(sendQuote.oneClickOrder).toBeUndefined()
       const sendRequests = requests.splice(0)
-      expect(sendRequests.map(entry => entry.auth)).toEqual(['Bearer send-jwt', 'Bearer send-jwt'])
-      expect(sendRequests[0].request).not.toHaveProperty('appFees')
+      expect(sendRequests.map(entry => entry.auth)).toEqual(['Bearer send-jwt'])
+      expect(sendRequests[0].request.appFees).toEqual([transferFee])
       expect(sendRequests[0].request).not.toHaveProperty('user')
-      expect(sendRequests[1].request).toMatchObject({ dry: true, appFees: [transferFee] })
       const clusterQuote = await api.quote({
         ...withdrawal,
         settlement: 'cluster',
@@ -2159,7 +2150,6 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
           auth: 'Bearer send-jwt',
           request: expect.objectContaining({
             dry: false,
-            appFees: [transferFee],
             user: withdrawal.signerId
           })
         }
@@ -2168,12 +2158,10 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       expect(swapQuote.quoteRequest.appFees).toEqual([swapFee])
       expect(swapQuote.oneClickOrder?.viewer.walletAddress).toBe(swap.signerId)
       const swapRequests = requests.splice(0)
-      expect(swapRequests.map(entry => entry.auth)).toEqual(['Bearer swap-jwt', 'Bearer swap-jwt'])
-      expect(swapRequests[0].request).not.toHaveProperty('appFees')
-      expect(swapRequests[0].request).not.toHaveProperty('user')
-      expect(swapRequests[1].request).toMatchObject({
+      expect(swapRequests.map(entry => entry.auth)).toEqual(['Bearer swap-jwt'])
+      expect(swapRequests[0].request.appFees).toEqual([swapFee])
+      expect(swapRequests[0].request).toMatchObject({
         dry: false,
-        appFees: [swapFee],
         user: swap.signerId
       })
       await expect(
@@ -2187,10 +2175,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       providerFee = { recipient: 'provider.near', fee: 1 }
       const withProvider = await api.quote({ ...swap, dry: true })
       expect(withProvider.quoteRequest.appFees).toEqual([swapFee, providerFee])
-      expect(requests.splice(0).map(entry => entry.auth)).toEqual([
-        'Bearer swap-jwt',
-        'Bearer swap-jwt'
-      ])
+      expect(requests.splice(0).map(entry => entry.auth)).toEqual(['Bearer swap-jwt'])
       providerFee = undefined
       echoedFees = [{ recipient: 'noir_swap.near', fee: -1 }]
       await expect(api.quote({ ...swap, dry: true })).rejects.toThrow('app fees are invalid')
@@ -2210,11 +2195,8 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const request = JSON.parse(init.body)
       requests.push(request)
       const echoed = [
-        ...(request.appFees ?? []),
-        ...(providerFee &&
-        !(request.appFees ?? []).some(fee => fee.recipient === providerFee.recipient)
-          ? [providerFee]
-          : [])
+        transferFee,
+        ...(providerFee && providerFee.recipient !== transferFee.recipient ? [providerFee] : [])
       ]
       return Response.json({
         correlationId: 'withdraw-fee',
@@ -2230,7 +2212,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       })
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const withdrawal = {
         referral: 'noir_send',
         originAsset: 'nep141:wrap.near',
@@ -2248,7 +2230,6 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         requests.length = 0
         const quote = await api.quote({ ...withdrawal, dry })
         expect(requests.map(request => [request.dry, request.appFees])).toEqual([
-          [true, undefined],
           [dry, [transferFee]]
         ])
         expect(quote.quoteRequest).toMatchObject({ appFees: [transferFee], depositMode: 'SIMPLE' })
@@ -2261,7 +2242,9 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         await expect(api.quote({ ...withdrawal, dry })).rejects.toThrow(
           'Confidential provider fee quote is invalid'
         )
-        expect(requests.map(request => [request.dry, request.appFees])).toEqual([[true, undefined]])
+        expect(requests.map(request => [request.dry, request.appFees])).toEqual([
+          [dry, [transferFee]]
+        ])
       }
 
       providerFee = undefined
@@ -2274,7 +2257,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         recipientType: 'CONFIDENTIAL_INTENTS',
         dry: false
       })
-      expect(requests.map(request => request.appFees)).toEqual([undefined, [transferFee]])
+      expect(requests.map(request => request.appFees)).toEqual([[transferFee]])
       expect(deposit.quoteRequest.appFees).toEqual([transferFee])
     } finally {
       globalThis.fetch = originalFetch
@@ -2342,14 +2325,15 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         api.quote({ ...cluster, dry: true }),
         api.quote({ ...cluster, dry: false })
       ])
-      expect(feeReads).toBe(1)
+      expect(feeReads).toBe(0)
       expect(requests.map(({ dry, appFees }) => ({ dry, appFees }))).toEqual([
-        { dry: true, appFees: charges },
-        { dry: false, appFees: charges }
+        { dry: true, appFees: undefined },
+        { dry: false, appFees: undefined }
       ])
 
       echoCharges = false
-      await expect(api.quote({ ...cluster, dry: false })).rejects.toThrow('app fees do not match')
+      await api.quote({ ...cluster, dry: false })
+      expect(requests.at(-1)?.appFees).toBeUndefined()
 
       appliedCharges = []
       echoCharges = true
@@ -2404,7 +2388,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
             : {}),
           appFees: request.dry
             ? [providerFee]
-            : [...(request.appFees ?? []), providerFee],
+            : [...(Array.isArray(request.appFees) ? request.appFees : []), providerFee],
           ...(!request.dry ? formalOverrides : {})
         },
         quote: {
@@ -2416,7 +2400,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       })
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const input = {
         referral: 'noir_swap',
         originAsset: 'nep141:zec.omft.near',
@@ -2438,8 +2422,11 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       }
       const quote = await api.quote(input)
       expect(requests.splice(0)).toEqual([
-        { auth: 'Bearer swap-jwt', dry: true, appFees: undefined },
-        { auth: 'Bearer swap-jwt', dry: false, appFees: [transferFee] }
+        {
+          auth: 'Bearer swap-jwt',
+          dry: false,
+          appFees: [{ recipient: 'noir_swap.near', fee: 2 }]
+        }
       ])
       expect(quote.quoteRequest.appFees).toEqual([transferFee, providerFee])
 
@@ -2449,8 +2436,11 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
         destinationAsset: input.originAsset
       })
       expect(requests.splice(0)).toEqual([
-        { auth: 'Bearer send-jwt', dry: true, appFees: undefined },
-        { auth: 'Bearer send-jwt', dry: false, appFees: [transferFee] }
+        {
+          auth: 'Bearer send-jwt',
+          dry: false,
+          appFees: [{ recipient: 'noir_swap.near', fee: 2 }]
+        }
       ])
       expect(deposit.quoteRequest.appFees).toEqual([transferFee, providerFee])
 
@@ -2712,7 +2702,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       })
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       const row = sequence => ({
         amount: '10',
         deposit_address: `deposit-${sequence}`,
@@ -2767,7 +2757,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
     globalThis.fetch = async () =>
       new Response(JSON.stringify({ code: 2002, msg: 'app fee does not match' }), { status: 200 })
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       await expect(api.submitWithdraws({ withdraws: [{}, {}] })).rejects.toMatchObject({
         status: 200,
         businessCode: 2002,
@@ -2825,7 +2815,7 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       )
     }
     try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+const api = new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       await expect(
         api.getPrivateOrders({ walletToken: 'wallet-jwt', signerId })
       ).resolves.toMatchObject({

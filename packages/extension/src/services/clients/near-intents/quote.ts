@@ -13,13 +13,16 @@ import type {
   QuoteResult
 } from '@/services/clients/near-intents/types'
 import { postQuote } from '@/services/clients/near-intents/api'
+import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { parseNearIntentsDepositMemo } from '@/services/clients/near-intents/order'
 import {
+  NOIR_APP_FEE_RECIPIENT,
   NOIR_SWAP_APP_FEES,
   NOIR_SWAP_REFERRAL,
   ONE_CLICK_API_URL,
   getRheaAccessTokens
 } from '@/services/clients/near-intents/constants'
+import type { IntentsAppFee } from '@/services/clients/near-intents/types/fee'
 import {
   NO_SWAP_ROUTE_NOTICE,
   getRheaSwapMinimumAmountMessage
@@ -31,6 +34,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
+}
+
+export function readOneClickAppFees(value: unknown): readonly IntentsAppFee[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new Error('1Click quote app fees are invalid')
+  const fees = value.map(entry => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.fee !== 'number' ||
+      !Number.isInteger(entry.fee) ||
+      entry.fee < 0 ||
+      entry.fee > 10_000
+    ) {
+      throw new Error('1Click quote app fees are invalid')
+    }
+    return {
+      recipient: parseNearAccountId(entry.recipient, '1Click quote app fee recipient'),
+      fee: entry.fee
+    }
+  })
+  if (fees.reduce((sum, fee) => sum + fee.fee, 0) > 10_000) {
+    throw new Error('1Click quote app fee total is invalid')
+  }
+  if (fees.filter(entry => entry.recipient === NOIR_APP_FEE_RECIPIENT).length > 1) {
+    throw new Error('1Click quote has duplicate wallet fees')
+  }
+  return fees.sort(
+    (left, right) => left.recipient.localeCompare(right.recipient) || left.fee - right.fee
+  )
 }
 
 export function createNearIntentsQuoteRequest(
@@ -124,16 +156,8 @@ export function parseQuoteSuccessResponse(value: unknown): QuoteResult {
 }
 
 function readQuoteAppFeeBps(value: unknown): number | undefined {
-  if (!isRecord(value) || !Array.isArray(value.appFees)) return undefined
-  let total = 0
-  for (const entry of value.appFees) {
-    if (!isRecord(entry) || typeof entry.fee !== 'number' || !Number.isInteger(entry.fee)) {
-      return undefined
-    }
-    if (entry.fee < 0) return undefined
-    total += entry.fee
-  }
-  return total
+  if (!isRecord(value) || value.appFees === undefined) return undefined
+  return readOneClickAppFees(value.appFees).reduce((sum, fee) => sum + fee.fee, 0)
 }
 
 function getSwapQuoteErrorMessage(error: unknown): string {

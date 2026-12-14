@@ -328,6 +328,10 @@ function balanceHandlerFixture(manager) {
     requestPassiveSync() {},
     onRequestSync() {}
   }
+  const withSyncPriority = operation => {
+    sync.pauses += 1
+    return operation()
+  }
   const balance = {
     transparent: '1',
     shielded: '2',
@@ -357,6 +361,8 @@ function balanceHandlerFixture(manager) {
     '@/core/wallet/hardware-wallet-data': {
       isZcashHardwareKeySource: keySource => keySource === 'keystone' || keySource === 'ledger'
     },
+    '@/core/wallet/identity-cache': { fetchCachedIdentity, clearIdentityCache },
+    './dapp-message-signing': { signApprovedDAppMessage },
     '../../../core/dapp/dapp-manager': {
       dappManager: manager,
       connectionAuthorizesAccount,
@@ -378,13 +384,11 @@ function balanceHandlerFixture(manager) {
     },
     '../../network/zcash/zcash-wallet-runtime': { backgroundZcashWalletRuntime: runtime },
     '../../network/zcash/sync-scheduler': {
-      syncScheduler: {
-        requestPassiveSync() {},
-        onRequestSync() {}
-      },
-      withTxSyncPause: (_walletId, operation) => operation()
+      syncScheduler: sync,
+      withSyncPriority,
+      withTxSyncPause: (_walletId, operation) => withSyncPriority(operation)
     },
-    '../../accounts/account-context-transition': {
+    '../../account/account-context-transition': {
       withSyncPriority: operation => operation(),
       accountContextTransition: new AccountContextTransitionCoordinator()
     },
@@ -845,6 +849,7 @@ test('ready Zcash dApp identity operations leave sync running and discard revoke
   await manager.setAuthorizedAccounts(origin, {}, [account], account)
   const { handler, runtime, sync, session } = balanceHandlerFixture(manager)
   await handler.initialize()
+  sync.running = true
   const identity = { pubkey: 'synthetic-key', address: 't-first' }
   session.getZcashPublicKey = async (walletId, network, index) => {
     assert.deepEqual([walletId, network, index], [account.walletId, 'mainnet', 0])

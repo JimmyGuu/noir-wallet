@@ -5,7 +5,12 @@ import {
   type NearPublicKey
 } from '@/core/chains/near'
 import { shareInFlight, waitForSharedPromise } from '@/lib/async-utils'
-import { FetchResponseTooLargeError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
+import {
+  FetchResponseTooLargeError,
+  FetchTimeoutError,
+  fetchWithTimeout,
+  jsonRequestInit
+} from '@/lib/fetch-utils'
 import type { Network } from '@/types'
 
 import type { NearAccessKeySnapshot, NearAccountSnapshot, NearReadRpc } from '../near-rpc-types'
@@ -39,9 +44,12 @@ export interface DiscoverNearAccountCandidatesInput {
   readonly fetchImpl?: typeof fetch
 }
 
+export type NearNamedLookup = 'ready' | 'unavailable'
+
 export interface DiscoverNearAccountCandidatesResult {
   readonly candidates: readonly NearAccountCandidate[]
   readonly truncated: boolean
+  readonly namedLookup: NearNamedLookup
 }
 
 interface FastNearLookup {
@@ -64,6 +72,7 @@ interface AccountView {
   readonly exists: boolean
   readonly balanceYocto: string | null
   readonly keys: readonly ConfirmedKey[]
+  readonly readFailed: boolean
 }
 
 interface CachedFastNearLookup {
@@ -87,14 +96,20 @@ export async function discoverNearAccountCandidates(
         publicKey: key.publicKey,
         fetchImpl: input.fetchImpl,
         signal: input.signal
-      })
+      }).then(
+        lookup => ({ failed: false as const, lookup }),
+        (error: unknown) => {
+          if (input.signal?.aborted) throw error
+          return { failed: true as const }
+        }
+      )
     )
   )
   const hits: KeyHit[] = []
   keys.forEach((key, index) => {
     const lookup = lookups[index]
-    if (!lookup) return
-    for (const accountId of lookup.accountIds) hits.push({ key, accountId })
+    if (!lookup || lookup.failed) return
+    for (const accountId of lookup.lookup.accountIds) hits.push({ key, accountId })
   })
   const implicitAccountIds = keys.flatMap(key =>
     key.scheme === 'ed25519' ? [nearImplicitAccountIdFromPublicKey(key.publicKey)] : []
@@ -106,11 +121,14 @@ export async function discoverNearAccountCandidates(
     rpc: input.rpc,
     signal: input.signal
   })
+  const indexerFailed = lookups.some(lookup => lookup.failed)
+  const chainFailed = views.some(view => view.readFailed)
   return Object.freeze({
     candidates: Object.freeze(
       selectCandidates({ flow, views, implicitAccountIds, importedAccountIds })
     ),
-    truncated: lookups.some(lookup => lookup.truncated)
+    truncated: lookups.some(lookup => !lookup.failed && lookup.lookup.truncated),
+    namedLookup: indexerFailed || chainFailed ? 'unavailable' : 'ready'
   })
 }
 
@@ -213,21 +231,33 @@ async function readAccountViews(input: {
   return Promise.all(
     input.accountIds.map(async accountId => {
       const accountKeys = keysForAccount(accountId, input.hits, input.keys)
-      const [account, confirmed] = await Promise.all([
-        accountOf(accountId),
-        Promise.all(
-          accountKeys.map(key =>
-            confirmAccessKey(accessOf(accountId, key.publicKey), accountId, key)
+      try {
+        const [account, confirmed] = await Promise.all([
+          accountOf(accountId),
+          Promise.all(
+            accountKeys.map(key =>
+              confirmAccessKey(accessOf(accountId, key.publicKey), accountId, key)
+            )
           )
-        )
-      ])
-      const exists = account !== null && account.accountId === accountId
-      return Object.freeze({
-        accountId,
-        exists,
-        balanceYocto: exists && account !== null ? account.amountRaw : null,
-        keys: Object.freeze(confirmed.filter(key => key.present))
-      })
+        ])
+        const exists = account !== null && account.accountId === accountId
+        return Object.freeze({
+          accountId,
+          exists,
+          balanceYocto: exists && account !== null ? account.amountRaw : null,
+          keys: Object.freeze(confirmed.filter(key => key.present)),
+          readFailed: false
+        })
+      } catch (error) {
+        if (input.signal?.aborted) throw error
+        return Object.freeze({
+          accountId,
+          exists: false,
+          balanceYocto: null,
+          keys: Object.freeze([]),
+          readFailed: true
+        })
+      }
     })
   )
 }
@@ -272,6 +302,8 @@ async function confirmAccessKey(
 // The derived implicit account stays off the mnemonic list. The page reads it
 // from the derived address. Other 64-hex accounts stay when they exist and a
 // queried key is full access. Private-key and Ledger keep their own implicit row.
+// A failed read of that row stays listed with an unknown balance, even when a
+// named account was confirmed. A confirmed miss still hides it in that case.
 function selectCandidates(input: {
   readonly flow: NearDiscoveryFlow
   readonly views: readonly AccountView[]
@@ -279,8 +311,9 @@ function selectCandidates(input: {
   readonly importedAccountIds: ReadonlySet<string>
 }): NearAccountCandidate[] {
   const implicit = new Set(input.implicitAccountIds)
+  const readable = input.views.filter(view => !view.readFailed)
   const viewById = new Map(input.views.map(view => [view.accountId, view]))
-  const named = input.views
+  const named = readable
     .filter(
       view =>
         !implicit.has(view.accountId) &&
@@ -291,7 +324,7 @@ function selectCandidates(input: {
     .map(view => toCandidate(view, 'named', input.importedAccountIds, implicit))
     .sort(compareByBalanceThenAccountId)
   if (input.flow === 'mnemonic') {
-    const boundImplicit = input.views
+    const boundImplicit = readable
       .filter(
         view =>
           isOtherImplicitAccountId(view.accountId, implicit) &&
@@ -307,7 +340,24 @@ function selectCandidates(input: {
 
   const implicitCandidates = input.implicitAccountIds.flatMap(accountId => {
     const view = viewById.get(accountId)
-    if (!view || (!view.exists && named.length > 0)) return []
+    if (!view) return []
+    if (view.readFailed) {
+      return [
+        toCandidate(
+          {
+            accountId: view.accountId,
+            exists: false,
+            balanceYocto: null,
+            keys: [],
+            readFailed: true
+          },
+          'implicit',
+          input.importedAccountIds,
+          implicit
+        )
+      ]
+    }
+    if (!view.exists && named.length > 0) return []
     return [toCandidate(view, 'implicit', input.importedAccountIds, implicit)]
   })
   implicitCandidates.sort((left, right) => left.accountId.localeCompare(right.accountId))
@@ -319,7 +369,8 @@ function fullAccessKeys(view: AccountView): AccountView {
     accountId: view.accountId,
     exists: view.exists,
     balanceYocto: view.balanceYocto,
-    keys: view.keys.filter(key => key.fullAccess)
+    keys: view.keys.filter(key => key.fullAccess),
+    readFailed: view.readFailed
   }
 }
 
@@ -381,10 +432,15 @@ export async function lookupFastNearAccounts(input: {
     return input.signal ? waitForSharedPromise(Promise.resolve(cached), input.signal) : cached
   }
   // A caller's abort must not cancel the shared lookup other callers are still waiting on.
+  // The retry stays in this shared lookup. A failure is not cached, so the next call hits the network.
   const pending = shareInFlight(`near-fastnear\0${key}`, async () => {
     const again = readFreshFastNear(key)
     if (again) return again
-    const fresh = await fetchFastNearAccounts(input.network, input.publicKey, input.fetchImpl)
+    const fresh = await fetchFastNearAccountsRetrying(
+      input.network,
+      input.publicKey,
+      input.fetchImpl
+    )
     writeFastNearCache(key, fresh)
     return fresh
   })
@@ -393,6 +449,46 @@ export async function lookupFastNearAccounts(input: {
 
 function discoveryOrigin(network: Network): string {
   return network === 'mainnet' ? 'https://api.fastnear.com' : 'https://test.api.fastnear.com'
+}
+
+class NearDiscoveryHttpError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`NEAR account discovery failed with HTTP ${status}`)
+    this.name = 'NearDiscoveryHttpError'
+    this.status = status
+  }
+}
+
+class NearDiscoveryBodyError extends Error {
+  constructor(message = 'Invalid NEAR account discovery response') {
+    super(message)
+    this.name = 'NearDiscoveryBodyError'
+  }
+}
+
+function isRetryableFastNearFailure(error: unknown): boolean {
+  if (error instanceof FetchTimeoutError) return true
+  if (error instanceof NearDiscoveryHttpError) return error.status >= 500
+  if (error instanceof NearDiscoveryBodyError) return false
+  if (error instanceof Error && error.message === 'NEAR account discovery response is too large') {
+    return false
+  }
+  return true
+}
+
+async function fetchFastNearAccountsRetrying(
+  network: Network,
+  publicKey: string,
+  fetchImpl?: typeof fetch
+): Promise<FastNearLookup> {
+  try {
+    return await fetchFastNearAccounts(network, publicKey, fetchImpl)
+  } catch (error) {
+    if (!isRetryableFastNearFailure(error)) throw error
+    return fetchFastNearAccounts(network, publicKey, fetchImpl)
+  }
 }
 
 async function fetchFastNearAccounts(
@@ -419,10 +515,15 @@ async function fetchFastNearAccounts(
     }
     throw error
   })
-  if (!response.ok) {
-    throw new Error(`NEAR account discovery failed with HTTP ${response.status}`)
+  if (!response.ok) throw new NearDiscoveryHttpError(response.status)
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new NearDiscoveryBodyError()
+    throw error
   }
-  return parseFastNearAccounts(await response.json(), publicKey)
+  return parseFastNearAccounts(body, publicKey)
 }
 
 function isDiscoveryRecord(value: unknown): value is Record<string, unknown> {
@@ -436,13 +537,13 @@ function fastNearEchoedPublicKey(publicKey: string): string {
 }
 
 function parseFastNearAccounts(value: unknown, expectedPublicKey: string): FastNearLookup {
-  if (!isDiscoveryRecord(value)) throw new Error('Invalid NEAR account discovery response')
+  if (!isDiscoveryRecord(value)) throw new NearDiscoveryBodyError()
   if (
     Object.keys(value).length !== 2 ||
     value.public_key !== fastNearEchoedPublicKey(expectedPublicKey) ||
     !Array.isArray(value.account_ids)
   ) {
-    throw new Error('Invalid NEAR account discovery response')
+    throw new NearDiscoveryBodyError()
   }
   const truncated = value.account_ids.length > MAXIMUM_DISCOVERED_ACCOUNT_COUNT
   const limited = truncated
@@ -450,8 +551,15 @@ function parseFastNearAccounts(value: unknown, expectedPublicKey: string): FastN
     : value.account_ids
   const seen = new Set<string>()
   const accountIds = limited.map(item => {
-    const accountId = parseNearAccountId(item, 'Discovered NEAR account ID')
-    if (seen.has(accountId)) throw new Error('Duplicate NEAR account discovery result')
+    let accountId: string
+    try {
+      accountId = parseNearAccountId(item, 'Discovered NEAR account ID')
+    } catch {
+      throw new NearDiscoveryBodyError()
+    }
+    if (seen.has(accountId)) {
+      throw new NearDiscoveryBodyError('Duplicate NEAR account discovery result')
+    }
     seen.add(accountId)
     return accountId
   })

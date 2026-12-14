@@ -135,6 +135,28 @@ export interface QuoteReviewSession {
   readonly candidate: QuoteReviewCandidate | null
 }
 
+export function beginQuoteReviewSession(
+  session: QuoteReviewSession | null,
+  scope: string,
+  baseline: QuoteTerms,
+  indicativeQuoteHandle?: string
+): QuoteReviewSession {
+  if (!session || session.scope !== scope) {
+    return { scope, baseline, indicativeQuoteHandle, candidate: null }
+  }
+  // A quote refreshed before the first build replaces the indicative price.
+  // An accepted candidate, and a carried preview that has no handle, stay in place.
+  if (
+    !session.candidate &&
+    indicativeQuoteHandle !== undefined &&
+    session.indicativeQuoteHandle !== undefined &&
+    session.indicativeQuoteHandle !== indicativeQuoteHandle
+  ) {
+    return { scope, baseline, indicativeQuoteHandle, candidate: null }
+  }
+  return session
+}
+
 export function stageQuoteReview(
   session: QuoteReviewSession | null,
   scope: string,

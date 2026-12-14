@@ -31,7 +31,10 @@ import {
   parseSessionKeyDomainId,
   type KeyringCommandBinding
 } from '@/core/keyring/ports'
-import { discoverNearAccountCandidates } from '@/infrastructure/chains/near/discovery'
+import {
+  discoverNearAccountCandidates,
+  type NearNamedLookup
+} from '@/infrastructure/chains/near/discovery'
 import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
 import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
@@ -64,6 +67,7 @@ export type NearImportAccountDiscovery =
       readonly implicitMlDsaFullAccess: boolean | null
       readonly implicitEd25519FullAccess: boolean | null
       readonly truncated: boolean
+      readonly namedLookup: NearNamedLookup
       readonly namedAccounts: readonly NearImportNamedAccount[]
       readonly boundImplicitAccounts: readonly NearImportBoundImplicitAccount[]
       readonly existingAccount: ImportedNearAccountOwner | null
@@ -220,26 +224,10 @@ async function assembleNearImportAccountDiscovery(input: {
     input.ed25519.implicitAddress,
     mlDsaFullAccess
   )
-  const implicit = await readImplicitAccount(input.rpc, input.ed25519.implicitAddress)
-  if (
-    implicit.status === 'unknown' &&
-    namedAccounts.length === 0 &&
-    boundImplicitAccounts.length === 0
-  ) {
-    return { status: 'unavailable' }
-  }
-  const implicitMlDsaFullAccess =
-    input.mlDsaPublicKey !== null && implicit.status === 'ready'
-      ? await readImplicitFullAccess(input.rpc, input.ed25519.implicitAddress, input.mlDsaPublicKey)
-      : false
-  const implicitEd25519FullAccess =
-    implicit.status === 'ready'
-      ? await readImplicitFullAccess(
-          input.rpc,
-          input.ed25519.implicitAddress,
-          input.ed25519.publicKey
-        )
-      : null
+  const implicitAccess = await readImplicitAccess(input.rpc, input.ed25519, input.mlDsaPublicKey)
+  const implicit = implicitAccess.account
+  const implicitMlDsaFullAccess = implicitAccess.mlDsaFullAccess
+  const implicitEd25519FullAccess = implicitAccess.ed25519FullAccess
   return {
     status: 'ready',
     network: input.network,
@@ -250,6 +238,7 @@ async function assembleNearImportAccountDiscovery(input: {
     implicitMlDsaFullAccess,
     implicitEd25519FullAccess,
     truncated: discovered.truncated,
+    namedLookup: discovered.namedLookup,
     namedAccounts,
     boundImplicitAccounts,
     existingAccount: preferredImportedNearAccount({
@@ -535,6 +524,50 @@ function recordMlDsaFullAccess(
       }
       return snapshot
     }
+  }
+}
+
+async function readImplicitAccess(
+  rpc: NearReadRpc,
+  ed25519: { readonly publicKey: string; readonly implicitAddress: string },
+  mlDsaPublicKey: string | null
+): Promise<{
+  readonly account: Awaited<ReturnType<typeof readImplicitAccount>>
+  readonly ed25519FullAccess: boolean | null
+  readonly mlDsaFullAccess: boolean | null
+}> {
+  const account = await readImplicitAccount(rpc, ed25519.implicitAddress)
+  if (account.status !== 'ready') {
+    return { account, ed25519FullAccess: null, mlDsaFullAccess: false }
+  }
+  const ed25519FullAccess = await readOptionalFullAccess(
+    rpc,
+    ed25519.implicitAddress,
+    ed25519.publicKey
+  )
+  const mlDsaFullAccess =
+    mlDsaPublicKey === null
+      ? false
+      : await readOptionalFullAccess(rpc, ed25519.implicitAddress, mlDsaPublicKey)
+  if (ed25519FullAccess === null || mlDsaFullAccess === null) {
+    return {
+      account: { status: 'unknown' },
+      ed25519FullAccess: null,
+      mlDsaFullAccess: mlDsaPublicKey === null ? false : null
+    }
+  }
+  return { account, ed25519FullAccess, mlDsaFullAccess }
+}
+
+async function readOptionalFullAccess(
+  rpc: Pick<NearReadRpc, 'getAccessKey'>,
+  accountId: string,
+  publicKey: string
+): Promise<boolean | null> {
+  try {
+    return await readImplicitFullAccess(rpc, accountId, publicKey)
+  } catch {
+    return null
   }
 }
 

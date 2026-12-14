@@ -742,7 +742,13 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
     required: { quoteHandle: isRheaSwapQuoteHandle, routeIndex: isRheaSwapRouteIndex }
   },
   'swap/quote|prepare|': { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  'swap/evm|plan|': { required: { quoteHandle: isRheaSwapQuoteHandle } },
+  'swap/evm|plan|': {
+    required: { quoteHandle: isRheaSwapQuoteHandle },
+    optional: {
+      binding: isRheaSwapBinding,
+      executionMode: value => value === 'main' || value === 'private'
+    }
+  },
   'swap/signature|plan|evm': { required: { quoteHandle: isRheaSwapQuoteHandle } },
   'swap/signature|prepare|evm': {
     required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding },

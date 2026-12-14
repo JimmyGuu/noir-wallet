@@ -1,4 +1,4 @@
-import type { MessageCatalog } from './messages'
+import type { MessageCatalog } from '../translator'
 
 export const nearAccessKeyMessages = {
   accessKeys: ['Access keys', '액세스 키', '存取金鑰'],

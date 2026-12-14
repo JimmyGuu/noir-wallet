@@ -1,4 +1,7 @@
 import { request } from '@/lib/runtime-request'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import { retainedWalletSwitchRoute } from '@/core/wallet/retained-wallet-switch-route'
+import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories/indexed-db-storage-v2-repository'
 import { cancelNearAccessKeyWork } from '@/background/network/near/access-key-lifecycle'
 import { backgroundZcashWalletRuntime } from '@/background/network/zcash/zcash-wallet-runtime'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
@@ -12,6 +15,13 @@ import { importPrivateKeyWallet } from '@/background/credentials/private-key-wal
 import { syncScheduler, withSyncPriority } from '@/background/network/zcash/sync-scheduler'
 import { isAccountProjected } from '@/core/wallet/account-network-selection'
 import { networkSwitchFallback } from '@/store/wallet-network-projection'
+
+let storageV2Repository: IndexedDbStorageV2Repository | undefined
+
+function storageV2ReadRepository(): IndexedDbStorageV2Repository {
+  storageV2Repository ??= new IndexedDbStorageV2Repository()
+  return storageV2Repository
+}
 
 async function commitSelection(
   target: WalletAccountContext,
@@ -152,15 +162,15 @@ export function createAccountSwitchHandlers({
       }
 
       const wallet = useWalletStore.getState().getWallet(walletId)
-      if (!wallet) {
-        return accountContextTransition.runActiveOperation(async () => {
-          cancelNearAccessKeyWork()
-          const selection = await credentialLifecycle.selectActiveAccount(walletId, accountId)
-          if (selection.status === 'storage-v2-inactive') throw new Error('Wallet not found')
-          await synchronizeNativeActiveAccount(walletId, accountId)
-          return { selectionStatus: selection.status, generationId: selection.generationId }
-        })
-      }
+      if (!wallet) return selectNativeActiveAccount(walletId, accountId)
+      const snapshot = await readActiveStorageV2Snapshot(storageV2ReadRepository())
+      const route = retainedWalletSwitchRoute({
+        walletAccountIds: wallet.accounts.map(account => account.id),
+        snapshotAccounts: snapshot?.accounts ?? [],
+        walletId,
+        accountId
+      })
+      if (route === 'storage-v2') return selectNativeActiveAccount(walletId, accountId)
       const restoreFromSession = backgroundZcashWalletRuntime.getSessionPassword() === null
       // Restore the selected credential without requiring a Zcash binding for
       // the previous account. Hardware credentials have no software capsule.
@@ -188,6 +198,16 @@ export function createAccountSwitchHandlers({
       syncScheduler.onAccountSwitched(walletId)
       await handleAccountSwitched()
       assertCurrent()
+      return { selectionStatus: selection.status, generationId: selection.generationId }
+    })
+  }
+
+  async function selectNativeActiveAccount(walletId: string, accountId: string) {
+    return accountContextTransition.runActiveOperation(async () => {
+      cancelNearAccessKeyWork()
+      const selection = await credentialLifecycle.selectActiveAccount(walletId, accountId)
+      if (selection.status === 'storage-v2-inactive') throw new Error('Wallet not found')
+      await synchronizeNativeActiveAccount(walletId, accountId)
       return { selectionStatus: selection.status, generationId: selection.generationId }
     })
   }

@@ -6,13 +6,15 @@ import {
   buildMoveToMainEvmPath,
   buildPrivateEvmTransferPath,
   buildPrivateGasFundingPath,
-  buildPublicPrivateEvmSendPath,
-  parsePublicPrivateEvmSendDraft,
-  parsePublicPrivateEvmSwapRoute,
   getEvmSendPrepareError,
   getEvmTokenFeeBalanceError,
   resolveEvmNativeMaximumAmount
 } from '../../../../src/popup/services/evm-send-validation'
+import {
+  buildPublicPrivateSendPath,
+  parsePublicPrivateSendDraft,
+  parsePublicPrivateSwapRoute
+} from '../../../../src/popup/services/public-private-send-preview'
 import { EvmWalletClientError } from '../../../../src/popup/services/evm-wallet-client'
 import { resolveAccountAvailableRaw } from '../../../../src/popup/services/transfer-availability'
 import {
@@ -103,81 +105,6 @@ test.describe('EVM send validation', () => {
     })
   })
 
-  test('binds Zcash Confidential Send to transparent funding and the original account', () => {
-    const scope = {
-      walletId: 'wallet-1',
-      accountId: 'account-1',
-      network: 'mainnet',
-      assetId: 'nep141:zec.omft.near'
-    }
-    const recipient = `t1${'B'.repeat(33)}`
-    const route = new URL(
-      buildPublicPrivateEvmSendPath({ ...scope, recipient, amount: '0.00199', maximum: true }),
-      'https://wallet.invalid'
-    )
-    expect(route.searchParams.get('fundingSource')).toBe('transparent')
-    expect(route.searchParams.get('amount')).toBe('0.00199')
-    expect(route.searchParams.has('maximum')).toBe(false)
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)).toMatchObject({
-      amount: '0.00199',
-      maximum: false
-    })
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)?.recipient).toBe(recipient)
-    expect(
-      parsePublicPrivateEvmSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
-    ).toBeNull()
-    route.searchParams.set('fundingSource', 'shielded')
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)).toBeNull()
-    route.searchParams.set('fundingSource', 'transparent')
-    route.searchParams.set('recipient', `tm${'B'.repeat(33)}`)
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)).toBeNull()
-    const tex = 'tex16dn6q2he97g552dq5e8ll8p6cnecatcnh8jxqp'
-    const texRoute = new URL(
-      buildPublicPrivateEvmSendPath({ ...scope, recipient: tex.toUpperCase(), amount: '0.1' }),
-      'https://wallet.invalid'
-    )
-    expect(texRoute.searchParams.get('recipient')).toBe(tex)
-    expect(parsePublicPrivateEvmSwapRoute(texRoute.searchParams, scope)?.recipient).toBe(tex)
-    expect(() =>
-      buildPublicPrivateEvmSendPath({ ...scope, recipient: `u1${'q'.repeat(80)}`, amount: '0.1' })
-    ).toThrow()
-  })
-
-  test('binds Public Confidential Send and its return draft to the selected account', () => {
-    const scope = {
-      walletId: 'wallet-1',
-      accountId: 'account-1',
-      network: 'mainnet',
-      assetId: 'eip155:1/slip44:60'
-    }
-    const recipient = '0x2222222222222222222222222222222222222222'
-    const route = new URL(
-      buildPublicPrivateEvmSendPath({ ...scope, recipient, amount: '1.25', maximum: true }),
-      'https://wallet.invalid'
-    )
-    expect(route.pathname).toBe('/swap')
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)).toEqual({
-      recipient,
-      amount: '1.25',
-      maximum: true,
-      sendPrivately: true
-    })
-    const draft = new URLSearchParams(route.searchParams)
-    draft.delete('source')
-    draft.set('assetId', scope.assetId)
-    draft.delete('publicPrivacySend')
-    draft.set('sendPrivately', '1')
-    expect(parsePublicPrivateEvmSendDraft(draft, scope)?.recipient).toBe(recipient)
-    expect(
-      parsePublicPrivateEvmSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
-    ).toBeNull()
-    draft.set('sourceMode', 'private')
-    expect(parsePublicPrivateEvmSendDraft(draft, scope)).toBeNull()
-    expect(() => buildPublicPrivateEvmSendPath({ ...scope, recipient, amount: '0' })).toThrow(
-      /Invalid/
-    )
-  })
-
   test('binds NEAR Public Confidential Send to a canonical account id', () => {
     const scope = {
       walletId: 'wallet-1',
@@ -187,7 +114,7 @@ test.describe('EVM send validation', () => {
     }
     const recipient = 'bob.near'
     const route = new URL(
-      buildPublicPrivateEvmSendPath({ ...scope, recipient, amount: '1.25' }),
+      buildPublicPrivateSendPath({ ...scope, recipient, amount: '1.25' }),
       'https://wallet.invalid'
     )
     expect(route.pathname).toBe('/swap')
@@ -203,24 +130,38 @@ test.describe('EVM send validation', () => {
       amount: '1.25',
       review: '1'
     })
-    expect(parsePublicPrivateEvmSwapRoute(route.searchParams, scope)).toEqual({
+    const intent = {
       recipient,
       amount: '1.25',
       maximum: false,
       sendPrivately: true
+    }
+    expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toEqual(intent)
+    const draft = new URLSearchParams({
+      assetId: scope.assetId,
+      sourceMode: 'main',
+      sendPrivately: '1',
+      sourceWalletId: scope.walletId,
+      sourceAccountId: scope.accountId,
+      sourceNetwork: scope.network,
+      recipient,
+      amount: intent.amount
     })
+    expect(parsePublicPrivateSendDraft(draft, scope)).toEqual(intent)
+    draft.set('sourceNetwork', 'testnet')
+    expect(parsePublicPrivateSendDraft(draft, { ...scope, network: 'testnet' })).toBeNull()
     const implicit = 'ab'.repeat(32)
     const nativeScope = { ...scope, assetId: 'near:mainnet/slip44:397' }
     const implicitRoute = new URL(
-      buildPublicPrivateEvmSendPath({ ...nativeScope, recipient: implicit, amount: '0.5' }),
+      buildPublicPrivateSendPath({ ...nativeScope, recipient: implicit, amount: '0.5' }),
       'https://wallet.invalid'
     )
     expect(implicitRoute.searchParams.get('recipient')).toBe(implicit)
-    expect(parsePublicPrivateEvmSwapRoute(implicitRoute.searchParams, nativeScope)?.recipient).toBe(
+    expect(parsePublicPrivateSwapRoute(implicitRoute.searchParams, nativeScope)?.recipient).toBe(
       implicit
     )
     implicitRoute.searchParams.set('recipient', implicit.toUpperCase())
-    expect(parsePublicPrivateEvmSwapRoute(implicitRoute.searchParams, nativeScope)).toBeNull()
+    expect(parsePublicPrivateSwapRoute(implicitRoute.searchParams, nativeScope)).toBeNull()
     for (const invalidRecipient of [
       'Bob.near',
       'alice.NEAR',
@@ -229,11 +170,11 @@ test.describe('EVM send validation', () => {
       `0x${'A'.repeat(40)}`
     ]) {
       expect(() =>
-        buildPublicPrivateEvmSendPath({ ...scope, recipient: invalidRecipient, amount: '1' })
+        buildPublicPrivateSendPath({ ...scope, recipient: invalidRecipient, amount: '1' })
       ).toThrow(/Invalid/)
     }
     expect(() =>
-      buildPublicPrivateEvmSendPath({
+      buildPublicPrivateSendPath({
         ...scope,
         assetId: 'near:testnet/slip44:397',
         recipient,
@@ -241,7 +182,7 @@ test.describe('EVM send validation', () => {
       })
     ).toThrow(/Invalid/)
     expect(
-      parsePublicPrivateEvmSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
+      parsePublicPrivateSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
     ).toBeNull()
   })
 

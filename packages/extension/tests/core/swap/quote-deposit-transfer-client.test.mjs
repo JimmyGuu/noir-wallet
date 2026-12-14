@@ -1417,7 +1417,7 @@ test.describe('quote deposit transfer client', () => {
     ).toBeNull()
 
     const amountRaw = `1${'0'.repeat(24)}`
-    const preview = buildPublicPrivateSendPreviewRequest({
+    const previewInput = {
       network: 'mainnet',
       walletId: 'wallet:test',
       accountId: 'account:test',
@@ -1437,7 +1437,8 @@ test.describe('quote deposit transfer client', () => {
       feeSelectionKey: 'standard',
       sourceToken: nativePair.sourceToken,
       destinationToken: nativePair.destinationToken
-    })
+    }
+    const preview = buildPublicPrivateSendPreviewRequest(previewInput)
     expect(preview?.request).toMatchObject({
       fromChain: 'near',
       toChain: 'near',
@@ -1447,26 +1448,15 @@ test.describe('quote deposit transfer client', () => {
       amountIn: amountRaw
     })
     expect(JSON.parse(preview.key).slice(8, 10)).toEqual(['alice.near', 'bob.near'])
-    expect(
-      createPublicPrivateSendPreviewKey({
-        network: 'mainnet',
-        walletId: 'wallet:test',
-        accountId: 'account:test',
-        endpointKey: 'rpc',
-        portfolioWalletId: 'wallet:test',
-        portfolioAccountId: 'account:test',
-        assetId: NEAR_ASSET_ID,
-        assetReference: '397',
-        assetDecimals: 24,
-        chainId: NEAR_CHAIN_ID,
-        sender: 'Alice.near',
-        recipient: 'bob.near',
-        amountRaw: '1',
-        slippage: 1,
-        quoteMode: 'best-price',
-        feeSelectionKey: 'standard'
-      })
-    ).toBeNull()
+    const switched = { ...previewInput, accountId: 'account:other' }
+    expect(createPublicPrivateSendPreviewKey(switched)).toBeNull()
+    const nextKey = createPublicPrivateSendPreviewKey({
+      ...switched,
+      portfolioAccountId: switched.accountId
+    })
+    expect(nextKey).not.toBeNull()
+    expect(nextKey).not.toBe(preview.key)
+    expect(createPublicPrivateSendPreviewKey({ ...previewInput, sender: 'Alice.near' })).toBeNull()
     const evmSender = `0x${'A'.repeat(40)}`
     const evmRecipient = `0x${'B'.repeat(40)}`
     const evmKey = createPublicPrivateSendPreviewKey({

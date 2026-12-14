@@ -121,7 +121,6 @@ const NearLedgerAccessKey = lazy(() =>
   }))
 )
 import { useActiveAccountNetworks } from './hooks/useActiveAccountNetworks'
-import { useSoftwareWalletLocale } from './i18n/software-wallet-locale'
 
 const multichainSendEnabled =
   resolveEvmFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled ||
@@ -308,7 +307,6 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
 }
 
 function AppContent() {
-  const softwareWalletLocale = useSoftwareWalletLocale()
   const routing = useAppRouting()
   const { isLoading, initializationFailure } = routing
   const location = useLocation()
@@ -422,7 +420,7 @@ function AppContent() {
           location.pathname === '/view-seed-phrase' &&
           new URLSearchParams(location.search).get('backup') === '1'
         ) && <SecretPhraseBackupBanner />}
-      <div lang={softwareWalletLocale} className="flex min-h-0 flex-1 items-center justify-center">
+      <div className="flex min-h-0 flex-1 items-center justify-center">
         <AppRoutes location={migration ? (location.state?.backgroundLocation ?? '/') : location} />
         {migration && <QuantumSafeMigrationPage />}
       </div>

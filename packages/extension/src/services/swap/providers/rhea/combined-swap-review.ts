@@ -1,4 +1,5 @@
 import type { EvmTransactionSummary } from '@/core/keyring/domain'
+import { reviewedCombinedSwapGasLimit } from '@/core/transactions/rhea-swap/combined-swap-review'
 import type { RheaSwapEvmTransactionPlan } from './model'
 
 export interface CombinedSwapFeeLimit {
@@ -7,15 +8,13 @@ export interface CombinedSwapFeeLimit {
   readonly maxFeePerGasWei: bigint
 }
 
-const UNESTIMATED_SWAP_GAS_CEILING = 500_000n
-
 export function getCombinedSwapFeeLimit(
   transaction: RheaSwapEvmTransactionPlan['transaction'],
   approval: EvmTransactionSummary['fields'],
   availableWei: string
 ): CombinedSwapFeeLimit | null {
   if (transaction.value !== '0') return null
-  const gasLimit = UNESTIMATED_SWAP_GAS_CEILING
+  const gasLimit = reviewedCombinedSwapGasLimit({})
   const maxFeePerGasWei = BigInt(approval.maxFeePerGasWei ?? approval.gasPriceWei ?? '0')
   if (maxFeePerGasWei === 0n) return null
   const approvalFeeWei = BigInt(approval.maximumFeeWei)

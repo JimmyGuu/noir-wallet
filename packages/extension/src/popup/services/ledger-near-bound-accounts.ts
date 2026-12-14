@@ -1,6 +1,6 @@
-import { parseNearAccountId, parseNearPublicKey } from '@/core/chains/near'
+import { parseNearPublicKey } from '@/core/chains/near'
+import { lookupFastNearAccounts } from '@/infrastructure/chains/near/discovery'
 import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
-import { FetchResponseTooLargeError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
 import type { Network } from '@/types'
 
 export const LEDGER_NEAR_BOUND_DEBOUNCE_MS = 200
@@ -244,69 +244,6 @@ function isFullAccessMatch(
   )
 }
 
-const MAXIMUM_FAST_NEAR_RESPONSE_BYTES = 64 * 1024
-const MAXIMUM_FAST_NEAR_ACCOUNT_COUNT = 32
-const FAST_NEAR_TIMEOUT_MS = 5_000
-
-function fastNearOrigin(network: Network): string {
-  return network === 'mainnet' ? 'https://api.fastnear.com' : 'https://test.api.fastnear.com'
-}
-
-function parseFastNearAccountIds(value: unknown, expectedPublicKey: string): readonly string[] {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error('Invalid NEAR account discovery response')
-  }
-  const record = value as Record<string, unknown>
-  if (
-    Object.keys(record).length !== 2 ||
-    record.public_key !== expectedPublicKey ||
-    !Array.isArray(record.account_ids) ||
-    record.account_ids.length > MAXIMUM_FAST_NEAR_ACCOUNT_COUNT
-  ) {
-    throw new Error('Invalid NEAR account discovery response')
-  }
-  const accountIds = record.account_ids.map(accountId =>
-    parseNearAccountId(accountId, 'Discovered NEAR account ID')
-  )
-  if (new Set(accountIds).size !== accountIds.length) {
-    throw new Error('Duplicate NEAR account discovery result')
-  }
-  return Object.freeze(accountIds)
-}
-
-async function lookupLedgerFastNearAccountIds(input: {
-  readonly network: Network
-  readonly publicKey: string
-  readonly fetchImpl?: typeof fetch
-  readonly signal: AbortSignal
-}): Promise<{ readonly accountIds: readonly string[] }> {
-  const publicKey = parseNearPublicKey(input.publicKey)
-  const response = await fetchWithTimeout(
-    `${fastNearOrigin(input.network)}/v0/public_key/${encodeURIComponent(publicKey)}`,
-    {
-      ...jsonRequestInit({
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'omit',
-        signal: input.signal
-      }),
-      timeoutMs: FAST_NEAR_TIMEOUT_MS,
-      maxBytes: MAXIMUM_FAST_NEAR_RESPONSE_BYTES,
-      fetcher: input.fetchImpl,
-      acceptHttpErrors: 'status-only'
-    }
-  ).catch(error => {
-    if (error instanceof FetchResponseTooLargeError) {
-      throw new Error('NEAR account discovery response is too large')
-    }
-    throw error
-  })
-  if (!response.ok) {
-    throw new Error(`NEAR account discovery failed with HTTP ${response.status}`)
-  }
-  return { accountIds: parseFastNearAccountIds(await response.json(), publicKey) }
-}
-
 export async function loadLedgerNearBoundAccounts(input: {
   readonly selection: LedgerNearBoundSelection
   readonly generation: number
@@ -317,9 +254,9 @@ export async function loadLedgerNearBoundAccounts(input: {
 }): Promise<LedgerNearBoundResult> {
   if (input.signal.aborted) return { status: 'aborted', generation: input.generation }
   try {
-    const lookup = await lookupLedgerFastNearAccountIds({
+    const lookup = await lookupFastNearAccounts({
       network: input.selection.network,
-      publicKey: input.selection.publicKey,
+      publicKey: parseNearPublicKey(input.selection.publicKey),
       fetchImpl: input.fetch,
       signal: input.signal
     })

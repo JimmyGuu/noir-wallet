@@ -290,6 +290,16 @@ export function useSendDestinations(
       }
       return
     }
+    const selection = selectionState.selection
+    if (
+      !domain.currentAssetPicker?.resumeCrossChain &&
+      asset?.chain.chain.family === 'near' &&
+      asset.asset.asset.id === selection?.asset.asset.id &&
+      asset.chain.chain.id === selection.chain.chain.id
+    ) {
+      domain.setAssetPickerOpen(false)
+      return
+    }
 
     const sourceAssetId = asset?.asset.asset.id ?? ZEC_ZCASH_ASSET
     const requestedDestinationChainId = draft.destinationChainId

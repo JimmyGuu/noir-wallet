@@ -11,17 +11,21 @@ import { resolveSwapMaximumAdjustment } from '../../../src/popup/pages/swap/mode
 import { KeyringError } from '../../../src/core/keyring/ports/index'
 import {
   assessCombinedSwapFee,
-  getCombinedSwapReviewIssue
+  getCombinedSwapReviewIssue,
+  getReviewedCombinedSwapFeeLimit
 } from '../../../src/core/transactions/rhea-swap/combined-swap-review'
 import {
   buildLiveSwapQuoteRequest,
+  confidentialDestinationFormToken,
   resolveNativeZecNearIntentsDestination,
   resolveScopedSwapZcashRecipient,
   resolveShieldDomainZecFundingSource,
   resolveShieldSwapZecRouteSource,
   shieldConfidentialSwapActive
 } from '../../../src/popup/pages/swap/model/page-model'
+import { resolveNativeShieldDestination } from '../../../src/popup/pages/swap/model/token-selection'
 import {
+  beginQuoteReviewSession,
   canReviewQuote,
   compareQuoteTerms,
   isQuoteReviewAccepted,
@@ -74,7 +78,6 @@ import {
 import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '../../../src/core/nym/failure-message'
 import { NymPrivateFetchError } from '../../../src/core/nym/private-fetch-relay'
 import { classifyError } from '../../../src/lib/errors'
-import { selectSwapFeeEstimate } from '../../../src/lib/swap-fee'
 import { reconcileLedgerSwapApproval } from '../../../src/popup/pages/swap/client/approval-continuation-client'
 import {
   resolveReviewedPayment,
@@ -254,6 +257,7 @@ function combinedSwapFixture(t, executionMode) {
           payloadFingerprint: {
             digestHex: id === approvalId ? approvalFingerprint : 'b'.repeat(64)
           },
+          expiresAt: id === approvalId ? approvalSigningDeadline : binding.expiresAt,
           summary:
             id === approvalId
               ? summary(approval.transaction, '50000')
@@ -678,6 +682,28 @@ it('continues a combined approval only for the reviewed swap call within its fee
     reason: 'insufficient-funds'
   })
   assert.equal(fee.kind, 'combined')
+  const unestimated = { transaction: call, walletGasLimit: undefined }
+  assert.equal(
+    getReviewedCombinedSwapFeeLimit(unestimated, approval, '550000')?.swapFeeWei,
+    500_000n
+  )
+  assert.equal(getReviewedCombinedSwapFeeLimit(unestimated, approval, '549999'), null)
+  assert.equal(
+    getReviewedCombinedSwapFeeLimit(
+      { transaction: call, walletGasLimit: '400000' },
+      approval,
+      '450000'
+    )?.swapFeeWei,
+    400_000n
+  )
+  assert.equal(
+    getReviewedCombinedSwapFeeLimit(
+      { transaction: { ...call, gasLimit: '100000' }, walletGasLimit: '400000' },
+      approval,
+      '150000'
+    )?.swapFeeWei,
+    100_000n
+  )
   const { limit } = fee
   const fields = {
     from: owner,
@@ -749,6 +775,66 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
     { nu8: { ...nu8, sourceAddress: 'other' } }
   ]) {
     assert.equal(resolveReviewedPayment(native, native, { ...renewed, ...change }, 2000), null)
+  }
+})
+
+it('restores the native Shield destination once and quotes the subsequent picker choice', () => {
+  const destinations = [
+    ['eip155:1', 'eth', 'ETH', '60', 'nep141:eth.omft.near', 18],
+    ['near:mainnet', 'near', 'NEAR', '397', 'nep141:wrap.near', 24]
+  ].map(([chainId, blockchain, symbol, reference, protocolAssetId, decimals]) => {
+    const assetId = `${chainId}/slip44:${reference}`
+    return {
+      asset: {
+        asset: { id: assetId, kind: 'native', reference },
+        metadata: { symbol, decimals }
+      },
+      chain: { chain: { family: blockchain === 'eth' ? 'evm' : 'near' } },
+      managed: { assetId, chainId, protocolAssetId },
+      token: { assetId: protocolAssetId, blockchain, decimals }
+    }
+  })
+  const tokens = destinations.map(asset => confidentialDestinationFormToken(asset, asset.token))
+  const [eth, near] = tokens
+  const initial = {
+    tokens,
+    currentAssetId: eth.assetId,
+    requestedAssetId: null,
+    savedAssetId: near.assetId,
+    restoring: true,
+    catalogSettled: false,
+    portfolioSettled: true,
+    isLedgerWallet: true
+  }
+  assert.equal(resolveNativeShieldDestination({ ...initial, tokens: [eth] }), undefined)
+  assert.equal(resolveNativeShieldDestination(initial), near)
+  const routed = { ...initial, requestedAssetId: eth.assetId, catalogSettled: true }
+  const saved = { ...initial, savedAssetId: eth.assetId, catalogSettled: true }
+  const zec = { assetId: 'bip122:00040fe8ec8471911baa1db1266ea15d/slip44:133', blockchain: 'zec' }
+  for (const preference of [routed, saved]) {
+    const pending = {
+      ...preference,
+      tokens: [zec, near],
+      currentAssetId: zec.assetId,
+      portfolioSettled: false
+    }
+    assert.equal(resolveNativeShieldDestination(pending), undefined)
+    const settled = { ...pending, portfolioSettled: true }
+    assert.equal(resolveNativeShieldDestination({ ...settled, tokens: [zec, near, eth] }), eth)
+    assert.equal(resolveNativeShieldDestination(settled), zec)
+  }
+  for (const isLedgerWallet of [true, false]) {
+    const selected = resolveNativeShieldDestination({
+      ...routed,
+      isLedgerWallet,
+      restoring: false,
+      currentAssetId: near.assetId
+    })
+    assert.equal(selected, near)
+    assert.deepEqual(
+      resolveNativeZecNearIntentsDestination(selected, null, 'mainnet', [], [], destinations),
+      destinations[1].managed
+    )
   }
 })
 
@@ -932,6 +1018,29 @@ it('establishes the first executable price only when building the same indicativ
   assert.deepEqual(compareQuoteTerms(refreshed.baseline, refreshed.candidate.terms), [
     { field: 'minimum', previous: '3097563686060888', current: '3097563686060887' }
   ])
+  const refreshedQuote = beginQuoteReviewSession(
+    preview,
+    preview.scope,
+    { ...baseline, expected: '1' },
+    'quote-b'
+  )
+  assert.equal(refreshedQuote.indicativeQuoteHandle, 'quote-b')
+  assert.equal(
+    isQuoteReviewAccepted(
+      stageQuoteReview(refreshedQuote, preview.scope, { ...candidate, quoteHandle: 'quote-b' }),
+      preview.scope,
+      candidate.id,
+      10_000
+    ),
+    true
+  )
+  const accepted = stageQuoteReview(preview, preview.scope, candidate)
+  assert.equal(
+    beginQuoteReviewSession(accepted, preview.scope, baseline, 'quote-b'),
+    accepted
+  )
+  const carriedPreview = { scope: 'intent', baseline, candidate: null }
+  assert.equal(beginQuoteReviewSession(carriedPreview, 'intent', baseline, 'quote-b'), carriedPreview)
   const replacedBeforeReview = stageQuoteReview(preview, preview.scope, replacement)
   assert.equal(
     isQuoteReviewAccepted(replacedBeforeReview, preview.scope, replacement.id, 10_000),
@@ -1124,15 +1233,24 @@ it('keeps actionable quote errors and omits nested provider metadata', () => {
     getRheaSwapErrorMessage(new RheaSwapClientError('Unsupported destination token')),
     'This destination is unavailable for this swap. Choose another asset.'
   )
-  assert.equal(getSwapQuoteFailureMessage(new Error('Confidential quote has expired')), 'Quote expired.')
+  assert.equal(
+    getSwapQuoteFailureMessage(new Error('Confidential quote has expired')),
+    'Quote expired.'
+  )
   const pairUnavailable = 'Quoting for this pair is not available'
   for (const [message, retryable] of [
     [pairUnavailable, false],
     ['HTTP 400: ' + JSON.stringify({ message: pairUnavailable, path: '/v0/quote' }), false],
     ['confidential_route_unavailable', false],
     ['Quote response does not contain a valid best route', false],
-    ['No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}', false],
-    ['No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}', true],
+    [
+      'No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}',
+      false
+    ],
+    [
+      'No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}',
+      true
+    ],
     ['{invalid response', true],
     ['unknown upstream error: requestId=abc', true],
     ['fetch failed', true],

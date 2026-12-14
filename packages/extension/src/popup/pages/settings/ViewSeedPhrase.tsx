@@ -14,9 +14,7 @@ import { didCredentialSessionEnd } from '@/core/wallet/credential-session-state'
 import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import { classifyError } from '@/lib/errors'
 import { formatWalletName } from '@/lib/format'
-import { useTranslation } from '@/popup/i18n'
-import { recoveryMessages } from '@/popup/i18n/recovery-messages'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation, type MessageKey } from '@/i18n'
 
 type BackupStep = 'password' | 'phrase' | 'confirm'
 
@@ -40,8 +38,7 @@ function SeedPhraseContent({
   walletId: string | null
   backupMode: boolean
 }) {
-  const { locale, t } = useTranslation(recoveryMessages)
-  const { t: common } = useTranslation(shellMessages)
+  const { t } = useTranslation()
   const wallets = useWalletStore(state => state.wallets)
   const targetWalletId = useRef(walletId ?? useWalletStore.getState().currentWalletId).current
   const targetWallet = targetWalletId
@@ -62,7 +59,7 @@ function SeedPhraseContent({
   const [isBlurred, setIsBlurred] = useState(true)
   const [isVerifying, setIsVerifying] = useState(false)
   const [sessionEnded, setSessionEnded] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | { key: MessageKey }>('')
   const requestVersion = useRef(0)
   const mounted = useRef(false)
   const confirming = useRef(false)
@@ -118,7 +115,7 @@ function SeedPhraseContent({
 
   const handleUnlock = async () => {
     if (!password) {
-      setError(recoveryMessages.passwordRequired[0])
+      setError({ key: 'recovery.passwordRequired' })
       return
     }
     if (!targetWallet || (backupMode && !backupTarget)) return
@@ -131,7 +128,10 @@ function SeedPhraseContent({
         targetWalletId ?? undefined
       )
       if (!requestIsCurrent(version)) return
-      if (!phrase) throw new Error('Failed to retrieve secret phrase')
+      if (!phrase) {
+        setError({ key: 'recovery.revealFailed' })
+        return
+      }
       setPassword('')
       setPhraseWords(phrase.trim().split(/\s+/))
       setStep('phrase')
@@ -175,12 +175,12 @@ function SeedPhraseContent({
   }
 
   if (sessionEnded) return null
-  const title = t(backupMode ? 'backup' : 'view')
+  const title = t(backupMode ? 'recovery.backup' : 'recovery.view')
   if (!targetWallet || (backupMode && !backupTarget && !confirming.current)) {
     return (
       <div className="page-container">
         <PageHeader title={title} showBack onBack={returnToPage} />
-        <div className="page-content text-sm text-muted">{t('walletUnavailable')}</div>
+        <div className="page-content text-sm text-muted">{t('recovery.walletUnavailable')}</div>
       </div>
     )
   }
@@ -190,28 +190,19 @@ function SeedPhraseContent({
         <PageHeader title={title} showBack onBack={handleBack} />
         <div className="page-content">
           {backupMode && <p className="mb-4 text-sm font-medium break-words">{targetName}</p>}
-          <p className="mb-5 text-sm text-muted">{t('sharingRisk')}</p>
+          <p className="mb-5 text-sm text-muted">{t('recovery.sharingRisk')}</p>
           <WalletPasswordField
             id="secret-phrase-password"
-            label={t('passwordLabel')}
+            label={t('recovery.passwordLabel')}
             value={password}
-            placeholder={t('passwordPlaceholder')}
+            placeholder={t('onboarding.enterPassword')}
             className="mb-4"
             onChange={setPassword}
             onEnter={() => void handleUnlock()}
           />
           {error && (
             <p role="alert" className="text-sm text-danger mt-2">
-              {locale === 'en'
-                ? error
-                : t(
-                    error === recoveryMessages.passwordRequired[0]
-                      ? 'passwordRequired'
-                      : error === recoveryMessages.incorrectPassword[0] ||
-                          error === 'Invalid password. Please try again.'
-                        ? 'incorrectPassword'
-                        : 'revealFailed'
-                  )}
+              {typeof error === 'string' ? error : t(error.key)}
             </p>
           )}
         </div>
@@ -222,7 +213,7 @@ function SeedPhraseContent({
             onClick={handleUnlock}
             className="w-full h-[45px]"
           >
-            {t('unlockToReveal')}
+            {t('recovery.unlockToReveal')}
           </Button>
         </div>
       </div>
@@ -232,7 +223,7 @@ function SeedPhraseContent({
     return (
       <div className="page-container">
         <PageHeader
-          title={t('confirmBackup')}
+          title={t('recovery.confirmBackup')}
           showBack
           backDisabled={verification.isSubmitting}
           onBack={handleBack}
@@ -248,7 +239,7 @@ function SeedPhraseContent({
             onClick={handleConfirm}
             className="w-full h-[45px]"
           >
-            {t('confirmBackup')}
+            {t('recovery.confirmBackup')}
           </Button>
         </div>
       </div>
@@ -256,11 +247,11 @@ function SeedPhraseContent({
   }
   return (
     <div className="page-container">
-      <CopyToast show={showToast} lang={locale} errorMessage={common('copyFailed')} />
+      <CopyToast show={showToast} errorMessage={t('common.copyFailed')} />
       <PageHeader title={title} showBack onBack={handleBack} />
       <div className="page-content">
         {backupMode && <p className="mb-3 text-sm font-medium break-words">{targetName}</p>}
-        <p className="mb-3 text-sm text-muted">{t('neverShare')}</p>
+        <p className="mb-3 text-sm text-muted">{t('recovery.neverShare')}</p>
         <SeedPhraseDisplay
           words={phraseWords}
           blurred={isBlurred}
@@ -274,11 +265,11 @@ function SeedPhraseContent({
           className="h-[45px] flex-1"
         >
           <CopyFeedbackIcon copied={copiedKey === 'default'} width={16} height={16} />
-          {common(copiedKey === 'default' ? 'copied' : 'copy')}
+          {t(copiedKey === 'default' ? 'common.copied' : 'common.copy')}
         </Button>
         {backupMode && (
           <Button onClick={handleContinue} className="h-[45px] flex-1">
-            {t('continue')}
+            {t('recovery.continue')}
           </Button>
         )}
       </div>

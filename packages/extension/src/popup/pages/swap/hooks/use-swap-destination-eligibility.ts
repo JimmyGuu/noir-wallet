@@ -263,13 +263,12 @@ export function useSwapDestinationEligibility(__input: SwapSessionBindings) {
       }
       if (
         initializedPrivateTransferScope.current !== initializationScope &&
+        publicPrivacySendRouteReady &&
         sourceToken &&
         destinationToken
       ) {
         if (publicPrivacySendRequested && isZecToken(destinationToken)) {
-          if (!publicPrivacySendRouteReady || !walletSourcesScope || !publicPrivacySendRecipient) {
-            return
-          }
+          if (!walletSourcesScope || !publicPrivacySendRecipient) return
           setZecRecipientSelection({
             scope: walletSourcesScope,
             address: publicPrivacySendRecipient

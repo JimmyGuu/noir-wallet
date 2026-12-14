@@ -1,5 +1,4 @@
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { WalletPasswordField } from '@/popup/components/auth/WalletPasswordField'
 import { Button } from '@/popup/components/ui/button'
@@ -35,7 +34,7 @@ export function SetPrimaryDialogBody({
   readonly onCancel: () => void
   readonly onConfirm: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   if (phase === 'adding' || phase === 'confirming') return <NearKeyOpProgress phase={phase} />
   return (
     <form
@@ -46,21 +45,21 @@ export function SetPrimaryDialogBody({
     >
       {setPrimaryNoticeKeys(card).map(key => (
         <p key={key} className="text-xs text-muted">
-          {t(key)}
+          {t(`nearAccessKey.${key}`)}
         </p>
       ))}
       <WalletPasswordField
         id="near-set-primary-password"
-        label={t('walletPassword')}
+        label={t('nearAccessKey.walletPassword')}
         value={password}
         invalid={errorKey === 'incorrectPassword'}
         onChange={onPassword}
         onEnter={onConfirm}
       />
-      {errorKey ? <InlineError message={t(errorKey)} /> : null}
+      {errorKey ? <InlineError message={t(`nearAccessKey.${errorKey}`)} /> : null}
       <div className="grid grid-cols-2 gap-2">
         <Button type="button" variant="outline" className="h-[45px]" onClick={onCancel}>
-          {t('cancel')}
+          {t('nearAccessKey.cancel')}
         </Button>
         <Button
           type="button"
@@ -69,7 +68,7 @@ export function SetPrimaryDialogBody({
           isLoading={busy}
           onClick={onConfirm}
         >
-          {t('confirm')}
+          {t('nearAccessKey.confirm')}
         </Button>
       </div>
     </form>
@@ -97,13 +96,15 @@ export function NearSetPrimaryDialog({
   readonly onPassword: (value: string) => void
   readonly onConfirm: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent position="bottom" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{t('setAsPrimary')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('setAsPrimary')}</DialogDescription>
+          <DialogTitle>{t('nearAccessKey.setAsPrimary')}</DialogTitle>
+          <DialogDescription className="sr-only">
+            {t('nearAccessKey.setAsPrimary')}
+          </DialogDescription>
         </DialogHeader>
         {card ? (
           <SetPrimaryDialogBody
@@ -141,13 +142,13 @@ export function NearRevokeDialog({
   readonly onPassword: (value: string) => void
   readonly onConfirm: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent position="bottom" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{t('revoke')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('revoke')}</DialogDescription>
+          <DialogTitle>{t('nearAccessKey.revoke')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('nearAccessKey.revoke')}</DialogDescription>
         </DialogHeader>
         {card ? (
           <form
@@ -158,18 +159,18 @@ export function NearRevokeDialog({
           >
             {revokeNoticeKeys(card).map(key => (
               <p key={key} className="text-xs text-muted">
-                {t(key)}
+                {t(`nearAccessKey.${key}`)}
               </p>
             ))}
             <WalletPasswordField
               id="near-revoke-password"
-              label={t('walletPassword')}
+              label={t('nearAccessKey.walletPassword')}
               value={password}
               invalid={errorKey === 'incorrectPassword'}
               onChange={onPassword}
               onEnter={onConfirm}
             />
-            {errorKey ? <InlineError message={t(errorKey)} /> : null}
+            {errorKey ? <InlineError message={t(`nearAccessKey.${errorKey}`)} /> : null}
             <div className="grid grid-cols-2 gap-2">
               <Button
                 type="button"
@@ -177,7 +178,7 @@ export function NearRevokeDialog({
                 className="h-[45px]"
                 onClick={() => onOpenChange(false)}
               >
-                {t('cancel')}
+                {t('nearAccessKey.cancel')}
               </Button>
               <Button
                 type="button"
@@ -187,7 +188,7 @@ export function NearRevokeDialog({
                 isLoading={busy}
                 onClick={onConfirm}
               >
-                {t('revoke')}
+                {t('nearAccessKey.revoke')}
               </Button>
             </div>
           </form>

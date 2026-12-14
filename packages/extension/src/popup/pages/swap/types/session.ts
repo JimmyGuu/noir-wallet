@@ -338,8 +338,6 @@ export type SwapSessionBindings = {
     isSwitchingTokens: boolean
     isZecSource: boolean
     rate: string
-    displayOut: string
-    isEstimatedOut: boolean
     fromFiat: string
     toFiat: string
     tokenInPrice: number | undefined

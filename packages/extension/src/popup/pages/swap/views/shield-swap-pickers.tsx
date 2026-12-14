@@ -6,12 +6,15 @@ import {
   SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID,
   SHIELD_SWAP_ZEC_TRANSPARENT_SELECTION_ID
 } from '@/popup/pages/shield/model/swap-zec-sources'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { useNavigate } from '../../../provider/Router'
 import { readSwapPageRefs, setSwapPageState, useSwapPageView } from '../swap-page-store'
 import type { SwapPageSources } from '../types'
 
 export function ShieldSwapPickers({ actions, session }: SwapPageSources) {
   const { navigate } = useNavigate()
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { shieldNativeZecSwap, swap } = useSwapPageView()
   const { activateShieldNearIntentsZecSwap, activateShieldNativeZecSwap, selectNativeZecSource } =
     actions
@@ -73,7 +76,18 @@ export function ShieldSwapPickers({ actions, session }: SwapPageSources) {
           if (!token) return
           reviewAfterQuoteRefresh.current = null
           setSwapPageState({ maxSelected: false })
+          const requestedDestinationAssetId = session.requestedDestinationAssetId as string | null
+          session.setInitializedNativeDestinationScope?.(
+            requestedDestinationAssetId && requestedDestinationAssetId !== token.assetId
+              ? JSON.stringify([session.swapPreferenceScope, null])
+              : session.nativeDestinationScope
+          )
           swap.selectTokenOut(token)
+          if (requestedDestinationAssetId && requestedDestinationAssetId !== token.assetId) {
+            const params = new URLSearchParams(searchParams)
+            params.delete('destination')
+            setSearchParams(params, { replace: true, state: location.state })
+          }
           setShieldDestinationPickerOpen(false)
           return
         }

@@ -6,8 +6,7 @@ import nearSecretWarningIcon from '@/images/near-secret-warning.svg'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { Button } from '@/popup/components/ui/button'
 import { Checkbox } from '@/popup/components/ui/checkbox'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { NEAR_ACCESS_KEY_LABEL_MAX_LENGTH } from './access-key-labels'
 
 function escapeRegExp(value: string): string {
@@ -86,20 +85,20 @@ export function AccessKeyPhraseBackup({
   readonly onCopy: () => void
   readonly onContinue: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <label
         htmlFor="near-access-key-create-label"
         className="shrink-0 text-[15px] font-bold leading-[1.2] text-white"
       >
-        {t('accessKeyLabel')}
+        {t('nearAccessKey.accessKeyLabel')}
       </label>
       <input
         id="near-access-key-create-label"
         value={label}
         maxLength={NEAR_ACCESS_KEY_LABEL_MAX_LENGTH}
-        placeholder={t('accessKeyLabelPlaceholder')}
+        placeholder={t('nearAccessKey.accessKeyLabelPlaceholder')}
         autoComplete="off"
         className="mt-2 h-[54px] w-full shrink-0 rounded-xl border-0 bg-white/[0.06] px-[18px] text-base text-white outline-none placeholder:text-white/30"
         onChange={event =>
@@ -109,7 +108,7 @@ export function AccessKeyPhraseBackup({
         }
       />
       <p className="mt-4 shrink-0 text-[15px] font-bold leading-[1.2] text-white">
-        {t('secretRecoveryPhrase')}
+        {t('nearAccessKey.secretRecoveryPhrase')}
       </p>
       <div className="mt-3 flex shrink-0 items-start gap-2 rounded-[10px] border border-[#febc504d] bg-[#febc500d] px-3 py-2.5">
         <img
@@ -119,12 +118,12 @@ export function AccessKeyPhraseBackup({
           height={14}
           className="mt-0.5 shrink-0"
         />
-        <p className="text-sm leading-[1.2] text-warning">{t('phraseWarning')}</p>
+        <p className="text-sm leading-[1.2] text-warning">{t('nearAccessKey.phraseWarning')}</p>
       </div>
       <div
         className={cn('relative mt-4 min-h-0 flex-1', revealed && 'cursor-pointer')}
         tabIndex={revealed ? 0 : undefined}
-        aria-label={revealed ? t('hideSecret') : undefined}
+        aria-label={revealed ? t('nearAccessKey.hideSecret') : undefined}
         onClick={() => {
           if (!revealed || window.getSelection()?.isCollapsed === false) return
           onRevealed(false)
@@ -168,7 +167,7 @@ export function AccessKeyPhraseBackup({
           <button
             type="button"
             className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 focus-visible:outline-2 focus-visible:outline-ring"
-            aria-label={t('revealSecret')}
+            aria-label={t('nearAccessKey.revealSecret')}
             onClick={event => {
               event.stopPropagation()
               onRevealed(true)
@@ -186,7 +185,7 @@ export function AccessKeyPhraseBackup({
               className="size-5 rounded border-white/10 bg-[#14110c] shadow-none data-[state=checked]:bg-primary"
               onCheckedChange={checked => onSaved(checked === true)}
             />
-            <span className="text-sm text-white/85 select-none">{t('savedIt')}</span>
+            <span className="text-sm text-white/85 select-none">{t('nearAccessKey.savedIt')}</span>
           </label>
           <button
             type="button"
@@ -194,10 +193,14 @@ export function AccessKeyPhraseBackup({
             onClick={onCopy}
           >
             <Icon icon="lucide:copy" width={14} height={14} className="shrink-0" />
-            {t('copy')}
+            {t('nearAccessKey.copy')}
           </button>
         </div>
-        <MaskedActionButton label={t('continue')} disabled={!saved} onClick={onContinue} />
+        <MaskedActionButton
+          label={t('nearAccessKey.continue')}
+          disabled={!saved}
+          onClick={onContinue}
+        />
       </div>
     </div>
   )
@@ -224,12 +227,15 @@ export function AccessKeyPhraseConfirm({
   readonly onToggle: (option: VerificationWordOption) => void
   readonly onSubmit: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const selectedIds = new Set(selected.map(option => option.optionId))
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <p className="shrink-0 text-[15px] leading-[1.2] text-white">
-        {highlightPhraseOrdinals(t('selectPhraseWords', { first, second }), [first, second])}
+        {highlightPhraseOrdinals(t('nearAccessKey.selectPhraseWords', { first, second }), [
+          first,
+          second
+        ])}
       </p>
       <div
         data-slot="confirm-choices"
@@ -258,7 +264,7 @@ export function AccessKeyPhraseConfirm({
       <div data-slot="confirm-footer" className="shrink-0">
         {selected.length > 0 ? (
           <div className="mt-3 rounded-lg bg-card p-3">
-            <p className="mb-2 text-sm text-muted">{t('selectedWords')}</p>
+            <p className="mb-2 text-sm text-muted">{t('nearAccessKey.selectedWords')}</p>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {selected.map((option, index) => {
                 const position = selectedPositions[index]
@@ -278,7 +284,7 @@ export function AccessKeyPhraseConfirm({
           </div>
         ) : null}
         <MaskedActionButton
-          label={t('addAction')}
+          label={t('nearAccessKey.addAction')}
           disabled={selected.length !== 2}
           busy={busy}
           onClick={onSubmit}

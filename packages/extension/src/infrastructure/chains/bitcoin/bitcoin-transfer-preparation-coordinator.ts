@@ -260,7 +260,7 @@ export class BitcoinTransferPreparationCoordinator {
       utxos
     })
     const previousTransactions =
-      addressType === 'p2pkh'
+      addressType !== 'p2tr'
         ? await Promise.all(
             [...new Set(selection.selectedUtxos.map(utxo => utxo.transactionId))].map(
               async transactionId =>

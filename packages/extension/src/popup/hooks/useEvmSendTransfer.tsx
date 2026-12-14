@@ -22,6 +22,7 @@ import { openMultichainHardwareSignTab } from '@/lib/hardware-tab'
 import { openModal } from '@/popup/provider/ModalManager'
 import { useNavigate } from '@/popup/provider/Router'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
+import { useTranslation } from '@/i18n'
 import { DEFAULT_NETWORK_FEE_TIER } from '@/core/transactions/domain'
 import { getEvmFeeTierPreviews } from '@/popup/services/network-fee-presentation'
 import { areEvmFeeSelectionsEqual, type EvmFeeSelection } from '@/infrastructure/chains/evm'
@@ -285,6 +286,7 @@ export function useEvmSendTransfer({
   )
   const privacyScope = `${accountContextKey}:${asset.asset.id}`
   const sendPrivately = sourceMode === 'main' && privateSendScope === privacyScope
+  const { t } = useTranslation()
   const route = resolveEvmSendRoute(sourceMode, support.support, sendPrivately)
   const recipientRole = resolveEvmAddressRole(
     recipient,
@@ -684,8 +686,9 @@ export function useEvmSendTransfer({
 
   const handleSelectRecipient = async () => {
     await openModal<string | undefined>({
-      title: 'Select Recipient',
+      title: t('send.selectRecipient'),
       showCloseButton: true,
+      closeLabel: t('common.close'),
       scroll: 'body',
       fixedHeight: true,
       body: resolve => (

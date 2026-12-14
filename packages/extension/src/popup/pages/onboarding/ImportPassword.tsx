@@ -3,10 +3,10 @@ import { NEAR_NAMED_ACCOUNT_PATH } from '@/core/chains/near/mnemonic-create'
 import { PasswordForm } from '../../components/auth/PasswordForm'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function ImportPassword() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate, goBack } = useNavigate()
   const { setPassword, importWallet, nearImportIntent, selectedNetworkFamilies } =
     useOnboardingStore()
@@ -43,9 +43,9 @@ export function ImportPassword() {
   return (
     <PasswordForm
       mode="import"
-      title={t('createPassword')}
-      description={t('importPasswordDescription')}
-      submitText={t(opensNearPage ? 'continue' : 'importWalletButton')}
+      title={t('onboarding.createPassword')}
+      description={t('onboarding.importPasswordDescription')}
+      submitText={t(opensNearPage ? 'onboarding.continue' : 'onboarding.importWalletButton')}
       showTerms={true}
       onSubmit={handleSubmit}
       onBack={handleBack}

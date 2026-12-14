@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { expect } from '@playwright/test'
 
 import { RheaSwapNearCoordinator } from '../../../src/services/swap/providers/rhea/near'
+import { createRheaSwapClient } from '../../../src/popup/pages/swap/client/rhea'
 import {
   NEAR_MOVE_DEPOSIT_ADDRESS,
   NEAR_MOVE_MEMO
@@ -296,6 +297,22 @@ function createHarness(overrides = {}) {
   })
   return {
     coordinator,
+    client: createRheaSwapClient(async message => {
+      if (message.type !== 'swap/near' || typeof message.quoteHandle !== 'string') {
+        throw new Error('Invalid RHEA Swap NEAR message')
+      }
+      if (message.action === 'confirm') {
+        return {
+          ok: true,
+          result: await coordinator.confirm(message.quoteHandle, String(message.payloadFingerprint))
+        }
+      }
+      if (message.action === 'cancel') {
+        await coordinator.cancel(message.quoteHandle)
+        return { ok: true, result: { success: true } }
+      }
+      throw new Error('Invalid RHEA Swap NEAR message')
+    }),
     calls,
     preparedTransactions,
     repository,
@@ -311,7 +328,11 @@ test('signs and broadcasts every NEAR transaction before reporting the final has
   const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
 
   expect(review.summaries).toHaveLength(2)
-  const result = await harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+  const result = await harness.client.confirmNearTransactionBatch(
+    binding().quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(result.submission.sourceHash).toBe(sourceHashes[1])
   expect(result.graph.root.status).toBe('broadcast')
   expect(
     result.graph.segments
@@ -475,7 +496,7 @@ test('stops the batch when NEAR rejects the first signed transaction', async () 
 test('cancels every unsigned NEAR command and discards the quote', async () => {
   const harness = createHarness()
   await harness.coordinator.prepare(binding().quoteHandle, binding())
-  await harness.coordinator.cancel(binding().quoteHandle)
+  await harness.client.cancelNearTransactionBatch(binding().quoteHandle)
 
   expect(harness.calls).toContain('cancel:command-near-0')
   expect(harness.calls).toContain('cancel:command-near-1')

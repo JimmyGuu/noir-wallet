@@ -228,6 +228,28 @@ export function findSavedSwapToken<T extends NearIntentsToken>(
   )
 }
 
+export function resolveNativeShieldDestination<T extends NearIntentsToken>(input: {
+  readonly tokens: readonly T[]
+  readonly currentAssetId?: string
+  readonly requestedAssetId: string | null
+  readonly savedAssetId?: string | null
+  readonly restoring: boolean
+  readonly catalogSettled: boolean
+  readonly portfolioSettled: boolean
+  readonly isLedgerWallet: boolean
+}): T | undefined {
+  const { tokens, currentAssetId, requestedAssetId, savedAssetId } = input
+  const canFallback = input.catalogSettled && input.portfolioSettled
+  if (input.restoring) {
+    const preferred = findSavedSwapToken(tokens, requestedAssetId ?? savedAssetId)
+    if (preferred || !canFallback) return preferred
+  }
+  const current = findSavedSwapToken(tokens, currentAssetId)
+  if (current || !canFallback) return current
+  if (input.isLedgerWallet) return tokens[0]
+  return tokens.find(token => token.blockchain === 'eth' && isNativeToken(token)) ?? tokens[0]
+}
+
 export function resolveSavedWalletSwapToken(
   assetId: string | null | undefined,
   portfolio: PortfolioReadModel | null,

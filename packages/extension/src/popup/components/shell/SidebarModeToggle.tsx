@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { Switch } from '@/popup/components/ui/switch'
 import { EXTENSION_SIDE_PANEL_PATH } from '@/config/extension'
-import { useTranslation } from '@/popup/i18n'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation } from '@/i18n'
 import {
   EXTENSION_DISPLAY_MODE_STORAGE_KEY,
   readStoredExtensionDisplayMode
@@ -17,7 +16,7 @@ interface SidePanelOpenApi {
 }
 
 export function SidebarModeToggle({ compact = false }: { readonly compact?: boolean }) {
-  const { locale, t } = useTranslation(shellMessages)
+  const { t } = useTranslation()
   const isSidePanelSurface =
     new URLSearchParams(window.location.search).get('surface') === 'side-panel'
   const sidePanel = (chrome as typeof chrome & { sidePanel?: SidePanelOpenApi }).sidePanel
@@ -85,7 +84,7 @@ export function SidebarModeToggle({ compact = false }: { readonly compact?: bool
       await setSidePanelMode(nextMode)
       if (openResult && (await openResult)) window.close()
     } catch {
-      toast.info(t('displayModeUnchanged'))
+      toast.info(t('common.displayModeUnchanged'))
     } finally {
       changing.current = false
       setIsChanging(false)
@@ -99,14 +98,13 @@ export function SidebarModeToggle({ compact = false }: { readonly compact?: bool
       type="button"
       role="switch"
       aria-checked={sidePanelMode}
-      aria-label={t('sidebarMode')}
-      lang={locale}
+      aria-label={t('common.sidebarMode')}
       disabled={isChanging || initializing || !isSidePanelModeLoaded}
       onClick={toggle}
       className={`wallet-interactive flex w-full items-center text-left enabled:hover:bg-white/5 enabled:active:bg-white/10 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-wait disabled:opacity-50 ${compact ? 'h-10 gap-3 rounded-md px-3 text-sm focus-visible:-outline-offset-2' : 'min-h-[63px] gap-4 rounded-lg px-1 text-base focus-visible:outline-offset-2'}`}
     >
       <Icon icon="lucide:panel-left" width={compact ? 16 : 20} height={compact ? 16 : 20} />
-      <span className="flex-1">{t('sidebar')}</span>
+      <span className="flex-1">{t('common.sidebar')}</span>
       <Switch checked={sidePanelMode} size={compact ? 'sm' : 'md'} />
     </button>
   )

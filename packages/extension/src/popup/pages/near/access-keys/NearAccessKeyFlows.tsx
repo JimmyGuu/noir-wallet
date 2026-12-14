@@ -16,8 +16,7 @@ import { CopyToast, useCopyToClipboard } from '@/popup/components/common/CopyToa
 import { Button } from '@/popup/components/ui/button'
 import { NearKeyTypeSelector } from '@/popup/components/near/access-keys/NearKeyTypeSelector'
 import type { NearKeyTypeOption } from '@/popup/components/near/access-keys/types'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import {
   pollNearAccessKeyOperation,
   requestNearAccessKeyAdd,
@@ -111,7 +110,7 @@ export function NearAccessKeyAddBody({
   readonly onFrameChange?: (frame: 'compact' | 'mnemonic') => void
   readonly onTitleChange?: (key: NearAccessKeyCopyKey | null) => void
 }) {
-  const { t, locale } = useTranslation(nearAccessKeyMessages)
+  const { t, locale } = useTranslation()
   const { copyToClipboard, showToast, copyFailed } = useCopyToClipboard()
   const [step, setStep] = useState<AddStep>(() => chooseStep(options))
   const optionsRef = useRef(options)
@@ -295,7 +294,9 @@ export function NearAccessKeyAddBody({
   return (
     <div className={mnemonic ? 'flex min-h-0 flex-1 flex-col' : 'space-y-4'}>
       <CopyToast show={showToast} error={copyFailed} />
-      {waiting ? <p className="text-xs text-muted">{t('continueInLedgerTab')}</p> : null}
+      {waiting ? (
+        <p className="text-xs text-muted">{t('nearAccessKey.continueInLedgerTab')}</p>
+      ) : null}
       {deviceError ? <InlineError message={deviceError} /> : null}
       {step.kind === 'choose' ? (
         <AddKeyChoices
@@ -303,7 +304,7 @@ export function NearAccessKeyAddBody({
           scheme={step.scheme}
           generateOpen={step.generateOpen}
           busy={busy || waiting}
-          errorMessage={step.errorKey ? t(step.errorKey) : null}
+          errorMessage={step.errorKey ? t(`nearAccessKey.${step.errorKey}`) : null}
           onGenerateOpenChange={generateOpen => setStep({ ...step, generateOpen })}
           onSchemeChange={scheme => {
             setDeviceError(null)
@@ -351,9 +352,9 @@ export function NearAccessKeyAddBody({
             const wordIndex = step.phrase.indexes[index]
             return wordIndex === undefined
               ? ''
-              : t('wordPosition', { position: formatPosition(wordIndex + 1) })
+              : t('nearAccessKey.wordPosition', { position: formatPosition(wordIndex + 1) })
           })}
-          errorMessage={step.errorKey ? t(step.errorKey) : null}
+          errorMessage={step.errorKey ? t(`nearAccessKey.${step.errorKey}`) : null}
           busy={busy}
           onToggle={option =>
             setStep({
@@ -382,7 +383,7 @@ export function NearAccessKeyImportBody({
   readonly onDone: () => void
   readonly onBackChange?: (back: (() => void) | null) => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const [stage, setStage] = useState<'choose' | 'material'>('choose')
   const [material, setMaterial] = useState('')
   const [errorKey, setErrorKey] = useState<NearAccessKeyCopyKey | null>(null)
@@ -449,12 +450,14 @@ export function NearAccessKeyImportBody({
 
   return (
     <div className="space-y-4">
-      {waiting ? <p className="text-xs text-muted">{t('continueInLedgerTab')}</p> : null}
+      {waiting ? (
+        <p className="text-xs text-muted">{t('nearAccessKey.continueInLedgerTab')}</p>
+      ) : null}
       {deviceError ? <InlineError message={deviceError} /> : null}
       {stage === 'choose' ? (
         <ImportKeyChoices
           busy={busy || waiting}
-          errorMessage={errorKey ? t(errorKey) : null}
+          errorMessage={errorKey ? t(`nearAccessKey.${errorKey}`) : null}
           onMaterial={() => {
             setErrorKey(null)
             setStage('material')
@@ -465,14 +468,14 @@ export function NearAccessKeyImportBody({
         <>
           <textarea
             className="min-h-28 w-full rounded-lg border border-white/10 bg-popover px-3 py-3 font-mono text-sm text-foreground"
-            placeholder={t('importMaterialPlaceholder')}
+            placeholder={t('nearAccessKey.importMaterialPlaceholder')}
             value={material}
             onChange={event => {
               setMaterial(event.target.value)
               setErrorKey(null)
             }}
           />
-          {errorKey ? <InlineError message={t(errorKey)} /> : null}
+          {errorKey ? <InlineError message={t(`nearAccessKey.${errorKey}`)} /> : null}
           <Button
             type="button"
             className="h-[45px] w-full"
@@ -480,7 +483,7 @@ export function NearAccessKeyImportBody({
             isLoading={busy}
             onClick={() => void submitMaterial()}
           >
-            {t('confirm')}
+            {t('nearAccessKey.confirm')}
           </Button>
         </>
       )}
@@ -509,7 +512,7 @@ export function AddKeyChoices({
   readonly onHardware: () => void
   readonly onContinue: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <div>
       <div className="grid gap-3">
@@ -523,10 +526,10 @@ export function AddKeyChoices({
           >
             <span className="min-w-0 flex-1">
               <span className="block text-base font-medium text-foreground">
-                {t('generateNewKey')}
+                {t('nearAccessKey.generateNewKey')}
               </span>
               <span className="mt-1 block text-sm text-foreground/85">
-                {t('generateNewKeyBody')}
+                {t('nearAccessKey.generateNewKeyBody')}
               </span>
             </span>
             <KeyChevron direction={generateOpen ? 'up' : 'right'} />
@@ -543,8 +546,8 @@ export function AddKeyChoices({
           ) : null}
         </div>
         <KeyNavigationCard
-          title={t('hardwareKey')}
-          body={t('hardwareKeyBody')}
+          title={t('nearAccessKey.hardwareKey')}
+          body={t('nearAccessKey.hardwareKeyBody')}
           disabled={busy}
           onClick={onHardware}
         />
@@ -558,7 +561,7 @@ export function AddKeyChoices({
         isLoading={busy}
         onClick={onContinue}
       >
-        {t('continue')}
+        {t('nearAccessKey.continue')}
       </Button>
     </div>
   )
@@ -575,18 +578,18 @@ export function ImportKeyChoices({
   readonly onMaterial: () => void
   readonly onHardware: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <div className="grid gap-3">
       <KeyNavigationCard
-        title={t('privateKeyOrSeed')}
-        body={t('privateKeyOrSeedBody')}
+        title={t('nearAccessKey.privateKeyOrSeed')}
+        body={t('nearAccessKey.privateKeyOrSeedBody')}
         disabled={busy}
         onClick={onMaterial}
       />
       <KeyNavigationCard
-        title={t('hardwareKey')}
-        body={t('hardwareKeyBody')}
+        title={t('nearAccessKey.hardwareKey')}
+        body={t('nearAccessKey.hardwareKeyBody')}
         disabled={busy}
         onClick={onHardware}
       />

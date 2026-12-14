@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatSortAddress } from '@/lib/format'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import nearLogo from '@/images/figma-near-confidential.svg'
-import { collectNearDirectoryIncognitoAccountIds } from '@/core/accounts/near-address-role'
 import { parseNearAccountId } from '@/core/chains/near'
 import type { PortfolioAssetView, PortfolioChainView } from '@/core/portfolio'
 import { postExactQuote } from '@/services/shield/near-intents'
@@ -23,8 +22,8 @@ import {
   type NearPublicPrivateSendPreview
 } from '@/popup/hooks/useNearPublicPrivateSendPreview'
 import { carryQuotePreview } from '@/popup/hooks/useQuoteReview'
+import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
 import { useNavigate } from '@/popup/provider/Router'
-import { accountNetworksClient } from '@/popup/services/account-networks-client'
 import { readNearSendSpendableRaw } from '@/popup/pages/swap/model/near-quote-asset-execution'
 import {
   nearWalletClient,
@@ -35,15 +34,14 @@ import {
   NEAR_PRIVATE_SEND_SLIPPAGE_BPS,
   buildNearPrivateSendRouteInput,
   decideNearSendPage,
-  nearPrivatePreparationMatches,
-  selectNearSendCatalogAccount
+  nearPrivatePreparationMatches
 } from '@/popup/services/near-send-receive-page'
 import type { NearPrivateSendAccount } from '@/popup/services/near-send-routing'
 import {
   getNearSendApprovalError,
   getNearSendPrepareError
 } from '@/popup/services/near-send-validation'
-import { buildPublicPrivateEvmSendPath } from '@/popup/services/evm-send-validation'
+import { buildPublicPrivateSendPath } from '@/popup/services/public-private-send-preview'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import { rheaQuoteTerms } from '@/popup/pages/swap/model/quote-review'
 import { getRheaSwapErrorMessage } from '@/popup/pages/swap/client/rhea/errors'
@@ -51,69 +49,9 @@ import { getSwapQuoteNotice } from '@/services/swap/providers/rhea/quote-errors'
 import { isRheaSwapQuoteFresh } from '@/popup/pages/swap/model/page-model'
 import { formatSendReviewAmounts, parseSendAmount } from '@/popup/services/send-transfer-model'
 import { openModal } from '@/popup/provider/ModalManager'
-import { useWalletStore } from '@/store/wallet-store'
 
 const PRIVATE_PREPARE_ERROR = 'The private transfer could not be prepared.'
 const RAW_AMOUNT = /^(?:0|[1-9][0-9]*)$/
-const EMPTY_INCOGNITO_ACCOUNT_IDS: ReadonlySet<string> = new Set()
-
-export function useNearSendAccount(chainId: string): {
-  readonly status: 'loading' | 'ready' | 'error'
-  readonly account: NearPrivateSendAccount | null
-  readonly localIncognitoAccountIds: ReadonlySet<string>
-} {
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
-  const [state, setState] = useState<{
-    status: 'loading' | 'ready' | 'error'
-    account: NearPrivateSendAccount | null
-    localIncognitoAccountIds: ReadonlySet<string>
-  }>({
-    status: 'loading',
-    account: null,
-    localIncognitoAccountIds: EMPTY_INCOGNITO_ACCOUNT_IDS
-  })
-
-  useEffect(() => {
-    let cancelled = false
-    setState({
-      status: 'loading',
-      account: null,
-      localIncognitoAccountIds: EMPTY_INCOGNITO_ACCOUNT_IDS
-    })
-    void accountNetworksClient
-      .getCatalog()
-      .then(catalog => {
-        if (cancelled) return
-        const accounts = catalog?.accounts ?? []
-        const account = selectNearSendCatalogAccount({
-          accounts,
-          walletId,
-          accountId,
-          chainId
-        })
-        setState({
-          status: account ? 'ready' : 'error',
-          account,
-          localIncognitoAccountIds: collectNearDirectoryIncognitoAccountIds(chainId, accounts)
-        })
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setState({
-            status: 'error',
-            account: null,
-            localIncognitoAccountIds: EMPTY_INCOGNITO_ACCOUNT_IDS
-          })
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [accountId, chainId, walletId])
-
-  return state
-}
 
 function spendableRaw(asset: PortfolioAssetView, source: 'main' | 'incognito'): string {
   return readNearSendSpendableRaw(asset.balance, source)
@@ -134,7 +72,11 @@ export function NearPrivateSendForm({
 }: {
   readonly selection: { readonly asset: PortfolioAssetView; readonly chain: PortfolioChainView }
   readonly source: 'main' | 'incognito'
-  readonly accountState: ReturnType<typeof useNearSendAccount>
+  readonly accountState: {
+    readonly scope: ActiveAccountIdentity | null
+    readonly status: 'loading' | 'ready' | 'error'
+    readonly account: NearPrivateSendAccount | null
+  }
   readonly initialRecipient?: string
   readonly initialAmount?: string
   readonly destinationNetworks?: readonly ChainSelectorOption[]
@@ -199,11 +141,10 @@ export function NearPrivateSendForm({
   const insufficient =
     amountRaw !== null && availableKnown && BigInt(amountRaw) > BigInt(availableRaw)
   const spendable = amountRaw !== null && availableKnown && !insufficient
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
   const { navigate } = useNavigate()
   const publicPreview = useNearPublicPrivateSendPreview({
     active: source === 'main',
+    accountScope: accountState.scope,
     asset,
     chain,
     sender: accountState.status === 'ready' ? (accountState.account?.mainAccountId ?? '') : '',
@@ -250,7 +191,7 @@ export function NearPrivateSendForm({
 
   const continuePublicSend = () => {
     const quoted = publicPreview.preview
-    if (!walletId || !accountId || !parsedRecipient || !amountRaw) return
+    if (!accountState.scope || !parsedRecipient || !amountRaw) return
     if (
       !quoted ||
       quoted.key !== publicPreview.key ||
@@ -264,13 +205,12 @@ export function NearPrivateSendForm({
     try {
       navigate(
         carryQuotePreview(
-          buildPublicPrivateEvmSendPath({
+          buildPublicPrivateSendPath({
             assetId: asset.asset.id,
             recipient: parsedRecipient,
             amount,
             maximum: false,
-            walletId,
-            accountId,
+            ...accountState.scope,
             network: 'mainnet'
           }),
           { ...rheaQuoteTerms(quoted.quote), sourceAmount: amountRaw }

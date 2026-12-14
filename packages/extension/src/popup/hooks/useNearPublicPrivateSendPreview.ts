@@ -4,6 +4,7 @@ import type { RheaSwapQuoteView } from '@/services/swap/providers/rhea'
 import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { usePortfolioSnapshot } from '@/popup/hooks/usePortfolioSnapshot'
+import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
 import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
 import { rheaSwapClient } from '@/popup/pages/swap/client/rhea-swap-client'
 import { getRheaSwapErrorMessage } from '@/popup/pages/swap/client/rhea/errors'
@@ -31,6 +32,7 @@ export interface NearPublicPrivateSendPreview {
 
 export function useNearPublicPrivateSendPreview({
   active,
+  accountScope,
   asset,
   chain,
   sender,
@@ -40,6 +42,7 @@ export function useNearPublicPrivateSendPreview({
   spendable
 }: {
   readonly active: boolean
+  readonly accountScope: ActiveAccountIdentity | null
   readonly asset: PortfolioAssetView
   readonly chain: PortfolioChainView
   readonly sender: string
@@ -48,8 +51,8 @@ export function useNearPublicPrivateSendPreview({
   readonly amountRaw: string | null
   readonly spendable: boolean
 }) {
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
+  const walletId = accountScope?.walletId ?? null
+  const accountId = accountScope?.accountId ?? null
   const network = useWalletStore(state => state.currentNetwork)
   const slippage = useSwapPreferences(state => state.slippage)
   const quoteMode = useSwapPreferences(state => state.quoteMode)
@@ -237,8 +240,6 @@ export function useNearPublicPrivateSendPreview({
   const retry = useCallback(() => setRetryCount(count => count + 1), [])
   const reportUnavailable = useCallback(() => setError('Quote unavailable. Try again.'), [])
   return {
-    walletId,
-    accountId,
     key: previewKey,
     preview,
     ready,

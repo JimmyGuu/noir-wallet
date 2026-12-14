@@ -40,7 +40,7 @@ import {
 import { toWalletEvmSwapToken } from '@/popup/services/token-address-discovery'
 import {
   getSwapDestinationTokens,
-  findSavedSwapToken
+  resolveNativeShieldDestination
 } from '@/popup/pages/swap/model/token-selection'
 import { rheaSwapClient } from '@/popup/pages/swap/client/rhea-swap-client'
 
@@ -109,6 +109,7 @@ export function useSwapDestinationTargets(__input: SwapSessionBindings) {
     swapPreferenceScope,
     nativeConfidentialDestinationTokens,
     nativeNearIntentsCatalogSettled,
+    portfolioSnapshot,
     savedTokenSelection,
     storeBalance,
     shieldSwapSelected
@@ -626,49 +627,55 @@ export function useSwapDestinationTargets(__input: SwapSessionBindings) {
     swap.resetSwap
   ])
 
-  const initializedNativeDestinationScope = useRef<string | null>(null)
+  const nativeDestinationScope =
+    shieldNativeZecSwap && swapPreferenceScope
+      ? JSON.stringify([swapPreferenceScope, requestedDestinationAssetId])
+      : null
+  const [initializedNativeDestinationScope, setInitializedNativeDestinationScope] = useState<
+    string | null
+  >(null)
+  const restoringNativeDestination = initializedNativeDestinationScope !== nativeDestinationScope
+  const isLedgerWallet = Boolean(page.isLedgerWallet)
   useEffect(() => {
     if (!shieldNativeZecSwap) {
-      initializedNativeDestinationScope.current = null
+      setInitializedNativeDestinationScope(null)
       return
     }
     if (
       !swapPreferencesHydrated ||
-      !swapPreferenceScope ||
+      !nativeDestinationScope ||
       !swap.selectionReady ||
       !swap.isZecSource ||
       nativeConfidentialDestinationTokens.length === 0
     )
       return
-    const restoring = initializedNativeDestinationScope.current !== swapPreferenceScope
-    const preferred = restoring
-      ? findSavedSwapToken(
-          nativeConfidentialDestinationTokens,
-          requestedDestinationAssetId ?? savedTokenSelection?.tokenOutId
-        )
-      : undefined
-    if (restoring && !preferred && !nativeNearIntentsCatalogSettled) return
-    const selected =
-      preferred ??
-      findSavedSwapToken(nativeConfidentialDestinationTokens, swap.tokenOut?.assetId) ??
-      nativeConfidentialDestinationTokens.find(
-        token => token.blockchain === 'eth' && token.isNative
-      ) ??
-      nativeConfidentialDestinationTokens[0]
+    const selected = resolveNativeShieldDestination({
+      tokens: nativeConfidentialDestinationTokens,
+      currentAssetId: swap.tokenOut?.assetId,
+      requestedAssetId: requestedDestinationAssetId,
+      savedAssetId: savedTokenSelection?.tokenOutId,
+      restoring: restoringNativeDestination,
+      catalogSettled: nativeNearIntentsCatalogSettled,
+      portfolioSettled: portfolioSnapshot.settled,
+      isLedgerWallet
+    })
     if (!selected) return
-    initializedNativeDestinationScope.current = swapPreferenceScope
+    setInitializedNativeDestinationScope(nativeDestinationScope)
     if (swap.tokenOut?.assetId !== selected.assetId || swap.tokenOut.isDisplaySeed)
       swap.selectTokenOutForFlow(selected)
   }, [
+    isLedgerWallet,
     shieldNativeZecSwap,
     swapPreferencesHydrated,
-    swapPreferenceScope,
+    nativeDestinationScope,
+    restoringNativeDestination,
     swap.selectionReady,
     swap.isZecSource,
     swap.tokenOut,
     swap.selectTokenOutForFlow,
     nativeConfidentialDestinationTokens,
     nativeNearIntentsCatalogSettled,
+    portfolioSnapshot.settled,
     savedTokenSelection?.tokenOutId,
     requestedDestinationAssetId
   ])
@@ -676,12 +683,10 @@ export function useSwapDestinationTargets(__input: SwapSessionBindings) {
     shieldNativeZecSwap &&
     (!swapPreferencesHydrated ||
       !swap.selectionReady ||
-      (initializedNativeDestinationScope.current !== swapPreferenceScope &&
+      (restoringNativeDestination &&
         (!nativeNearIntentsCatalogSettled ||
-          (swap.tokenOut?.assetId !== savedTokenSelection?.tokenOutId &&
-            nativeConfidentialDestinationTokens.some(
-              token => token.assetId === savedTokenSelection?.tokenOutId
-            )))))
+          !portfolioSnapshot.settled ||
+          nativeConfidentialDestinationTokens.length > 0)))
 
   const destinationTokenBalance = useMemo(() => {
     if (!swap.tokenOut) return undefined
@@ -766,7 +771,9 @@ export function useSwapDestinationTargets(__input: SwapSessionBindings) {
     crossChainSendSourceReady,
     crossChainSendDestinationReady,
     crossChainSendRecipientReady,
+    nativeDestinationScope,
     initializedNativeDestinationScope,
+    setInitializedNativeDestinationScope,
     awaitingNativeDestinationRestore
   }
 }

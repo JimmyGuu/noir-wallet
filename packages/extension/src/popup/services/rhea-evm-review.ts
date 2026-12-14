@@ -147,7 +147,7 @@ export async function prepareRheaEvmReview(
   let swapPlan = input.allowCombinedApproval && !input.isHardwareWallet ? plan : null
   if (swapPlan?.transaction.value === '0') {
     swapPlan = await measureRead('evm-estimate-swap-gas-after-approval', () =>
-      rhea.getEvmTransactionPlan(quoteHandle)
+      rhea.getEvmTransactionPlan(quoteHandle, { binding, executionMode })
     )
     if (!input.isCurrent()) return { kind: 'cancelled' }
   }

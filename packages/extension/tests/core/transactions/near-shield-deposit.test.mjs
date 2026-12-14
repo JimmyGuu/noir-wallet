@@ -1,5 +1,6 @@
+import '../services/install-chrome-storage.mjs'
 import '../services/install-build-defines'
-import { getRheaAccessTokens } from '../../../src/services/clients/near-intents/constants'
+import { ONE_CLICK_API_URL } from '../../../src/services/clients/near-intents/constants'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import {
@@ -29,7 +30,7 @@ const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
 function quoteBody(request) {
   return {
     correlationId: 'near-quote',
-    quoteRequest: request,
+    quoteRequest: { ...request, appFees: [{ recipient: 'noir_swap.near', fee: 2 }] },
     quote: {
       amountIn: request.amount,
       amountOut: request.amount,
@@ -46,26 +47,22 @@ test('NEAR Shield quotes lowercase a confidential EVM recipient and omit order c
   const statusUrls = []
   globalThis.fetch = async (url, init) => {
     const href = String(url)
-    if (href.includes('/api/swap/confidential-app-fee')) {
-      return new Response(
-        JSON.stringify({
-          appId: 'test-app',
-          confidentialAppFeeBps: 0,
-          confidentialPlatformFeeBps: 0
-        }),
-        { status: 200 }
-      )
-    }
     if (href.includes('/api/swap/order-status')) {
       statusUrls.push(href)
       return new Response(JSON.stringify({ status: 'PENDING_DEPOSIT' }), { status: 200 })
     }
+    expect(href).toBe(`${ONE_CLICK_API_URL}/quote`)
+    expect(new Headers(init.headers).get('Authentication')).toBe('Bearer test-token')
     const request = JSON.parse(init.body)
+    expect(request.appFees).toEqual([{ recipient: 'noir_swap.near', fee: 2 }])
     bodies.push(request)
     return new Response(JSON.stringify(quoteBody(request)), { status: 200 })
   }
   try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+    const api = new ConfidentialFundingApi('https://near.example.test', {
+      send: 'test-token',
+      swap: 'test-token'
+    })
     await api.quote({
       referral: 'noir_receive',
       originAsset: 'nep141:wrap.near',
@@ -80,21 +77,22 @@ new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
       slippageBps: 50,
       dry: false
     })
-    expect(bodies).toHaveLength(2)
-    for (const body of bodies) {
-      expect(body.recipient).toBe(lowercaseRecipient)
-      expect(body.refundTo).toBe(lowercaseRecipient)
-      expect(body.recipient).not.toBe(checksummedRecipient)
-      expect(body.originAsset).toBe('nep141:wrap.near')
-      expect(body.destinationAsset).toBe('nep141:wrap.near')
-      expect(body.depositType).toBe('ORIGIN_CHAIN')
-      expect(body.refundType).toBe('ORIGIN_CHAIN')
-      expect(body.recipientType).toBe('CONFIDENTIAL_INTENTS')
-      expect(body.depositMode).toBe('SIMPLE')
-      expect(body.confidentiality).toBe('basic')
-      expect(body.memo).toBeUndefined()
-      expect(JSON.stringify(body)).not.toContain(checksummedRecipient)
-    }
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({
+      dry: false,
+      recipient: lowercaseRecipient,
+      refundTo: lowercaseRecipient,
+      originAsset: 'nep141:wrap.near',
+      destinationAsset: 'nep141:wrap.near',
+      depositType: 'ORIGIN_CHAIN',
+      refundType: 'ORIGIN_CHAIN',
+      recipientType: 'CONFIDENTIAL_INTENTS',
+      depositMode: 'SIMPLE',
+      confidentiality: 'basic'
+    })
+    expect(bodies[0].memo).toBeUndefined()
+    expect(bodies[0].recipient).not.toBe(checksummedRecipient)
+    expect(JSON.stringify(bodies[0])).not.toContain(checksummedRecipient)
 
     const evmStart = bodies.length
     await api.quote({
@@ -166,7 +164,10 @@ test('a NEAR Shield quote with a memo is rejected before use', async () => {
     )
   }
   try {
-new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
+    const api = new ConfidentialFundingApi('https://near.example.test', {
+      send: 'test-token',
+      swap: 'test-token'
+    })
     await expect(
       api.quote({
         referral: 'noir_receive',

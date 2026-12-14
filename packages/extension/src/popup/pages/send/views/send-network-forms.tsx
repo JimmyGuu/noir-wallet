@@ -2,6 +2,7 @@ import { TransactionNotice } from '@/popup/components/transaction/TransactionNot
 import { NetworkSendForm } from '@/popup/components/transaction/NetworkSendForm'
 import { ListSkeleton } from '@/popup/components/ui/skeleton'
 import { parsePublicPrivateEvmSendDraft } from '@/popup/services/evm-send-validation'
+import { parsePublicPrivateSendDraft } from '@/popup/services/public-private-send-preview'
 import { readEvmSendDestinationSupport } from '@/popup/services/evm-send-catalog'
 import type { SendAsset } from '@/popup/services/send-asset-order'
 import { availableUsdPrice } from '../utils/send-assets'
@@ -29,6 +30,15 @@ export function SendNetworkForms({
   const publicPrivateDraft =
     !destinations.currentReturnedDraft && entry.effectiveWalletId && entry.effectiveAccountId
       ? parsePublicPrivateEvmSendDraft(entry.searchParams, {
+          walletId: entry.effectiveWalletId,
+          accountId: entry.effectiveAccountId,
+          network: entry.currentNetwork,
+          assetId: selection.asset.asset.id
+        })
+      : null
+  const privateSendDraft =
+    !destinations.currentReturnedDraft && entry.effectiveWalletId && entry.effectiveAccountId
+      ? parsePublicPrivateSendDraft(entry.searchParams, {
           walletId: entry.effectiveWalletId,
           accountId: entry.effectiveAccountId,
           network: entry.currentNetwork,
@@ -119,10 +129,22 @@ export function SendNetworkForms({
         <NetworkSendForm
           key={destinations.onchainFormKey}
           family={selection.chain.chain.family}
+          accountContext={{
+            scope: entry.effectiveAccount,
+            catalog: entry.accountCatalog,
+            loading: entry.accountLoading
+          }}
           active={!domain.shieldActive && !domain.assetPickerOpen}
           selection={selection}
-          initialRecipient={returnDraft?.recipient}
-          initialAmount={returnDraft?.amount}
+          initialRecipient={returnDraft?.recipient ?? privateSendDraft?.recipient}
+          initialAmount={returnDraft?.amount ?? privateSendDraft?.amount}
+          initialSendPrivately={
+            privateSendDraft?.sendPrivately ??
+            (entry.entryScopeValid &&
+              !destinations.currentReturnedDraft &&
+              entry.requestedAssetId === selection.asset.asset.id &&
+              entry.searchParams.get('mode') === 'private')
+          }
           destinationNetworks={destinations.destinationNetworks.map(
             ({ chainId, switchesAsset, ...option }) => {
               if (switchesAsset) return { ...option, id: chainId }
