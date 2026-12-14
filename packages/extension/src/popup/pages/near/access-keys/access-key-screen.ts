@@ -194,7 +194,7 @@ export function blockReasonKey(
 ): NearAccessKeyCopyKey {
   if (reason === 'ledger') return 'ledgerReadOnly'
   if (reason === 'pea') return 'peaReadOnly'
-  return 'addNearToAddKey'
+  return 'insufficientNearAdd'
 }
 
 export function detectedNearPrivateKeyFormat(

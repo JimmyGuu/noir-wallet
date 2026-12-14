@@ -191,6 +191,7 @@ export function NearLedgerAccessKey() {
         const polled = await pollNearAccessKeyOperation({
           scope,
           opId: started.value.opId,
+          operation: 'add',
           onPhase: next => {
             if (mounted.current)
               setStatusKey(next === 'confirming' ? 'confirmingOnNear' : 'addingKey')

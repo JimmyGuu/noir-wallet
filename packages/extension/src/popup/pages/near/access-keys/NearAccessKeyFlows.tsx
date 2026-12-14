@@ -274,6 +274,7 @@ export function NearAccessKeyAddBody({
     const polled = await pollNearAccessKeyOperation({
       scope,
       opId: started.value.opId,
+      operation: 'add',
       onPhase: () => undefined,
       shouldContinue: () => alive.current
     })

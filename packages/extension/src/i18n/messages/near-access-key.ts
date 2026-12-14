@@ -87,10 +87,20 @@ export const nearAccessKeyMessages = {
   cancel: ['Cancel', '취소', '取消'],
   confirm: ['Confirm', '확인', '確認'],
   retry: ['Retry', '다시 시도', '重試'],
-  addNearToAddKey: [
-    'Add NEAR to this account to add a key',
-    '키를 추가하려면 이 계정에 NEAR를 넣으세요',
-    '請向此帳戶存入 NEAR，才能新增金鑰'
+  insufficientNearAdd: [
+    'Insufficient NEAR balance. This account cannot add a key.',
+    'NEAR 잔액이 부족하여 키를 추가할 수 없습니다.',
+    'NEAR 餘額不足，無法新增金鑰。'
+  ],
+  insufficientNearRevoke: [
+    'Insufficient NEAR balance. This account cannot revoke this key.',
+    'NEAR 잔액이 부족하여 이 키를 해지할 수 없습니다.',
+    'NEAR 餘額不足，無法撤銷此金鑰。'
+  ],
+  insufficientNearSetPrimary: [
+    'Insufficient NEAR balance. This account cannot set this key as primary.',
+    'NEAR 잔액이 부족하여 이 키를 기본 키로 설정할 수 없습니다.',
+    'NEAR 餘額不足，無法將此金鑰設為主要金鑰。'
   ],
   ledgerReadOnly: [
     'Ledger cannot add a quantum-resistant key yet',

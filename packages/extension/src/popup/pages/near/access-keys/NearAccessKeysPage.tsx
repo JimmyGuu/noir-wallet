@@ -280,7 +280,7 @@ function NearAccessKeysLoaded({
       return
     }
     if (needsFunding) {
-      toast.error(t('nearAccessKey.addNearToAddKey'))
+      toast.error(t('nearAccessKey.insufficientNearAdd'))
       return
     }
     openPassword({ kind: 'add' })
@@ -399,6 +399,7 @@ function NearAccessKeysLoaded({
       const polled = await pollNearAccessKeyOperation({
         scope,
         opId: started.value.opId,
+        operation: 'revoke',
         onPhase: () => undefined,
         shouldContinue: () => pollAlive.current && mounted.current
       })
@@ -554,7 +555,7 @@ function NearAccessKeysLoaded({
             const card = openCard(publicKey)
             if (!card || !card.showSetPrimary || card.setPrimaryDisabled) return
             if (card.presence === 'not-added' && needsFunding) {
-              toast.error(t('nearAccessKey.addNearToAddKey'))
+              toast.error(t('nearAccessKey.insufficientNearSetPrimary'))
               return
             }
             openPassword({ kind: 'primary', card })
@@ -564,7 +565,7 @@ function NearAccessKeysLoaded({
           }}
           onAdd={() => {
             if (needsFunding) {
-              toast.error(t('nearAccessKey.addNearToAddKey'))
+              toast.error(t('nearAccessKey.insufficientNearAdd'))
               return
             }
             openPassword({ kind: 'add' })

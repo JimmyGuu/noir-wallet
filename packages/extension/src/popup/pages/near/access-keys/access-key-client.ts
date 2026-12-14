@@ -171,8 +171,6 @@ const COPY_BY_CODE: Readonly<Record<string, NearAccessKeyCopyKey>> = {
   'already-added': 'keyAlreadyAdded',
   'invalid-private-key': 'invalidKeyFormat',
   'confirmation-mismatch': 'confirmationMismatch',
-  'account-not-on-chain': 'addNearToAddKey',
-  'insufficient-balance': 'addNearToAddKey',
   ledger: 'ledgerReadOnly',
   pea: 'peaReadOnly',
   primary: 'revokeReasonPrimary',
@@ -182,7 +180,21 @@ const COPY_BY_CODE: Readonly<Record<string, NearAccessKeyCopyKey>> = {
   'primary-unavailable': 'primaryUnavailable'
 }
 
-export function nearAccessKeyMessageKey(code: string): NearAccessKeyCopyKey {
+export type NearAccessKeyFundingOperation = 'add' | 'revoke' | 'set-primary'
+
+const FUNDING_COPY: Readonly<Record<NearAccessKeyFundingOperation, NearAccessKeyCopyKey>> = {
+  add: 'insufficientNearAdd',
+  revoke: 'insufficientNearRevoke',
+  'set-primary': 'insufficientNearSetPrimary'
+}
+
+export function nearAccessKeyMessageKey(
+  code: string,
+  operation?: NearAccessKeyFundingOperation
+): NearAccessKeyCopyKey {
+  if (code === 'insufficient-balance' || code === 'account-not-on-chain') {
+    return FUNDING_COPY[operation ?? 'add']
+  }
   return COPY_BY_CODE[code] ?? 'requestFailed'
 }
 
@@ -394,14 +406,15 @@ async function extensionSender(message: NearAccessKeyRequest): Promise<unknown> 
 async function sendNearAccessKey<T>(
   message: NearAccessKeyRequest,
   parse: (value: unknown) => T | null,
-  send: NearAccessKeySender = extensionSender
+  send: NearAccessKeySender = extensionSender,
+  operation?: NearAccessKeyFundingOperation
 ): Promise<NearAccessKeyResult<T>> {
   try {
     const response = await send(message)
     const envelope = readEnvelope(response)
     if (!envelope) return { ok: false, messageKey: 'requestFailed' }
     if ('error' in envelope)
-      return { ok: false, messageKey: nearAccessKeyMessageKey(envelope.error) }
+      return { ok: false, messageKey: nearAccessKeyMessageKey(envelope.error, operation) }
     const value = parse(envelope.result)
     return value === null ? { ok: false, messageKey: 'requestFailed' } : { ok: true, value }
   } catch {
@@ -420,7 +433,7 @@ export function requestNearAccessKeyDraft(
   input: { readonly scope: NearAccessKeyScope; readonly scheme: NearAccessKeySchemeName },
   send?: NearAccessKeySender
 ): Promise<NearAccessKeyResult<ParsedNearAccessKeyDraft>> {
-  return sendNearAccessKey(nearAccessKeyDraftCreateMessage(input), parseDraft, send)
+  return sendNearAccessKey(nearAccessKeyDraftCreateMessage(input), parseDraft, send, 'add')
 }
 
 export function requestNearAccessKeyDraftDiscard(
@@ -434,7 +447,7 @@ export function requestNearAccessKeyAdd(
   input: Parameters<typeof nearAccessKeyAddMessage>[0],
   send?: NearAccessKeySender
 ): Promise<NearAccessKeyResult<{ readonly opId: string }>> {
-  return sendNearAccessKey(nearAccessKeyAddMessage(input), parseOp, send)
+  return sendNearAccessKey(nearAccessKeyAddMessage(input), parseOp, send, 'add')
 }
 
 export function requestNearAccessKeyImport(
@@ -476,7 +489,7 @@ export function requestNearAccessKeyAddHardware(
   },
   send?: NearAccessKeySender
 ): Promise<NearAccessKeyResult<{ readonly opId: string }>> {
-  return sendNearAccessKey(nearAccessKeyAddHardwareMessage(input), parseOp, send)
+  return sendNearAccessKey(nearAccessKeyAddHardwareMessage(input), parseOp, send, 'add')
 }
 
 export function requestNearAccessKeyWalletPhrase(
@@ -516,7 +529,12 @@ export function requestNearAccessKeySetPrimary(
   },
   send?: NearAccessKeySender
 ): Promise<NearAccessKeyResult<ParsedSetPrimary>> {
-  return sendNearAccessKey(nearAccessKeySetPrimaryMessage(input), parseSetPrimary, send)
+  return sendNearAccessKey(
+    nearAccessKeySetPrimaryMessage(input),
+    parseSetPrimary,
+    send,
+    'set-primary'
+  )
 }
 
 export function requestNearAccessKeyRevoke(
@@ -527,7 +545,7 @@ export function requestNearAccessKeyRevoke(
   },
   send?: NearAccessKeySender
 ): Promise<NearAccessKeyResult<{ readonly opId: string }>> {
-  return sendNearAccessKey(nearAccessKeyRevokeMessage(input), parseOp, send)
+  return sendNearAccessKey(nearAccessKeyRevokeMessage(input), parseOp, send, 'revoke')
 }
 
 export type NearAccessKeyPollResult =
@@ -541,6 +559,7 @@ export type NearAccessKeyPollResult =
 export async function pollNearAccessKeyOperation(input: {
   readonly scope: NearAccessKeyScope
   readonly opId: string
+  readonly operation?: NearAccessKeyFundingOperation
   readonly send?: NearAccessKeySender
   readonly onPhase: (phase: NearAccessKeyOpPhaseName) => void
   readonly wait?: (ms: number) => Promise<void>
@@ -557,7 +576,8 @@ export async function pollNearAccessKeyOperation(input: {
     const status = await sendNearAccessKey(
       nearAccessKeyOpStatusMessage({ scope: input.scope, opId: input.opId }),
       parseOpStatus,
-      input.send
+      input.send,
+      input.operation
     )
     if (!status.ok) return { ok: false, status: 'failed', messageKey: status.messageKey }
     if (status.value.status === 'confirmed') return { ok: true, status: 'confirmed' }
@@ -565,7 +585,10 @@ export async function pollNearAccessKeyOperation(input: {
       return {
         ok: false,
         status: 'failed',
-        messageKey: nearAccessKeyMessageKey(status.value.failureCode ?? 'requestFailed')
+        messageKey: nearAccessKeyMessageKey(
+          status.value.failureCode ?? 'requestFailed',
+          input.operation
+        )
       }
     }
     input.onPhase('confirming')
@@ -589,6 +612,7 @@ export async function submitNearAccessKeySetPrimary(input: {
   return pollNearAccessKeyOperation({
     scope: input.scope,
     opId: started.value.opId,
+    operation: 'set-primary',
     send: input.send,
     onPhase: input.onPhase,
     wait: input.wait,

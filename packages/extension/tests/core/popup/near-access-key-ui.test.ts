@@ -15,6 +15,7 @@ import {
   AccessKeyPhraseConfirm
 } from '@/popup/pages/near/access-keys/access-key-phrase-panels'
 import { rememberCreatedAccessKeyLabel } from '@/popup/pages/near/access-keys/access-key-labels'
+import { nearAccessKeyMessageKey } from '@/popup/pages/near/access-keys/access-key-client'
 import { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 import {
   mlDsa65PublicKeyHash,
@@ -320,7 +321,10 @@ const requiredEnglish = {
   revoke: 'Revoke',
   addingKey: 'Adding key',
   confirmingOnNear: 'Confirming on NEAR',
-  addNearToAddKey: 'Add NEAR to this account to add a key',
+  insufficientNearAdd: 'Insufficient NEAR balance. This account cannot add a key.',
+  insufficientNearRevoke: 'Insufficient NEAR balance. This account cannot revoke this key.',
+  insufficientNearSetPrimary:
+    'Insufficient NEAR balance. This account cannot set this key as primary.',
   ledgerReadOnly: 'Ledger cannot add a quantum-resistant key yet',
   incorrectPassword: 'Incorrect password',
   setEd25519Primary: 'Set an Ed25519 key as primary to use this feature',
@@ -355,6 +359,23 @@ test('access key catalog has en, ko, and zh-TW for every key', () => {
   assert.equal(nearAccessKeyMessages.keyNumber[1].includes('{n}'), true)
   assert.equal(nearAccessKeyMessages.keyNumber[2].includes('{n}'), true)
   assert.match(nearAccessKeyMessages.addKnownAccessKeyBody[0], /not yet known to Noir/)
+})
+
+test('funding failures name the operation that cannot run', () => {
+  assert.equal(nearAccessKeyMessageKey('insufficient-balance', 'revoke'), 'insufficientNearRevoke')
+  assert.equal(nearAccessKeyMessageKey('insufficient-balance', 'add'), 'insufficientNearAdd')
+  assert.equal(nearAccessKeyMessageKey('account-not-on-chain', 'add'), 'insufficientNearAdd')
+  assert.equal(
+    nearAccessKeyMessageKey('insufficient-balance', 'set-primary'),
+    'insufficientNearSetPrimary'
+  )
+  assert.equal(
+    nearAccessKeyMessageKey('account-not-on-chain', 'set-primary'),
+    'insufficientNearSetPrimary'
+  )
+  assert.equal(nearAccessKeyMessageKey('incorrect-password', 'revoke'), 'incorrectPassword')
+  assert.equal(nearAccessKeyMessageKey('primary', 'revoke'), 'revokeReasonPrimary')
+  assert.equal(nearAccessKeyMessageKey('unknown-code'), 'requestFailed')
 })
 
 function createHost() {
