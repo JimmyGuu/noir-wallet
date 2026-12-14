@@ -1,16 +1,6 @@
 import { Eip1193ProviderError } from './eip1193'
 
-export const SHIELD_DAPP_RUNTIME_METHODS = Object.freeze([
-  'shield_getQuote',
-  'shield_getSupportedChains',
-  'shield_getSupportedTokens',
-  'shield_getTransactionStatus',
-  'shield_receive',
-  'shield_transfer',
-  'shield_refreshBalances'
-] as const)
-
-export type ShieldDAppRuntimeMethod = (typeof SHIELD_DAPP_RUNTIME_METHODS)[number]
+export { SHIELD_DAPP_RUNTIME_METHODS, type ShieldDAppRuntimeMethod } from './methods/shield'
 
 export type ShieldProviderErrorCode = 4001 | 4100 | 4200 | 4900 | -32602 | -32603
 

@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url'
 const ts = createRequire(import.meta.url)('typescript')
 const repoRoot = path.resolve(fileURLToPath(new URL('../../../../..', import.meta.url)))
 const srcRoot = path.join(repoRoot, 'packages/extension/src')
-const fixturePath = path.join(repoRoot, 'packages/extension/tests/fixtures/runtime-route-contract.json')
+const fixturePath = path.join(
+  repoRoot,
+  'packages/extension/tests/fixtures/runtime-route-contract.json'
+)
 const suffixes = ['', '.ts', '.tsx', '.js', '/index.ts', '/index.tsx', '/index.js']
 const routeKeys = [
   'type',
@@ -21,14 +24,17 @@ const routeKeys = [
   'restoreActionFrom'
 ]
 const methodExports = [
-  ['ZCASH_DAPP_RUNTIME_METHODS', 'packages/extension/src/lib/runtime-message-security.ts'],
-  ['EVM_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/eip1193.ts'],
-  ['BITCOIN_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/bitcoin-provider.ts'],
-  ['NEAR_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/native-transfer-provider.ts'],
-  ['SOLANA_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/native-transfer-provider.ts'],
-  ['NATIVE_TRANSFER_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/native-transfer-provider.ts'],
-  ['CAIP25_RUNTIME_METHODS', 'packages/extension/src/core/dapp/caip25.ts'],
-  ['SHIELD_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/shield-provider.ts']
+  ['ZCASH_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/zcash.ts'],
+  ['EVM_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/evm.ts'],
+  ['BITCOIN_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/bitcoin.ts'],
+  ['NEAR_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/near.ts'],
+  ['SOLANA_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/solana.ts'],
+  [
+    'NATIVE_TRANSFER_DAPP_RUNTIME_METHODS',
+    'packages/extension/src/core/dapp/methods/native-transfer.ts'
+  ],
+  ['CAIP25_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/caip25.ts'],
+  ['SHIELD_DAPP_RUNTIME_METHODS', 'packages/extension/src/core/dapp/methods/shield.ts']
 ]
 const sourceCache = new Map()
 const resolveCache = new Map()
@@ -125,11 +131,16 @@ function localCallable(sourceFile, name) {
     if (ts.isFunctionDeclaration(statement) && statement.name?.text === name) return statement
     if (!ts.isVariableStatement(statement)) continue
     for (const declaration of statement.declarationList.declarations) {
-      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== name || !declaration.initializer) {
+      if (
+        !ts.isIdentifier(declaration.name) ||
+        declaration.name.text !== name ||
+        !declaration.initializer
+      ) {
         continue
       }
       const initializer = unwrap(declaration.initializer)
-      if (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) return initializer
+      if (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+        return initializer
     }
   }
   return null
@@ -158,16 +169,19 @@ function findBinding(sourceFile, name) {
       }
     }
   }
-  if (topLevelInitializer(sourceFile, name) || localCallable(sourceFile, name)) return { kind: 'local' }
+  if (topLevelInitializer(sourceFile, name) || localCallable(sourceFile, name))
+    return { kind: 'local' }
   return { kind: 'missing' }
 }
 
 function starSpecifiers(sourceFile) {
   const specifiers = []
   for (const statement of sourceFile.statements) {
-    if (!ts.isExportDeclaration(statement) || statement.exportClause || !statement.moduleSpecifier) continue
+    if (!ts.isExportDeclaration(statement) || statement.exportClause || !statement.moduleSpecifier)
+      continue
     const specifier = literalText(statement.moduleSpecifier)
-    if (!specifier) throw new Error(`Non-literal star export in ${repoRelative(sourceFile.fileName)}`)
+    if (!specifier)
+      throw new Error(`Non-literal star export in ${repoRelative(sourceFile.fileName)}`)
     specifiers.push(specifier)
   }
   return specifiers
@@ -179,7 +193,11 @@ function findDirectExport(sourceFile, name) {
   for (const statement of sourceFile.statements) {
     if (ts.isVariableStatement(statement) && hasModifier(statement, ts.SyntaxKind.ExportKeyword)) {
       for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) {
+        if (
+          ts.isIdentifier(declaration.name) &&
+          declaration.name.text === name &&
+          declaration.initializer
+        ) {
           return { kind: 'expr', expr: declaration.initializer }
         }
       }
@@ -204,7 +222,9 @@ function findDirectExport(sourceFile, name) {
       if (statement.moduleSpecifier) {
         const specifier = literalText(statement.moduleSpecifier)
         if (!specifier) {
-          throw new Error(`Non-literal re-export of ${name} in ${repoRelative(sourceFile.fileName)}`)
+          throw new Error(
+            `Non-literal re-export of ${name} in ${repoRelative(sourceFile.fileName)}`
+          )
         }
         reexport = { kind: 'reexport', specifier, local }
       } else {
@@ -246,7 +266,8 @@ function resolveExportExpr(absPath, name, stack) {
     }
     if (direct?.kind === 'local') {
       const initializer = topLevelInitializer(sourceFile, direct.name)
-      if (!initializer) throw new Error(`Export ${name} has no initializer in ${repoRelative(absPath)}`)
+      if (!initializer)
+        throw new Error(`Export ${name} has no initializer in ${repoRelative(absPath)}`)
       return { sourceFile, expr: initializer }
     }
     const misses = []
@@ -286,7 +307,8 @@ function evalValue(sourceFile, expression, env, seen = new Set()) {
     let text = node.head.text
     for (const span of node.templateSpans) {
       const value = evalValue(sourceFile, span.expression, env, seen)
-      if (typeof value !== 'string') fail(sourceFile, span.expression, 'Route template span must be a string')
+      if (typeof value !== 'string')
+        fail(sourceFile, span.expression, 'Route template span must be a string')
       text += value + span.literal.text
     }
     return text
@@ -325,7 +347,9 @@ function routeFromObject(sourceFile, object, env) {
     }
     const name = propertyName(sourceFile, property)
     if (Object.hasOwn(fields, name)) fail(sourceFile, property, `Duplicate route field ${name}`)
-    const valueNode = ts.isShorthandPropertyAssignment(property) ? property.name : property.initializer
+    const valueNode = ts.isShorthandPropertyAssignment(property)
+      ? property.name
+      : property.initializer
     fields[name] = evalValue(sourceFile, valueNode, env)
   }
   for (const key of Object.keys(fields)) {
@@ -410,7 +434,8 @@ function routeFromCall(sourceFile, call, stack) {
 function expandFromExport(absPath, name, stack) {
   const key = `array:${absPath}#${name}`
   if (arrayCache.has(key)) return arrayCache.get(key)
-  if (stack.has(key)) throw new Error(`Cycle resolving routes ${name} from ${repoRelative(absPath)}`)
+  if (stack.has(key))
+    throw new Error(`Cycle resolving routes ${name} from ${repoRelative(absPath)}`)
   stack.add(key)
   try {
     const resolved = resolveExportExpr(absPath, name, stack)
@@ -425,10 +450,16 @@ function expandFromExport(absPath, name, stack) {
 function expandIdentifier(sourceFile, name, stack) {
   const binding = findBinding(sourceFile, name)
   if (binding.kind === 'named') {
-    return expandFromExport(resolveModule(sourceFile.fileName, binding.specifier), binding.imported, stack)
+    return expandFromExport(
+      resolveModule(sourceFile.fileName, binding.specifier),
+      binding.imported,
+      stack
+    )
   }
   if (binding.kind === 'default') {
-    throw new Error(`Default route import ${name} from ${binding.specifier} in ${repoRelative(sourceFile.fileName)}`)
+    throw new Error(
+      `Default route import ${name} from ${binding.specifier} in ${repoRelative(sourceFile.fileName)}`
+    )
   }
   if (binding.kind === 'local') {
     const key = `localarray:${sourceFile.fileName}#${name}`
@@ -510,7 +541,8 @@ function expandStringName(sourceFile, name, stack) {
   stack.add(key)
   try {
     const initializer = topLevelInitializer(sourceFile, name)
-    if (!initializer) throw new Error(`Unresolved method array ${name} in ${repoRelative(sourceFile.fileName)}`)
+    if (!initializer)
+      throw new Error(`Unresolved method array ${name} in ${repoRelative(sourceFile.fileName)}`)
     return expandStrings(sourceFile, initializer, stack)
   } finally {
     stack.delete(key)
@@ -556,7 +588,8 @@ function readLocalStrings(absPath, name) {
 
 export function collectRuntimeRouteContract() {
   const allRoutes = path.join(srcRoot, 'background/runtime/all-routes.ts')
-  if (!existsSync(allRoutes)) throw new Error(`Repo root is not the extension workspace: ${repoRoot}`)
+  if (!existsSync(allRoutes))
+    throw new Error(`Repo root is not the extension workspace: ${repoRoot}`)
   const routes = expandFromExport(allRoutes, 'allRuntimeRoutes', new Set())
   if (routes.length === 0) throw new Error('allRuntimeRoutes resolved to an empty list')
   const dappMethods = {}
@@ -569,7 +602,8 @@ export function collectRuntimeRouteContract() {
     path.join(srcRoot, 'popup/services/dapp-approval-request.ts'),
     'SUPPORTED_APPROVAL_ACTIONS'
   )
-  if (approvalActions.length === 0) throw new Error('SUPPORTED_APPROVAL_ACTIONS resolved to an empty list')
+  if (approvalActions.length === 0)
+    throw new Error('SUPPORTED_APPROVAL_ACTIONS resolved to an empty list')
   return { routes, dappMethods, approvalActions }
 }
 
