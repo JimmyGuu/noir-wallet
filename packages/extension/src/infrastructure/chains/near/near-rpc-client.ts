@@ -478,7 +478,14 @@ export function createNearRpcClient(
         if (isNearAccessKeyMissingResult(result, publicKey.publicKey)) return null
         return parseNearAccessKeySnapshot(result, accountId, publicKey.publicKey)
       } catch (error) {
-        if (error instanceof NearRpcError && error.code === 'access-key-not-found') return null
+        // view_access_key reports UNKNOWN_ACCOUNT when the account itself is absent.
+        // A key that only lives on a named account has no implicit account to view.
+        if (
+          error instanceof NearRpcError &&
+          (error.code === 'access-key-not-found' || error.code === 'account-not-found')
+        ) {
+          return null
+        }
         throw error
       }
     },
