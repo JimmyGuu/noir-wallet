@@ -226,6 +226,60 @@ export interface FlowsData extends SourceStamp {
   readonly protocols: Readonly<Record<string, FlowFigures>>
 }
 
+/** PQ Tracker's stage scale (pqtracker.xyz/method), research first */
+export type PqStage =
+  | 'research'
+  | 'draft-spec'
+  | 'devnet'
+  | 'public-testnet'
+  | 'mainnet'
+  | 'default'
+export const PQ_STAGES: readonly PqStage[] = [
+  'research',
+  'draft-spec',
+  'devnet',
+  'public-testnet',
+  'mainnet',
+  'default'
+]
+
+/**
+ * Where one part of a chain stands: a stage, nothing to replace ('not-applicable', as with proof
+ * of work, which PQ Tracker shows as already post-quantum for consensus), or a layer 2 part that
+ * changes only when Ethereum does ('follows-l1')
+ */
+export type PqPart = PqStage | 'not-applicable' | 'follows-l1'
+
+/** A chain's post-quantum progress, as PQ Tracker grades it */
+export interface PqChain {
+  /** PQ Tracker's id, also its page: pqtracker.xyz/chains/<id>/ */
+  readonly id: string
+  readonly name: string
+  readonly symbol: string
+  readonly layer: 'L1' | 'L2'
+  /** Whether users can move their funds to post-quantum signatures through their wallets */
+  readonly accounts: PqPart
+  /** Whether validators sign with post-quantum keys */
+  readonly consensus: PqPart
+  /** The post-quantum signature schemes the chain has chosen or proposed */
+  readonly schemes: readonly string[]
+  readonly next: { readonly label: string | null; readonly date: string | null }
+  /** When PQ Tracker last checked the chain against its primary sources, YYYY-MM-DD */
+  readonly checked: string
+}
+
+export interface PqData extends SourceStamp {
+  /** When PQ Tracker generated its file, ISO 8601 */
+  readonly generatedAt: string
+  readonly chains: readonly PqChain[]
+}
+
+/** Whether Noir's install channels have Quantum-Safe ZEC (Bonsai) on Mainnet, from its RPC registry */
+export interface BonsaiFlags extends SourceStamp {
+  readonly chromeStore: boolean
+  readonly nonStore: boolean
+}
+
 /** Everything the dashboard reads from outside, as served by the privacy-data Worker */
 export interface MarketDocument {
   readonly version: 1
@@ -234,6 +288,9 @@ export interface MarketDocument {
   readonly coingecko: CoinGeckoData | null
   readonly zecstats: ZecStatsData | null
   readonly flows: FlowsData | null
+  /** Absent from documents saved before the post-quantum section */
+  readonly pq?: PqData | null
+  readonly bonsai?: BonsaiFlags | null
 }
 
 /** What the market document has to cover for the registry's valuations */

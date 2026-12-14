@@ -2,10 +2,20 @@
  * The figures the dashboard reads from public data sources: protocol TVL from DefiLlama, coin
  * prices and market caps from CoinGecko, and Zcash shielded pool balances from ZecStats (CC BY
  * 4.0), and the BN254 protocols' token balances from DefiLlama's history, for their net flows
- * since the EF advisory. The privacy-data Worker refreshes them on a schedule; the snapshot script saves a copy that
- * the page shows until the Worker answers. A source that fails keeps its last figures and the time
- * they were read, so the page can tell how old each one is.
+ * since the EF advisory. For the post-quantum section, each chain's stages from PQ Tracker and
+ * whether Noir has Quantum-Safe ZEC on, from its RPC registry (pq.ts). The privacy-data Worker
+ * refreshes them on a schedule; the snapshot scripts save a copy that the page shows until the
+ * Worker answers. A source that fails keeps its last figures and the time they were read, so the
+ * page can tell how old each one is.
  */
+import {
+  PQTRACKER_URL,
+  RPC_REGISTRY_URL,
+  parseBonsai,
+  parsePqTracker,
+  readBonsai,
+  readPq
+} from './pq'
 import {
   ZCASH_POOLS,
   type CoinFigures,
@@ -303,7 +313,9 @@ export function parseMarket(value: unknown): MarketDocument | null {
     defillama: readDefiLlama(value.defillama),
     coingecko: readCoinGecko(value.coingecko),
     zecstats: readZecStats(value.zecstats),
-    flows: readFlows(value.flows)
+    flows: readFlows(value.flows),
+    pq: readPq(value.pq),
+    bonsai: readBonsai(value.bonsai)
   }
 }
 
@@ -316,7 +328,7 @@ export interface FetchMarketOptions {
   readonly previous?: MarketDocument | null
   /**
    * 'prices' refreshes CoinGecko only, for the frequent price updates; 'all' reads every source
-   * but the flows, which are large and change slowly; 'hourly' reads the flows as well. 'all' reads
+   * but the flows and PQ Tracker, which change slowly; 'hourly' reads those as well. 'all' reads
    * them too while the last document has none.
    */
   readonly scope?: RefreshScope
@@ -345,6 +357,7 @@ export async function fetchMarket(
   const scope = options.scope ?? 'all'
   const all = scope !== 'prices'
   const flowsDue = scope === 'hourly' || (scope === 'all' && !previous?.flows)
+  const pqDue = scope === 'hourly' || (scope === 'all' && !previous?.pq)
   const readJson = async (
     url: string,
     headers: Record<string, string> = {},
@@ -359,7 +372,7 @@ export async function fetchMarket(
     return response.json()
   }
   const failed = () => null
-  const [defillama, coingecko, zecstats] = await Promise.all([
+  const [defillama, coingecko, zecstats, pq, bonsai] = await Promise.all([
     all && needs.defillama.length > 0
       ? readJson(DEFILLAMA_URL).then(
           value => parseDefiLlama(value, needs.defillama, now().toISOString()),
@@ -374,6 +387,12 @@ export async function fetchMarket(
       : null,
     all && needs.zecstats
       ? readJson(ZECSTATS_URL).then(value => parseZecStats(value, now().toISOString()), failed)
+      : null,
+    pqDue
+      ? readJson(PQTRACKER_URL).then(value => parsePqTracker(value, now().toISOString()), failed)
+      : null,
+    all
+      ? readJson(RPC_REGISTRY_URL).then(value => parseBonsai(value, now().toISOString()), failed)
       : null
   ])
   const flows = flowsDue && needs.flows.length > 0 ? await readFlowsOf(needs.flows) : null
@@ -383,7 +402,9 @@ export async function fetchMarket(
     defillama: defillama ?? previous?.defillama ?? null,
     coingecko: coingecko ?? previous?.coingecko ?? null,
     zecstats: zecstats ?? previous?.zecstats ?? null,
-    flows: flows ?? previous?.flows ?? null
+    flows: flows ?? previous?.flows ?? null,
+    pq: pq ?? previous?.pq ?? null,
+    bonsai: bonsai ?? previous?.bonsai ?? null
   }
 
   /** One protocol at a time: some histories run to tens of megabytes */

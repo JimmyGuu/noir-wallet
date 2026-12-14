@@ -88,9 +88,37 @@ const ZECSTATS = {
   }
 }
 
+// The post-quantum parts of a market document (privacy/pq.ts; tests/pq.test.mjs covers them)
+const PQ = {
+  fetchedAt: AT,
+  url: 'https://pqtracker.xyz/api/chains.json',
+  generatedAt: AT,
+  chains: [
+    {
+      id: 'zcash',
+      name: 'Zcash',
+      symbol: 'ZEC',
+      layer: 'L1',
+      accounts: 'public-testnet',
+      consensus: 'not-applicable',
+      schemes: ['Bonsai'],
+      next: { label: 'NU8 on Mainnet', date: '17 Dec 2026 (expected)' },
+      checked: '2026-12-14'
+    }
+  ]
+}
+const BONSAI = {
+  fetchedAt: AT,
+  url: 'https://rpc.zknoir.com/v1/rpc-endpoints',
+  chromeStore: false,
+  nonStore: true
+}
+
 const MARKET = {
   version: 1,
   generatedAt: AT,
+  pq: PQ,
+  bonsai: BONSAI,
   defillama: {
     fetchedAt: AT,
     url: 'https://api.llama.fi/protocols',
@@ -256,8 +284,12 @@ test('a source that fails keeps its last figures; a price refresh reads CoinGeck
   }
   const now = () => new Date(NOW)
   const all = await fetchMarket(needsOf(ENTRIES), { fetch: fakeFetch, now, previous: MARKET })
-  assert.equal(calls.length, 3)
+  // DefiLlama, CoinGecko, ZecStats and the RPC registry; PQ Tracker waits for the hourly refresh
+  assert.equal(calls.length, 4)
+  assert.ok(calls.some(url => url.includes('rpc.zknoir.com')))
   assert.equal(all.defillama, MARKET.defillama)
+  assert.equal(all.pq, MARKET.pq)
+  assert.equal(all.bonsai, MARKET.bonsai)
   assert.equal(all.coingecko.coins.monero.price, 310)
   assert.equal(all.zecstats.fetchedAt, new Date(NOW).toISOString())
 

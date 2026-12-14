@@ -11,6 +11,8 @@ import './privacy-dashboard.css'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { PRIVACY } from '../seo'
 import { prefersReducedMotion, useReveals } from './motion'
+import { PqReadiness } from './PqReadiness'
+import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from './privacy/pq-snapshot'
 import {
   buildDataset,
   chainsOf,
@@ -821,6 +823,19 @@ function Methodology({
       href: 'https://defillama.com/',
       what: 'BN254 protocols’ token balances, for net withdrawals',
       fetchedAt: market.flows.fetchedAt
+    },
+    // The post-quantum section falls back to its own snapshot, so the sources do too
+    {
+      name: 'PQ Tracker',
+      href: 'https://pqtracker.xyz/chains/',
+      what: 'each chain’s post-quantum stages',
+      fetchedAt: (market.pq ?? PQ_SNAPSHOT).fetchedAt
+    },
+    {
+      name: 'Noir RPC registry',
+      href: (market.bonsai ?? BONSAI_SNAPSHOT).url,
+      what: 'where Quantum-Safe ZEC is on',
+      fetchedAt: (market.bonsai ?? BONSAI_SNAPSHOT).fetchedAt
     }
   ].filter(source => source !== null)
   return (
@@ -858,9 +873,10 @@ function Methodology({
         </p>
         <h3>Sources</h3>
         <p>
-          Prices refresh every 5 minutes, TVL and pool balances every 15, net flows every hour.
-          Classifications are checked against each project’s own sources, and every figure keeps its
-          source and the time it was read.
+          Prices refresh every 5 minutes, TVL, pool balances and Noir’s Quantum-Safe ZEC switch
+          every 15, net flows and post-quantum stages every hour. Classifications are checked
+          against each project’s own sources, and every figure keeps its source and the time it was
+          read.
         </p>
         <ul className="pd-sources">
           {sources.map(source => (
@@ -956,6 +972,7 @@ export default function PrivacyDashboard() {
           onToggle={toggleRow}
         />
         <Bn254Warning />
+        <PqReadiness market={market} now={now} />
         <Methodology dataset={dataset} market={market} now={now} />
       </main>
       <SiteFooter statue={false} />
