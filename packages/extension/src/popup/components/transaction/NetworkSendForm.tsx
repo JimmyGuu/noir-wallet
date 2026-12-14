@@ -59,6 +59,7 @@ interface NetworkSendFormProps {
   readonly selection: { readonly asset: PortfolioAssetView; readonly chain: PortfolioChainView }
   readonly initialRecipient?: string
   readonly initialAmount?: string
+  readonly initialSendPrivately?: boolean
   readonly destinationNetworks?: readonly ChainSelectorOption[]
   readonly onSelectDestinationNetwork?: (
     chainId: string,
@@ -116,6 +117,7 @@ export function NetworkSendForm(
           selection={selection}
           initialRecipient={initialRecipient}
           initialAmount={initialAmount}
+          initialSendPrivately={props.initialSendPrivately}
           destinationNetworks={props.destinationNetworks}
           onSelectDestinationNetwork={props.onSelectDestinationNetwork}
           onSelectAsset={props.onSelectAsset}
@@ -129,6 +131,7 @@ function NearSendBranch({
   selection,
   initialRecipient,
   initialAmount,
+  initialSendPrivately = false,
   destinationNetworks = [],
   onSelectDestinationNetwork,
   onSelectAsset,
@@ -138,6 +141,7 @@ function NearSendBranch({
   | 'selection'
   | 'initialRecipient'
   | 'initialAmount'
+  | 'initialSendPrivately'
   | 'destinationNetworks'
   | 'onSelectDestinationNetwork'
   | 'onSelectAsset'
@@ -147,7 +151,7 @@ function NearSendBranch({
   const [params] = useSearchParams()
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
   const [sendPrivately, setSendPrivately] = useState(
-    source === 'incognito' || params.get('mode') === 'private'
+    source === 'incognito' || initialSendPrivately || params.get('mode') === 'private'
   )
   const [draft, setDraft] = useState({
     recipient: initialRecipient ?? '',

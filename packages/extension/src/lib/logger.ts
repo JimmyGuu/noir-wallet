@@ -989,21 +989,6 @@ function forwardOffscreenLog(level: 'log' | 'warn', message: string, walletId?: 
     })
 }
 
-const workersRelayingLogs = new WeakSet<Worker>()
-
-export function relayWorkerLogs(worker: Worker | null): void {
-  if (!debugLogsEnabled || !worker || workersRelayingLogs.has(worker)) return
-
-  worker.addEventListener('message', event => {
-    if (event.data?.type !== 'WORKER_LOG') return
-    const { level, message, walletId } = event.data
-    void chrome.runtime
-      .sendMessage({ type: 'WORKER_LOG', level, message, walletId })
-      .catch(() => {})
-  })
-  workersRelayingLogs.add(worker)
-}
-
 type WorkerLogLevel = 'log' | 'warn' | 'error' | 'info'
 
 export function installWorkerLogForwarding(getWalletId: () => string | undefined): void {

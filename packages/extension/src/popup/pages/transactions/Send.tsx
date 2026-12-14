@@ -1817,8 +1817,9 @@ function SendAssetFlow() {
               family={selection.chain.chain.family}
               active={!shieldActive && !assetPickerOpen}
               selection={selection}
-              initialRecipient={returnDraft?.recipient}
-              initialAmount={returnDraft?.amount}
+              initialRecipient={returnDraft?.recipient ?? publicPrivateDraft?.recipient}
+              initialAmount={returnDraft?.amount ?? publicPrivateDraft?.amount}
+              initialSendPrivately={publicPrivateDraft?.sendPrivately}
               destinationNetworks={destinationNetworks.map(
                 ({ chainId, switchesAsset, ...option }) => {
                   if (switchesAsset) return { ...option, id: chainId }

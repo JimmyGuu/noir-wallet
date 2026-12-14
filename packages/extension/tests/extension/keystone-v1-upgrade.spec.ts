@@ -315,6 +315,12 @@ test('adds Zcash to an existing Ledger EVM account at the selected birthday heig
     ])
     await popup.goto(`chrome-extension://${extensionId}/index.html`)
     await popup.reload()
+    await popup.addLocatorHandler(
+      popup.getByRole('dialog', { name: 'Want more privacy?' }),
+      async dialog => {
+        await dialog.getByRole('button', { name: 'Later' }).click()
+      }
+    )
     await popup.getByRole('button', { name: 'Choose account, current: Ledger Test' }).hover()
     await popup.getByRole('button', { name: 'Open Zcash settings' }).click()
     await expect(popup.getByRole('region', { name: 'Zcash account' })).toBeVisible()

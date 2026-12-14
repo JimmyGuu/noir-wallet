@@ -158,7 +158,9 @@ export async function probeRpcEndpoint(
 export async function fetchTransactionHeight(
   rpcUrl: string,
   txid: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fetchFunction?: typeof fetch,
+  timeoutMs = RPC_PROBE_TIMEOUT_MS
 ): Promise<number | null> {
   if (!/^[0-9a-f]{64}$/i.test(txid)) throw new Error('Invalid Zcash transaction ID')
   const request = Uint8Array.from([0, 0, 0, 0, 34, 0x1a, 32, ...hexToBytes(txid).reverse()])
@@ -166,8 +168,8 @@ export async function fetchTransactionHeight(
     rpcUrl,
     'GetTransaction',
     request,
-    undefined,
-    RPC_PROBE_TIMEOUT_MS,
+    fetchFunction,
+    timeoutMs,
     signal
   )
   if (!frames.length) return null

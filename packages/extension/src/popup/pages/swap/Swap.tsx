@@ -251,6 +251,7 @@ import { resolveRheaSwapCanonicalAssetId } from '@/core/services/rhea-swap/rhea-
 import {
   createSwapTokenPreferenceScope,
   findSavedSwapToken,
+  resolveNativeShieldDestination,
   getDefaultSwapSourceAssetId,
   getSwapDestinationTokens,
   isSameSwapAsset,
@@ -2502,15 +2503,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     swap.resetSwap
   ])
 
-  const initializedNativeDestinationScope = useRef<string | null>(null)
+  const nativeDestinationScope =
+    shieldNativeZecSwap && swapPreferenceScope
+      ? JSON.stringify([swapPreferenceScope, requestedDestinationAssetId])
+      : null
+  const [initializedNativeDestinationScope, setInitializedNativeDestinationScope] = useState<
+    string | null
+  >(null)
+  const restoringNativeDestination = initializedNativeDestinationScope !== nativeDestinationScope
   useEffect(() => {
     if (!shieldNativeZecSwap) {
-      initializedNativeDestinationScope.current = null
+      setInitializedNativeDestinationScope(null)
       return
     }
     if (
       !swapPreferencesHydrated ||
-      !swapPreferenceScope ||
+      !nativeDestinationScope ||
       !swap.selectionReady ||
       !swap.isZecSource ||
       nativeConfidentialDestinationTokens.length === 0
@@ -2526,39 +2534,26 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         nativeIntentsCatalog,
         nativeConfidentialDestinations
       )
-    const preferredDestinationId = isLedgerWallet
-      ? nativeConfidentialDestinationTokens[0]?.assetId
-      : (requestedDestinationAssetId ?? activeSharedPair?.tokenOutId)
-    const saved = findSavedSwapToken(nativeConfidentialDestinationTokens, preferredDestinationId)
-    if (
-      initializedNativeDestinationScope.current !== swapPreferenceScope &&
-      !saved &&
-      !nativeIntentsCatalogSettled
-    )
-      return
-    if (preferredDestinationId) {
-      initializedNativeDestinationScope.current = swapPreferenceScope
-      if (saved && (swap.tokenOut?.assetId !== saved.assetId || swap.tokenOut.isDisplaySeed)) {
-        swap.selectTokenOutForFlow(saved)
-      }
-      return
-    }
-    const selected =
-      (initializedNativeDestinationScope.current !== swapPreferenceScope ? saved : undefined) ??
-      nativeConfidentialDestinationTokens.find(token => token.assetId === current?.assetId) ??
-      saved ??
-      nativeConfidentialDestinationTokens.find(
-        token => token.blockchain === 'eth' && token.isNative
-      ) ??
-      nativeConfidentialDestinationTokens[0]
-    initializedNativeDestinationScope.current = swapPreferenceScope
+    const selected = resolveNativeShieldDestination({
+      tokens: nativeConfidentialDestinationTokens,
+      currentAssetId: current?.assetId,
+      requestedAssetId: requestedDestinationAssetId,
+      savedAssetId: savedTokenSelection?.tokenOutId,
+      restoring: restoringNativeDestination,
+      catalogSettled: nativeIntentsCatalogSettled,
+      portfolioSettled: portfolioSnapshot.settled,
+      isLedgerWallet
+    })
+    if (!selected) return
+    setInitializedNativeDestinationScope(nativeDestinationScope)
     if (swap.tokenOut?.assetId !== selected.assetId || swap.tokenOut.isDisplaySeed)
       swap.selectTokenOutForFlow(selected)
   }, [
     shieldNativeZecSwap,
     isLedgerWallet,
     swapPreferencesHydrated,
-    swapPreferenceScope,
+    nativeDestinationScope,
+    restoringNativeDestination,
     swap.selectionReady,
     swap.isZecSource,
     swap.tokenOut,
@@ -2570,20 +2565,18 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     nativeIntentsCatalog,
     nativeConfidentialDestinations,
     nativeIntentsCatalogSettled,
-    activeSharedPair?.tokenOutId,
+    portfolioSnapshot.settled,
+    savedTokenSelection?.tokenOutId,
     requestedDestinationAssetId
   ])
   const awaitingNativeDestinationRestore =
     shieldNativeZecSwap &&
     (!swapPreferencesHydrated ||
       !swap.selectionReady ||
-      ((!activeSharedPair?.tokenOutId || !displayedDestinationToken) &&
-        initializedNativeDestinationScope.current !== swapPreferenceScope &&
+      (restoringNativeDestination &&
         (!nativeIntentsCatalogSettled ||
-          (swap.tokenOut?.assetId !== savedTokenSelection?.tokenOutId &&
-            nativeConfidentialDestinationTokens.some(
-              token => token.assetId === savedTokenSelection?.tokenOutId
-            )))))
+          !portfolioSnapshot.settled ||
+          nativeConfidentialDestinationTokens.length > 0)))
 
   const isDestinationNetworkEnabled = useCallback(
     (token: RheaSwapToken) =>
@@ -7412,7 +7405,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         sourceAssetsLoading={swap.areTokensLoading && swap.sourceTokens.length === 0}
         destinationAssetsLoading={
           shieldNativeZecSwap && swap.isZecSource
-            ? awaitingNativeDestinationRestore || nativeIntentsCatalog.length === 0
+            ? awaitingNativeDestinationRestore
             : crossChainSendRequested
               ? swap.destinationTokensLoading && swap.destinationTokens.length === 0
               : swap.destinationTokensLoading && swap.destinationTokens.length === 0
@@ -7868,6 +7861,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               if (!token) return
               reviewAfterQuoteRefresh.current = null
               clearMaximum()
+              setInitializedNativeDestinationScope(nativeDestinationScope)
               swap.selectTokenOut(token)
               setShieldDestinationPickerOpen(false)
             }}

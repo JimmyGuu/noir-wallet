@@ -76,7 +76,7 @@ it('keeps the implicit account first and orders named balances', () => {
   )
 })
 
-it('lists full-access named accounts and ignores a stale or aborted result', async () => {
+it('lists full-access accounts from a truncated lookup and ignores stale or aborted results', async () => {
   const identity = account(0xe2)
   const queried = []
   const rpc = {
@@ -122,7 +122,9 @@ it('lists full-access named accounts and ignores a stale or aborted result', asy
       identity.implicitAccountId,
       'poor.near',
       'zebra.near',
-      'rich.near'
+      ...Array.from({ length: 27 }, (_, index) => `missing${index}.near`),
+      'rich.near',
+      'overflow.near'
     ]),
     importedAccountIds: new Set(['poor.near', identity.implicitAccountId])
   })
@@ -138,6 +140,7 @@ it('lists full-access named accounts and ignores a stale or aborted result', asy
     ]
   )
   assert.equal(queried.includes('limited.near'), true)
+  assert.equal(queried.includes('overflow.near'), false)
 
   const idle = { status: 'idle' }
   assert.equal(applyLedgerNearBoundResult(idle, result), idle)

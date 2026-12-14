@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
+import { createNymRoutedFetch } from '../../../../src/core/nym/fetch-router.ts'
+import { classifyNymRequest } from '../../../../src/core/nym/route-policy.ts'
 import {
   EvmRpcError,
   EvmSequentialSimulationRevertedError,
@@ -167,6 +169,43 @@ test.describe('EVM RPC client', () => {
     expect(posting.params[0]).toMatchObject({ to: '0x00000000000000000000000000000000000000c8' })
     expect(capped.params[0].blockStateCalls[0].calls[1].gas).toBe('0x62b0')
     expect(wide.params[0].blockStateCalls[0].calls[1].gas).toBe('0xc560')
+  })
+
+  test('Nym protects both pinned swap simulations without routing contract metadata or retrying directly', async () => {
+    const direct = []
+    const tunneled = []
+    const fetcher = createNymRoutedFetch(
+      async (_url, init) => {
+        const request = JSON.parse(init.body)
+        direct.push(request.method)
+        return rpcResponse(request, {
+          result: request.method === 'eth_blockNumber' ? '0x29' : '0x'
+        })
+      },
+      {
+        classify: classifyNymRequest,
+        readRouting: async () => ({ enabled: true, groups: { estimate: true } }),
+        tunnelFetch: async (_url, init) => {
+          const request = JSON.parse(init.body)
+          tunneled.push([request.method, request.params[1]])
+          if (request.method === 'eth_call') throw new Error('Tunnel unavailable')
+          return rpcResponse(request, simulationResponse())
+        }
+      }
+    )
+    const client = createEvmRpcClient(
+      { chainId: 'eip155:42161', rpcUrl: 'https://arbitrum.example' },
+      fetcher
+    )
+    await client.callContract(USDC, '0x95d89b41')
+    await expect(client.estimateGasAfterCall(APPROVAL_CALL, SWAP_CALL)).rejects.toMatchObject({
+      code: 'network-unavailable'
+    })
+    expect(tunneled).toEqual([
+      ['eth_simulateV1', '0x29'],
+      ['eth_call', '0x29']
+    ])
+    expect(direct).toEqual(['eth_call', 'eth_blockNumber'])
   })
 
   test('BNB requires a successful replay after a same-block capped revert', async () => {

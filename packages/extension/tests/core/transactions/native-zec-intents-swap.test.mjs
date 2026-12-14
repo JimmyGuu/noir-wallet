@@ -469,16 +469,15 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
   globalThis.fetch = async (url, init) => {
     if (url === 'https://api.rhea.finance/proxy/1click/quote') {
       const quoteRequest = JSON.parse(init.body)
+      expect(quoteRequest).not.toHaveProperty('appFees')
+      const fee = new Headers(init.headers).get('Authentication') === 'Bearer swap-token' ? 20 : 2
       quoteRequests.push(quoteRequest)
       const bonsaiRefund = quoteRequest.refundTo === bonsaiReceiver
       return Response.json({
         code: 0,
         data: {
           correlationId: 'quote-one',
-          quoteRequest: {
-            ...quoteRequest,
-            ...(quoteRequest.appFees ? { appFees: quoteRequest.appFees } : {})
-          },
+          quoteRequest: { ...quoteRequest, appFees: [{ recipient: 'noir_swap.near', fee }] },
           quote: {
             amountIn: quoteRequest.amount,
             amountOut: quoteRequest.amount,
@@ -617,7 +616,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     expect(values.get(`native_zec_intents_swap:${review.quoteId}`).schemaVersion).toBe(2)
     expect(await coordinator.get(review.quoteId)).toMatchObject({
       quoteBinding: review.quoteBinding,
-      appFeeBps: 2
+      appFeeBps: 20
     })
     expect(await coordinator.prepare(request)).toMatchObject({
       quoteId: review.quoteId,

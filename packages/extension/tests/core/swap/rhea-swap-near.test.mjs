@@ -2,7 +2,12 @@ import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { expect } from '@playwright/test'
 
-import { RheaSwapNearCoordinator } from '../../../src/background/rhea-swap-near.ts'
+import {
+  handleRheaSwapNearMessage,
+  RheaSwapNearCoordinator
+} from '../../../src/background/rhea-swap-near.ts'
+import { createRheaSwapClient } from '../../../src/popup/services/rhea-swap-client.ts'
+import { parseTrustedExtensionRuntimeMessage } from '../../../src/lib/runtime-message-security.ts'
 import {
   NEAR_MOVE_DEPOSIT_ADDRESS,
   NEAR_MOVE_MEMO
@@ -296,6 +301,9 @@ function createHarness(overrides = {}) {
   })
   return {
     coordinator,
+    client: createRheaSwapClient(message =>
+      handleRheaSwapNearMessage(coordinator, parseTrustedExtensionRuntimeMessage(message))
+    ),
     calls,
     preparedTransactions,
     repository,
@@ -311,7 +319,11 @@ test('signs and broadcasts every NEAR transaction before reporting the final has
   const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
 
   expect(review.summaries).toHaveLength(2)
-  const result = await harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+  const result = await harness.client.confirmNearTransactionBatch(
+    binding().quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(result.submission.sourceHash).toBe(sourceHashes[1])
   expect(result.graph.root.status).toBe('broadcast')
   expect(
     result.graph.segments
@@ -475,7 +487,7 @@ test('stops the batch when NEAR rejects the first signed transaction', async () 
 test('cancels every unsigned NEAR command and discards the quote', async () => {
   const harness = createHarness()
   await harness.coordinator.prepare(binding().quoteHandle, binding())
-  await harness.coordinator.cancel(binding().quoteHandle)
+  await harness.client.cancelNearTransactionBatch(binding().quoteHandle)
 
   expect(harness.calls).toContain('cancel:command-near-0')
   expect(harness.calls).toContain('cancel:command-near-1')

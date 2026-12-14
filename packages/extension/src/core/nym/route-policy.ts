@@ -107,15 +107,15 @@ export type NymRouteDecision =
 /**
  * EVM, Solana and NEAR JSON-RPC methods by kind, most consequential first: a batch takes the
  * kind listed first among its members. Chain endpoints come from the RPC registry and from
- * users, so the method names the request, never the host. `eth_call` is judged by its block
- * tag, see `evmCallKind`, and NEAR's `query` by what it reads, see `nearQueryKind`.
+ * users, so the method names the request, never the host. `eth_call` and NEAR's `query` are
+ * classified by their parameters.
  */
 const RPC_METHODS: readonly (readonly [NymRequestKind, readonly string[]])[] = [
   ['evmBroadcast', ['eth_sendRawTransaction']],
   ['solanaBroadcast', ['sendTransaction']],
   ['nearBroadcast', ['broadcast_tx_async', 'broadcast_tx_commit']],
   // `eth_getCode` asks about the recipient of the transfer being prepared.
-  ['evmEstimate', ['eth_estimateGas', 'eth_getCode']],
+  ['evmEstimate', ['eth_estimateGas', 'eth_getCode', 'eth_simulateV1']],
   ['solanaEstimate', ['simulateTransaction', 'getFeeForMessage']],
   ['evmTransactionLookup', ['eth_getTransactionReceipt', 'eth_getTransactionByHash']],
   ['solanaTransactionLookup', ['getSignatureStatuses']],
@@ -196,12 +196,21 @@ function lightwalletdCall(
   return name !== null && /^[A-Za-z]\w*$/.test(name) && method === 'POST' && !bodyText ? name : null
 }
 
-/**
- * The wallet simulates the transaction it is preparing against the pending block, with the
- * transaction's sender, recipient, value and data. Every other `eth_call` is a contract read.
- */
+const ARBITRUM_NODE_INTERFACE = '0x00000000000000000000000000000000000000c8'
+const GAS_ESTIMATE_L1_COMPONENT_SELECTOR = '0x77d488a2'
+
 function evmCallKind(params: unknown): NymRequestKind | null {
-  return Array.isArray(params) && params[1] === 'pending' ? 'evmEstimate' : null
+  if (!Array.isArray(params)) return null
+  if (params[1] === 'pending') return 'evmEstimate'
+  const call = params[0]
+  if (!call || typeof call !== 'object' || Array.isArray(call)) return null
+  const { to, data } = call as Record<string, unknown>
+  return typeof to === 'string' &&
+    to.toLowerCase() === ARBITRUM_NODE_INTERFACE &&
+    typeof data === 'string' &&
+    data.slice(0, 10).toLowerCase() === GAS_ESTIMATE_L1_COMPONENT_SELECTOR
+    ? 'evmEstimate'
+    : null
 }
 
 /**

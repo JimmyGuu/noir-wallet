@@ -753,15 +753,6 @@ function NativeAccountItem({
           {hasNear ? 'Private Key' : 'Export private key'}
         </DropdownMenuItem>
       )}
-      {isPrivateKey && (
-        <DropdownMenuItem
-          className="text-danger focus:text-danger"
-          onSelect={() => onRemove(account)}
-        >
-          <Icon icon="lucide:trash-2" className="mr-2 h-4 w-4" />
-          Remove account
-        </DropdownMenuItem>
-      )}
     </AccountRow>
   )
 }

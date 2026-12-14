@@ -9,7 +9,6 @@ import {
   type RheaAccessTokens,
   type RheaFeePurpose
 } from '@/config/intents'
-import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { readRheaDestinationHash } from '@/core/services/rhea-swap/rhea-order-status'
 import {
   createOneClickOrder,
@@ -17,8 +16,10 @@ import {
   type OneClickViewer
 } from '@/core/services/near-intents/one-click-order'
 import {
+  NOIR_APP_FEE_RECIPIENT,
   createOneClickQuoteRequest,
   matchesOneClickQuoteViewer,
+  readOneClickAppFees,
   requestOneClickQuote,
   type OneClickQuoteOptions,
   type OneClickQuoteRequest
@@ -39,7 +40,6 @@ import {
   NEAR_CONFIDENTIAL_DEPOSIT_MODE,
   normalizeNearConfidentialQuote
 } from '@/background/confidential-near-quote'
-import { DedupPromise } from '@/lib/async-utils'
 import {
   ConfidentialFundingApiError,
   isRecord,
@@ -49,15 +49,7 @@ import {
 
 export { ConfidentialFundingApiError } from './confidential-http'
 
-const NOIR_APP_FEE_RECIPIENT = 'noir_swap.near'
-const NOIR_SWAP_APP_FEES: readonly IntentsAppFee[] = [
-  { recipient: NOIR_APP_FEE_RECIPIENT, fee: 20 }
-]
-const NOIR_PUBLIC_CONFIDENTIAL_TRANSFER_APP_FEES: readonly IntentsAppFee[] = [
-  { recipient: NOIR_APP_FEE_RECIPIENT, fee: 2 }
-]
 const MAX_CONFIDENTIAL_PROVIDER_FEE_BPS = 25
-
 const INTENTS_CONTRACT = 'intents.near'
 const VERSIONED_NONCE_PREFIX = new Uint8Array([86, 40, 246, 198])
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
@@ -194,59 +186,30 @@ function optionalRaw(value: unknown): string | undefined {
   return typeof value === 'string' && /^\d+$/.test(value) ? value : undefined
 }
 
-function parseClusterAppFees(value: unknown): readonly IntentsAppFee[] {
-  if (!isRecord(value)) throw new Error('Cluster app fee config is invalid')
-  const fees: IntentsAppFee[] = []
-  for (const [rateKey, recipientKey] of [
-    ['confidentialAppFeeBps', 'confidentialAppFeeRecipient'],
-    ['confidentialPlatformFeeBps', 'confidentialPlatformFeeRecipient']
-  ] as const) {
-    const fee = value[rateKey]
-    if (typeof fee !== 'number' || !Number.isInteger(fee) || fee < 0 || fee > 10_000) {
-      throw new Error('Cluster app fee rate is invalid')
-    }
-    if (fee > 0) {
-      fees.push({
-        recipient: parseNearAccountId(value[recipientKey], 'Cluster app fee recipient'),
-        fee
-      })
-    }
-  }
-  if (fees.reduce((sum, entry) => sum + entry.fee, 0) > 10_000) {
-    throw new Error('Cluster app fee total is invalid')
-  }
-  return fees
-}
-
-function compareConfidentialAppFees(left: IntentsAppFee, right: IntentsAppFee): number {
-  return left.recipient.localeCompare(right.recipient) || left.fee - right.fee
-}
-
 export function readConfidentialQuoteAppFees(
   quote: ConfidentialQuote | undefined
 ): readonly IntentsAppFee[] {
-  const value = quote?.quoteRequest.appFees
-  if (value === undefined) return []
-  if (!Array.isArray(value)) throw new Error('Confidential quote app fees are invalid')
-  const fees = value.map(entry => {
-    if (
-      !isRecord(entry) ||
-      typeof entry.fee !== 'number' ||
-      !Number.isInteger(entry.fee) ||
-      entry.fee < 0 ||
-      entry.fee > 10_000
-    ) {
-      throw new Error('Confidential quote app fees are invalid')
-    }
-    return {
-      recipient: parseNearAccountId(entry.recipient, 'Confidential quote app fee recipient'),
-      fee: entry.fee
-    }
-  })
-  if (fees.reduce((sum, fee) => sum + fee.fee, 0) > 10_000) {
-    throw new Error('Confidential quote app fee total is invalid')
+  return readOneClickAppFees(quote?.quoteRequest.appFees)
+}
+
+type QuoteFeePolicy = 'wallet-required' | 'wallet-optional' | 'cluster'
+
+function assertProxyQuoteFees(quote: ConfidentialQuote, policy: QuoteFeePolicy): void {
+  const fees = readConfidentialQuoteAppFees(quote)
+  if (policy === 'cluster') {
+    if (fees.length > 2) throw new Error('Cluster quote app fees are invalid')
+    return
   }
-  return fees.sort(compareConfidentialAppFees)
+  const providerFees = fees.filter(entry => entry.recipient !== NOIR_APP_FEE_RECIPIENT)
+  if (policy === 'wallet-required' && providerFees.length === fees.length) {
+    throw new Error('Confidential quote is missing the wallet fee recipient')
+  }
+  if (
+    providerFees.length > 1 ||
+    providerFees.some(entry => entry.fee > MAX_CONFIDENTIAL_PROVIDER_FEE_BPS)
+  ) {
+    throw new Error('Confidential provider fee quote is invalid')
+  }
 }
 
 /** Shown when a quoted app fee cannot be charged on a cluster leg. */
@@ -269,25 +232,6 @@ export function confidentialQuoteAppFeeUnrepresentable(quote: ConfidentialQuote)
   }
   if ((BigInt(amountIn) * BigInt(feeBps)) / 10_000n === 0n) return true
   return BigInt(amountOut) === BigInt(amountIn)
-}
-
-function assertQuoteAppFees(
-  quote: ConfidentialQuote,
-  expected: readonly IntentsAppFee[],
-  providerFees: readonly IntentsAppFee[]
-): void {
-  const actual = readConfidentialQuoteAppFees(quote)
-  const allExpected = [...expected, ...providerFees].sort(compareConfidentialAppFees)
-  if (
-    allExpected.reduce((sum, fee) => sum + fee.fee, 0) > 10_000 ||
-    actual.length !== allExpected.length ||
-    actual.some(
-      (entry, index) =>
-        entry.recipient !== allExpected[index]?.recipient || entry.fee !== allExpected[index]?.fee
-    )
-  ) {
-    throw new Error('Confidential quote app fees do not match the request')
-  }
 }
 
 function matchesConfidentialQuoteRequest(
@@ -472,7 +416,11 @@ function base64Encode(value: Uint8Array): string {
   return btoa(binary)
 }
 
-function parseQuote(value: unknown, viewer: OneClickViewer | null = null): ConfidentialQuote {
+function parseQuote(
+  value: unknown,
+  viewer: OneClickViewer | null,
+  feePolicy: QuoteFeePolicy
+): ConfidentialQuote {
   if (!isRecord(value) || !isRecord(value.quote) || !isRecord(value.quoteRequest)) {
     throw new Error('Confidential quote response is invalid')
   }
@@ -519,7 +467,7 @@ function parseQuote(value: unknown, viewer: OneClickViewer | null = null): Confi
         : {})
     })
   })
-  readConfidentialQuoteAppFees(parsed)
+  assertProxyQuoteFees(parsed, feePolicy)
   return parsed
 }
 
@@ -549,8 +497,6 @@ export class ConfidentialFundingApi {
     private readonly accessTokens: RheaAccessTokens,
     private readonly historyRequestOrigin: string | undefined = globalThis.location?.origin
   ) {}
-
-  private readonly clusterAppFees = new DedupPromise<readonly IntentsAppFee[]>()
 
   private oneClickUrl(path: string): string {
     return `${this.config.oneClickApiUrl}${path}`
@@ -1000,23 +946,6 @@ export class ConfidentialFundingApi {
       (isInternalSwap || (input.referral === NOIR_SWAP_REFERRAL && !input.settlement)
         ? 'swap'
         : 'send')
-    const appFees = isClusterWithdrawal
-      ? await this.loadClusterAppFees()
-      : isOnchainTransfer || isPrivateWithdrawal
-        ? []
-        : isInternalSwap
-          ? NOIR_SWAP_APP_FEES
-          : NOIR_PUBLIC_CONFIDENTIAL_TRANSFER_APP_FEES
-    let providerFees: readonly IntentsAppFee[] = []
-    if (!isClusterWithdrawal) {
-      const { quote: baseline, fees } = await this.quoteProviderFees(request, feePurpose, signal)
-      assertConfidentialQuoteBinding(baseline, normalized)
-      if (nearSource && baseline.quote.depositMemo) {
-        throw new Error('NEAR Shield quote must not include a memo')
-      }
-      providerFees = fees
-      if (input.dry && appFees.length === 0) return baseline
-    }
     const explicitViewer = input.dry ? undefined : input.viewer
     const viewer =
       input.dry || explicitViewer === null
@@ -1029,14 +958,18 @@ export class ConfidentialFundingApi {
                 signingMode: 'public'
               } as const)
             : null))
-    const quote = await this.requestQuoteWithFees(request, appFees, providerFees, feePurpose, {
+    const quote = parseQuote(
+      await this.requestQuote(request, feePurpose, { viewer, signal }),
       viewer,
-      signal
-    })
+      isClusterWithdrawal
+        ? 'cluster'
+        : isOnchainTransfer || isPrivateWithdrawal
+          ? 'wallet-optional'
+          : 'wallet-required'
+    )
     if (!matchesConfidentialQuoteRequest(quote.quoteRequest, request)) {
       throw new Error('Confidential quote does not match the requested funding route')
     }
-    assertQuoteAppFees(quote, appFees, providerFees)
     if (nearSource && quote.quote.depositMemo) {
       throw new Error('NEAR Shield quote must not include a memo')
     }
@@ -1092,9 +1025,9 @@ export class ConfidentialFundingApi {
     let usedZeroFloorProbe = false
     try {
       const quote = parseQuote(
-        await this.requestQuote(request, 'send', {
-          viewer: null
-        })
+        await this.requestQuote(request, 'send', { viewer: null }),
+        null,
+        'wallet-optional'
       )
       assertFlexibleExternalDepositQuoteBinding(quote, binding, Date.now(), true)
       if (nearSource && quote.quote.depositMemo) {
@@ -1112,14 +1045,10 @@ export class ConfidentialFundingApi {
       const amountRaw = bufferedFlexibleDepositAmount(floorRaw)
       const pricedRequest = { ...request, dry: false, amount: amountRaw }
       const pricedBinding = { ...binding, amountRaw }
-      const baseline = await this.quoteProviderFees(pricedRequest, 'send')
-      assertFlexibleExternalDepositQuoteBinding(baseline.quote, pricedBinding, Date.now(), true)
-      const quote = await this.requestQuoteWithFees(
-        pricedRequest,
-        NOIR_PUBLIC_CONFIDENTIAL_TRANSFER_APP_FEES,
-        baseline.fees,
-        'send',
-        { viewer: input.viewer }
+      const quote = parseQuote(
+        await this.requestQuote(pricedRequest, 'send', { viewer: input.viewer }),
+        input.viewer,
+        'wallet-required'
       )
       assertFlexibleExternalDepositQuoteBinding(quote, pricedBinding)
       if (nearSource && quote.quote.depositMemo) {
@@ -1170,7 +1099,7 @@ export class ConfidentialFundingApi {
     const value = await this.requestQuote(request, 'send', {
       viewer: input.viewer
     })
-    const quote = parseQuote(value, input.viewer)
+    const quote = parseQuote(value, input.viewer, 'wallet-optional')
     const rawQuote = isRecord(value) && isRecord(value.quote) ? value.quote : null
     const minimumInputRaw = positiveRaw(rawQuote?.minAmountIn, 'Confidential minimum input')
     const expirationValues = [
@@ -1246,55 +1175,6 @@ export class ConfidentialFundingApi {
       intentHash: requiredString(value, 'intentHash', 'Confidential intent hash'),
       correlationId: requiredString(value, 'correlationId', 'Confidential correlation ID')
     })
-  }
-
-  private async requestQuoteWithFees(
-    request: OneClickQuoteRequest,
-    appFees: readonly IntentsAppFee[],
-    providerFees: readonly IntentsAppFee[],
-    purpose: RheaFeePurpose,
-    options: OneClickQuoteOptions
-  ): Promise<ConfidentialQuote> {
-    if (appFees.some(appFee => providerFees.some(fee => fee.recipient === appFee.recipient))) {
-      throw new Error('Confidential provider fee quote already includes the wallet fee recipient')
-    }
-    const quoted = appFees.length > 0 ? { ...request, appFees } : request
-    const quote = parseQuote(await this.requestQuote(quoted, purpose, options), options.viewer)
-    assertQuoteAppFees(quote, appFees, providerFees)
-    return quote
-  }
-
-  private loadClusterAppFees(): Promise<readonly IntentsAppFee[]> {
-    return this.clusterAppFees.run(async () =>
-      parseClusterAppFees(
-        await requestJson(
-          this.swapUrl('/api/swap/confidential-app-fee'),
-          {},
-          this.requireToken('swap')
-        )
-      )
-    )
-  }
-
-  private async quoteProviderFees(
-    request: OneClickQuoteRequest,
-    purpose: RheaFeePurpose,
-    signal?: AbortSignal
-  ) {
-    const baseline = { ...request, dry: true }
-    const quote = parseQuote(
-      await this.requestQuote(baseline, purpose, { viewer: null, signal }),
-      null
-    )
-    const fees = readConfidentialQuoteAppFees(quote)
-    if (
-      !matchesConfidentialQuoteRequest(quote.quoteRequest, baseline) ||
-      fees.length > 1 ||
-      fees.some(fee => fee.fee > MAX_CONFIDENTIAL_PROVIDER_FEE_BPS)
-    ) {
-      throw new Error('Confidential provider fee quote is invalid')
-    }
-    return { quote, fees }
   }
 
   async getStatus(depositAddress: string, chainId: string): Promise<ConfidentialStatus> {

@@ -428,6 +428,50 @@ export interface RheaSwapNearCoordinatorOptions {
   readonly createId?: () => string
 }
 
+export async function handleRheaSwapNearMessage(
+  coordinator: RheaSwapNearCoordinator,
+  message: Readonly<Record<string, unknown>>
+): Promise<
+  | {
+      result:
+        | RheaSwapSignedOrderResult
+        | RheaSwapNearTransactionBatchReview
+        | { holdRaw: string }
+        | { networkFeeRaw: string }
+    }
+  | { success: true }
+> {
+  const quoteHandle = message.quoteHandle as string
+  switch (message.type) {
+    case 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD':
+      return {
+        result: {
+          holdRaw: await coordinator.readNearDirectNativeHold(quoteHandle, message.sender as string)
+        }
+      }
+    case 'READ_RHEA_SWAP_NEAR_NETWORK_FEE':
+      return {
+        result: {
+          networkFeeRaw: await coordinator.readNearDirectNetworkFee(
+            quoteHandle,
+            message.sender as string
+          )
+        }
+      }
+    case 'PREPARE_RHEA_SWAP_NEAR':
+      return { result: await coordinator.prepare(quoteHandle, message.binding) }
+    case 'CONFIRM_RHEA_SWAP_NEAR':
+      return {
+        result: await coordinator.confirm(quoteHandle, message.payloadFingerprint as string)
+      }
+    case 'CANCEL_RHEA_SWAP_NEAR':
+      await coordinator.cancel(quoteHandle)
+      return { success: true }
+    default:
+      throw new Error('Invalid RHEA Swap NEAR message')
+  }
+}
+
 export class RheaSwapNearCoordinator {
   private readonly now: () => number
   private readonly createId: () => string

@@ -43,7 +43,7 @@ import {
   getNearSendApprovalError,
   getNearSendPrepareError
 } from '@/popup/services/near-send-validation'
-import { buildPublicPrivateEvmSendPath } from '@/popup/services/evm-send-validation'
+import { buildPublicPrivateSendPath } from '@/popup/services/public-private-send-preview'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import { rheaQuoteTerms } from '@/popup/services/quote-review'
 import { getRheaSwapErrorMessage } from '@/popup/services/rhea-swap-client'
@@ -264,7 +264,7 @@ export function NearPrivateSendForm({
     try {
       navigate(
         carryQuotePreview(
-          buildPublicPrivateEvmSendPath({
+          buildPublicPrivateSendPath({
             assetId: asset.asset.id,
             recipient: parsedRecipient,
             amount,
