@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from '@/i18n'
 import type { RheaSwapReviewView, RheaSwapToken } from '@/core/services/rhea-swap'
 import {
   formatChainName,
@@ -10,6 +11,10 @@ import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
+import {
+  presentNearBalanceShortage,
+  readNearBalanceShortage
+} from '@/popup/services/swap-quote-error-message'
 import { quoteReviewPrimaryAction } from '@/popup/services/quote-review'
 import { QuoteFeeAmount } from './QuoteFeeAmount'
 import { RouteProviderLabel } from './RouteProviderLabel'
@@ -76,6 +81,10 @@ export function CrossChainSendReviewView({
   readonly onCancel: () => void
   readonly onConfirm: () => void
 }) {
+  const { t } = useTranslation()
+  const nearBalanceShortage = transferPreparationError
+    ? readNearBalanceShortage(transferPreparationError)
+    : null
   const primaryAction = quoteReviewPrimaryAction({
     confirmLabel: combinedNetworkFee
       ? 'Approve & Send'
@@ -84,11 +93,12 @@ export function CrossChainSendReviewView({
         : 'Confirm Send',
     onConfirm,
     confirmDisabled: !reviewedQuoteReady || Boolean(transferPreparationError) || insufficientFunds,
-    refresh: transferPreparationError
-      ? { onClick: onRetryPreparation, retry: true }
-      : !reviewedQuoteReady
-        ? { onClick: onRefresh }
-        : undefined,
+    refresh:
+      transferPreparationError && !nearBalanceShortage
+        ? { onClick: onRetryPreparation, retry: true }
+        : !reviewedQuoteReady && !nearBalanceShortage
+          ? { onClick: onRefresh }
+          : undefined,
     accept: quoteAcceptanceLabel ? { label: quoteAcceptanceLabel, onClick: onAccept } : undefined
   })
   return (
@@ -228,7 +238,10 @@ export function CrossChainSendReviewView({
       quoteChanges={reviewedQuoteReady ? quoteChanges : undefined}
       error={
         transferPreparationError ? (
-          <TransactionNotice message={transferPreparationError} />
+          <TransactionNotice
+            message={presentNearBalanceShortage(transferPreparationError, t)}
+            tone={nearBalanceShortage ? 'warning' : 'error'}
+          />
         ) : !isPreparingReview && !reviewedQuoteReady ? (
           <TransactionNotice
             message={quoteExpired ? 'Quote expired.' : 'Quote unavailable.'}

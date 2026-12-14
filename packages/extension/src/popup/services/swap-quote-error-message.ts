@@ -4,9 +4,23 @@ import {
   getRheaSwapMinimumAmountMessage,
   NO_SWAP_ROUTE_NOTICE
 } from '@/core/services/rhea-swap/rhea-swap-error'
+import { readNearBalanceShortage } from '@/infrastructure/chains/near/near-rpc-client'
+import type { Translator } from '@/i18n/translator'
 import { classifyError, isWalletLockedError, type ErrorBalanceSymbols } from '@/lib/errors'
 
+export { readNearBalanceShortage }
+
 export { NO_SWAP_ROUTE_NOTICE }
+
+export function presentNearBalanceShortage(
+  message: string | null | undefined,
+  t: Translator
+): string | null {
+  if (!message) return null
+  const shortage = readNearBalanceShortage(message)
+  if (!shortage) return message
+  return t('swap.notEnoughNear', shortage)
+}
 
 export function getSwapQuoteNotice(message: string | null | undefined): string | null {
   if (!message) return null

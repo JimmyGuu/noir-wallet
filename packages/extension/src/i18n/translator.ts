@@ -5,6 +5,7 @@ import { portfolioMessages } from './messages/portfolio'
 import { recoveryMessages } from './messages/recovery'
 import { sendMessages } from './messages/send'
 import { settingsMessages } from './messages/settings'
+import { swapMessages } from './messages/swap'
 import { commonMessages } from './messages/common'
 
 export type MessageCatalog = Readonly<Record<string, readonly [string, string, string]>>
@@ -17,7 +18,8 @@ const catalogs = {
   portfolio: portfolioMessages,
   recovery: recoveryMessages,
   send: sendMessages,
-  settings: settingsMessages
+  settings: settingsMessages,
+  swap: swapMessages
 }
 
 type Catalogs = typeof catalogs

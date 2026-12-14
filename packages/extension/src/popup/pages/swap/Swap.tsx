@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { createDebugRequestId, logDebugTiming, traceDebugStage } from '@/lib/logger'
 import { findCatalogPrice } from '@/core/prices/catalog-price-identity'
 import {
@@ -280,7 +281,11 @@ import {
   retrySwapRead,
   rheaSwapClient
 } from '@/popup/services/rhea-swap-client'
-import { NO_SWAP_ROUTE_NOTICE } from '@/popup/services/swap-quote-error-message'
+import {
+  NO_SWAP_ROUTE_NOTICE,
+  presentNearBalanceShortage,
+  readNearBalanceShortage
+} from '@/popup/services/swap-quote-error-message'
 import {
   intentsAssetManagerClient,
   resolveManagedIntentsCatalogAsset
@@ -398,6 +403,7 @@ export function CrossChainSendAdapter(options: CrossChainSendOptions) {
 }
 
 function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptions }) {
+  const { t } = useTranslation()
   const sharedSendLayout = useSharedSendForm()
   const { goBack, navigate } = useNavigate()
   const location = useLocation()
@@ -6757,7 +6763,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             quoteChanges={quoteChanges}
             error={
               transferPreparationError ? (
-                <TransactionNotice message={transferPreparationError} className="mt-3" />
+                <TransactionNotice
+                  message={presentNearBalanceShortage(transferPreparationError, t)}
+                  tone={readNearBalanceShortage(transferPreparationError) ? 'warning' : 'error'}
+                  className="mt-3"
+                />
               ) : reviewExpired && !isPreparingReview && !refreshingMaximumReview ? (
                 <TransactionNotice message="Quote expired." tone="muted" />
               ) : !transferReview && !isPreparingReview ? (
@@ -6783,7 +6793,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 hasInsufficientFunds ||
                 preparedFeeUnaffordable,
               refresh: transferPreparationError
-                ? { onClick: retryPreparation, retry: true }
+                ? readNearBalanceShortage(transferPreparationError)
+                  ? undefined
+                  : { onClick: retryPreparation, retry: true }
                 : reviewExpired
                   ? { onClick: refreshReview }
                   : undefined,

@@ -1,5 +1,6 @@
 import { Icon } from '@iconify/react'
 import { useState, type ReactNode } from 'react'
+import { useTranslation } from '@/i18n'
 import { Button } from '../ui/button'
 import type { SwapToken } from '@/core/services/intents-api'
 import {
@@ -30,6 +31,10 @@ import { TokenIcon } from '../tokens/TokenIcon'
 import { ChainIcon } from '../common/ChainIcon'
 import { AmountDisplay } from '../common/AmountDisplay'
 import { TransactionNotice } from '../transaction/TransactionNotice'
+import {
+  presentNearBalanceShortage,
+  readNearBalanceShortage
+} from '@/popup/services/swap-quote-error-message'
 import type { FundingSource } from '@/types/wallet'
 import { isFundingSource } from '@/core/zcash/address'
 
@@ -165,7 +170,9 @@ export function SwapReviewView({
   insufficientSymbol = tokenIn.symbol,
   actionStatus
 }: SwapReviewViewProps) {
+  const { t } = useTranslation()
   const [showMore, setShowMore] = useState(false)
+  const nearBalanceShortage = preparationError ? readNearBalanceShortage(preparationError) : null
   const [showApprovalDetails, setShowApprovalDetails] = useState(false)
   const sourceAddress = sourceAccount?.address ?? sourceTransferDetails?.sender
   const sourceNetwork = sourceTransferDetails?.network ?? formatChainName(tokenIn.blockchain)
@@ -188,7 +195,7 @@ export function SwapReviewView({
       quoteExpired ||
       confirmDisabled,
     refresh:
-      preparationError && onRetryPreparation
+      preparationError && onRetryPreparation && !nearBalanceShortage
         ? { onClick: onRetryPreparation, retry: true }
         : quoteExpired
           ? { onClick: onRefreshQuote }
@@ -467,7 +474,11 @@ export function SwapReviewView({
         </div>
 
         {preparationError ? (
-          <TransactionNotice message={preparationError} className="mt-3" />
+          <TransactionNotice
+            message={presentNearBalanceShortage(preparationError, t)}
+            tone={nearBalanceShortage ? 'warning' : 'error'}
+            className="mt-3"
+          />
         ) : quoteExpired ? null : feeError ? (
           <TransactionNotice message="Network fee unavailable." className="mt-3" />
         ) : insufficient ? (

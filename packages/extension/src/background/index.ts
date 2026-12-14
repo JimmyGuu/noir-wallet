@@ -342,6 +342,7 @@ import {
 } from '@/core/portfolio'
 import { mapEvmWalletRuntimeError } from './evm-wallet-runtime-error'
 import { getErrorCause } from '@/lib/errors'
+import { readNearBalanceShortage } from '@/infrastructure/chains/near/near-rpc-client'
 import {
   isNewWalletFamilyEnabled,
   resolveBitcoinFeatureRuntimePolicy,
@@ -4740,7 +4741,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     }
     const respondWithSwapError = (error: unknown) => {
       const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
-      if (!(error instanceof RheaSwapHttpError)) console.error(getErrorCause(error))
+      if (!(error instanceof RheaSwapHttpError) && !readNearBalanceShortage(safeMessage)) {
+        console.error(getErrorCause(error))
+      }
       sendResponse({ error: safeMessage })
     }
     if (nearSwapMessage) {

@@ -45,9 +45,12 @@ import {
   getRheaSwapQuoteFailure,
   RheaSwapClientError
 } from '../../../src/popup/services/rhea-swap-client.ts'
+import { createTranslator } from '../../../src/i18n/translator.ts'
 import {
   getSwapQuoteFailureMessage,
-  isSwapQuotePriceMoved
+  isSwapQuotePriceMoved,
+  presentNearBalanceShortage,
+  readNearBalanceShortage
 } from '../../../src/popup/services/swap-quote-error-message.ts'
 import {
   getRheaSwapMinimumAmountMessage,
@@ -1198,6 +1201,47 @@ it('keeps actionable quote errors and omits nested provider metadata', () => {
       retryable
     })
   }
+})
+
+it('keeps a NEAR balance shortage instead of a missing route', () => {
+  const message = 'Not enough NEAR. Available 0.559454 NEAR. Required 0.705163 NEAR.'
+  const grouped = 'Not enough NEAR. Available 1,129.707 NEAR. Required 1,200.5 NEAR.'
+  assert.equal(getSwapQuoteFailureMessage(new Error(message)), message)
+  assert.equal(getSwapQuoteFailureMessage(new Error(message), { source: 'NEAR' }), message)
+  assert.equal(getRheaSwapErrorMessage(new RheaSwapClientError(message)), message)
+  assert.deepEqual(getRheaSwapQuoteFailure(new RheaSwapClientError(message)), {
+    message,
+    retryable: false
+  })
+  assert.equal(
+    getSwapQuoteFailureMessage(new Error('unknown upstream error')),
+    'No route found. Try a different amount or token.'
+  )
+  const classified = classifyError(new Error(message))
+  assert.equal(classified.userMessage, message)
+  assert.equal(classified.retryable, false)
+  assert.equal(classified.balanceAsset, 'source')
+  assert.deepEqual(readNearBalanceShortage(grouped), {
+    available: '1,129.707',
+    required: '1,200.5'
+  })
+  assert.equal(classifyError(new Error(grouped)).userMessage, grouped)
+  assert.equal(presentNearBalanceShortage(message, createTranslator('en')), message)
+  assert.equal(
+    presentNearBalanceShortage(message, createTranslator('ko')),
+    'NEAR가 부족합니다. 사용 가능 0.559454 NEAR. 필요 0.705163 NEAR.'
+  )
+  assert.equal(
+    presentNearBalanceShortage(message, createTranslator('zh-TW')),
+    'NEAR 不足。可用 0.559454 NEAR，需要 0.705163 NEAR。'
+  )
+  assert.equal(
+    presentNearBalanceShortage(
+      'No route found. Try a different amount or token.',
+      createTranslator('en')
+    ),
+    'No route found. Try a different amount or token.'
+  )
 })
 
 it('keeps a quote timeout retryable when a successful HTTP response also mentions an unsupported route', async () => {

@@ -11,6 +11,7 @@ import {
 import { isWalletSnapshotIntegrityError } from './wallet-snapshot-errors'
 import { sanitizeDiagnosticMessage } from './logger'
 import { NO_SWAP_ROUTE_NOTICE } from '@/core/services/rhea-swap/rhea-swap-error'
+import { readNearBalanceShortage } from '@/infrastructure/chains/near/near-rpc-client'
 import { formatInsufficientBalance } from './format'
 
 export const WALLET_SNAPSHOT_RECOVERY_MESSAGE =
@@ -345,6 +346,7 @@ function rawErrorMessage(error: unknown): string {
 export function isUnmappedError(error: unknown): boolean {
   if (isWalletSnapshotRecoveryError(error)) return false
   const raw = rawErrorMessage(error)
+  if (readNearBalanceShortage(raw)) return false
   return !ERROR_MAPPINGS.some(mapping => mapping.pattern.test(raw))
 }
 
@@ -363,6 +365,16 @@ export function classifyError(
       userMessage: WALLET_SNAPSHOT_RECOVERY_MESSAGE,
       technicalMessage: raw,
       retryable: false
+    }
+  }
+
+  // Keep the available and required amounts. The generic balance rule would drop them.
+  if (readNearBalanceShortage(raw)) {
+    return {
+      userMessage: raw,
+      technicalMessage: raw,
+      retryable: false,
+      balanceAsset: 'source'
     }
   }
 

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from '@/i18n'
 import { Icon } from '@iconify/react'
 import type { AddressType, FundingSource } from '@/types'
 import { isFundingSource } from '@/core/zcash/address'
@@ -30,7 +31,12 @@ import { shouldDeferSwapAmountFocus } from '@/popup/services/swap-page-model'
 import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
 import { getSwapCatalogChainForAsset } from '@/popup/services/swap-catalog-loading'
 import { TransactionNotice } from '../transaction/TransactionNotice'
-import { getSwapQuoteNotice, NO_SWAP_ROUTE_NOTICE } from '@/popup/services/swap-quote-error-message'
+import {
+  getSwapQuoteNotice,
+  NO_SWAP_ROUTE_NOTICE,
+  presentNearBalanceShortage,
+  readNearBalanceShortage
+} from '@/popup/services/swap-quote-error-message'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 
 export function SwapProviderCard({
@@ -622,6 +628,7 @@ export function SwapInputView({
   retryQuoteLabel,
   onGetQuote
 }: SwapInputViewProps) {
+  const { t } = useTranslation()
   const amountErrorId = useId()
   const recipientErrorId = useId()
   const [showRefundAddress, setShowRefundAddress] = useState(false)
@@ -636,6 +643,7 @@ export function SwapInputView({
       : undefined
   const hasQuoteDetails = Boolean(estimatedOut) && rate !== '...' && rate !== '0'
   const quoteNotice = getSwapQuoteNotice(quoteError)
+  const nearBalanceShortage = quoteError ? readNearBalanceShortage(quoteError) : null
   const providerNetworkFeeLabel =
     isZecSource && networkFee !== undefined ? `${formatFeeAmount(networkFee)} ZEC` : null
   const providerFees =
@@ -910,9 +918,23 @@ export function SwapInputView({
           />
         ) : !isQuoting && quoteError ? (
           <TransactionNotice
-            message={quoteNotice ?? quoteError}
-            tone={quoteNotice ? 'muted' : onRetryQuote ? 'warning' : 'error'}
-            onRetry={quoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : onRetryQuote}
+            message={
+              nearBalanceShortage
+                ? presentNearBalanceShortage(quoteError, t)
+                : (quoteNotice ?? quoteError)
+            }
+            tone={
+              nearBalanceShortage
+                ? 'warning'
+                : quoteNotice
+                  ? 'muted'
+                  : onRetryQuote
+                    ? 'warning'
+                    : 'error'
+            }
+            onRetry={
+              nearBalanceShortage || quoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : onRetryQuote
+            }
             retryLabel={retryQuoteLabel}
             className="mt-2"
           />
