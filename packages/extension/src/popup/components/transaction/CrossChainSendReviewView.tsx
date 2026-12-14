@@ -16,6 +16,7 @@ import {
   readNearBalanceShortage
 } from '@/popup/services/swap-quote-error-message'
 import { quoteReviewPrimaryAction } from '@/popup/services/quote-review'
+import { isSwapAwaitingBroadcastMessage } from '@/popup/services/rhea-swap-client'
 import { QuoteFeeAmount } from './QuoteFeeAmount'
 import { RouteProviderLabel } from './RouteProviderLabel'
 import { TransactionReviewView } from './TransactionReviewView'
@@ -85,6 +86,9 @@ export function CrossChainSendReviewView({
   const nearBalanceShortage = transferPreparationError
     ? readNearBalanceShortage(transferPreparationError)
     : null
+  const awaitingBroadcast = Boolean(
+    transferPreparationError && isSwapAwaitingBroadcastMessage(transferPreparationError)
+  )
   const primaryAction = quoteReviewPrimaryAction({
     confirmLabel: combinedNetworkFee
       ? 'Approve & Send'
@@ -93,8 +97,9 @@ export function CrossChainSendReviewView({
         : 'Confirm Send',
     onConfirm,
     confirmDisabled: !reviewedQuoteReady || Boolean(transferPreparationError) || insufficientFunds,
-    refresh:
-      transferPreparationError && !nearBalanceShortage
+    refresh: awaitingBroadcast
+      ? undefined
+      : transferPreparationError && !nearBalanceShortage
         ? { onClick: onRetryPreparation, retry: true }
         : !reviewedQuoteReady && !nearBalanceShortage
           ? { onClick: onRefresh }

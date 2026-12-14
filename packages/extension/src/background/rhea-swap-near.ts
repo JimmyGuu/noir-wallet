@@ -834,13 +834,16 @@ export class RheaSwapNearCoordinator {
           const observed = await this.options.rpc
             .getTransactionStatus(signed.sourceHash, sender)
             .catch(() => null)
-          if (observed?.status === 'final') {
+          const status = observed?.status
+          if (status === 'final' || status === 'executed') {
             accepted = true
-          } else if (observed?.status === 'failed') {
+          } else if (status === 'failed') {
             failure = {
               code: 'reverted',
               message: 'RHEA Swap NEAR transaction failed on chain'
             }
+          } else if (status === 'confirming' && !isRetryableNearBroadcastError(error)) {
+            accepted = true
           } else if (!isRetryableNearBroadcastError(error)) {
             failure = {
               code: 'invalid',

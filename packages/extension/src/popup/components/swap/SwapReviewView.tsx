@@ -20,6 +20,7 @@ import {
 
 import type { FeeTier } from '@/config/fee'
 import { quoteReviewPrimaryAction } from '@/popup/services/quote-review'
+import { isSwapAwaitingBroadcastMessage } from '@/popup/services/rhea-swap-client'
 import { NetworkFeeTierPicker } from '../transaction/NetworkFeeTierPicker'
 import { QuoteFeeAmount } from '../transaction/QuoteFeeAmount'
 import { RouteProviderLabel } from '../transaction/RouteProviderLabel'
@@ -173,6 +174,9 @@ export function SwapReviewView({
   const { t } = useTranslation()
   const [showMore, setShowMore] = useState(false)
   const nearBalanceShortage = preparationError ? readNearBalanceShortage(preparationError) : null
+  const awaitingBroadcast = Boolean(
+    preparationError && isSwapAwaitingBroadcastMessage(preparationError)
+  )
   const [showApprovalDetails, setShowApprovalDetails] = useState(false)
   const sourceAddress = sourceAccount?.address ?? sourceTransferDetails?.sender
   const sourceNetwork = sourceTransferDetails?.network ?? formatChainName(tokenIn.blockchain)
@@ -194,8 +198,9 @@ export function SwapReviewView({
       Boolean(preparationError) ||
       quoteExpired ||
       confirmDisabled,
-    refresh:
-      preparationError && onRetryPreparation && !nearBalanceShortage
+    refresh: awaitingBroadcast
+      ? undefined
+      : preparationError && onRetryPreparation && !nearBalanceShortage
         ? { onClick: onRetryPreparation, retry: true }
         : quoteExpired
           ? { onClick: onRefreshQuote }

@@ -117,6 +117,7 @@ export interface NearFungibleTokenBalanceSnapshot {
 export type NearTransactionStatus =
   | { readonly status: 'unknown' }
   | { readonly status: 'confirming' }
+  | { readonly status: 'executed' }
   | { readonly status: 'final' }
   | { readonly status: 'failed' }
 

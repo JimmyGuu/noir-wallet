@@ -7,8 +7,11 @@ import {
   getRheaSwapErrorMessage,
   getRheaSwapQuoteFailure,
   getSwapPrepareRequoteMessage,
+  getSwapSubmissionErrorMessage,
+  isSwapAwaitingBroadcastMessage,
   retrySwapRead,
-  RheaSwapClientError
+  RheaSwapClientError,
+  SWAP_AWAITING_BROADCAST_MESSAGE
 } from '../../../src/popup/services/rhea-swap-client.ts'
 import { RHEA_SWAP_CHAIN_CATALOG } from '../../../src/core/services/rhea-swap/index.ts'
 import {
@@ -316,4 +319,22 @@ test('reads large multi-chain catalogs while isolating and retrying a failed cha
     [10, 1],
     [137, 2]
   ])
+})
+
+test('tells the user a signed swap is still being submitted', () => {
+  expect(
+    getSwapSubmissionErrorMessage(
+      new Error('RHEA Swap NEAR transaction 3 is signed and waiting to broadcast')
+    )
+  ).toBe(SWAP_AWAITING_BROADCAST_MESSAGE)
+  expect(SWAP_AWAITING_BROADCAST_MESSAGE).toBe(
+    'The swap is signed and still being submitted. Check Activity before starting another swap.'
+  )
+  expect(isSwapAwaitingBroadcastMessage('This request could not be completed.')).toBe(false)
+  expect(
+    isSwapAwaitingBroadcastMessage(
+      'RHEA Swap NEAR transaction 3 is signed and waiting to broadcast'
+    )
+  ).toBe(false)
+  expect(isSwapAwaitingBroadcastMessage(SWAP_AWAITING_BROADCAST_MESSAGE)).toBe(true)
 })

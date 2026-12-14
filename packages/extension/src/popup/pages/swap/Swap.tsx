@@ -278,6 +278,7 @@ import {
   getRheaSwapQuoteFailure,
   getSwapSubmissionErrorMessage,
   getSwapPrepareRequoteMessage,
+  isSwapAwaitingBroadcastMessage,
   retrySwapRead,
   rheaSwapClient
 } from '@/popup/services/rhea-swap-client'
@@ -6791,9 +6792,14 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 !transferReview ||
                 (!quoteAcceptanceLabel && !rheaQuoteAccepted) ||
                 hasInsufficientFunds ||
-                preparedFeeUnaffordable,
+                preparedFeeUnaffordable ||
+                Boolean(
+                  transferPreparationError &&
+                  isSwapAwaitingBroadcastMessage(transferPreparationError)
+                ),
               refresh: transferPreparationError
-                ? readNearBalanceShortage(transferPreparationError)
+                ? readNearBalanceShortage(transferPreparationError) ||
+                  isSwapAwaitingBroadcastMessage(transferPreparationError)
                   ? undefined
                   : { onClick: retryPreparation, retry: true }
                 : reviewExpired

@@ -569,23 +569,21 @@ export function createNearRpcClient(
       ) {
         throw new NearRpcError('invalid-response', 'Invalid NEAR transaction execution status')
       }
-      if (executionStatus !== 'FINAL') {
-        return Object.freeze({ status: 'confirming' as const })
-      }
-      if (!isRecord(result.status)) {
-        throw new NearRpcError('invalid-response', 'Invalid finalized NEAR transaction status')
-      }
-      const statusKeys = Object.keys(result.status)
-      if (statusKeys.length !== 1) {
-        throw new NearRpcError('invalid-response', 'Invalid finalized NEAR transaction status')
-      }
-      if (statusKeys[0] === 'Failure' && isRecord(result.status.Failure)) {
+      const outcome = soleNearExecutionOutcome(result.status)
+      if (outcome === 'failure') {
         return Object.freeze({ status: 'failed' as const })
       }
-      if (statusKeys[0] === 'SuccessValue' && typeof result.status.SuccessValue === 'string') {
+      if (outcome === 'success' && executionStatus === 'FINAL') {
         return Object.freeze({ status: 'final' as const })
       }
-      throw new NearRpcError('invalid-response', 'Invalid finalized NEAR transaction status')
+      if (outcome === 'success') {
+        // SuccessValue before FINAL has executed. Finality stays a separate status.
+        return Object.freeze({ status: 'executed' as const })
+      }
+      if (executionStatus === 'FINAL') {
+        throw new NearRpcError('invalid-response', 'Invalid finalized NEAR transaction status')
+      }
+      return Object.freeze({ status: 'confirming' as const })
     },
     getFungibleTokenBalance: async (
       contractIdValue: string,
@@ -636,6 +634,15 @@ export function createNearRpcClient(
       return Object.freeze(result)
     }
   })
+}
+
+function soleNearExecutionOutcome(status: unknown): 'success' | 'failure' | null {
+  if (!isRecord(status)) return null
+  const keys = Object.keys(status)
+  if (keys.length !== 1) return null
+  if (keys[0] === 'Failure' && isRecord(status.Failure)) return 'failure'
+  if (keys[0] === 'SuccessValue' && typeof status.SuccessValue === 'string') return 'success'
+  return null
 }
 
 function listedMlDsaKeyMatches(listed: string, publicKey: string, publicKeyHash: string): boolean {

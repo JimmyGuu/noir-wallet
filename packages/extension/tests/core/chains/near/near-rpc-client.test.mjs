@@ -542,17 +542,17 @@ test.describe('NEAR JSON-RPC client', () => {
   })
 
   test('tracks NEAR transaction finality and execution failure by hash and signer', async () => {
-    const confirming = harness(body =>
+    const executed = harness(body =>
       jsonResult(body, {
         final_execution_status: 'EXECUTED_OPTIMISTIC',
         transaction: { hash: blockHash },
         status: { SuccessValue: '' }
       })
     )
-    await expect(
-      confirming.client.getTransactionStatus(blockHash, 'alice.testnet')
-    ).resolves.toEqual({ status: 'confirming' })
-    expect(confirming.calls[0].body).toEqual({
+    await expect(executed.client.getTransactionStatus(blockHash, 'alice.testnet')).resolves.toEqual(
+      { status: 'executed' }
+    )
+    expect(executed.calls[0].body).toEqual({
       jsonrpc: '2.0',
       id: 1,
       method: 'tx',
@@ -562,6 +562,28 @@ test.describe('NEAR JSON-RPC client', () => {
         wait_until: 'NONE'
       }
     })
+
+    const confirming = harness(body =>
+      jsonResult(body, {
+        final_execution_status: 'INCLUDED',
+        transaction: { hash: blockHash },
+        status: { Unknown: '' }
+      })
+    )
+    await expect(
+      confirming.client.getTransactionStatus(blockHash, 'alice.testnet')
+    ).resolves.toEqual({ status: 'confirming' })
+
+    const failedBeforeFinal = harness(body =>
+      jsonResult(body, {
+        final_execution_status: 'EXECUTED',
+        transaction: { hash: blockHash },
+        status: { Failure: { ActionError: { index: 0, kind: { AccountDoesNotExist: {} } } } }
+      })
+    )
+    await expect(
+      failedBeforeFinal.client.getTransactionStatus(blockHash, 'alice.testnet')
+    ).resolves.toEqual({ status: 'failed' })
 
     for (const [status, execution] of [
       ['final', { SuccessValue: '' }],

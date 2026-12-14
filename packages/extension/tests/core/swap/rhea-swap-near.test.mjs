@@ -484,6 +484,64 @@ test('stops the batch when NEAR rejects the first signed transaction', async () 
   })
 })
 
+test('records an executed NEAR swap when the commit request times out', async () => {
+  const harness = createHarness({
+    rpc: {
+      async broadcastSignedTransactionAndWait(transaction) {
+        const index = transaction === 'AQ==' ? 0 : 1
+        harness.calls.push(`broadcast:${index}`)
+        if (index === 1) throw new NearRpcError('timeout', 'NEAR RPC request timed out')
+        return {
+          transaction: { hash: sourceHashes[index] },
+          status: { SuccessValue: '' }
+        }
+      },
+      async getTransactionStatus() {
+        return { status: 'executed' }
+      }
+    }
+  })
+  const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
+  const result = await harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+
+  expect(result.submission.sourceHash).toBe(sourceHashes[1])
+  expect(harness.calls).toContain(`record:${sourceHashes[1]}`)
+  expect(result.graph.segments.filter(segment => segment.role === 'origin')).toMatchObject([
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[0] } },
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[1] } }
+  ])
+  expect(harness.store.values.size).toBe(0)
+})
+
+test('records an executed NEAR swap when a later broadcast is rejected', async () => {
+  const harness = createHarness({
+    rpc: {
+      async broadcastSignedTransactionAndWait(transaction) {
+        const index = transaction === 'AQ==' ? 0 : 1
+        harness.calls.push(`broadcast:${index}`)
+        if (index === 1) throw new NearRpcError('rpc-error', 'NEAR RPC request failed')
+        return {
+          transaction: { hash: sourceHashes[index] },
+          status: { SuccessValue: '' }
+        }
+      },
+      async getTransactionStatus() {
+        return { status: 'executed' }
+      }
+    }
+  })
+  const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
+  const result = await harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+
+  expect(result.submission.sourceHash).toBe(sourceHashes[1])
+  expect(harness.calls).toContain(`record:${sourceHashes[1]}`)
+  expect(result.graph.segments.filter(segment => segment.role === 'origin')).toMatchObject([
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[0] } },
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[1] } }
+  ])
+  expect(harness.store.values.size).toBe(0)
+})
+
 test('cancels every unsigned NEAR command and discards the quote', async () => {
   const harness = createHarness()
   await harness.coordinator.prepare(binding().quoteHandle, binding())

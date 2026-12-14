@@ -121,7 +121,17 @@ export function getRheaSwapErrorMessage(error: unknown): string {
   return getSwapQuoteFailureMessage(error)
 }
 
+export const SWAP_AWAITING_BROADCAST_MESSAGE =
+  'The swap is signed and still being submitted. Check Activity before starting another swap.'
+
+export function isSwapAwaitingBroadcastMessage(message: string): boolean {
+  return message === SWAP_AWAITING_BROADCAST_MESSAGE
+}
+
 export function getSwapSubmissionErrorMessage(error: unknown): string {
+  if (error instanceof Error && /signed and waiting to broadcast/.test(error.message)) {
+    return SWAP_AWAITING_BROADCAST_MESSAGE
+  }
   return isRetryableSwapRead(error)
     ? 'Check Activity for the latest transaction status.'
     : classifyError(error).userMessage

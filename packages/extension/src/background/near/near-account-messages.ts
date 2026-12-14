@@ -184,7 +184,9 @@ function productionDeps() {
       },
       async transactionStatus(transactionHash: string, signerId: string) {
         try {
-          return (await rpc.getTransactionStatus(transactionHash, signerId)).status
+          const status = (await rpc.getTransactionStatus(transactionHash, signerId)).status
+          // Optimistic execution is not final. Account creation keeps polling.
+          return status === 'executed' ? 'confirming' : status
         } catch {
           return 'unavailable' as const
         }
