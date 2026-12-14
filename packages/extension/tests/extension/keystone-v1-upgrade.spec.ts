@@ -2,7 +2,11 @@ import { chromium, expect, test, type BrowserContext, type Page } from '@playwri
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { extensionDir, waitForBackgroundWalletInitialization } from '../helpers/extension-fixtures'
+import {
+  extensionDir,
+  resolveExtensionDir,
+  waitForBackgroundWalletInitialization
+} from '../helpers/extension-fixtures'
 
 const PASSWORD = 'keystone-v1-upgrade-password'
 const NEW_PASSWORD = 'keystone-v2-changed-password'
@@ -19,11 +23,14 @@ const UFVK =
   'uview1qggz6nejagvka9wtm9r7xf84kkwy4cc0cgchptr98w0cyz33cj4958q5ulkd32nz2u3s0sp9yhcw7tu2n3nlw9x6ulghyd2zgc857tnzme2zpr3vn24zhtm2rjduv9a5zxlmzz404n7l0k69gmu4tfn2g3vpcn03rhz63e3l92fn8gra37tyly7utvgveswl20vz23pu84rc2nyqess38wvlgr2xzyhgj232ne5qutpe6ql6ghzetdy7pfzcmdzd5gd5dnwk25fwv7nnzmnty7u5ax3nzzgr6pdc905ckpd0s9v2cvn7e03qm7r46e5ngax536ywz7zxjptymm90px0rhvmqtwvttuy6d7degly023lqvskclk6mezyt69dwu6c4tfzrjgq4uuh5xa9m5dclgatykgtrrw268qe5pldfkx73f2kd5yyy2tjpjql92pa6tsk2nh2h88q23nee9z379het4akl6haqmuwf9d0nl0susg4tnxyk'
 const SEED_FINGERPRINT = '21ed3d7882c7e37fe012b54a6408048048cb09782d4b2938617da793ccd27815'
 
-async function launchProfile(userDataDir: string): Promise<BrowserContext> {
+async function launchProfile(
+  userDataDir: string,
+  directory = extensionDir
+): Promise<BrowserContext> {
   return chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: true,
-    args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`]
+    args: [`--disable-extensions-except=${directory}`, `--load-extension=${directory}`]
   })
 }
 
@@ -221,11 +228,15 @@ test('provisions a Ledger Zcash account into Storage V2 through the real backgro
 
 test('adds Zcash to an existing Ledger EVM account at the selected birthday height', async () => {
   test.setTimeout(120_000)
+  const ledgerProfile = process.env.E2E_LEDGER_BUILD_PROFILE
+  const ledgerDir = ledgerProfile
+    ? resolveExtensionDir(ledgerProfile, ['chain.zcash', 'chain.evm'])
+    : extensionDir
   const userDataDir = await mkdtemp(path.join(tmpdir(), 'noir-ledger-add-zcash-'))
   let context: BrowserContext | undefined
 
   try {
-    context = await launchProfile(userDataDir)
+    context = await launchProfile(userDataDir, ledgerDir)
     const extensionId = await extensionIdFor(context)
     const popup = await openExtensionPage(context, extensionId)
     await waitForBackgroundWalletInitialization(popup)
