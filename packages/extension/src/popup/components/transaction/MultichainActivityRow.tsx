@@ -389,6 +389,9 @@ export function MultichainActivityRow({
   const accessibleTitle =
     item.kind === 'contract-call' && interaction?.family === 'evm' ? 'Contract call' : text.title
   const showChanges = observed && summaryChange !== undefined
+  const hideEmptyNearAmount =
+    item.snapshot?.nearAction !== undefined ||
+    (interaction?.family === 'near' && item.snapshot?.primaryAmount === undefined)
   const subtitle =
     interaction?.family === 'evm' && interaction.targetAddress
       ? `${resolvedNetworkName} · ${getActivityAddressAlias(chainId, interaction.targetAddress) ?? formatSortAddress(interaction.targetAddress)}`
@@ -447,7 +450,7 @@ export function MultichainActivityRow({
                 <span className="max-w-16 shrink-0 truncate">{summaryChange.symbol}</span>
               </p>
             </div>
-          ) : primary || (!observed && item.status !== 'failed') ? (
+          ) : primary || (!hideEmptyNearAmount && !observed && item.status !== 'failed') ? (
             <p
               className={cn(
                 'flex items-center justify-end gap-1 break-all font-sans text-sm font-medium tabular-nums',

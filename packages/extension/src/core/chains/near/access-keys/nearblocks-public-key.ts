@@ -7,6 +7,10 @@ const ORIGIN = {
   testnet: 'https://api-testnet.nearblocks.io'
 } as const
 
+export function nearBlocksApiOrigin(network: keyof typeof ORIGIN): string {
+  return ORIGIN[network]
+}
+
 const TX_HASH = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/
 
 export interface NearMlDsaPublicKeyLookup {

@@ -1,28 +1,12 @@
 import type { ReactNode } from 'react'
 import nearAccessKeyEditIcon from '@/images/near-access-key-edit.svg'
 import nearAccessKeyRevokeIcon from '@/images/near-access-key-revoke.svg'
-import { parseNearAnyPublicKey } from '@/core/chains/near/keys/public-key'
 import { useTranslation } from '@/i18n'
 import { Skeleton } from '@/popup/components/ui/skeleton'
+import { displayNearAccessKey } from './display-near-access-key'
 import type { NearAccessKeyBadge } from './types'
 
-const FULL_KEY_BODY_LIMIT = 90
-
-export function displayNearAccessKey(value: string): string {
-  if (value.startsWith('ml-dsa-65:')) {
-    try {
-      const parsed = parseNearAnyPublicKey(value)
-      if (parsed.scheme === 'ml-dsa-65') return parsed.publicKeyHash
-    } catch {
-      // A value that is not a real public key keeps the length cap below.
-    }
-  }
-  const splitAt = value.indexOf(':')
-  const body = splitAt >= 0 ? value.slice(splitAt + 1) : value
-  if (body.length <= FULL_KEY_BODY_LIMIT) return value
-  const prefix = splitAt >= 0 ? value.slice(0, splitAt + 1) : ''
-  return `${prefix}${body.slice(0, 4)}...${body.slice(-2)}`
-}
+export { displayNearAccessKey }
 
 export function NearAccessKeyCard({
   label,

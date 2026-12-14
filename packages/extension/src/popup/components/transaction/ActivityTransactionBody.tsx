@@ -187,7 +187,7 @@ export function ActivityTransactionHero({ view }: { readonly view: ActivityTrans
             symbol={view.amount.symbol}
           />
         </div>
-      ) : view.showChanges || view.interaction ? null : (
+      ) : view.showChanges || view.interaction || view.item.snapshot?.nearAction ? null : (
         <p className="max-w-full break-all font-sans text-3xl font-bold">—</p>
       )}
     </div>
@@ -875,6 +875,16 @@ export function ActivityTransactionBody({
         )}
         {!view.isShieldMove && <ActivityTransactionStatus view={view} />}
         <ActivityTransactionParties view={view} />
+        {view.item.snapshot?.nearAction?.publicKey ? (
+          <DetailRow label="Public key">
+            <span
+              className="max-w-[220px] break-all text-right font-mono text-sm"
+              title={view.item.snapshot.nearAction.publicKey}
+            >
+              {view.item.snapshot.nearAction.publicKey}
+            </span>
+          </DetailRow>
+        ) : null}
         <ActivityTransactionFee view={view} />
         {view.isShieldMove && <ActivityTransactionStatus view={view} />}
         <ActivityTransactionReferences

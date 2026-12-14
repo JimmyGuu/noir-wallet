@@ -144,6 +144,11 @@ export interface TransactionIntentSnapshot {
     readonly methodSelector?: string
     readonly unsignedTransaction?: TransactionEvmUnsignedTransaction
   }>
+  readonly nearAction?: Readonly<{
+    readonly schemaVersion: 1
+    readonly action: 'add-key' | 'delete-key'
+    readonly publicKey?: string
+  }>
 }
 
 export type TransactionSegmentTarget =

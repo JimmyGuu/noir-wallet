@@ -232,6 +232,26 @@ function solanaSignature(item: ActivityItem): string | null {
   return item.id.startsWith(prefix) ? item.id.slice(prefix.length) : null
 }
 
+function isNearRpcHistoryItem(item: ActivityItem): boolean {
+  return (
+    item.source === 'rpc' &&
+    item.segments.some(
+      segment => segment.target.kind === 'onchain' && segment.target.chainId.startsWith('near:')
+    )
+  )
+}
+
+function retainedAfterNearRpcRefresh(
+  items: readonly ActivityItem[],
+  refreshedMode: 'main' | 'private'
+): readonly ActivityItem[] {
+  return items.filter(item => {
+    if (!isNearRpcHistoryItem(item)) return true
+    const isPrivate = item.accountMode === 'private'
+    return refreshedMode === 'private' ? !isPrivate : isPrivate
+  })
+}
+
 function withNearPrivateAccountMode(items: readonly ActivityItem[]): readonly ActivityItem[] {
   return Object.freeze(
     items.map(item =>
@@ -653,6 +673,7 @@ export function createBackgroundActivityCoordinator(
     try {
       const mainItems = await nearHistory.readAddressActivity({ scope, address })
       onHistoryRead?.(scope, nearNetwork.chainId, 'main')
+      let retained = retainedAfterNearRpcRefresh(fallbackItems, 'main')
       let privateItems: readonly ActivityItem[] = []
       if (privateAddress) {
         try {
@@ -660,6 +681,7 @@ export function createBackgroundActivityCoordinator(
             await nearHistory.readAddressActivity({ scope, address: privateAddress })
           )
           onHistoryRead?.(scope, nearNetwork.chainId, 'private')
+          retained = retainedAfterNearRpcRefresh(retained, 'private')
         } catch (error) {
           logger.warn(
             `NEAR private activity refresh failed: ${error instanceof Error ? error.name : 'UnknownError'}`,
@@ -670,7 +692,7 @@ export function createBackgroundActivityCoordinator(
         }
       }
       return mergeActivityHistoryItems(
-        fallbackItems,
+        retained,
         [...mainItems, ...privateItems],
         ACTIVITY_HISTORY_CACHE_ITEM_LIMIT
       )

@@ -1265,6 +1265,56 @@ test.describe('Activity read model', () => {
     }
   })
 
+  test('keeps a wallet NEAR swap ahead of an indexer swap with the same origin hashes', () => {
+    const hashes = ['FSR2nearOrigin', 'GiZynearOrigin', '63eznearOrigin']
+    const segments = source =>
+      hashes.map((hash, index) => ({
+        id: `${source}:origin:${index}`,
+        role: 'origin',
+        target: { kind: 'onchain', chainId: nearChainId },
+        status: 'final',
+        evidence: { transactionHash: hash }
+      }))
+    const snapshot = {
+      schemaVersion: 1,
+      direction: 'outgoing',
+      primaryAmount: { assetId: `${nearChainId}/slip44:397`, amountRaw: '500' },
+      counterAmount: { assetId: nearUsdtAssetId, amountRaw: '10' }
+    }
+    const wallet = {
+      id: 'transaction:near-batch-swap',
+      source: 'wallet-v2',
+      scope,
+      kind: 'swap',
+      status: 'final',
+      snapshot,
+      segments: segments('wallet'),
+      completeness: 'complete',
+      createdAt: 2_000,
+      updatedAt: 2_000
+    }
+    const indexed = {
+      ...wallet,
+      id: 'rpc:near:63eznearOrigin',
+      source: 'rpc',
+      segments: segments('rpc'),
+      createdAt: 2_100,
+      updatedAt: 2_100
+    }
+    const model = buildActivityReadModel({
+      scope,
+      localGraphs: [],
+      supplementalItems: [indexed, wallet]
+    })
+
+    expect(model.items).toHaveLength(1)
+    expect(model.items[0]).toMatchObject({
+      id: 'transaction:near-batch-swap',
+      source: 'wallet-v2'
+    })
+    expect(parseActivityReadModel(model).items.map(item => item.id)).toEqual([wallet.id])
+  })
+
   test('keeps the destination receipt beside a local cross-chain transfer', () => {
     const transfer = graph()
     const destinationId = parseTransactionSegmentId(`${transfer.root.id}:destination`)

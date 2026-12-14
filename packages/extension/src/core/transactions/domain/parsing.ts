@@ -40,6 +40,7 @@ const RAW_AMOUNT_PATTERN = new RegExp(
 )
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/
 const EVM_UNSIGNED_INPUT_LIMIT = 2 + 128 * 1024 * 2
+const NEAR_ACTION_PUBLIC_KEY_LIMIT = 4_096
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -245,7 +246,8 @@ export function parseTransactionIntentSnapshot(value: unknown): TransactionInten
         'recipient',
         'protocol',
         'shield',
-        'evm'
+        'evm',
+        'nearAction'
       ]
     ) ||
     value.schemaVersion !== 1 ||
@@ -403,8 +405,39 @@ export function parseTransactionIntentSnapshot(value: unknown): TransactionInten
               ...(unsignedTransaction === undefined ? {} : { unsignedTransaction })
             })
           })()
-        })
+        }),
+    ...(value.nearAction === undefined ? {} : { nearAction: parseNearAction(value.nearAction) })
   })
+}
+
+function parseNearAction(value: unknown): NonNullable<TransactionIntentSnapshot['nearAction']> {
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ['schemaVersion', 'action'], ['publicKey']) ||
+    value.schemaVersion !== 1 ||
+    (value.action !== 'add-key' && value.action !== 'delete-key')
+  ) {
+    throw new Error('Invalid NEAR action intent')
+  }
+  if (value.publicKey !== undefined && !isNearActionPublicKey(value.publicKey)) {
+    throw new Error('Invalid NEAR action intent')
+  }
+  const action = value.action === 'add-key' ? 'add-key' : 'delete-key'
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    action,
+    ...(isNearActionPublicKey(value.publicKey) ? { publicKey: value.publicKey } : {})
+  })
+}
+
+function isNearActionPublicKey(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= NEAR_ACTION_PUBLIC_KEY_LIMIT &&
+    value.trim() === value &&
+    !CONTROL_CHARACTERS.test(value)
+  )
 }
 
 function parseFailure(value: unknown): TransactionFailure {

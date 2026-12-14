@@ -37,6 +37,7 @@ import type {
   ConfidentialWithdrawRow
 } from '@/core/services/confidential-funding'
 import { getActivityInteractionPresentation } from '@/popup/services/activity-interaction-adapters'
+import { displayNearAccessKey } from '@/popup/components/near/access-keys/display-near-access-key'
 import { getActivityAddressAlias } from '@/popup/services/activity-address-alias'
 import {
   getActivityAction,
@@ -745,12 +746,23 @@ function isSignedOrderOrigin(segment: ActivitySegment): boolean {
   )
 }
 
+const NEAR_ACTIVITY_PUBLIC_KEY_BODY_LIMIT = 6
+
+function nearActivityActionTitle(item: ActivityItem): 'Add Key' | 'Delete Key' | undefined {
+  const action = item.snapshot?.nearAction?.action
+  if (action === 'add-key') return 'Add Key'
+  if (action === 'delete-key') return 'Delete Key'
+  return undefined
+}
+
 export function getActivityDetailTitle(
   item: ActivityItem,
   interactionTitle?: string,
   perspective: ActivityPerspective = {},
   route?: ActivitySwapPresentation | null
 ): string {
+  const nearActionTitle = nearActivityActionTitle(item)
+  if (nearActionTitle) return nearActionTitle
   if (isPublicSendToShield(item, perspective, route)) return 'Send to shield'
   if (item.snapshot?.shield) {
     return getActivityAction(item, perspective, route).label
@@ -1301,6 +1313,16 @@ export function getActivityRowTextPresentation(
   chainMetadata?: ReadonlyMap<string, ActivityChainMetadata>,
   labels = zcashFundingLabels
 ): ActivityRowTextPresentation {
+  const nearActionTitle = nearActivityActionTitle(item)
+  if (nearActionTitle) {
+    const publicKey = item.snapshot?.nearAction?.publicKey
+    return {
+      title: nearActionTitle,
+      subtitle: publicKey
+        ? displayNearAccessKey(publicKey, NEAR_ACTIVITY_PUBLIC_KEY_BODY_LIMIT)
+        : networkName
+    }
+  }
   const interaction = getActivityInteractionPresentation(item, chainId)
   const title = interaction?.title ?? getActivityTitle(item, chainId, perspective, route)
   const symbol = formatSymbol(primarySymbol)

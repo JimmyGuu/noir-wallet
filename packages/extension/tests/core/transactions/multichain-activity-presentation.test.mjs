@@ -1211,4 +1211,66 @@ test.describe('Multichain Activity presentation', () => {
       iconUrl: wrappedIcon
     })
   })
+
+  test('labels NEAR key actions and app interactions', () => {
+    const nearItem = (snapshot) => ({
+      id: 'rpc:near:row',
+      source: 'rpc',
+      scope: { keyDomainId: 'wallet:activity', accountId: 'account:activity' },
+      kind: 'contract-call',
+      status: 'final',
+      snapshot,
+      segments: [
+        {
+          id: 'rpc:near:row:origin',
+          role: 'origin',
+          target: { kind: 'onchain', chainId: 'near:mainnet' },
+          status: 'final',
+          evidence: { transactionHash: 'near-key' }
+        }
+      ],
+      completeness: 'complete',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    const addKey = nearItem({
+      schemaVersion: 1,
+      direction: 'self',
+      nearAction: {
+        schemaVersion: 1,
+        action: 'add-key',
+        publicKey: 'ed25519:AqMkGCSgKTJ59C4pHEMPp9Ppkc3oHN5hrR1zEQqGETxy'
+      }
+    })
+    const deleteKey = nearItem({
+      schemaVersion: 1,
+      direction: 'self',
+      nearAction: {
+        schemaVersion: 1,
+        action: 'delete-key',
+        publicKey: 'ed25519:BdMkGCSgKTJ59C4pHEMPp9Ppkc3oHN5hrR1zEQqGETxy'
+      }
+    })
+    const appInteraction = nearItem({
+      schemaVersion: 1,
+      direction: 'contract',
+      recipient: { chainId: 'near:mainnet', address: 'usdt.tether-token.near' }
+    })
+
+    expect(getActivityRowTextPresentation(addKey, undefined, undefined, 'NEAR', 'near:mainnet')).toEqual({
+      title: 'Add Key',
+      subtitle: 'ed25519:Aq...GETxy'
+    })
+    expect(getActivityDetailTitle(addKey, 'App Interaction')).toBe('Add Key')
+    expect(getActivityRowTextPresentation(deleteKey, undefined, undefined, 'NEAR', 'near:mainnet')).toEqual({
+      title: 'Delete Key',
+      subtitle: 'ed25519:Bd...GETxy'
+    })
+    expect(
+      getActivityRowTextPresentation(appInteraction, undefined, undefined, 'NEAR', 'near:mainnet')
+    ).toEqual({
+      title: 'App Interaction',
+      subtitle: 'Contract: usdt.tether-token.near'
+    })
+  })
 })
