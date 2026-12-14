@@ -461,6 +461,12 @@ for (const [directGroup, historyRoute, statusRoute] of [
     assert.deepEqual(calls.slice(2), [
       ['direct', `${local.rpcUrl}/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTransaction`]
     ])
+    t.mock.method(globalThis.chrome.storage.local, 'get', async () => {
+      throw new Error('storage unavailable')
+    })
+    assert.equal((await lookupTransaction(local, TXID, undefined, category)).status, 'notfound')
+    assert.equal((await lookupTransaction(rpc, TXID, undefined, category)).status, 'error')
+    assert.deepEqual(calls.slice(3), [calls[2]])
   })
 }
 

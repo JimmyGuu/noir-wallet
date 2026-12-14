@@ -321,6 +321,10 @@ export function classifyNymRequest(request: NymClassifiableRequest): NymRouteDec
   }
   const kind = requestKind(url, request)
   if (kind === null) return { route: 'direct', reason: 'out-of-scope' }
+  return nymRouteForKind(url, kind)
+}
+
+export function nymRouteForKind(url: URL, kind: NymRequestKind): NymRouteDecision {
   // The tunnel carries HTTPS to hosts its exit can reach.
   if (url.protocol !== 'https:') return { route: 'direct', reason: 'not-https' }
   if (isLocalHost(url.hostname.replace(/\.$/, ''))) return { route: 'direct', reason: 'local-host' }

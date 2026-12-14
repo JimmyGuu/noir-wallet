@@ -15,7 +15,7 @@ import {
   type NymRelayResponse
 } from '../core/nym/private-fetch-relay.ts'
 import { traceNymRequest } from '../core/nym/route-log.ts'
-import { classifyNymRequest } from '../core/nym/route-policy.ts'
+import { nymRouteForKind } from '../core/nym/route-policy.ts'
 import { readNymRouting } from '../infrastructure/chains/nym-private-broadcast-preferences.ts'
 import { FetchHttpError, fetchJsonWithTimeout, jsonRequestInit } from './fetch-utils.ts'
 import type { NetworkConfig } from '@/config/networks'
@@ -90,22 +90,21 @@ async function readNymRoute(category: NymRouteCategory): Promise<ZcashRpcRoute> 
   return { routed: true }
 }
 
-async function transactionHeightTransport(category: NymRouteCategory) {
-  if (!isRoutableCategory(category)) return { fetcher: nymDirectFetch, timeoutMs: RPC_TIMEOUT_MS }
+async function transactionHeightTransport(rpcUrl: string, category: NymRouteCategory) {
+  const decision = nymRouteForKind(new URL(rpcUrl), category)
+  if (decision.route === 'direct' || !isRoutableCategory(category)) {
+    return { fetcher: nymDirectFetch, timeoutMs: RPC_TIMEOUT_MS }
+  }
   const routing = await readNymRouting()
-  const group = NYM_CATEGORY_GROUPS[category]
   const fetcher = createNymRoutedFetch(nymDirectFetch, {
-    classify: request => {
-      const decision = classifyNymRequest(request)
-      return decision.route === 'direct' ? decision : { ...decision, kind: category, group }
-    },
+    classify: () => decision,
     readRouting: async () => routing,
     tunnelFetch: nymPrivateFetch,
     trace: traceNymRequest
   })
   return {
     fetcher,
-    timeoutMs: rpcTimeoutMs(routing.enabled && routing.groups[group], RPC_TIMEOUT_MS)
+    timeoutMs: rpcTimeoutMs(routing.enabled && routing.groups[decision.group], RPC_TIMEOUT_MS)
   }
 }
 
@@ -278,7 +277,7 @@ export async function lookupTransaction(
   try {
     if (!rpc.nodeRpcUrl) {
       if (signal?.aborted) throw signal.reason
-      const { fetcher, timeoutMs } = await transactionHeightTransport(category)
+      const { fetcher, timeoutMs } = await transactionHeightTransport(rpc.rpcUrl, category)
       const height = await fetchTransactionHeight(rpc.rpcUrl, txid, signal, fetcher, timeoutMs)
       if (height === null) return { status: 'notfound' }
       if (height === 0) return { status: 'mempool' }
