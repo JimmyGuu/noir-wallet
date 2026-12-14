@@ -53,6 +53,7 @@ import {
   type NearAccessKeyLabelEntry,
   type NearAccessKeyLabelScope
 } from '@/core/chains/near/access-keys/labels'
+import { RevokeConfirmBody } from './NearAccessKeyDialogs'
 import { NearAccessKeysScreen } from './NearAccessKeysScreen'
 import { SecretReveal } from './SecretReveal'
 import { useNearAccessKeyRoute } from './use-near-access-key-route'
@@ -143,6 +144,7 @@ function NearAccessKeysLoaded({
   const { copyToClipboard, showToast, copyFailed } = useCopyToClipboard()
   const [load, setLoad] = useState<ListLoad>({ status: 'loading' })
   const [sheet, setSheet] = useState<SheetState>({ status: 'closed' })
+  const [revokeAcknowledged, setRevokeAcknowledged] = useState(false)
   const labelScope = useMemo<NearAccessKeyLabelScope>(
     () => ({ network, walletId, accountId }),
     [network, walletId, accountId]
@@ -486,6 +488,8 @@ function NearAccessKeysLoaded({
     onTitleChange: setAddTitleKey,
     onBackChange: rememberBack,
     onClose: closeSheet,
+    revokeAcknowledged,
+    onRevokeAcknowledged: setRevokeAcknowledged,
     onRevokeConfirmed: () => {
       if (sheet.status !== 'revoke-confirm') return
       setSheet({
@@ -557,6 +561,7 @@ function NearAccessKeysLoaded({
           onRevoke={publicKey => {
             const card = openCard(publicKey)
             if (!card || !card.showRevoke || card.revokeDisabled) return
+            setRevokeAcknowledged(false)
             setSheet({ status: 'revoke-confirm', card })
           }}
           onSetPrimary={publicKey => {
@@ -777,12 +782,16 @@ function sheetBody(
     readonly onBackChange: (back: (() => void) | null) => void
     readonly onClose: () => void
     readonly onRevokeConfirmed: () => void
+    readonly revokeAcknowledged: boolean
+    readonly onRevokeAcknowledged: (value: boolean) => void
   }
 ): ReactNode {
   if (sheet.status === 'revoke-confirm') {
     return (
-      <RevokeConfirm
+      <RevokeConfirmBody
         card={sheet.card}
+        acknowledged={input.revokeAcknowledged}
+        onAcknowledged={input.onRevokeAcknowledged}
         onCancel={input.onClose}
         onConfirm={input.onRevokeConfirmed}
       />
@@ -829,33 +838,4 @@ function sheetBody(
     )
   }
   return undefined
-}
-
-function RevokeConfirm({
-  card,
-  onCancel,
-  onConfirm
-}: {
-  readonly card: NearAccessKeyCardModel
-  readonly onCancel: () => void
-  readonly onConfirm: () => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-foreground">{t('nearAccessKey.revokeConfirmBody')}</p>
-      <p className="text-sm text-danger">{t('nearAccessKey.revokeConfirmWarning')}</p>
-      {card.otherWalletPrimary ? (
-        <p className="text-sm text-muted">{t('nearAccessKey.otherWalletPrimaryWarning')}</p>
-      ) : null}
-      <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="outline" className="h-[45px]" onClick={onCancel}>
-          {t('nearAccessKey.cancel')}
-        </Button>
-        <Button type="button" variant="destructive" className="h-[45px]" onClick={onConfirm}>
-          {t('nearAccessKey.removeKey')}
-        </Button>
-      </div>
-    </div>
-  )
 }

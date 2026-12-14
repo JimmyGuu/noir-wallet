@@ -65,6 +65,7 @@ export function NearAccessKeysScreen({
               key={card.publicKey}
               card={card}
               label={labels?.[card.publicKey] ?? ''}
+              pinned={card.recovery?.pinned === true}
               onEditLabel={onEditLabel ? () => onEditLabel(card.publicKey) : undefined}
               onRevealPrivateKey={() => onRevealPrivateKey(card.publicKey)}
               onRevealPhrase={() => onRevealPhrase(card.publicKey)}
@@ -150,6 +151,7 @@ function appKeyLabel(card: NearAccessKeyCardModel, t: Translator): string {
 function AccessKeyRow({
   card,
   label,
+  pinned = false,
   onEditLabel,
   onRevealPrivateKey,
   onRevealPhrase,
@@ -158,6 +160,7 @@ function AccessKeyRow({
 }: {
   readonly card: NearAccessKeyCardModel
   readonly label: string
+  readonly pinned?: boolean
   readonly onEditLabel?: () => void
   readonly onRevealPrivateKey?: () => void
   readonly onRevealPhrase?: () => void
@@ -176,6 +179,7 @@ function AccessKeyRow({
       revokeDisabled={card.revokeDisabled}
       showSetPrimary={card.showSetPrimary}
       setPrimaryDisabled={card.setPrimaryDisabled}
+      pinned={pinned}
       onRevealPrivateKey={onRevealPrivateKey}
       onRevealPhrase={onRevealPhrase}
       onRevoke={onRevoke}

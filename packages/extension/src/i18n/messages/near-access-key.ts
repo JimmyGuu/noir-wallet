@@ -73,6 +73,21 @@ export const nearAccessKeyMessages = {
     '계속 사용하려는 복구 수단에 이 액세스 키가 연결되어 있지 않은지 확인하세요. 제거하면 더 이상 작동하지 않습니다.',
     '請確認這把金鑰沒有連到你之後還想使用的恢復方式。移除後那些方式將無法使用。'
   ],
+  revokeAckPhrase: [
+    'I understand that removing this key means its recovery phrase can no longer be used to import this account.',
+    '이 키를 제거하면 연결된 복구 문구로 이 계정을 다시 가져올 수 없다는 점을 이해했습니다.',
+    '我了解移除此金鑰後，其恢復助記詞將無法再用於匯入此帳戶。'
+  ],
+  revokeAckPhraseSibling: [
+    'I understand that removing this key revokes only this key. Its recovery phrase can still import this account through the other key.',
+    '이 키만 제거되며, 복구 문구는 다른 키로 이 계정을 계속 가져올 수 있다는 점을 이해했습니다.',
+    '我了解這只會移除此金鑰。其恢復助記詞仍可透過另一把金鑰匯入此帳戶。'
+  ],
+  revokeAckPrivateKey: [
+    'I understand that removing this key means this private key can no longer be used to import this account.',
+    '이 키를 제거하면 이 개인 키로 이 계정을 다시 가져올 수 없다는 점을 이해했습니다.',
+    '我了解移除此金鑰後，此私鑰將無法再用於匯入此帳戶。'
+  ],
   removeKey: ['Remove Key', '키 제거', '移除金鑰'],
   primaryUnavailable: [
     'This account needs an existing full-access key on this device to add a key.',

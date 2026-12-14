@@ -35,6 +35,18 @@ export interface NearAccessKeyActionModel {
   readonly disabled: boolean
 }
 
+export type NearAccessKeyRevokeAck =
+  | 'revokeAckPhrase'
+  | 'revokeAckPhraseSibling'
+  | 'revokeAckPrivateKey'
+
+export type NearAccessKeyRecovery =
+  | { readonly pinned: true; readonly ack: NearAccessKeyRevokeAck }
+  | {
+      readonly pinned: false
+      readonly ack: Exclude<NearAccessKeyRevokeAck, 'revokeAckPhraseSibling'>
+    }
+
 export interface NearAccessKeyCardModel {
   readonly publicKey: string
   readonly scheme: ParsedNearAccessKeyView['scheme']
@@ -46,6 +58,7 @@ export interface NearAccessKeyCardModel {
   readonly revealPrivateKey: boolean
   readonly revealPhrase: boolean
   readonly hasRecoveryPhrase: boolean
+  readonly recovery: NearAccessKeyRecovery | null
   readonly showRevoke: boolean
   readonly revokeDisabled: boolean
   readonly showSetPrimary: boolean
@@ -285,6 +298,7 @@ function cardModel(
     revealPrivateKey,
     revealPhrase:
       revealPrivateKey && phraseAvailable(view, keySource, view.hasRecoveryPhrase === true),
+    recovery: recoveryFor(view, list.views, keySource),
     showRevoke: !readOnly && view.permission === 'full-access' && view.revoke.allowed,
     revokeDisabled: false,
     showSetPrimary: !view.primary && setPrimary !== undefined,
@@ -299,14 +313,72 @@ function cardModel(
   }
 }
 
+function recoveryFor(
+  view: ParsedNearAccessKeyView,
+  views: readonly ParsedNearAccessKeyView[],
+  keySource: KeySource | undefined
+): NearAccessKeyRecovery | null {
+  if (isWalletPhraseKey(view, keySource)) {
+    const siblingOnChain = views.some(
+      other =>
+        other.publicKey !== view.publicKey &&
+        other.permission === 'full-access' &&
+        other.presence === 'on-chain' &&
+        isWalletPhraseKey(other, keySource)
+    )
+    return {
+      pinned: true,
+      ack: siblingOnChain ? 'revokeAckPhraseSibling' : 'revokeAckPhrase'
+    }
+  }
+  if (keySource === 'private-key' && view.signer?.kind === 'derived') {
+    return { pinned: true, ack: 'revokeAckPrivateKey' }
+  }
+  if (view.signer?.kind === 'attached' && view.hasRecoveryPhrase === true) {
+    return { pinned: false, ack: 'revokeAckPhrase' }
+  }
+  if (
+    view.signer?.kind === 'attached' &&
+    view.signer.origin === 'imported' &&
+    view.hasRecoveryPhrase !== true
+  ) {
+    return { pinned: false, ack: 'revokeAckPrivateKey' }
+  }
+  return null
+}
+
+function isWalletPhraseKey(
+  view: ParsedNearAccessKeyView,
+  keySource: KeySource | undefined
+): boolean {
+  return (
+    keySource === 'software' && view.signer?.kind === 'derived' && view.hasRecoveryPhrase === true
+  )
+}
+
 function sortFullAccessKeys(
   cards: readonly NearAccessKeyCardModel[]
+): readonly NearAccessKeyCardModel[] {
+  const pinned = cards.filter(card => card.recovery?.pinned === true)
+  const unpinned = cards.filter(card => card.recovery?.pinned !== true)
+  const unpinnedPrimary = unpinned.filter(card => card.badge === 'primary')
+  const unpinnedRest = unpinned.filter(card => card.badge !== 'primary')
+  return [
+    ...orderAccessKeyCards(pinned, true),
+    ...unpinnedPrimary,
+    ...orderAccessKeyCards(unpinnedRest, false)
+  ]
+}
+
+function orderAccessKeyCards(
+  cards: readonly NearAccessKeyCardModel[],
+  honorPrimary: boolean
 ): readonly NearAccessKeyCardModel[] {
   const byKey = new Map(cards.map(card => [card.publicKey, card]))
   return orderNearAccessKeyPublicKeys(
     cards.map(card => ({
       publicKey: card.publicKey,
-      primary: card.badge === 'primary',
+      primary: honorPrimary && card.badge === 'primary',
       addedAt: card.addedAt,
       onDevice: card.presence !== 'not-on-device'
     }))

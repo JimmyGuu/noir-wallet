@@ -10,11 +10,15 @@ import { submitNearAccessKeySetPrimary } from '@/popup/pages/near/access-keys/ac
 import type { ParsedNearAccessKeyList } from '@/popup/pages/near/access-keys/access-key-client'
 import {
   nearAccessKeysScreen,
-  watchNearAccessKeySecrets
+  watchNearAccessKeySecrets,
+  type NearAccessKeyCardModel
 } from '@/popup/pages/near/access-keys/access-key-screen'
 import { ExportKeySecret } from '@/popup/pages/near/access-keys/ExportKeySecret'
 import { NearAccessKeysScreen } from '@/popup/pages/near/access-keys/NearAccessKeysScreen'
-import { SetPrimaryDialogBody } from '@/popup/pages/near/access-keys/NearAccessKeyDialogs'
+import {
+  RevokeConfirmBody,
+  SetPrimaryDialogBody
+} from '@/popup/pages/near/access-keys/NearAccessKeyDialogs'
 
 const ledgerKey = 'ed25519:4fA2example9k'
 const exportSecret = 'ed25519:export-fixture-secret'
@@ -450,6 +454,281 @@ test('hiding the export page clears the private key', () => {
   assert.equal(hidden.includes(exportSecret), false)
   stop()
 })
+
+const PHRASE_ACK =
+  'I understand that removing this key means its recovery phrase can no longer be used to import this account.'
+const SIBLING_ACK =
+  'I understand that removing this key revokes only this key. Its recovery phrase can still import this account through the other key.'
+const PRIVATE_KEY_ACK =
+  'I understand that removing this key means this private key can no longer be used to import this account.'
+
+test('a wallet phrase key stays pinned above later keys', () => {
+  const phrase = 'ed25519:walletphrase'
+  const attached = 'ed25519:attachedgen'
+  const later = 'ed25519:laterplain1'
+  const absent = 'ed25519:absentkey01'
+  const views = (phrasePrimary: boolean): ParsedNearAccessKeyList['views'] => [
+    view({ publicKey: later, addedAt: 200 }),
+    view({
+      publicKey: absent,
+      presence: 'not-on-device',
+      signer: null,
+      actions: ['revoke'],
+      addedAt: null
+    }),
+    view({
+      publicKey: attached,
+      signer: { kind: 'attached', origin: 'generated' },
+      addedAt: 40,
+      primary: !phrasePrimary
+    }),
+    view({
+      publicKey: phrase,
+      hasRecoveryPhrase: true,
+      addedAt: 300,
+      primary: phrasePrimary
+    })
+  ]
+  const expected = [phrase, attached, later, absent]
+  const phrasePrimary = nearAccessKeysScreen({
+    list: list({ views: views(true) }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  const attachedPrimary = nearAccessKeysScreen({
+    list: list({ views: views(false) }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  assert.deepEqual(
+    phrasePrimary.fullAccess.map(card => card.publicKey),
+    expected
+  )
+  assert.deepEqual(
+    attachedPrimary.fullAccess.map(card => card.publicKey),
+    expected
+  )
+  const html = accessKeyScreenMarkup(phrasePrimary)
+  assert.equal(html.split('border-warning').length - 1, 1)
+  assert.ok(html.indexOf('border-warning') < html.indexOf(phrase))
+  assert.ok(html.indexOf(phrase) < html.indexOf(attached))
+  assert.ok(html.indexOf(attached) < html.indexOf(later))
+  assert.ok(html.indexOf(later) < html.indexOf(absent))
+  assert.equal(html.includes('--color-warning'), true)
+})
+
+test('two on-chain wallet phrase keys warn that the phrase still imports', () => {
+  const primary = 'ed25519:phraseprim1'
+  const other = 'ed25519:phraseothr2'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({ publicKey: other, hasRecoveryPhrase: true, addedAt: 10 }),
+        view({ publicKey: primary, hasRecoveryPhrase: true, addedAt: 80, primary: true })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  assert.deepEqual(
+    screen.fullAccess.map(card => card.publicKey),
+    [primary, other]
+  )
+  const html = accessKeyScreenMarkup(screen)
+  assert.equal(html.split('border-warning').length - 1, 2)
+  const card = screen.fullAccess[1]
+  if (!card) throw new Error('Expected the second phrase key')
+  const closed = revokeConfirmMarkup(card, false)
+  const open = revokeConfirmMarkup(card, true)
+  assert.equal(closed.includes(SIBLING_ACK), true)
+  assert.equal(closed.includes(PHRASE_ACK), false)
+  assert.equal(removeKeyButton(closed).includes('disabled=""'), true)
+  assert.equal(open.includes(SIBLING_ACK), true)
+  assert.equal(removeKeyButton(open).includes('disabled=""'), false)
+})
+
+test('one on-chain wallet phrase key cannot import after revoke', () => {
+  const onChain = 'ed25519:onlyphrase1'
+  const local = 'ed25519:localsiblin'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({
+          publicKey: local,
+          hasRecoveryPhrase: true,
+          presence: 'not-added',
+          addedAt: 5
+        }),
+        view({
+          publicKey: onChain,
+          hasRecoveryPhrase: true,
+          primary: true,
+          addedAt: 20
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  assert.deepEqual(
+    screen.fullAccess.map(card => card.publicKey),
+    [onChain, local]
+  )
+  const card = screen.fullAccess[0]
+  if (!card) throw new Error('Expected the on-chain phrase key')
+  const closed = revokeConfirmMarkup(card, false)
+  const open = revokeConfirmMarkup(card, true)
+  assert.equal(closed.includes(PHRASE_ACK), true)
+  assert.equal(closed.includes(SIBLING_ACK), false)
+  assert.equal(removeKeyButton(closed).includes('disabled=""'), true)
+  assert.equal(open.includes(PHRASE_ACK), true)
+  assert.equal(removeKeyButton(open).includes('disabled=""'), false)
+})
+
+test('a private-key wallet pins its derived key and not an attached generated key', () => {
+  const derived = 'ed25519:pkderived1'
+  const attached = 'ed25519:pkattached'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({
+          publicKey: attached,
+          signer: { kind: 'attached', origin: 'generated' },
+          addedAt: 1
+        }),
+        view({ publicKey: derived, addedAt: 50 })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'private-key'
+  })
+  assert.deepEqual(
+    screen.fullAccess.map(card => card.publicKey),
+    [derived, attached]
+  )
+  const html = accessKeyScreenMarkup(screen)
+  assert.equal(html.split('border-warning').length - 1, 1)
+  assert.equal(html.includes('--color-warning'), true)
+  assert.ok(html.indexOf('border-warning') < html.indexOf(derived))
+  assert.ok(html.indexOf(derived) < html.indexOf(attached))
+  assert.equal(html.indexOf('border-warning', html.indexOf(derived)), -1)
+  const card = screen.fullAccess[0]
+  if (!card) throw new Error('Expected the derived private key')
+  const dialog = revokeConfirmMarkup(card, false)
+  assert.equal(dialog.includes(PRIVATE_KEY_ACK), true)
+  assert.equal(removeKeyButton(dialog).includes('disabled=""'), true)
+})
+
+test('an imported raw private key is not pinned and still gates removal', () => {
+  const imported = 'ed25519:imported01'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({
+          publicKey: imported,
+          signer: { kind: 'attached', origin: 'imported' },
+          hasRecoveryPhrase: false
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  const html = accessKeyScreenMarkup(screen)
+  assert.equal(html.includes('border-warning'), false)
+  assert.equal(html.includes('--color-warning'), false)
+  const card = screen.fullAccess[0]
+  if (!card) throw new Error('Expected the imported key')
+  const closed = revokeConfirmMarkup(card, false)
+  const open = revokeConfirmMarkup(card, true)
+  assert.equal(closed.includes(PRIVATE_KEY_ACK), true)
+  assert.equal(removeKeyButton(closed).includes('disabled=""'), true)
+  assert.equal(removeKeyButton(open).includes('disabled=""'), false)
+})
+
+test('a later recovery phrase is not pinned and still gates removal', () => {
+  const generated = 'ed25519:newphrase1'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({
+          publicKey: generated,
+          signer: { kind: 'attached', origin: 'generated' },
+          hasRecoveryPhrase: true
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  const html = accessKeyScreenMarkup(screen)
+  assert.equal(html.includes('border-warning'), false)
+  const card = screen.fullAccess[0]
+  if (!card) throw new Error('Expected the generated phrase key')
+  assert.equal(card.recovery?.pinned, false)
+  const closed = revokeConfirmMarkup(card, false)
+  const open = revokeConfirmMarkup(card, true)
+  assert.equal(closed.includes(PHRASE_ACK), true)
+  assert.equal(closed.includes(SIBLING_ACK), false)
+  assert.equal(removeKeyButton(closed).includes('disabled=""'), true)
+  assert.equal(removeKeyButton(open).includes('disabled=""'), false)
+})
+
+test('a key that is not recovery material revokes without a checkbox', () => {
+  const ledger = nearAccessKeysScreen({
+    list: list(),
+    displayName: 'Alice',
+    keySource: 'ledger'
+  })
+  const plain = nearAccessKeysScreen({
+    list: list({ views: [view({ publicKey: 'ed25519:plainkey01' })] }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  for (const card of [ledger.fullAccess[0], plain.fullAccess[0]]) {
+    if (!card) throw new Error('Expected a key')
+    assert.equal(card.recovery, null)
+    const html = revokeConfirmMarkup(card, false)
+    assert.equal(html.includes('role="checkbox"'), false)
+    assert.equal(html.includes(PHRASE_ACK), false)
+    assert.equal(html.includes(SIBLING_ACK), false)
+    assert.equal(html.includes(PRIVATE_KEY_ACK), false)
+    assert.equal(removeKeyButton(html).includes('disabled=""'), false)
+  }
+})
+
+function accessKeyScreenMarkup(screen: ReturnType<typeof nearAccessKeysScreen>): string {
+  return markup(
+    createElement(NearAccessKeysScreen, {
+      screen,
+      onRevealPrivateKey: () => undefined,
+      onRevealPhrase: () => undefined,
+      onRevoke: () => undefined,
+      onSetPrimary: () => undefined,
+      onImport: () => undefined,
+      onAdd: () => undefined
+    })
+  )
+}
+
+function revokeConfirmMarkup(card: NearAccessKeyCardModel, acknowledged: boolean): string {
+  return markup(
+    createElement(RevokeConfirmBody, {
+      card,
+      acknowledged,
+      onAcknowledged: () => undefined,
+      onCancel: () => undefined,
+      onConfirm: () => undefined
+    })
+  )
+}
+
+function removeKeyButton(html: string): string {
+  const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
+  const match = buttons.find(button => button.includes('Remove Key'))
+  if (!match) throw new Error('Missing Remove Key button')
+  return match
+}
 
 function view(
   patch: Partial<ParsedNearAccessKeyList['views'][number]>
