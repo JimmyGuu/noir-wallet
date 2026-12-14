@@ -61,6 +61,7 @@ export interface JournalReplayOptions {
 }
 
 export interface WalletSnapshotOptions {
+  commitResync?: boolean
   allowDuringSyncSession?: boolean
   requireWrite?: boolean
   debugRequestId?: string
@@ -70,6 +71,16 @@ export interface SyncOwner {
   ownerId: string
   ownerStartedAt: number
 }
+
+export type ZcashRecoveryRange = { startHeight: number; endExclusive: number }
+
+export type ZcashAccountHistoryCoverage = {
+  birthdayHeight: number
+  ranges: ZcashRecoveryRange[]
+} & (
+  | { compatible: true; compatibilityReason?: never }
+  | { compatible: false; compatibilityReason: 'needsSync' | 'unverifiedSpendIndex' }
+)
 
 export type JournalSyncBatchResult =
   | { rangeStart: number; rangeEnd: number; journalSize: number }
@@ -370,6 +381,19 @@ export interface RPCSchema {
   'wallet.endSyncSession': {
     request: WalletRouted & SyncOwner
     response: boolean
+  }
+  'wallet.recoveryCheckpoint': {
+    request: WalletRouted & SyncOwner & { stage: 'prepare' | 'commit' }
+    response: boolean
+  }
+  'wallet.getAccountHistoryCoverage': {
+    request: WalletRouted & { accountIndex: number }
+    response: ZcashAccountHistoryCoverage
+  }
+  'wallet.extendAccountHistoryBatch': {
+    request: WalletRouted &
+      SyncOwner & { accountIndex: number; range: ZcashRecoveryRange; targetHeight: number }
+    response: 'applied' | 'incompatible'
   }
   'wallet.markDirty': {
     request: WalletRouted

@@ -519,6 +519,7 @@ const backgroundSource = ts.createSourceFile(
 
 test('a switch cannot report success or schedule sync after reselecting its account', async () => {
   const switchFunctions = [
+    'invalidateZcashRecoveryScope',
     'createZcashRecoveryScope',
     'captureAccountSwitchCompletion',
     'handleSwitchWalletAccount'
@@ -575,14 +576,14 @@ test('a switch cannot report success or schedule sync after reselecting its acco
     'active',
     ...Object.keys(dependencies),
     `
-    let zcashRecoveryScopeVersion = 0;
+    let zcashRecoveryScopeController = new AbortController();
     const networkRestartRequired = false, walletLockCleanupPending = false;
     ${compiled}
     return {
       switchAccount: handleSwitchWalletAccount,
       select(accountId) {
         active.currentAccountId = accountId;
-        zcashRecoveryScopeVersion++;
+        invalidateZcashRecoveryScope();
       }
     };
     `

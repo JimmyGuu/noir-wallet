@@ -914,6 +914,28 @@ test.describe('Runtime message security', () => {
     expect(parseKeyringWorkerRpcRuntimeMessage(internalMessage).type).toBe('KEYRING_WORKER_RPC')
     expect(() => parseWorkerRpcRuntimeMessage(internalMessage)).toThrow(/invalid/i)
     expect(() => parseKeyringWorkerRpcRuntimeMessage(publicMessage)).toThrow(/invalid/i)
+    const commit = {
+      method: 'wallet.persistDb',
+      payload: { walletId: 'wallet-1', key: 'mainnet_wallet-1', commitResync: true }
+    }
+    expect(() => parseWorkerRpcRuntimeMessage({ ...publicMessage, ...commit })).toThrow(
+      /background-only/i
+    )
+    expect(parseKeyringWorkerRpcRuntimeMessage({ ...internalMessage, ...commit }).payload).toEqual(
+      commit.payload
+    )
+    for (const method of [
+      'wallet.recoveryCheckpoint',
+      'wallet.getAccountHistoryCoverage',
+      'wallet.extendAccountHistoryBatch'
+    ]) {
+      expect(() => parseWorkerRpcRuntimeMessage({ ...publicMessage, method })).toThrow(
+        /background-only/i
+      )
+      expect(parseKeyringWorkerRpcRuntimeMessage({ ...internalMessage, method }).method).toBe(
+        method
+      )
+    }
     expect(() =>
       parseWorkerRpcRuntimeMessage({
         ...publicMessage,

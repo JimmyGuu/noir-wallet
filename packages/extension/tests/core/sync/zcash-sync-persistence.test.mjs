@@ -127,7 +127,6 @@ function createSync({
     '@/lib/runtime-network': { DEFAULT_NETWORK: 'mainnet' },
     '@/lib/indexed-db-quarantine': { isRecoverableSyncJournal },
     '@/core/zcash/wallet-core': { isRetryableWalletRpcError: () => false },
-    '@/lib/sync-abort': { clearSyncAbort: async () => {} },
     '@/core/wallet/account-network-selection': { isAccountNetworkEnabled },
     '@/lib/logger': {
       createDebugRequestId,

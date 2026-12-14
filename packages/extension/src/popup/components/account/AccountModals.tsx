@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { DatePicker } from '../ui/date-picker'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { Network } from '@/types'
-import { useWalletStore } from '@/store/wallet-store'
+import { resyncZcashWallet } from '@/popup/services/zcash-settings-client'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import dayjs from '@/lib/dayjs'
 import {
@@ -25,10 +24,11 @@ interface ResyncZcashContentProps {
   walletId: string
   accountId: string
   birthdayHeight: number
-  recoveryNetwork?: Network
-  dismissalSignal?: AbortSignal
-  onConfirm: (height: number) => Promise<void>
-  onConfirmed?: () => void
+  network: Network
+  requiredOnNetwork?: Network
+  beforeResync?: () => Promise<void>
+  isActive: () => boolean
+  onResynced: () => void
   close: () => void
 }
 
@@ -36,10 +36,11 @@ export function ResyncZcashContent({
   walletId,
   accountId,
   birthdayHeight,
-  recoveryNetwork,
-  dismissalSignal,
-  onConfirm,
-  onConfirmed,
+  network,
+  requiredOnNetwork,
+  beforeResync,
+  isActive,
+  onResynced,
   close
 }: ResyncZcashContentProps) {
   const [editMode, setEditMode] = useState<ResyncEditMode>('height')
@@ -51,48 +52,31 @@ export function ResyncZcashContent({
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lifetime = useRef<AbortController | null>(null)
+  const requestInFlight = useRef(false)
   const parsedHeight = parseZcashBirthdayHeightInput(editHeight)
-  const isScopeCurrent = useCallback(() => {
-    if (recoveryNetwork === undefined) return true
-    const current = useWalletStore.getState()
-    return (
-      current.currentNetwork === recoveryNetwork &&
-      current.currentWalletId === walletId &&
-      current.currentAccountId === accountId
-    )
-  }, [accountId, recoveryNetwork, walletId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
-    const closeIfStale = () => {
-      if (controller.signal.aborted || dismissalSignal?.aborted || isScopeCurrent()) return
-      controller.abort()
-      close()
-    }
-    const unsubscribe =
-      recoveryNetwork === undefined ? undefined : useWalletStore.subscribe(closeIfStale)
-    closeIfStale()
-    return () => {
-      controller.abort()
-      unsubscribe?.()
-    }
-  }, [close, dismissalSignal, isScopeCurrent, recoveryNetwork])
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
-    let cancelled = false
+    const signal = lifetime.current?.signal
+    const canLoad = () => signal && !signal.aborted && isActive()
 
     const load = async () => {
+      if (!canLoad()) return
       let height = birthdayHeight
       let source: BirthdayHeightSource = birthdayHeight > 0 ? 'stored' : 'none'
 
-      if (height <= 0 && recoveryNetwork === undefined) {
+      if (height <= 0 && requiredOnNetwork === undefined) {
         const resolved = await zcashWalletRuntimeClient.resolveBirthdayHeight(walletId, accountId)
         height = resolved.height
         source = resolved.source
       }
 
-      if (cancelled) return
+      if (!canLoad()) return
 
       if (height <= 0) {
         setResolvedHeight(0)
@@ -115,11 +99,11 @@ export function ResyncZcashContent({
 
       try {
         const timestamp = await zcashWalletRuntimeClient.getBlockTime(height)
-        if (cancelled) return
+        if (!canLoad()) return
         setBlockTimestamp(timestamp)
         setSyncDate(getBirthdayDateFromBlockTimestamp(timestamp))
       } catch {
-        if (!cancelled) {
+        if (canLoad()) {
           setSyncDate(null)
           setBlockTimestamp(null)
         }
@@ -127,19 +111,15 @@ export function ResyncZcashContent({
     }
 
     void load().catch(error => {
-      if (!cancelled) setError(classifyError(error).userMessage)
+      if (canLoad()) setError(classifyError(error).userMessage)
     })
-
-    return () => {
-      cancelled = true
-    }
-  }, [walletId, accountId, birthdayHeight, recoveryNetwork])
+  }, [walletId, accountId, birthdayHeight, requiredOnNetwork, isActive])
 
   const handleResync = async () => {
     const signal = lifetime.current?.signal
-    const isActive = () =>
-      signal && !signal.aborted && !dismissalSignal?.aborted && isScopeCurrent()
-    if (!isActive()) return
+    const canSubmit = () => signal && !signal.aborted && isActive()
+    if (!canSubmit() || requestInFlight.current) return
+    requestInFlight.current = true
     setError(null)
     setIsLoading(true)
 
@@ -161,35 +141,32 @@ export function ResyncZcashContent({
         height = parsedHeight
       }
 
-      if (!isActive()) return
+      if (!canSubmit()) return
       if (!isValidZcashBirthdayHeight(height)) {
         setError('Enter a valid whole-number Zcash block height.')
         return
       }
 
-      await onConfirm(height)
-      if (isActive()) onConfirmed?.()
-    } catch (e) {
-      if (!isActive()) return
-      console.error('Resync failed:', e)
-      setError(classifyError(e).userMessage)
+      if (beforeResync) {
+        await beforeResync()
+        if (!canSubmit()) return
+      }
+      await resyncZcashWallet({ walletId, accountId, birthdayHeight: height, requiredOnNetwork })
+      if (canSubmit()) onResynced()
+    } catch (error) {
+      if (canSubmit()) setError(classifyError(error).userMessage)
     } finally {
-      if (isActive()) setIsLoading(false)
+      requestInFlight.current = false
+      if (canSubmit()) setIsLoading(false)
     }
-  }
-
-  const handleCancel = () => {
-    lifetime.current?.abort()
-    close()
   }
 
   return (
     <div className="space-y-4">
       <div className="p-3 bg-warning-surface rounded-lg border border-warning/20">
         <p className="text-xs text-warning">
-          This rebuilds local Zcash data for every account in this wallet. EVM and Bitcoin data are
-          not changed. Use the earliest block/date any Zcash account may have funds; a too-recent
-          start point can miss older balances.
+          Full resync rebuilds every Zcash account in this wallet. Choose a start before the
+          earliest Zcash transaction in any account.
         </p>
       </div>
 
@@ -243,7 +220,7 @@ export function ResyncZcashContent({
               </p>
             )}
             <p className="text-xs text-muted mt-1.5">
-              {recoveryNetwork !== undefined && !isValidZcashBirthdayHeight(resolvedHeight)
+              {requiredOnNetwork !== undefined && !isValidZcashBirthdayHeight(resolvedHeight)
                 ? 'Enter the earliest wallet birthday height or select a date.'
                 : formatBirthdayResyncHint(resolvedHeight, blockTimestamp, heightSource)}
             </p>
@@ -254,15 +231,9 @@ export function ResyncZcashContent({
               value={syncDate}
               onChange={setSyncDate}
               ariaLabel="Wallet creation date"
-              minDate={dayjs(
-                (recoveryNetwork ?? DEFAULT_NETWORK) === 'mainnet' ? '2018-10-01' : '2018-01-01'
-              )}
+              minDate={dayjs(network === 'mainnet' ? '2018-10-01' : '2018-01-01')}
               placeholder="Select wallet creation date"
             />
-            <p className="text-xs text-muted mt-1.5">
-              Approximate date when this wallet was first created. The block height will be
-              calculated automatically.
-            </p>
           </>
         )}
       </div>
@@ -274,12 +245,7 @@ export function ResyncZcashContent({
       )}
 
       <div className="flex gap-3 pt-1">
-        <Button
-          variant="outline"
-          onClick={handleCancel}
-          disabled={isLoading}
-          className="flex-1 h-[45px]"
-        >
+        <Button variant="outline" onClick={close} disabled={isLoading} className="flex-1 h-[45px]">
           Cancel
         </Button>
         <Button

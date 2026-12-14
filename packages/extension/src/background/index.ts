@@ -480,6 +480,12 @@ import {
 } from './extension-display-mode'
 import { computePassiveSyncDelayMinutes, shouldRequestPeriodicSync } from './passive-sync-policy'
 import { fetchZcashChainTip } from '@/infrastructure/chains/zcash/zcash-chain-tip'
+import {
+  getHistoryMonth,
+  getHistoryStatus,
+  resumeInterruptedHistoryScan,
+  runHistoryScan
+} from './zcash-history-extension'
 import { DedupPromise, SerialTaskQueue, TimeoutError, withTimeout } from '@/lib/async-utils'
 
 import {
@@ -2498,6 +2504,7 @@ async function performSilentWasmInitialization(): Promise<void> {
     syncScheduler.resumeInterrupted().catch(err => {
       console.warn('[Background] Failed to resume interrupted sync:', err)
     })
+    resumeActiveZcashHistory()
   } catch (error) {
     console.warn('[Background] Silent WASM initialization failed:', error)
     throw error
@@ -2967,6 +2974,54 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 
   if (networkRestartRequired && runtimeMessage.type !== 'GET_NETWORK_MODE') {
     sendResponse({ error: 'Noir Wallet is restarting to apply the network change' })
+    return true
+  }
+
+  const historyType = runtimeMessage.type
+  if (
+    historyType === 'ZCASH_HISTORY_STATUS' ||
+    historyType === 'ZCASH_HISTORY_MONTH' ||
+    historyType === 'ZCASH_HISTORY_START' ||
+    historyType === 'ZCASH_HISTORY_RESUME'
+  ) {
+    if (getOwnExtensionSenderContext(sender, chrome.runtime.id) !== 'extension-page') {
+      sendResponse({ error: 'Unauthorized runtime message sender' })
+      return true
+    }
+    const { walletId, accountId, month, day } = runtimeMessage
+    const requiredKeys = ['type', 'walletId', 'accountId']
+    if (historyType === 'ZCASH_HISTORY_MONTH') requiredKeys.push('month')
+    if (historyType === 'ZCASH_HISTORY_START') requiredKeys.push('day')
+    if (
+      typeof walletId !== 'string' ||
+      !walletId.trim() ||
+      walletId.length > 256 ||
+      typeof accountId !== 'string' ||
+      !accountId.trim() ||
+      accountId.length > 256 ||
+      !hasExactRuntimeKeys(runtimeMessage, requiredKeys)
+    ) {
+      sendResponse({ error: 'Invalid Zcash history request' })
+      return true
+    }
+    const scope = createZcashRecoveryScope(walletId, accountId)
+    const operation =
+      historyType === 'ZCASH_HISTORY_MONTH' && typeof month === 'string'
+        ? getHistoryMonth(scope, month)
+        : historyType === 'ZCASH_HISTORY_START' && typeof day === 'string'
+          ? runHistoryScan(scope, day)
+          : historyType === 'ZCASH_HISTORY_STATUS'
+            ? getHistoryStatus(scope)
+            : historyType === 'ZCASH_HISTORY_RESUME'
+              ? runHistoryScan(scope)
+              : Promise.reject(new Error('Invalid Zcash history request'))
+    void operation
+      .then(data => sendResponse({ success: true, data }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Zcash history unavailable.'
+        })
+      )
     return true
   }
 
@@ -5513,35 +5568,27 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 
   if (message.type === 'RESYNC_ZCASH_WALLET') {
     const scope = createZcashRecoveryScope(message.walletId, message.accountId)
-    const shouldRebuild =
-      message.requiredOnNetwork !== undefined
-        ? async () => {
-            if (message.requiredOnNetwork !== scope.network) return false
-            const required = await backgroundZcashWalletRuntime.isManualResyncRequired(
-              scope.network,
-              scope.walletId
-            )
-            await scope.assertCurrent()
-            const account = useWalletStore.getState().getAccount(scope.walletId, scope.accountId)
-            return required && !!account && isAccountNetworkEnabled(account, scope.network, 'zcash')
-          }
-        : undefined
+    const shouldRebuild = async (signal?: AbortSignal) => {
+      signal?.throwIfAborted()
+      const required =
+        message.requiredOnNetwork === undefined ||
+        (message.requiredOnNetwork === scope.network &&
+          (await backgroundZcashWalletRuntime.isManualResyncRequired(
+            scope.network,
+            scope.walletId
+          )))
+      await scope.assertCurrent()
+      signal?.throwIfAborted()
+      if (message.requiredOnNetwork === undefined) return true
+      const account = useWalletStore.getState().getAccount(scope.walletId, scope.accountId)
+      return required && !!account && isAccountNetworkEnabled(account, scope.network, 'zcash')
+    }
     scope
       .assertCurrent()
       .then(async () => {
-        if (shouldRebuild && !(await shouldRebuild())) return
+        if (message.requiredOnNetwork !== undefined && !(await shouldRebuild())) return
         await syncScheduler.runRecoveryStep(scope.walletId, signal =>
-          handleResyncZcashWallet(
-            scope,
-            message.birthdayHeight,
-            shouldRebuild &&
-              (async () => {
-                signal.throwIfAborted()
-                const required = await shouldRebuild()
-                signal.throwIfAborted()
-                return required
-              })
-          )
+          handleResyncZcashWallet(scope, message.birthdayHeight, () => shouldRebuild(signal))
         )
       })
       .then(() => sendResponse({ success: true }))
@@ -6108,6 +6155,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         await handleAccountSwitched()
         assertCurrent()
         syncScheduler.onAccountSwitched(message.walletId)
+        resumeActiveZcashHistory()
       })
       .then(() => sendResponse({ success: true }))
       .catch(error => sendResponse({ error: error.message }))
@@ -7064,6 +7112,7 @@ function handleWalletUnlock(password: string): Promise<any> {
     })
     if (result?.success) {
       await walletCleanupCoordinator.resumePendingCleanup()
+      resumeActiveZcashHistory()
       void multichainStartupReady
         .then(() => activityNotifications.refreshReceipts())
         .catch(() => {})
@@ -7308,7 +7357,7 @@ function handleWalletCreated(
 async function beginWalletLockQuiesce(): Promise<
   { readonly success: true } | { readonly success: false; readonly error: unknown }
 > {
-  zcashRecoveryScopeVersion++
+  invalidateZcashRecoveryScope()
   walletLockCleanupPending = true
   cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
   backgroundZcashWalletRuntime.beginLock()
@@ -7610,26 +7659,31 @@ async function handleAddWalletAccount(
   }
 }
 
-let zcashRecoveryScopeVersion = 0
+let zcashRecoveryScopeController = new AbortController()
+function invalidateZcashRecoveryScope(): void {
+  zcashRecoveryScopeController.abort()
+  zcashRecoveryScopeController = new AbortController()
+}
+
 useWalletStore.subscribe((state, previous) => {
   if (
     state.currentNetwork !== previous.currentNetwork ||
     state.currentWalletId !== previous.currentWalletId ||
     state.currentAccountId !== previous.currentAccountId
   )
-    zcashRecoveryScopeVersion++
+    invalidateZcashRecoveryScope()
 })
 
 function createZcashRecoveryScope(walletId: string, accountId: string) {
   const network = backgroundZcashWalletRuntime.getNetwork()
-  const scopeVersion = zcashRecoveryScopeVersion
+  const { signal } = zcashRecoveryScopeController
   const accountKey = buildAccountKey(network, walletId, accountId)
   const isCurrent = () => {
     const state = useWalletStore.getState()
     return (
       !networkRestartRequired &&
       !walletLockCleanupPending &&
-      zcashRecoveryScopeVersion === scopeVersion &&
+      !signal.aborted &&
       state.currentNetwork === network &&
       state.currentWalletId === walletId &&
       state.currentAccountId === accountId
@@ -7639,7 +7693,7 @@ function createZcashRecoveryScope(walletId: string, accountId: string) {
     walletId,
     accountId,
     network,
-    scopeVersion,
+    signal,
     isCurrent,
     assertCurrent: async () => {
       await assertActiveBackgroundAccountScope(walletId, accountId, accountKey)
@@ -7648,6 +7702,16 @@ function createZcashRecoveryScope(walletId: string, accountId: string) {
       }
     }
   }
+}
+
+function resumeActiveZcashHistory(): void {
+  const store = useWalletStore.getState()
+  const { currentWalletId: walletId, currentAccountId: accountId, currentNetwork } = store
+  if (!walletId || !accountId || backgroundZcashWalletRuntime.isLocked()) return
+  const account = store.getAccount(walletId, accountId)
+  if (!account || !isAccountNetworkEnabled(account, currentNetwork, 'zcash')) return
+  const scope = createZcashRecoveryScope(walletId, accountId)
+  void resumeInterruptedHistoryScan(scope).catch(() => {})
 }
 
 function captureAccountSwitchCompletion(walletId: string, accountId: string): () => void {
@@ -7662,7 +7726,7 @@ function captureAccountSwitchCompletion(walletId: string, accountId: string): ()
 async function handleResyncZcashWallet(
   scope: ReturnType<typeof createZcashRecoveryScope>,
   birthdayHeight: number,
-  shouldRebuild?: () => Promise<boolean>
+  shouldRebuild: () => Promise<boolean>
 ): Promise<void> {
   await scope.assertCurrent()
   await ensureZcashAccountProvisioningSession()

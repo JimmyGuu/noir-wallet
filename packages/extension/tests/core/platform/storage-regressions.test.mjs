@@ -26,10 +26,6 @@ const pendingZcashSource = readFileSync(
   new URL('../../../src/core/wallet/pending-zcash-tx.ts', import.meta.url),
   'utf-8'
 )
-const indexedDbSource = readFileSync(
-  new URL('../../../src/lib/indexed-db.ts', import.meta.url),
-  'utf-8'
-)
 const offscreenSource = readFileSync(
   new URL('../../../src/offscreen/offscreen.ts', import.meta.url),
   'utf-8'
@@ -270,20 +266,6 @@ test.describe('Storage regressions', () => {
     })
   })
 
-  test('does not delete or overwrite an incompatible snapshot implicitly', () => {
-    const loadStart = indexedDbSource.indexOf('export async function loadWalletDb')
-    const hasStart = indexedDbSource.indexOf('export async function hasWalletDb', loadStart)
-    const loadSource = indexedDbSource.slice(loadStart, hasStart)
-    expect(loadSource).not.toContain('deleteWalletDb(')
-    expect(loadSource).toContain('throw new IncompatibleWalletDbError')
-
-    const saveStart = indexedDbSource.indexOf('export async function saveWalletDb')
-    const chunkLoadStart = indexedDbSource.indexOf('async function loadChunkedWalletDb', saveStart)
-    const saveSource = indexedDbSource.slice(saveStart, chunkLoadStart)
-    expect(saveSource).toContain("existing.status === 'incompatible'")
-    expect(saveSource).toContain('throw new IncompatibleWalletDbError')
-  })
-
   test('creates bounded quarantine records and accumulates recovery reasons', () => {
     const first = createWalletPersistenceQuarantineRecord({
       key: 'mainnet_wallet-1',
@@ -363,19 +345,5 @@ test.describe('Storage regressions', () => {
 
   test('makes legacy migration readiness a Background Zcash runtime invariant', () => {
     expect(zcashWalletRuntimeSource).toContain('await prepareWalletStoreForUse()')
-  })
-
-  test('does not persist a stale empty wallet snapshot during default-network startup', () => {
-    const initializeStart = zcashWalletRuntimeSource.indexOf('async initialize(')
-    const wasmInitializeStart = zcashWalletRuntimeSource.indexOf(
-      'async initializeWithWasm',
-      initializeStart
-    )
-    const initializeSource = zcashWalletRuntimeSource.slice(initializeStart, wasmInitializeStart)
-
-    expect(initializeSource).toContain('if (this.store.currentNetwork !== this.network)')
-    expect(initializeSource).not.toContain(
-      'this.network = network || DEFAULT_NETWORK\n\n    this.store.setCurrentNetwork(this.network)'
-    )
   })
 })

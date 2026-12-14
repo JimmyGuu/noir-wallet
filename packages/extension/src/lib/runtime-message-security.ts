@@ -1760,7 +1760,15 @@ export function parseDAppRuntimeRequestMessage(value: unknown): DAppRuntimeReque
 
 export function parseWorkerRpcRuntimeMessage(value: unknown): WorkerRpcRuntimeMessage {
   const parsed = parseWorkerRpcMessage(value, 'WORKER_RPC')
+  if ('commitResync' in parsed.payload) throw new Error('Wallet resync commit is Background-only')
   if ('nu8' in parsed.payload) throw new Error('NU8 payment RPC is Background-only')
+  if (
+    parsed.method === 'wallet.recoveryCheckpoint' ||
+    parsed.method === 'wallet.getAccountHistoryCoverage' ||
+    parsed.method === 'wallet.extendAccountHistoryBatch'
+  ) {
+    throw new Error('Wallet history recovery RPC is Background-only')
+  }
   return { ...parsed, type: 'WORKER_RPC' }
 }
 

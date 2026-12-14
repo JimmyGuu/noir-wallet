@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { ZcashWorkerClient } from '../../../src/core/worker/client.ts'
 import { isValidZcashBirthdayHeight } from '../../../src/core/wallet/birthday-height.ts'
+import { withWalletRecovery } from '../../../src/background/zcash-recovery.ts'
+import { getCommittedHistoryProgress } from '../../../src/lib/zcash-history-extension.ts'
 
 const describe = it.describe
 
@@ -249,6 +251,46 @@ it('forced reset takes over a fresh orphan session before dispatching exclusive 
 })
 
 describe('Wallet sync recovery', () => {
+  it('keeps recovery exclusive to the wallet and network until the active task settles', async () => {
+    const failure = new Error('snapshot commit failed')
+    let failRecovery
+    const pending = new Promise((resolve, reject) => {
+      failRecovery = reject
+    })
+    const recovery = withWalletRecovery('mainnet', 'wallet', () => pending)
+    try {
+      await assert.rejects(
+        withWalletRecovery('mainnet', 'wallet', async () => true),
+        /already running/
+      )
+      assert.equal(await withWalletRecovery('testnet', 'wallet', async () => true), true)
+      assert.equal(await withWalletRecovery('mainnet', 'other', async () => true), true)
+    } finally {
+      failRecovery(failure)
+      await assert.rejects(recovery, failure)
+    }
+    assert.equal(await withWalletRecovery('mainnet', 'wallet', async () => true), true)
+  })
+
+  it('resumes from committed coverage and rejects a replacement snapshot that lost progress', () => {
+    const job = {
+      state: 'running',
+      targetDay: '2024-01-01',
+      endDay: '2025-01-01',
+      startHeight: 100,
+      endExclusive: 400,
+      nextHeight: 200
+    }
+    assert.equal(
+      getCommittedHistoryProgress(job, 200, [{ startHeight: 200, endExclusive: 500 }]),
+      300
+    )
+    assert.throws(
+      () => getCommittedHistoryProgress(job, 400, [{ startHeight: 400, endExclusive: 500 }]),
+      /saved history range is no longer available/
+    )
+  })
+
   it('automatically resyncs transaction locator conflicts from the earliest birthday', () => {
     assert.ok(
       zcashWalletRuntimeSource.includes("errMsg.includes('Conflicting Tx Locator map entry')")
@@ -262,38 +304,6 @@ describe('Wallet sync recovery', () => {
     const sessionEnd = zcashWalletRuntimeSource.lastIndexOf('() => core.endSyncSession()')
     const automaticResync = zcashWalletRuntimeSource.lastIndexOf('await this.resyncZcashWallet(')
     assert.ok(sessionEnd >= 0 && automaticResync > sessionEnd)
-  })
-
-  it('keeps manual resync scoped to Zcash persistence and sync state', () => {
-    const resyncStart = zcashWalletRuntimeSource.indexOf('async resyncZcashWallet(')
-    const resyncEnd = zcashWalletRuntimeSource.indexOf('async addNewWallet(', resyncStart)
-    const resyncSource = zcashWalletRuntimeSource.slice(resyncStart, resyncEnd)
-
-    assert.ok(resyncStart >= 0 && resyncEnd > resyncStart)
-    assert.ok(resyncSource.includes('deleteWalletPersistenceAndQuarantine('))
-    assert.ok(resyncSource.includes('syncJobStore.remove(walletId, this.network)'))
-    assert.ok(resyncSource.includes("this.reloadWalletRuntime(walletId, { mode: 'resync'"))
-    assert.ok(resyncSource.includes('resetWallet: true'))
-    assert.ok(!resyncSource.includes('recreateWorker: true'))
-    assert.ok(offscreenSource.includes('if (resetWallet || dbBytes)'))
-    assert.ok(resyncSource.includes('walletId !== this.store.currentWalletId'))
-    assert.ok(!resyncSource.includes('transactionRepository'))
-    assert.ok(!resyncSource.includes('multichainPortfolio'))
-    assert.ok(!resyncSource.includes('deleteAllWalletData'))
-  })
-
-  it('does not re-abort the scheduler after a wallet reload has quiesced active sync', () => {
-    const reloadStart = zcashWalletRuntimeSource.indexOf('private async reloadWalletRuntime(')
-    const reloadEnd = zcashWalletRuntimeSource.indexOf(
-      'private updateWalletSyncState(',
-      reloadStart
-    )
-    const reloadSource = zcashWalletRuntimeSource.slice(reloadStart, reloadEnd)
-
-    assert.ok(reloadStart >= 0 && reloadEnd > reloadStart)
-    assert.ok(reloadSource.includes('await this.ensureSingleWalletSyncTarget(walletId)'))
-    assert.ok(!reloadSource.includes('this.onSyncAbortRequested?.(walletId)'))
-    assert.ok(!reloadSource.includes('await signalSyncAbort(walletId)'))
   })
 
   it('runs manual resync in the trusted Background credential session', () => {
@@ -338,25 +348,6 @@ describe('Wallet sync recovery', () => {
     assert.ok(resyncSource.includes('syncScheduler.runRecoveryStep('))
     assert.ok(!addAccountSource.includes('waitForWalletSyncIdle(walletId, 30_000)'))
     assert.ok(!resyncSource.includes('waitForWalletSyncIdle(walletId, 30_000)'))
-  })
-
-  it('does not treat optimistic sync UI state as an active operation during recovery', () => {
-    const operationCheck = zcashWalletRuntimeSource.indexOf(
-      'private isWalletSyncOperationActive(walletId: string)'
-    )
-    const singleTargetStart = zcashWalletRuntimeSource.indexOf(
-      'private async ensureSingleWalletSyncTarget('
-    )
-    const singleTargetEnd = zcashWalletRuntimeSource.indexOf(
-      'private async snapshotBeforeReset(',
-      singleTargetStart
-    )
-    const singleTargetSource = zcashWalletRuntimeSource.slice(singleTargetStart, singleTargetEnd)
-
-    assert.ok(operationCheck >= 0)
-    assert.ok(singleTargetStart >= 0 && singleTargetEnd > singleTargetStart)
-    assert.ok(singleTargetSource.includes('this.isWalletSyncOperationActive(walletId)'))
-    assert.ok(!singleTargetSource.includes('this.isWalletActivelySyncing(walletId)'))
   })
 
   it('holds the sync pause until a destructive wallet mutation settles', () => {

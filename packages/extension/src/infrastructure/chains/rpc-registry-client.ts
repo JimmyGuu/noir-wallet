@@ -286,6 +286,52 @@ export async function fetchBlockTime(
   return readBlockTime(dataFrames[0], height)
 }
 
+export async function fetchBlockTimes(
+  rpcUrl: string,
+  start: number,
+  endExclusive: number,
+  signal: AbortSignal
+): Promise<number[]> {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(endExclusive) ||
+    start <= 0 ||
+    endExclusive > 0xffffffff ||
+    endExclusive <= start ||
+    endExclusive - start > 12
+  ) {
+    throw new Error('Invalid block time range')
+  }
+  if (start + 1 === endExclusive)
+    return [await fetchBlockTime(rpcUrl, start, undefined, undefined, signal)]
+
+  const first = [0x08, ...encodeVarint(start)]
+  const last = [0x08, ...encodeVarint(endExclusive - 1)]
+  const message = [0x0a, first.length, ...first, 0x12, last.length, ...last]
+  const request = new Uint8Array(5 + message.length)
+  new DataView(request.buffer).setUint32(1, message.length)
+  request.set(message, 5)
+  try {
+    const frames = await fetchGrpcWebData(
+      rpcUrl,
+      'GetBlockRange',
+      request,
+      undefined,
+      RPC_PROBE_TIMEOUT_MS,
+      signal
+    )
+    if (frames.length !== endExclusive - start) throw new Error('Incomplete block time range')
+    return frames.map((frame, index) => readBlockTime(frame, start + index))
+  } catch {
+    signal.throwIfAborted()
+    return Promise.all(
+      Array.from({ length: endExclusive - start }, (_, index) =>
+        fetchBlockTime(rpcUrl, start + index, undefined, undefined, signal)
+      )
+    )
+  }
+}
+
 async function fetchGrpcWebData(
   rpcUrl: string,
   method: string,
