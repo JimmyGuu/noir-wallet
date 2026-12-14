@@ -84,7 +84,8 @@ import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
 } from '@/core/chains/solana-near-runtime-config'
-import { BackgroundBitcoinTransactionMonitor } from '../bitcoin/bitcoin-transaction-monitor'
+import { createBitcoinChainMonitor } from '@/infrastructure/chains/bitcoin'
+import type { ChainMonitor } from '@/core/chains/module'
 import {
   createBackgroundBitcoinTransferController,
   hasBackgroundBitcoinTransferCapability,
@@ -153,7 +154,7 @@ type NativeTransactionMonitor = ReturnType<typeof createBackgroundNativeTransact
 
 export class BackgroundMultichainRuntime {
   evmTransactionMonitor: BackgroundEvmTransactionMonitor | null = null
-  bitcoinTransactionMonitor: BackgroundBitcoinTransactionMonitor | null = null
+  bitcoinTransactionMonitor: ChainMonitor | null = null
   nearIntentsTransactionMonitor: BackgroundNearIntentsTransactionMonitor | null = null
   solanaTransactionMonitor: NativeTransactionMonitor | null = null
   nearTransactionMonitor: NativeTransactionMonitor | null = null
@@ -319,7 +320,11 @@ export class BackgroundMultichainRuntime {
       : null
     this.bitcoinTransactionMonitor = this.deps.bitcoinFeatureRuntimePolicy
       .transactionRecoveryEnabled
-      ? new BackgroundBitcoinTransactionMonitor(bitcoinRpcUrl)
+      ? createBitcoinChainMonitor(
+          createChainHostPorts({
+            readChainEndpointSettings: () => settings
+          })
+        )
       : null
     this.evmPortfolioConformanceCoordinator = __MULTICHAIN_CONFORMANCE_RPC_ENABLED__
       ? createBackgroundEvmPortfolioCoordinator(activeEvm)

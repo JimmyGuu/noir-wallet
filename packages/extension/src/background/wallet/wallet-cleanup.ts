@@ -10,16 +10,12 @@ import { parseKeyDomainId } from '@/core/keyring/domain'
 import { backgroundZcashWalletRuntime } from '../network/zcash/zcash-wallet-runtime'
 import {
   deleteIndexedDbBitcoinChangeReservations,
-  IndexedDbBitcoinChangeReservationRepository
-} from '@/infrastructure/chains/bitcoin/bitcoin-change-reservation-repository'
-import {
   deleteIndexedDbBitcoinDiscovery,
-  IndexedDbBitcoinDiscoveryRepository
-} from '@/infrastructure/chains/bitcoin/bitcoin-discovery-repository'
-import {
   deleteIndexedDbBitcoinInputReservations,
+  IndexedDbBitcoinChangeReservationRepository,
+  IndexedDbBitcoinDiscoveryRepository,
   IndexedDbBitcoinInputReservationRepository
-} from '@/infrastructure/chains/bitcoin/bitcoin-input-reservation-repository'
+} from '@/infrastructure/chains/bitcoin'
 import {
   CredentialRemovalCoordinator,
   CredentialRemovalUnlockRequiredError

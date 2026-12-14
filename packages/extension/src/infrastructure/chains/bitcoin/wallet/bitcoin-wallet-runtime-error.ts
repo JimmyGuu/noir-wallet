@@ -2,11 +2,9 @@ import {
   createBitcoinWalletRuntimeError,
   type BitcoinWalletRuntimeError
 } from '@/core/chains/bitcoin'
-import {
-  BitcoinDiscoveryError,
-  BitcoinRpcError,
-  BitcoinTransactionBuildError
-} from '@/infrastructure/chains/bitcoin'
+import { BitcoinRpcError } from '../bitcoin-esplora-client'
+import { BitcoinDiscoveryError } from '../bitcoin-gap-limit-scanner'
+import { BitcoinTransactionBuildError } from '../bitcoin-transaction-model'
 
 export function mapBitcoinWalletRuntimeError(error: unknown): BitcoinWalletRuntimeError {
   if (error instanceof BitcoinTransactionBuildError) {

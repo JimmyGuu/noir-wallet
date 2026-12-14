@@ -17,7 +17,7 @@ import {
 } from '@/core/dapp/native-transfer-provider'
 import type { BackgroundSolanaDAppHandler } from '@/infrastructure/chains/solana'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import type { BackgroundBitcoinDAppHandler } from '../bitcoin/bitcoin-dapp-handler'
+import type { BackgroundBitcoinDAppHandler } from '@/infrastructure/chains/bitcoin'
 import type { EvmDAppOriginRuntime } from '../evm/evm-dapp-origin-runtime'
 import type { BackgroundMultichainSessionDAppHandlerOptions } from '../connections/multichain-session-dapp-handler'
 import type { BackgroundNearDAppHandler } from '../near/near-dapp-handler'
@@ -58,7 +58,8 @@ export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
     modules: CHAIN_MODULES,
     enabledFlags: readEnabledChainFeatureFlags(),
     ports: createChainHostPorts({
-      readSolanaDappHandler: () => runtime.solana
+      readSolanaDappHandler: () => runtime.solana,
+      readBitcoinDappHandler: () => runtime.bitcoin
     })
   })
 

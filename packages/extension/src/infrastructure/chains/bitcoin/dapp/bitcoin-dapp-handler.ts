@@ -1,7 +1,11 @@
 import { transactionBroadcasted } from '@/core/transactions/transaction-analytics'
 import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
-import { ANALYTICS_EVENTS } from '../../../lib/analytics/constants'
-import { emitDAppEvent, observeDAppRequest, type DAppAnalyticsSink } from '../shared/dapp-analytics'
+import { ANALYTICS_EVENTS } from '@/lib/analytics/constants'
+import {
+  emitDAppEvent,
+  observeDAppRequest,
+  type DAppAnalyticsSink
+} from '@/lib/analytics/dapp-request'
 import type { BitcoinNetworkConfig } from '@/config/networks'
 import type { AccountRef, DAppManager } from '@/core/dapp/dapp-manager'
 import {
@@ -17,41 +21,90 @@ import {
   parseBitcoinSendRequest,
   type BitcoinDAppRuntimeMethod
 } from '@/core/dapp/bitcoin-provider'
-import type { SigningResult } from '@/core/keyring/ports'
-import type {
-  ActiveBitcoinDiscoveryContext,
-  ActiveBitcoinPortfolioSource
-} from '@/infrastructure/chains/bitcoin'
+import type { ChainId } from '@/core/chains/domain'
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
-import type { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
-import type { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
-import { bitcoinAccountRootFromPath } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
+import type { KeyDomainId, SigningSummary } from '@/core/keyring/domain'
+import type {
+  BitcoinAddressDerivationPort,
+  PreparedSigningCommand,
+  SigningCommandId,
+  SigningResult
+} from '@/core/keyring/ports'
+import type {
+  LedgerBitcoinSigningRequest,
+  LedgerBitcoinSigningResponse
+} from '@/core/keyring/protocol/ledger-signing'
+import { bitcoinAccountRootFromPath } from '../bitcoin-transaction-model'
+import type { BitcoinSigningPreparePayload } from '../bitcoin-signing-summary-validator'
 import { base64ToBytes, bytesToBase64, bytesToHex, hexToBytes } from '@/lib/bytes'
 import type {
   BackgroundBitcoinTransferController,
   BackgroundBitcoinTransferReview
-} from '../../network/bitcoin/bitcoin-transfer-controller'
-import { mapBitcoinWalletRuntimeError } from '../../network/bitcoin/bitcoin-wallet-runtime-error'
-import type { BitcoinTransactionRpc } from '@/infrastructure/chains/bitcoin'
+} from '../wallet/bitcoin-transfer-controller'
+import { mapBitcoinWalletRuntimeError } from '../wallet/bitcoin-wallet-runtime-error'
+import type { BitcoinTransactionRpc } from '../bitcoin-esplora-client'
+import type { ActiveBitcoinDiscoveryContext } from '../bitcoin-discovery-coordinator'
+import type {
+  ActiveBitcoinPortfolioSource,
+  BitcoinPortfolioCoordinator
+} from '../bitcoin-portfolio-coordinator'
 import { networks, Psbt, Transaction } from 'bitcoinjs-lib'
 import { Buffer } from 'buffer'
-import { requestLedgerSignature } from '../../hardware/ledger-signing-coordinator'
-import {
-  ledgerBitcoinMessageSummary,
-  ledgerBitcoinPsbtSummary
-} from '../../hardware/ledger-bitcoin-dapp-review'
 import { digestLedgerPayload } from '@/lib/ledger/evm-review'
 import {
   verifyLedgerBitcoinBip322Signature,
   verifyLedgerBitcoinPsbtResponse
 } from '@/lib/ledger/bitcoin-model'
-import type { DAppChainAccountDescriptor } from '../shared/dapp-chain-account-catalog'
 import {
   activeDAppSessionAccountMatches,
   selectDAppSessionAccounts,
   type DAppSessionAccountProposal,
   type DAppSessionAccountSelection
 } from '@/core/dapp/dapp-session-accounts'
+
+interface BitcoinDappAccountDescriptor {
+  readonly id: string
+  readonly label: string
+  readonly reference: AccountRef
+  readonly address: string
+}
+
+interface BitcoinDappBip322PreparePayload {
+  readonly kind: 'bitcoin-bip322-message'
+  readonly chainId: ChainId
+  readonly addressType: BitcoinSupportedAddressType
+  readonly accountIndex: number
+  readonly change: false
+  readonly addressIndex: 0
+  readonly message: Uint8Array
+}
+
+interface BitcoinDappSigner {
+  prepare(
+    keyDomainId: KeyDomainId,
+    payload: BitcoinSigningPreparePayload | BitcoinDappBip322PreparePayload,
+    signal?: AbortSignal
+  ): Promise<PreparedSigningCommand>
+  confirm(
+    keyDomainId: KeyDomainId,
+    commandId: SigningCommandId,
+    signal?: AbortSignal
+  ): Promise<SigningResult>
+  cancel(keyDomainId: KeyDomainId, commandId: SigningCommandId, signal?: AbortSignal): Promise<void>
+}
+
+interface BitcoinDappLedgerBinding {
+  readonly scope: {
+    readonly keyDomainId: string
+    readonly accountId: string
+    readonly chainId: string
+  }
+  readonly payloadFingerprint: { readonly algorithm: 'sha256'; readonly digestHex: string }
+  readonly expiresAt: number
+  readonly origin: string
+  readonly summary: SigningSummary
+  readonly validate: () => Promise<void>
+}
 
 export interface BitcoinDAppApprovalPort {
   readonly requestExternalApproval: (
@@ -88,19 +141,32 @@ export interface BackgroundBitcoinDAppHandlerOptions {
   >
   readonly approval: BitcoinDAppApprovalPort
   readonly loadActiveContext: () => Promise<ActiveBitcoinDiscoveryContext | null>
-  readonly listAccounts?: () => Promise<readonly DAppChainAccountDescriptor[]>
+  readonly listAccounts?: () => Promise<readonly BitcoinDappAccountDescriptor[]>
   readonly hasUnlockSession: () => Promise<boolean>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly getAddressType: (
     context: ActiveBitcoinDiscoveryContext
   ) => Promise<BitcoinSupportedAddressType>
   readonly transferController: BackgroundBitcoinTransferController | null
-  readonly derivation: Pick<BitcoinMultichainDerivationClient, 'deriveAddress'>
-  readonly signer: Pick<BitcoinMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
-  readonly portfolio: Pick<
-    import('@/infrastructure/chains/bitcoin').BitcoinPortfolioCoordinator,
-    'refreshActiveSource'
-  >
+  readonly derivation: Pick<BitcoinAddressDerivationPort, 'deriveAddress'>
+  readonly signer: BitcoinDappSigner
+  readonly requestLedgerSignature: (
+    request: LedgerBitcoinSigningRequest,
+    binding: BitcoinDappLedgerBinding
+  ) => Promise<LedgerBitcoinSigningResponse>
+  readonly ledgerBitcoinMessageSummary: (
+    chainId: ChainId,
+    signer: string,
+    message: string
+  ) => Promise<SigningSummary>
+  readonly ledgerBitcoinPsbtSummary: (input: {
+    readonly chainId: ChainId
+    readonly network: 'mainnet' | 'testnet'
+    readonly signer: string
+    readonly psbt: Psbt
+    readonly ownsInput: (index: number) => Promise<boolean>
+  }) => Promise<SigningSummary>
+  readonly portfolio: Pick<BitcoinPortfolioCoordinator, 'refreshActiveSource'>
   readonly rpc: Pick<BitcoinTransactionRpc, 'broadcastRawTransaction'>
 }
 
@@ -392,7 +458,7 @@ export class BackgroundBitcoinDAppHandler {
 
   private async listAvailableAccounts(
     active: ActiveBitcoinDAppAccount
-  ): Promise<readonly DAppChainAccountDescriptor[]> {
+  ): Promise<readonly BitcoinDappAccountDescriptor[]> {
     const listed = (await this.options.listAccounts?.()) ?? []
     const activeDescriptor = listed.find(item => accountRefsEqual(item.reference, active.reference))
     const current =
@@ -670,7 +736,7 @@ export class BackgroundBitcoinDAppHandler {
         if (external?.vendor !== 'ledger' || external.ledgerRequest?.kind !== 'psbt') {
           throw new Error('Ledger Bitcoin signing request is unavailable')
         }
-        const signed = await requestLedgerSignature(external.ledgerRequest, {
+        const signed = await this.options.requestLedgerSignature(external.ledgerRequest, {
           scope: {
             ...active.context.chainAccount.scope,
             chainId: active.context.chainAccount.scope.chainId
@@ -768,7 +834,7 @@ export class BackgroundBitcoinDAppHandler {
       active.context.keyDomainSource.vendor === 'ledger'
     ) {
       const binding = await this.ledgerBinding(active)
-      const summary = await ledgerBitcoinMessageSummary(
+      const summary = await this.options.ledgerBitcoinMessageSummary(
         active.context.chainAccount.scope.chainId,
         active.address,
         parsed.displayMessage
@@ -790,7 +856,7 @@ export class BackgroundBitcoinDAppHandler {
       )
       if (!decision.approved)
         throw new BitcoinProviderError(4001, 'User rejected the signature request.')
-      const response = await requestLedgerSignature(
+      const response = await this.options.requestLedgerSignature(
         { kind: 'bip322-simple', message: parsed.displayMessage, ...binding },
         {
           scope: {
@@ -863,7 +929,7 @@ export class BackgroundBitcoinDAppHandler {
       const network = binding.network === 'mainnet' ? networks.bitcoin : networks.testnet
       const original = Psbt.fromHex(parsed.psbtHex, { network })
       const owned: number[] = []
-      const summary = await ledgerBitcoinPsbtSummary({
+      const summary = await this.options.ledgerBitcoinPsbtSummary({
         chainId: active.context.chainAccount.scope.chainId,
         network: binding.network,
         signer: active.address,
@@ -892,7 +958,7 @@ export class BackgroundBitcoinDAppHandler {
       )
       if (!decision.approved)
         throw new BitcoinProviderError(4001, 'User rejected the signature request.')
-      const response = await requestLedgerSignature(
+      const response = await this.options.requestLedgerSignature(
         { kind: 'psbt', psbtBase64, ...binding },
         {
           scope: {
@@ -1042,7 +1108,7 @@ export class BackgroundBitcoinDAppHandler {
   private async confirmSigning(
     origin: string,
     active: ActiveBitcoinDAppAccount,
-    prepared: Awaited<ReturnType<BitcoinMultichainSigningClient['prepare']>>,
+    prepared: PreparedSigningCommand,
     action: 'bitcoinMessage' | 'bitcoinTransaction',
     tabInfo: BitcoinDAppTabInfo
   ): Promise<SigningResult> {

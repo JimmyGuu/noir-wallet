@@ -79,6 +79,11 @@ function unavailableChainHostPorts(): ChainHostPorts {
     createSolanaNativeDapp: unavailable,
     scheduleSolanaMonitorAlarm: unavailable,
     clearSolanaMonitorAlarm: unavailable,
+    readBitcoinTransferController: unavailable,
+    readBitcoinDappHandler: unavailable,
+    scheduleBitcoinMonitorAlarm: unavailable,
+    clearBitcoinMonitorAlarm: unavailable,
+    notifyBitcoinBalanceChanged: unavailable,
     reportSendBroadcast: unavailable
   }
 }

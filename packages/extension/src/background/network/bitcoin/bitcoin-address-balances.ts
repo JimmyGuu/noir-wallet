@@ -2,18 +2,18 @@ import { getBitcoinNetworkConfig } from '@/config/networks'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import {
+  bitcoinAccountRootFromPath,
   bitcoinDiscoveryAddressTypeComplete,
   IndexedDbBitcoinDiscoveryRepository,
   IndexedDbBitcoinInputReservationRepository,
   isActiveBitcoinAddressObservation,
+  isFixedSingleAddressBitcoinCheckpoint,
   isLedgerBitcoinAccountObservation,
   loadActiveBitcoinDiscoveryContext,
   parseBitcoinAddressType,
   type BitcoinInputReservationRepository,
   type BitcoinDiscoveryState
 } from '@/infrastructure/chains/bitcoin'
-import { bitcoinAccountRootFromPath } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
-import { isFixedSingleAddressBitcoinCheckpoint } from '@/infrastructure/chains/bitcoin/bitcoin-discovery-persistence-model'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import type { KeyDomainSource } from '@/core/keyring/domain'
 import { isStoredAccountNetworkEnabledForSource } from '@/lib/wallet-metadata-storage'

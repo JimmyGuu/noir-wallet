@@ -3,8 +3,10 @@ import { getBitcoinNetworkConfig } from '@/config/networks'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { dappManager } from '@/core/dapp/dapp-manager'
 import {
+  BackgroundBitcoinDAppHandler,
   createConfiguredBitcoinEsploraClient,
-  loadActiveBitcoinDiscoveryContext
+  loadActiveBitcoinDiscoveryContext,
+  type BackgroundBitcoinTransferController
 } from '@/infrastructure/chains/bitcoin'
 import { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { BitcoinAddressDerivationRouter } from '@/infrastructure/keyring/bitcoin-address-derivation-router'
@@ -14,8 +16,11 @@ import {
   IndexedDbStorageV2Repository
 } from '@/infrastructure/persistence/repositories'
 import { accountContextTransition } from '../../account/account-context-transition'
-import { BackgroundBitcoinDAppHandler } from './bitcoin-dapp-handler'
-import type { BackgroundBitcoinTransferController } from '../../network/bitcoin/bitcoin-transfer-controller'
+import { requestLedgerSignature } from '@/background/hardware/ledger-signing-coordinator'
+import {
+  ledgerBitcoinMessageSummary,
+  ledgerBitcoinPsbtSummary
+} from '@/background/hardware/ledger-bitcoin-dapp-review'
 import { createBackgroundBitcoinPortfolioCoordinator } from '../../network/bitcoin/bitcoin-transfer'
 import { credentialSession } from '../../wallet/session/credential-session'
 import { dappHandler } from '../shared/dapp-handler'
@@ -90,6 +95,9 @@ export function createBackgroundBitcoinDAppHandler(
       network: DEFAULT_NETWORK
     }),
     signer: new BitcoinMultichainSigningClient({ credentials: credentialSession }),
+    requestLedgerSignature,
+    ledgerBitcoinMessageSummary,
+    ledgerBitcoinPsbtSummary,
     rpc: createConfiguredBitcoinEsploraClient(DEFAULT_NETWORK, customRpcUrl),
     portfolio: createBackgroundBitcoinPortfolioCoordinator()
   })

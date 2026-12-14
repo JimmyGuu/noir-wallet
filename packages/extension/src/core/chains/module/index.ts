@@ -7,6 +7,7 @@ import type {
   DAppSessionAccountProposal,
   DAppSessionAccountSelection
 } from '@/core/dapp/dapp-session-accounts'
+import type { BitcoinDAppRuntimeMethod } from '@/core/dapp/methods/bitcoin'
 import type {
   NativeTransferDAppRuntimeMethod,
   SolanaDAppRuntimeMethod
@@ -107,6 +108,42 @@ export interface ChainSolanaNativeDappInput {
   readonly loadActiveContext: () => Promise<ActiveNativeTransferContext | null>
 }
 
+export interface ChainBitcoinTransferController {
+  prepare(
+    intent: unknown,
+    nearIntentsBinding?: unknown,
+    feeTier?: unknown,
+    addressType?: unknown,
+    feeRateSatsPerVbyte?: unknown,
+    rheaSwapBinding?: unknown
+  ): Promise<unknown>
+  getPendingApproval(transactionId: string): Promise<unknown>
+  approve(transactionId: string, payloadFingerprint: string): Promise<unknown>
+  getExternalSigningRequest(transactionId: string): Promise<unknown>
+  submitExternalSignature(
+    transactionId: string,
+    payloadFingerprint: string,
+    signedPsbtBase64: string
+  ): Promise<unknown>
+  reject(transactionId: string): Promise<unknown>
+  resumeBroadcast(transactionId: string): Promise<unknown>
+}
+
+export interface ChainBitcoinDappHandler {
+  request(
+    request: {
+      readonly method: BitcoinDAppRuntimeMethod
+      readonly params?: readonly unknown[]
+    },
+    origin: string,
+    tab: {
+      readonly title?: string
+      readonly favIconUrl?: string
+      readonly pageUrl?: string
+    }
+  ): Promise<unknown>
+}
+
 export interface ChainHostPorts {
   readSolanaTransferController(): ChainSolanaTransferController | null
   readSolanaDappHandler(): ChainSolanaDappHandler | null
@@ -126,6 +163,17 @@ export interface ChainHostPorts {
     readonly when?: number
   }): Promise<void>
   clearSolanaMonitorAlarm(): Promise<void>
+  readBitcoinTransferController(): ChainBitcoinTransferController | null
+  readBitcoinDappHandler(): ChainBitcoinDappHandler | null
+  scheduleBitcoinMonitorAlarm(options: {
+    readonly delayInMinutes?: number
+    readonly when?: number
+  }): Promise<void>
+  clearBitcoinMonitorAlarm(): Promise<void>
+  notifyBitcoinBalanceChanged(scope: {
+    readonly keyDomainId: string
+    readonly accountId: string
+  }): Promise<void>
   reportSendBroadcast(graph: TransactionGraph): void
 }
 

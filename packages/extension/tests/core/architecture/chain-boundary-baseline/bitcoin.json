@@ -1,11 +1,1 @@
-[
-  "packages/extension/src/background/dapp/bitcoin/bitcoin-dapp-handler.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transaction-model.ts R3",
-  "packages/extension/src/background/network/bitcoin/bitcoin-address-balances.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-discovery-persistence-model.ts R3",
-  "packages/extension/src/background/network/bitcoin/bitcoin-address-balances.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transaction-model.ts R3",
-  "packages/extension/src/background/network/bitcoin/bitcoin-transfer.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transaction-model.ts R3",
-  "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-change-reservation-repository.ts R3",
-  "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-discovery-repository.ts R3",
-  "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-input-reservation-repository.ts R3",
-  "packages/extension/src/popup/services/send-time-estimate.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-fee-tier.ts R3",
-  "packages/extension/src/services/swap/providers/near-intents/status/signing.ts packages/extension/src/infrastructure/chains/bitcoin/bitcoin-transaction-model.ts R3"
-]
+[]

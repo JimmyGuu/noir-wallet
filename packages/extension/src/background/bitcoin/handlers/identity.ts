@@ -1,7 +1,7 @@
 import type { MessageHandler } from '@/background/message-dispatch'
 import type { RuntimeRouteSpec } from '@/background/runtime/bind'
 import { createBitcoinWalletRuntimeError } from '@/core/chains/bitcoin'
-import { mapBitcoinWalletRuntimeError } from '@/background/network/bitcoin/bitcoin-wallet-runtime-error'
+import { mapBitcoinWalletRuntimeError } from '@/infrastructure/chains/bitcoin'
 import { runtimeFailure } from '@/background/runtime/response'
 import type { AccountMessageHandlerDeps } from '@/background/account/handlers/support'
 

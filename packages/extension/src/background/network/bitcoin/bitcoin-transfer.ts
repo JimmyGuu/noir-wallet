@@ -7,6 +7,8 @@ import {
   getBundledInitialProductAssetDefinitions
 } from '@/core/chains/registry'
 import {
+  BackgroundBitcoinTransferController,
+  BITCOIN_TRANSACTION_MONITOR_ALARM,
   BitcoinChangeReservationCoordinator,
   BitcoinDiscoveryCoordinator,
   BitcoinDiscoveryRefresher,
@@ -15,6 +17,7 @@ import {
   BitcoinPortfolioCoordinator,
   BitcoinTransferOrchestrator,
   BitcoinTransferPreparationCoordinator,
+  bitcoinAccountRootFromPath,
   ChromeSessionBitcoinPendingTransferStore,
   createConfiguredBitcoinEsploraClient,
   IndexedDbBitcoinChangeReservationRepository,
@@ -24,7 +27,6 @@ import {
 } from '@/infrastructure/chains/bitcoin'
 import { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { BitcoinAddressDerivationRouter } from '@/infrastructure/keyring/bitcoin-address-derivation-router'
-import { bitcoinAccountRootFromPath } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
 import { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
 import {
   IndexedDbStorageV2Repository,
@@ -32,23 +34,16 @@ import {
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
 import { formatLogError, logger } from '@/lib/logger'
-import { BITCOIN_TRANSACTION_MONITOR_ALARM } from '@/background/network/bitcoin/bitcoin-transaction-monitor'
 import {
   NEAR_INTENTS_TRANSACTION_MONITOR_ALARM,
   recordRheaSwapGraphBroadcast
 } from '@/services/swap/dispatch'
-import { BackgroundBitcoinTransferController } from './bitcoin-transfer-controller'
 import { getBitcoinAccountPreferences } from './bitcoin-account-preferences'
+import { accountContextTransition } from '../../account/account-context-transition'
 import { notifyBalanceChanged } from '@/store/balance/updates'
 import { credentialSession } from '@/background/wallet/session/credential-session'
 import { reportBackgroundSendBroadcast } from '@/background/platform/analytics/send-broadcast'
 import { requireSelectedTransferNetwork } from '../../account/transfer-account-network-selection'
-
-export { BackgroundBitcoinTransferController } from './bitcoin-transfer-controller'
-export type {
-  BackgroundBitcoinTransferControllerOptions,
-  BackgroundBitcoinTransferReview
-} from './bitcoin-transfer-controller'
 
 interface BackgroundBitcoinRuntime {
   readonly controller: BackgroundBitcoinTransferController
@@ -169,6 +164,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
         await loadActiveBitcoinDiscoveryContext(storageRepository, network.chainId),
         'bitcoin'
       ),
+    runActiveOperation: operation => accountContextTransition.runActiveOperation(operation),
     scanActive: addressType => discovery.scanActive({ addressType }),
     getAddressType,
     resolveLedgerSigner: async context => {

@@ -24,7 +24,7 @@ import { shouldAutoConnectDApp } from '@/core/dapp/first-party-policy'
 import { DedupPromise } from '@/lib/async-utils'
 import type { Network } from '@/types'
 import { ZCASH_DAPP_RUNTIME_METHODS } from '@/lib/runtime-message-security'
-import type { BackgroundBitcoinDAppHandler } from '../bitcoin/bitcoin-dapp-handler'
+import type { BackgroundBitcoinDAppHandler } from '@/infrastructure/chains/bitcoin'
 import type { DAppHandler } from '../shared/dapp-handler'
 import {
   selectDAppSessionAccounts,

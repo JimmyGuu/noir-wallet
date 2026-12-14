@@ -9,21 +9,22 @@ import {
   type TransactionAccountScope,
   type TransactionGraph
 } from '@/core/transactions/domain'
+import type { ActiveBitcoinDiscoveryContext } from '../bitcoin-discovery-coordinator'
+import type { BitcoinDiscoveryState } from '../bitcoin-discovery-persistence-model'
+import { bitcoinFeeTargetBlocks } from '../bitcoin-fee-tier'
 import {
-  parseBitcoinTransferIntent,
   parseBitcoinAddressType,
   parseBitcoinFeeRate,
-  bitcoinFeeTargetBlocks,
-  type ActiveBitcoinDiscoveryContext,
-  type BitcoinDiscoveryState,
-  type BitcoinTransferOrchestrator,
-  type BitcoinTransferPreparationCoordinator,
-  type BitcoinExternalSigningRequest,
-  type BitcoinTransferApprovalResult,
-  type BitcoinTransferSubmission,
-  type PreparedBitcoinTransferApproval
-} from '@/infrastructure/chains/bitcoin'
-import { accountContextTransition } from '../../account/account-context-transition'
+  parseBitcoinTransferIntent
+} from '../bitcoin-transaction-model'
+import type {
+  BitcoinExternalSigningRequest,
+  BitcoinTransferApprovalResult,
+  BitcoinTransferOrchestrator,
+  BitcoinTransferSubmission,
+  PreparedBitcoinTransferApproval
+} from '../bitcoin-transfer-orchestrator'
+import type { BitcoinTransferPreparationCoordinator } from '../bitcoin-transfer-preparation-coordinator'
 
 export interface BackgroundBitcoinTransferControllerOptions {
   readonly preparation: Pick<BitcoinTransferPreparationCoordinator, 'prepare'>
@@ -43,6 +44,7 @@ export interface BackgroundBitcoinTransferControllerOptions {
     | 'clearPendingTransfers'
   >
   readonly loadActiveContext: () => Promise<ActiveBitcoinDiscoveryContext | null>
+  readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly scanActive: (
     addressType: BitcoinSupportedAddressType
   ) => Promise<BitcoinDiscoveryState | null>
@@ -119,7 +121,7 @@ export class BackgroundBitcoinTransferController {
     feeRateSatsPerVbyteValue?: unknown,
     rheaSwapBindingValue?: unknown
   ): Promise<BackgroundBitcoinTransferReview> {
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       const intent = parseBitcoinTransferIntent(intentValue, context.chainAccount.scope.chainId)
       const nearIntentsBinding =
@@ -208,7 +210,7 @@ export class BackgroundBitcoinTransferController {
     authorize?: (context: ActiveBitcoinDiscoveryContext) => Promise<void>
   ): Promise<BitcoinTransferApprovalResult> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       await authorize?.(context)
       return this.options.orchestrator.approve({
@@ -223,7 +225,7 @@ export class BackgroundBitcoinTransferController {
     transactionIdValue: string
   ): Promise<BitcoinExternalSigningRequest | null> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveHardwareContext()
       const request = await this.options.orchestrator.getExternalSigningRequest({
         scope: context.chainAccount.scope,
@@ -252,7 +254,7 @@ export class BackgroundBitcoinTransferController {
     signedPsbtBase64: string
   ): Promise<BitcoinTransferSubmission> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveHardwareContext()
       return this.options.orchestrator.submitExternalSignature({
         scope: context.chainAccount.scope,
@@ -267,7 +269,7 @@ export class BackgroundBitcoinTransferController {
     transactionIdValue: string
   ): Promise<BackgroundBitcoinTransferReview | null> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       const pending = await this.options.orchestrator.getPendingApproval({
         scope: context.chainAccount.scope,
@@ -279,7 +281,7 @@ export class BackgroundBitcoinTransferController {
 
   async reject(transactionIdValue: string): Promise<TransactionGraph> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       return this.options.orchestrator.reject({
         scope: context.chainAccount.scope,
@@ -290,7 +292,7 @@ export class BackgroundBitcoinTransferController {
 
   async resumeBroadcast(transactionIdValue: string): Promise<BitcoinTransferSubmission> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       return this.options.orchestrator.resumeBroadcast({
         scope: context.chainAccount.scope,

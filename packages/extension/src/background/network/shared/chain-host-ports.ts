@@ -12,8 +12,10 @@ import { credentialSession } from '@/background/wallet/session/credential-sessio
 import type { ChainHostPorts, ChainSolanaSigner } from '@/core/chains/module'
 import { dappManager } from '@/core/dapp/dapp-manager'
 import { SOLANA_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
+import { BITCOIN_TRANSACTION_MONITOR_ALARM } from '@/infrastructure/chains/bitcoin'
 import { parseSolanaPublicKey, type SolanaReadRpc } from '@/infrastructure/chains/solana'
 import { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
+import { notifyBalanceChanged } from '@/store/balance/updates'
 
 type SolanaSignerRpc = Pick<
   SolanaReadRpc,
@@ -73,6 +75,20 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
     },
     async clearSolanaMonitorAlarm() {
       await chrome.alarms.clear(SOLANA_TRANSACTION_MONITOR_ALARM)
+    },
+    readBitcoinTransferController: () => null,
+    readBitcoinDappHandler: () => null,
+    async scheduleBitcoinMonitorAlarm(options) {
+      await chrome.alarms.create(BITCOIN_TRANSACTION_MONITOR_ALARM, {
+        ...(options.delayInMinutes === undefined ? {} : { delayInMinutes: options.delayInMinutes }),
+        ...(options.when === undefined ? {} : { when: options.when })
+      })
+    },
+    async clearBitcoinMonitorAlarm() {
+      await chrome.alarms.clear(BITCOIN_TRANSACTION_MONITOR_ALARM)
+    },
+    notifyBitcoinBalanceChanged(scope) {
+      return notifyBalanceChanged(scope, 'bitcoin')
     },
     reportSendBroadcast(graph) {
       reportBackgroundSendBroadcast(graph)

@@ -13,7 +13,7 @@ import type { PreparedSigningCommand, SigningCommandId, SigningResult } from '@/
 import type { NearIntentsViewer } from '@/services/clients/near-intents/types'
 import { isRetryableWalletRpcError } from '@/core/zcash/wallet-rpc-errors'
 import type { FundingSource } from '@/types/wallet'
-import { detectBitcoinAddressType } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
+import { detectBitcoinAddressType } from '@/infrastructure/chains/bitcoin'
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
