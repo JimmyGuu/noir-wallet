@@ -1239,6 +1239,15 @@ function SendAssetFlow() {
       }
       return
     }
+    if (
+      !currentAssetPicker.resumeCrossChain &&
+      asset?.chain.chain.family === 'near' &&
+      asset.asset.asset.id === selection?.asset.asset.id &&
+      asset.chain.chain.id === selection.chain.chain.id
+    ) {
+      setAssetPickerOpen(false)
+      return
+    }
 
     const sourceAssetId = asset?.asset.asset.id ?? ZEC_ZCASH_ASSET
     const requestedDestinationChainId = draft.destinationChainId
@@ -1824,7 +1833,13 @@ function SendAssetFlow() {
               selection={selection}
               initialRecipient={returnDraft?.recipient ?? publicPrivateDraft?.recipient}
               initialAmount={returnDraft?.amount ?? publicPrivateDraft?.amount}
-              initialSendPrivately={publicPrivateDraft?.sendPrivately}
+              initialSendPrivately={
+                publicPrivateDraft?.sendPrivately ??
+                (entryScopeValid &&
+                  !currentReturnedDraft &&
+                  requestedAssetId === selection.asset.asset.id &&
+                  searchParams.get('mode') === 'private')
+              }
               destinationNetworks={destinationNetworks.map(
                 ({ chainId, switchesAsset, ...option }) => {
                   if (switchesAsset) return { ...option, id: chainId }

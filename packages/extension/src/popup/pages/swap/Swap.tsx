@@ -401,7 +401,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const sharedSendLayout = useSharedSendForm()
   const { goBack, navigate } = useNavigate()
   const location = useLocation()
-  const [routeSearchParams] = useSearchParams()
+  const [routeSearchParams, setRouteSearchParams] = useSearchParams()
   const searchParams = crossChainSend ? emptySwapSearchParams : routeSearchParams
   const [shieldSwapSelected, setShieldSwapSelected] = useState(
     location.pathname === '/shield-swap' || searchParams.get('balanceDomain') === 'shield'
@@ -2466,6 +2466,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
 
     quoteRequestSequence.current += 1
     initializedPrivateFundingScope.current = null
+    initializedPrivateTransferScope.current = null
     prepareRequoteKey.current = null
     setApprovalRecovery(null)
     setCombinedApprovalContext(null)
@@ -2743,13 +2744,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       }
       if (
         initializedPrivateTransferScope.current !== initializationScope &&
+        publicPrivacySendRouteReady &&
         sourceToken &&
         destinationToken
       ) {
         if (publicPrivacySendRequested && isZecToken(destinationToken)) {
-          if (!publicPrivacySendRouteReady || !walletSourcesScope || !publicPrivacySendRecipient) {
-            return
-          }
+          if (!walletSourcesScope || !publicPrivacySendRecipient) return
           setZecRecipientSelection({
             scope: walletSourcesScope,
             address: publicPrivacySendRecipient
@@ -7863,6 +7863,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               clearMaximum()
               setInitializedNativeDestinationScope(nativeDestinationScope)
               swap.selectTokenOut(token)
+              if (requestedDestinationAssetId && requestedDestinationAssetId !== token.assetId) {
+                const params = new URLSearchParams(searchParams)
+                params.delete('destination')
+                setRouteSearchParams(params, { replace: true, state: location.state })
+              }
               setShieldDestinationPickerOpen(false)
             }}
           />

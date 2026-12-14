@@ -159,9 +159,7 @@ function NearSendBranch({
 }) {
   const [params] = useSearchParams()
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
-  const [sendPrivately, setSendPrivately] = useState(
-    source === 'incognito' || initialSendPrivately || params.get('mode') === 'private'
-  )
+  const [sendPrivately, setSendPrivately] = useState(source === 'incognito' || initialSendPrivately)
   const [draft, setDraft] = useState({
     recipient: initialRecipient ?? '',
     amount: initialAmount ?? ''
