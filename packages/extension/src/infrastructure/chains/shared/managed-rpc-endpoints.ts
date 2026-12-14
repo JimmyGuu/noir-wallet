@@ -11,7 +11,7 @@ import {
   type RpcEndpointOption
 } from '@/config/rpc-endpoints'
 import { getBitcoinChainId } from '@/core/chains/registry'
-import { getManagedRpcEndpointOptions } from './rpc-registry-client'
+import { getManagedRpcEndpointOptions } from '../rpc-registry-client'
 
 interface BitcoinEsploraEndpointConfig {
   readonly id: string

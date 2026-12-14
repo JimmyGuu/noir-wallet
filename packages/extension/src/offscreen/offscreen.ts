@@ -16,7 +16,7 @@ import {
   type NymRelayReply
 } from '@/core/nym/private-fetch-relay'
 import { serveNymWorkerPort } from '@/core/nym/worker-port-host'
-import { readNymRoutingFromBackground } from '@/infrastructure/chains/nym-private-broadcast-preferences'
+import { readNymRoutingFromBackground } from '@/lib/message-client'
 import {
   closeNymTunnel,
   nymTunnelRelayFetch,

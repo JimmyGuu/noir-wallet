@@ -16,7 +16,7 @@ import {
 import {
   ChromeSessionPendingTransactionStore,
   type SessionStorageArea
-} from '../pending-transaction-store'
+} from '../shared/pending-transaction-store'
 import { Transaction } from 'bitcoinjs-lib'
 import { Buffer } from 'buffer'
 import {

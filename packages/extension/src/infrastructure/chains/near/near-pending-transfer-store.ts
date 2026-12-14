@@ -22,7 +22,7 @@ import {
 import {
   ChromeSessionPendingTransactionStore,
   type SessionStorageArea
-} from '../pending-transaction-store'
+} from '../shared/pending-transaction-store'
 
 import { parsePreparedNearTransfer, type PreparedNearTransfer } from './near-transfer-preparer'
 

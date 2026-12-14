@@ -1,0 +1,8 @@
+[
+  "packages/extension/src/background/network/shared/chain-endpoint-settings.ts packages/extension/src/infrastructure/chains/zcash/zcash-network-attestation.ts R3",
+  "packages/extension/src/background/network/zcash/balance-sync-runtime.ts packages/extension/src/infrastructure/chains/zcash/zcash-chain-tip.ts R3",
+  "packages/extension/src/background/network/zcash/privacy-broadcast/zero-indexer-node-settings.ts packages/extension/src/infrastructure/chains/zcash/zcash-network-attestation.ts R3",
+  "packages/extension/src/background/network/zcash/privacy-broadcast/zero-indexer-node-settings.ts packages/extension/src/infrastructure/chains/zcash/zero-indexer-probe.ts R3",
+  "packages/extension/src/background/network/zcash/zcash-wallet-runtime.ts packages/extension/src/infrastructure/chains/zcash/zcash-chain-tip.ts R3",
+  "packages/extension/src/popup/services/rpc-endpoint-probe.ts packages/extension/src/infrastructure/chains/zcash/zcash-network-attestation.ts R3"
+]

@@ -21,7 +21,7 @@ import {
 import {
   ChromeSessionPendingTransactionStore,
   type SessionStorageArea
-} from '../pending-transaction-store'
+} from '../shared/pending-transaction-store'
 import {
   parsePreparedSolanaTransfer,
   type PreparedSolanaTransfer

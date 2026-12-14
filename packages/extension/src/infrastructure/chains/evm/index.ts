@@ -5,7 +5,7 @@ import {
   type EvmNetworkConfig
 } from '@/config/networks'
 import type { RpcEndpointOption } from '@/config/rpc-endpoints'
-import { getEvmRpcEndpointOptions } from '../managed-rpc-endpoints'
+import { getEvmRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
 import type { Network } from '@/types'
 import {
   findChainEndpointOverride,

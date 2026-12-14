@@ -2,7 +2,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
 import { nymRequestTimeoutMs } from '@/core/nym/routing-state'
 import { getSolanaNetworkConfigs } from '@/config/networks'
 import { FetchResponseTooLargeError, FetchTimeoutError } from '@/lib/fetch-utils'
-import { fetchJsonRpcResponse, type JsonRpcTransport } from '../json-rpc-failover-fetch'
+import { fetchJsonRpcResponse, type JsonRpcTransport } from '../shared/json-rpc-failover-fetch'
 import { parseChainId } from '@/core/chains/registry'
 
 import {

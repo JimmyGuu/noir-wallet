@@ -9,11 +9,12 @@ const {
   readNymPrivateBroadcastEnabled,
   parseNymRouting,
   readNymRouting,
-  readNymRoutingFromBackground,
-  readNymPrewarmOriginsFromBackground,
   writeNymPrivateBroadcastEnabled,
   writeNymRouteGroup
 } = await import('../../../../src/infrastructure/chains/nym-private-broadcast-preferences')
+const { readNymRoutingFromBackground, readNymPrewarmOriginsFromBackground } = await import(
+  '../../../../src/lib/message-client'
+)
 const { NYM_PRIVATE_BROADCAST } = await import('../../../../src/config/nym-private-broadcast')
 const { DEFAULT_ZERO_INDEXER_REGISTRY } = await import('../../../../src/config/zero-indexer')
 const { createChromeStorageAdapter } = await import('../../../../src/lib/chrome-storage-adapter')

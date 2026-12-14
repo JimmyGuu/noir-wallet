@@ -3,8 +3,8 @@ import {
   getActiveChainEndpointSettings
 } from '@/core/chains/chain-endpoint-settings'
 import { getSolanaNetworkConfigs, type SolanaNetworkConfig } from '@/config/networks'
-import { resolveSolanaRpcEndpointOptions } from '../managed-rpc-endpoints'
-import { createJsonRpcFailoverFetch } from '../json-rpc-failover-fetch'
+import { resolveSolanaRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
+import { createJsonRpcFailoverFetch } from '../shared/json-rpc-failover-fetch'
 import { createSolanaRpcClient } from './solana-rpc-client'
 
 export function createConfiguredSolanaRpcClient(

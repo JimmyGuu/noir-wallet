@@ -1,0 +1,17 @@
+[
+  "packages/extension/src/background/dapp/solana/solana-dapp-handler.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-codecs.ts R3",
+  "packages/extension/src/background/dapp/solana/solana-dapp-handler.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-types.ts R3",
+  "packages/extension/src/infrastructure/chains/solana/solana-transfer-orchestrator.ts packages/extension/src/infrastructure/keyring/multichain/ledger-signing-bridge.ts R2",
+  "packages/extension/src/infrastructure/chains/solana/solana-transfer-orchestrator.ts packages/extension/src/infrastructure/keyring/multichain/solana-signing-client.ts R2",
+  "packages/extension/src/infrastructure/keyring/multichain/ledger-solana-summary.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-codecs.ts R3",
+  "packages/extension/src/infrastructure/keyring/multichain/ledger-solana-summary.ts packages/extension/src/infrastructure/chains/solana/solana-transaction-codec.ts R3",
+  "packages/extension/src/infrastructure/keyring/multichain/signing-adapter-solana.ts packages/extension/src/infrastructure/chains/solana/solana-transaction-codec.ts R3",
+  "packages/extension/src/infrastructure/keyring/multichain/solana-signing-client.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-codecs.ts R3",
+  "packages/extension/src/infrastructure/keyring/multichain/solana-signing-client.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-types.ts R3",
+  "packages/extension/src/infrastructure/keyring/multichain/solana-signing-client.ts packages/extension/src/infrastructure/chains/solana/solana-transaction-codec.ts R3",
+  "packages/extension/src/lib/ledger/solana.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-codecs.ts R3",
+  "packages/extension/src/lib/ledger/solana.ts packages/extension/src/infrastructure/chains/solana/solana-transaction-codec.ts R3",
+  "packages/extension/src/popup/services/rpc-endpoint-probe.ts packages/extension/src/infrastructure/chains/solana/solana-network-attestation.ts R3",
+  "packages/extension/src/services/swap/providers/rhea/solana.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-codecs.ts R3",
+  "packages/extension/src/services/swap/providers/rhea/solana.ts packages/extension/src/infrastructure/chains/solana/solana-rpc-types.ts R3"
+]

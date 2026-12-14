@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 
 import { getEvmNetworkConfigs } from '../../../../src/config/networks'
 import { getDefaultEvmRpcEndpoint } from '../../../../src/config/rpc-endpoints'
-import { getEvmRpcEndpointOptions } from '../../../../src/infrastructure/chains/managed-rpc-endpoints'
+import { getEvmRpcEndpointOptions } from '../../../../src/infrastructure/chains/shared/managed-rpc-endpoints'
 import { setActiveRpcRegistryDocument } from '../../../../src/infrastructure/chains/rpc-registry-client'
 import { EvmRpcError } from '../../../../src/infrastructure/chains/evm/evm-rpc-client'
 import { createEvmRpcFailoverClient } from '../../../../src/infrastructure/chains/evm/evm-rpc-failover-client'

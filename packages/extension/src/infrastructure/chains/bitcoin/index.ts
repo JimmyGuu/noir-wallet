@@ -1,5 +1,5 @@
 import { getBitcoinNetworkConfig } from '@/config/networks'
-import { resolveBitcoinRpcEndpointOptions } from '../managed-rpc-endpoints'
+import { resolveBitcoinRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
 import type { Network } from '@/types'
 import { createBitcoinEsploraFailoverClient } from './bitcoin-esplora-failover-client'
 import { createBitcoinEsploraClient } from './bitcoin-esplora-client'

@@ -23,7 +23,7 @@ import {
   resolveBitcoinRpcEndpointOptions,
   resolveNearRpcEndpointOptions,
   resolveSolanaRpcEndpointOptions
-} from '../../../../src/infrastructure/chains/managed-rpc-endpoints'
+} from '../../../../src/infrastructure/chains/shared/managed-rpc-endpoints'
 import { getBitcoinChainId } from '../../../../src/core/chains/registry'
 import { SOLANA_NETWORKS } from '../../../../src/config/networks'
 
