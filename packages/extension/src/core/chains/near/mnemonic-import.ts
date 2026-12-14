@@ -43,6 +43,7 @@ export interface NearMnemonicImportInput {
   readonly duplicate: boolean
   readonly accountIndex: number
   readonly choice: NearMnemonicImportChoice
+  readonly namedEd25519FullAccess?: boolean
 }
 
 export interface NearMnemonicImportKeyPlan {
@@ -209,11 +210,17 @@ export function planNearImportAccountCommit(input: {
   readonly wordCount: number
   readonly selection:
     | { readonly type: 'implicit'; readonly mlDsaFullAccess: boolean }
-    | { readonly type: 'named'; readonly accountId: string; readonly mlDsaFullAccess: boolean }
+    | {
+        readonly type: 'named'
+        readonly accountId: string
+        readonly mlDsaFullAccess: boolean
+        readonly ed25519FullAccess?: boolean
+      }
     | {
         readonly type: 'bound-implicit'
         readonly accountId: string
         readonly mlDsaFullAccess: boolean
+        readonly ed25519FullAccess?: boolean
       }
   readonly implicitAddress?: string
   readonly implicitAccount?: {
@@ -255,7 +262,10 @@ export function planNearImportAccountCommit(input: {
     wordCount: input.wordCount,
     duplicate: false,
     accountIndex: 0,
-    choice
+    choice,
+    ...(input.selection.type === 'implicit' || input.selection.ed25519FullAccess !== true
+      ? {}
+      : { namedEd25519FullAccess: true })
   })
   if (!plan.startImplicit) return plan
   return Object.freeze({
@@ -302,9 +312,14 @@ export function planNearMnemonicImport(input: NearMnemonicImportInput): NearMnem
   }
   if (!isDiscoveredImportAccountId(input.choice.accountId)) return SKIPPED
   const mlDsa = input.wordCount === 24 && input.choice.mlDsaFullAccess
+  const keys = mlDsa
+    ? input.namedEd25519FullAccess === true
+      ? [CONFIRMED_ED25519, CONFIRMED_ML_DSA]
+      : [CONFIRMED_ML_DSA]
+    : [CONFIRMED_ED25519]
   return Object.freeze({
     route: 'congratulations',
-    keys: Object.freeze(mlDsa ? [LOCAL_ED25519, CONFIRMED_ML_DSA] : [CONFIRMED_ED25519]),
+    keys: Object.freeze(keys),
     primary: mlDsa ? 'ml-dsa-65' : 'ed25519',
     pin: input.network === 'mainnet' ? 'selected' : null,
     startImplicit: false
@@ -330,15 +345,16 @@ export async function applyNearMnemonicImportPlan(
   if (plan.keys.filter(key => key.scheme === 'ml-dsa-65').length > 1) {
     throw new Error('NEAR mnemonic import stores one ML-DSA key')
   }
-  if (!plan.keys.some(key => key.scheme === 'ed25519')) {
-    throw new Error('NEAR mnemonic import requires an ed25519 key')
-  }
   const selected =
     plan.pin === 'selected' || plan.keys.some(key => key.account === 'selected')
       ? requireSelectedAccount(selectedAccountId)
       : null
-  const ed25519 = await effect.derive('ed25519')
-  const implicitAddress = ed25519.implicitAddress
+  const needsEd25519 =
+    plan.pin !== null ||
+    plan.primary === 'ed25519' ||
+    plan.keys.some(key => key.scheme === 'ed25519')
+  const ed25519 = needsEd25519 ? await effect.derive('ed25519') : null
+  const implicitAddress = ed25519?.implicitAddress ?? null
   if (selected !== null && selected === implicitAddress) {
     throw new Error('NEAR import account is missing')
   }
@@ -352,6 +368,7 @@ export async function applyNearMnemonicImportPlan(
     const nearAccountId = key.account === 'selected' ? selected : implicitAddress
     if (nearAccountId === null) throw new Error('NEAR import account is missing')
     if (key.scheme === 'ed25519') {
+      if (!ed25519) throw new Error('NEAR import account is missing')
       await effect.save({
         scheme: 'ed25519',
         publicKey: ed25519.publicKey,
@@ -371,9 +388,15 @@ export async function applyNearMnemonicImportPlan(
     }
   }
   if (plan.primary === 'ml-dsa-65' && mlDsa) await effect.setPrimary('ml-dsa-65', mlDsa.publicKey)
-  else if (plan.primary === 'ed25519') await effect.setPrimary('ed25519', ed25519.publicKey)
-  if (plan.pin === 'implicit') await effect.pin(implicitAddress, implicitAddress)
-  else if (plan.pin === 'selected' && selected) await effect.pin(selected, implicitAddress)
+  else if (plan.primary === 'ed25519') {
+    if (!ed25519) throw new Error('NEAR import account is missing')
+    await effect.setPrimary('ed25519', ed25519.publicKey)
+  }
+  if (plan.pin !== null) {
+    if (!implicitAddress) throw new Error('NEAR import account is missing')
+    if (plan.pin === 'implicit') await effect.pin(implicitAddress, implicitAddress)
+    else if (selected) await effect.pin(selected, implicitAddress)
+  }
   return finish()
 }
 

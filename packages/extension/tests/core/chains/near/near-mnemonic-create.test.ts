@@ -439,14 +439,11 @@ describe('24-word added account discovery', () => {
     })
     const outcome = await settle(keys, 2, near, 24)
     assert.equal(outcome.offerNamed, false)
-    assert.equal(outcome.saves.length, 2)
-    assert.equal(outcome.saves[0]?.scheme, 'ed25519')
-    assert.equal(outcome.saves[0]?.nearAccountId, keys.implicitAccountId)
-    assert.equal('addedAt' in (outcome.saves[0] ?? {}), false)
-    assert.equal(outcome.saves[1]?.scheme, 'ml-dsa-65')
-    assert.equal(outcome.saves[1]?.nearAccountId, 'alice.near')
-    assert.equal(outcome.saves[1]?.addedAt, recoveredAt)
-    assert.deepEqual(outcome.saves[1]?.signer, { kind: 'wallet-seed', accountIndex: 2 })
+    assert.equal(outcome.saves.length, 1)
+    assert.equal(outcome.saves[0]?.scheme, 'ml-dsa-65')
+    assert.equal(outcome.saves[0]?.nearAccountId, 'alice.near')
+    assert.equal(outcome.saves[0]?.addedAt, recoveredAt)
+    assert.deepEqual(outcome.saves[0]?.signer, { kind: 'wallet-seed', accountIndex: 2 })
     assert.deepEqual(outcome.primaries, [{ scheme: 'ml-dsa-65', publicKey: keys.mlDsaPublicKey }])
     assert.equal(outcome.pin?.address, 'alice.near')
     assert.equal(outcome.pin?.implicitAddress, keys.implicitAccountId)
@@ -459,6 +456,22 @@ describe('24-word added account discovery', () => {
       near.urls.some(url => url.includes(encodeURIComponent(keys.mlDsaPublicKey))),
       true
     )
+  })
+
+  it('keeps the ed25519 key when that key is also full access on the recovered account', async () => {
+    const keys = derivedPair(0xa6)
+    const near = fakeNear({
+      accountsByKey: new Map([
+        [keys.ed25519PublicKey, ['alice.near']],
+        [keys.mlDsaPublicKey, ['alice.near']]
+      ]),
+      fullAccess: new Map([['alice.near', new Set([keys.mlDsaPublicKey, keys.ed25519PublicKey])]])
+    })
+    const outcome = await settle(keys, 2, near, 24)
+    const ed25519 = outcome.saves.find(record => record.scheme === 'ed25519')
+    assert.equal(ed25519?.nearAccountId, 'alice.near')
+    assert.equal(ed25519?.addedAt, recoveredAt)
+    assert.equal(outcome.saves.find(record => record.scheme === 'ml-dsa-65')?.addedAt, recoveredAt)
   })
 
   it('still offers the named page when neither key finds an account', async () => {
@@ -500,8 +513,13 @@ describe('24-word added account discovery', () => {
     const outcome = await settle(keys, nextIndex, near, 24)
     assert.equal(outcome.offerNamed, false)
     assert.equal(outcome.pin?.address, 'reused.near')
-    assert.deepEqual(outcome.saves[1]?.signer, { kind: 'wallet-seed', accountIndex: nextIndex })
-    assert.equal(outcome.saves[1]?.addedAt, recoveredAt)
+    const recovered = outcome.saves.find(record => record.scheme === 'ml-dsa-65')
+    assert.equal(
+      outcome.saves.some(record => record.scheme === 'ed25519'),
+      false
+    )
+    assert.deepEqual(recovered?.signer, { kind: 'wallet-seed', accountIndex: nextIndex })
+    assert.equal(recovered?.addedAt, recoveredAt)
     assert.equal(near.urls.length, 2)
   })
 

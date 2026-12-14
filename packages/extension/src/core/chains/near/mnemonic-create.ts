@@ -240,20 +240,6 @@ export function planNearAddedAccountRecovery(input: {
       ? { scheme: 'ml-dsa-65' as const, publicKey: input.mlDsa.publicKey }
       : { scheme: 'ed25519' as const, publicKey: input.ed25519.publicKey }
   )
-  const ed25519Record: NearMnemonicSavedKey = edOnChain
-    ? {
-        scheme: 'ed25519',
-        publicKey: input.ed25519.publicKey,
-        nearAccountId: hit.accountId,
-        signer: { kind: 'account' },
-        addedAt: input.now
-      }
-    : {
-        scheme: 'ed25519',
-        publicKey: input.ed25519.publicKey,
-        nearAccountId: implicitAddress,
-        signer: { kind: 'account' }
-      }
   const mlDsaRecord: NearMnemonicSavedKey = {
     scheme: 'ml-dsa-65',
     publicKey: input.mlDsa.publicKey,
@@ -262,8 +248,17 @@ export function planNearAddedAccountRecovery(input: {
     signer: { kind: 'wallet-seed', accountIndex: input.accountIndex },
     ...(mlDsaOnChain ? { addedAt: input.now } : {})
   }
+  const ed25519Record: NearMnemonicSavedKey | null = edOnChain
+    ? {
+        scheme: 'ed25519',
+        publicKey: input.ed25519.publicKey,
+        nearAccountId: hit.accountId,
+        signer: { kind: 'account' },
+        addedAt: input.now
+      }
+    : null
   return Object.freeze({
-    saves: Object.freeze([ed25519Record, mlDsaRecord]),
+    saves: Object.freeze(ed25519Record ? [ed25519Record, mlDsaRecord] : [mlDsaRecord]),
     primary,
     pin: Object.freeze({ address: hit.accountId, implicitAddress })
   })

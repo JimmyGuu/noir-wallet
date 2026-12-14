@@ -1346,6 +1346,52 @@ describe('NEAR access-key background orchestration', () => {
     assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 0)
   })
 
+  it('drops an unconfirmed ed25519 sibling that is not on the named account', async () => {
+    const harness = open()
+    await savePrimary(harness.keys, {
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      chainId: CHAIN,
+      nearAccountId: ACCOUNT,
+      scheme: 'ml-dsa-65',
+      publicKey: ML_DSA_KEY,
+      publicKeyHash: ML_DSA_HASH,
+      signer: { kind: 'wallet-seed', accountIndex: 0 }
+    })
+    await harness.keys.save(ed25519Record({ nearAccountId: IMPLICIT }))
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(
+      listed.views.some(view => view.publicKey === ED25519_KEY),
+      false
+    )
+    const scope = await harness.keys.readScope({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      chainId: CHAIN
+    })
+    assert.equal(
+      scope.records.some(item => item.publicKey === ED25519_KEY),
+      false
+    )
+    assert.equal(scope.primaryPublicKey, ML_DSA_KEY)
+  })
+
+  it('binds an ed25519 sibling that is still full access on the named account', async () => {
+    const harness = open()
+    await harness.keys.save(ed25519Record({ nearAccountId: IMPLICIT }))
+    harness.chain.keys.push({ publicKey: ED25519_KEY, permission: 'full-access' })
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(listed.views.find(view => view.publicKey === ED25519_KEY)?.presence, 'on-chain')
+    const scope = await harness.keys.readScope({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      chainId: CHAIN
+    })
+    const record = scope.records.find(item => item.publicKey === ED25519_KEY)
+    assert.equal(record?.nearAccountId, ACCOUNT)
+    assert.equal(typeof record?.addedAt, 'number')
+  })
+
   it('keeps a wallet-seed key that has not been confirmed on chain', async () => {
     const harness = open()
     await harness.keys.save({

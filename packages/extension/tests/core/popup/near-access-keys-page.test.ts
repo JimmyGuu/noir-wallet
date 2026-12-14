@@ -231,7 +231,7 @@ test('setting a not-added key as primary polls the operation', async () => {
   if (!card) throw new Error('Expected the not-added key')
   assert.equal(card.actions.find(action => action.id === 'set-primary')?.disabled, false)
   assert.equal(card.setPrimaryDisabled, false)
-  assert.equal(card.badge, null)
+  assert.equal(card.badge, 'not-added')
   const blockedHtml = markup(
     createElement(NearAccessKeysScreen, {
       screen: blocked,
@@ -244,7 +244,8 @@ test('setting a not-added key as primary polls the operation', async () => {
     })
   )
   assert.equal(blockedHtml.includes('Add NEAR to this account to add a key'), false)
-  assert.equal(blockedHtml.includes('Not added'), false)
+  assert.equal(blockedHtml.includes('Not added'), true)
+  assert.equal(blockedHtml.includes('Set as Primary Key'), true)
   assert.equal(blockedHtml.includes('Network fee'), false)
   assert.equal(blockedHtml.includes('0.0008'), false)
   const dialog = markup(

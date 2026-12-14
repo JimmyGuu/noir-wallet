@@ -56,10 +56,10 @@ export function NearAccessKeyCard({
   readonly onSetPrimary?: () => void
 }) {
   const { t } = useTranslation()
-  const shownBadge = badge === 'not-added' ? undefined : badge
   const statusBadge =
-    shownBadge === 'primary' || shownBadge === 'not-on-device' ? shownBadge : undefined
-  const showPrimaryAction = showSetPrimary && !statusBadge
+    badge === 'primary' || badge === 'not-on-device' || badge === 'not-added' ? badge : undefined
+  const showPrimaryAction =
+    showSetPrimary && statusBadge !== 'primary' && statusBadge !== 'not-on-device'
   const secretCount = Number(revealPrivateKey) + Number(revealPhrase)
   return (
     <div className="rounded-xl bg-white/[0.06] px-4 py-4 text-left">
@@ -97,6 +97,11 @@ export function NearAccessKeyCard({
             ) : statusBadge === 'not-on-device' ? (
               <span className="inline-flex h-6 items-center rounded-full bg-white/10 px-2.5 text-xs text-muted">
                 {t('nearAccessKey.notOnThisDevice')}
+              </span>
+            ) : null}
+            {statusBadge === 'not-added' ? (
+              <span className="inline-flex h-6 items-center rounded-full bg-white/10 px-2.5 text-xs text-muted">
+                {t('nearAccessKey.notAdded')}
               </span>
             ) : null}
             {showRevoke ? (

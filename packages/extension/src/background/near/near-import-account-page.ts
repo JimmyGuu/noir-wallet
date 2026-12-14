@@ -114,21 +114,26 @@ export async function commitImportedNearAccountPage(input: {
     if (input.selection === 'bound-implicit') {
       return await commitBoundImplicitNearImport(input, network)
     }
-    const plan = planNearImportAccountCommit({
-      network,
-      wordCount: input.wordCount,
-      selection: {
-        type: 'named',
-        accountId: input.nearAccountId,
-        mlDsaFullAccess: input.mlDsaFullAccess
-      }
-    })
-    if (plan.keys.length === 0 && plan.pin === null) return { status: 'unavailable' }
-    await withNearImportTools(input.walletId, input.accountId, async tools => {
+    const status = await withNearImportTools(input.walletId, input.accountId, async tools => {
+      const ed25519FullAccess = input.mlDsaFullAccess
+        ? await accountHasEd25519FullAccess(network, input.nearAccountId, tools)
+        : false
+      const plan = planNearImportAccountCommit({
+        network,
+        wordCount: input.wordCount,
+        selection: {
+          type: 'named',
+          accountId: input.nearAccountId,
+          mlDsaFullAccess: input.mlDsaFullAccess,
+          ...(ed25519FullAccess ? { ed25519FullAccess: true } : {})
+        }
+      })
+      if (plan.keys.length === 0 && plan.pin === null) return 'unavailable' as const
       await applyNearMnemonicImportPlan(plan, tools.effect, input.nearAccountId)
       await deleteUnplannedKeys(tools, input.walletId, input.accountId, plan)
+      return 'committed' as const
     })
-    return { status: 'committed' }
+    return { status }
   } catch {
     return { status: 'unavailable' }
   }
@@ -313,13 +318,17 @@ async function commitBoundImplicitNearImport(
     ) {
       return { status: 'unavailable' }
     }
+    const ed25519FullAccess = bound.mlDsaFullAccess
+      ? (await readOptionalFullAccess(rpc, bound.accountId, ed25519.publicKey)) === true
+      : false
     const plan = planNearImportAccountCommit({
       network,
       wordCount: input.wordCount,
       selection: {
         type: 'bound-implicit',
         accountId: bound.accountId,
-        mlDsaFullAccess: bound.mlDsaFullAccess
+        mlDsaFullAccess: bound.mlDsaFullAccess,
+        ...(ed25519FullAccess ? { ed25519FullAccess: true } : {})
       },
       implicitAddress: ed25519.implicitAddress
     })
@@ -540,6 +549,17 @@ async function readImplicitAccess(
     }
   }
   return { account, ed25519FullAccess, mlDsaFullAccess }
+}
+
+async function accountHasEd25519FullAccess(
+  network: 'mainnet' | 'testnet',
+  accountId: string,
+  tools: NearImportTools
+): Promise<boolean> {
+  const ed25519 = await tools.effect.derive('ed25519')
+  const config = NEAR_NETWORKS[network]
+  const rpc = createConfiguredNearRpcClient({ chainId: config.chainId, rpcUrl: config.rpcUrl })
+  return (await readOptionalFullAccess(rpc, accountId, ed25519.publicKey)) === true
 }
 
 async function readOptionalFullAccess(

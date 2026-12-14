@@ -131,15 +131,15 @@ describe('NEAR mnemonic import', () => {
     const outcome = await run(base)
     assert.equal(outcome.routeName, 'congratulations')
     assert.deepEqual(outcome.derives, ['ed25519', 'ml-dsa-65'])
-    assert.equal(outcome.saves[0]?.scheme, 'ed25519')
-    assert.equal(outcome.saves[0]?.nearAccountId, IMPLICIT)
-    assert.equal('addedAt' in (outcome.saves[0] ?? {}), false)
-    assert.deepEqual(outcome.saves[0]?.signer, { kind: 'account' })
-    assert.equal(outcome.saves[1]?.scheme, 'ml-dsa-65')
-    assert.equal(outcome.saves[1]?.nearAccountId, 'alice.near')
-    assert.equal(outcome.saves[1]?.addedAt, 1_700_000_000_000)
-    assert.equal(outcome.saves[1]?.publicKeyHash, 'hash')
-    assert.deepEqual(outcome.saves[1]?.signer, { kind: 'wallet-seed', accountIndex: 0 })
+    assert.equal(
+      outcome.saves.some(record => record.scheme === 'ed25519'),
+      false
+    )
+    assert.equal(outcome.saves[0]?.scheme, 'ml-dsa-65')
+    assert.equal(outcome.saves[0]?.nearAccountId, 'alice.near')
+    assert.equal(outcome.saves[0]?.addedAt, 1_700_000_000_000)
+    assert.equal(outcome.saves[0]?.publicKeyHash, 'hash')
+    assert.deepEqual(outcome.saves[0]?.signer, { kind: 'wallet-seed', accountIndex: 0 })
     assert.deepEqual(outcome.primaries, [{ scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY }])
     assert.deepEqual(outcome.pins, [{ address: 'alice.near', implicitAddress: IMPLICIT }])
     assert.equal(outcome.starts, 0)
@@ -336,9 +336,31 @@ describe('NEAR mnemonic import', () => {
     })
     assert.deepEqual(
       namedMlDsa.keys.map(key => key.scheme),
-      ['ed25519', 'ml-dsa-65']
+      ['ml-dsa-65']
     )
     assert.equal(namedMlDsa.primary, 'ml-dsa-65')
+
+    const namedBoth = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: {
+        type: 'named',
+        accountId: 'alice.near',
+        mlDsaFullAccess: true,
+        ed25519FullAccess: true
+      }
+    })
+    assert.deepEqual(
+      namedBoth.keys.map(key => ({
+        scheme: key.scheme,
+        addedAt: key.addedAt,
+        account: key.account
+      })),
+      [
+        { scheme: 'ed25519', addedAt: true, account: 'selected' },
+        { scheme: 'ml-dsa-65', addedAt: true, account: 'selected' }
+      ]
+    )
 
     const testnet = planNearImportAccountCommit({
       network: 'testnet',
@@ -436,7 +458,10 @@ describe('NEAR mnemonic import', () => {
     assert.deepEqual(pinned, named)
     const saved = await applySelectedPlan(pinned, boundId)
     assert.deepEqual(saved.pins, [{ address: boundId, implicitAddress: IMPLICIT }])
-    assert.equal(saved.saves.find(record => record.scheme === 'ed25519')?.nearAccountId, IMPLICIT)
+    assert.equal(
+      saved.saves.find(record => record.scheme === 'ed25519'),
+      undefined
+    )
     const mlDsa = saved.saves.find(record => record.scheme === 'ml-dsa-65')
     assert.equal(mlDsa?.nearAccountId, boundId)
     assert.equal(mlDsa?.addedAt, 1_700_000_000_000)

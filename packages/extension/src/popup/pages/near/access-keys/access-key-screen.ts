@@ -336,6 +336,7 @@ export function nearAccessKeyNeedsFunding(input: {
 function badgeFor(view: ParsedNearAccessKeyView): NearAccessKeyCardModel['badge'] {
   if (view.primary) return 'primary'
   if (view.presence === 'not-on-device') return 'not-on-device'
+  if (view.presence === 'not-added') return 'not-added'
   return null
 }
 

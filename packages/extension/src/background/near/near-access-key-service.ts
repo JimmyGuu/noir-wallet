@@ -626,9 +626,16 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         continue
       }
       const present = chainListsKey(keys, record.publicKey)
-      if (present && record.addedAt === undefined && chainHasFullAccess(keys, record.publicKey)) {
-        await saveRecord(withAddedAt(record, now()))
-      } else if (!present && current && droppedWhenAbsent(record)) {
+      const onThisAccount = chainHasFullAccess(keys, record.publicKey)
+      if (present && onThisAccount && (current || record.addedAt === undefined)) {
+        const rebound =
+          current && record.nearAccountId !== account.nearAccountId
+            ? replaceNearAccount(record, account.nearAccountId)
+            : record
+        if (rebound !== record || record.addedAt === undefined) {
+          await saveRecord(withAddedAt(rebound, record.addedAt ?? now()))
+        }
+      } else if (!present && current && droppedWhenAbsent(record, account.nearAccountId)) {
         await dropAbsentRecord(record, account.keyDomainId)
       }
     }
@@ -1673,12 +1680,14 @@ function chainHasFullAccess(keys: readonly NearChainAccessKey[], publicKey: stri
 }
 
 // addedAt means this key was confirmed on chain. A successful chain read that no
-// longer lists it removes the record. Attached, hardware, and mnemonic-vault
-// records are removed even after addedAt was cleared, because those signers are
-// stored for a key that was already on the account. Account and wallet-seed
-// records without addedAt are unfinished adds and stay visible.
-function droppedWhenAbsent(record: NearAccessKeyRecord): boolean {
+// longer lists it removes the record. A record still bound to another account,
+// including the mnemonic's implicit address, is not an unfinished add on this
+// account. Attached, hardware, and mnemonic-vault records are removed even
+// without addedAt. Account and wallet-seed records without addedAt stay only
+// while they already name this account.
+function droppedWhenAbsent(record: NearAccessKeyRecord, nearAccountId: string): boolean {
   if (record.addedAt !== undefined) return true
+  if (record.nearAccountId !== nearAccountId) return true
   const kind = record.signer.kind
   return kind === 'attached-key' || kind === 'hardware' || kind === 'mnemonic-vault'
 }
