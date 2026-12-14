@@ -29,6 +29,7 @@ import {
   type NearMlDsaPublicKeyLookup
 } from '@/core/chains/near/access-keys/nearblocks-public-key'
 import { fetchJsonWithTimeout } from '@/lib/fetch-utils'
+import { logNearAccessKeyFailure, nearAccessKeyErrorName } from '@/lib/near-access-key-log'
 import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
 import {
   estimateNearAccessKeyFee,
@@ -117,9 +118,15 @@ export function handleNearAccessKeyMessage(
   return runtime()
     .then(service => dispatch(service, message))
     .then(result => ({ result }))
-    .catch(error => ({
-      error: error instanceof NearAccessKeyRequestError ? error.code : 'internal'
-    }))
+    .catch(error => {
+      const stage = nearAccessKeyMessageStage(message.type)
+      if (error instanceof NearAccessKeyRequestError) {
+        logNearAccessKeyFailure(stage, error.code)
+        return { error: error.code }
+      }
+      logNearAccessKeyFailure(stage, nearAccessKeyErrorName(error))
+      return { error: 'internal' }
+    })
 }
 
 export function cancelNearAccessKeyWork(): void {
@@ -131,6 +138,12 @@ export function resumeNearAccessKeyWork(): Promise<void> {
   return runtime()
     .then(service => service.resume())
     .catch(() => undefined)
+}
+
+function nearAccessKeyMessageStage(type: unknown): string {
+  return typeof type === 'string' && (MESSAGE_TYPES as readonly string[]).includes(type)
+    ? type
+    : 'message'
 }
 
 function runtime(): Promise<NearAccessKeyService> {

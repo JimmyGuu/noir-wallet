@@ -34,6 +34,7 @@ import {
 } from '@/core/chains/near/access-keys/labels'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import { validateLedgerNearDerivationPath } from '@/core/wallet/ledger-derivation-path'
+import { logNearAccessKeyFailure, nearAccessKeyErrorName } from '@/lib/near-access-key-log'
 import type { NearAccessKeyExecutionInput } from '@/infrastructure/chains/near/access-keys'
 import type { RawEncryptedVault } from '@/infrastructure/keyring/multichain/raw-wallet-engine'
 import {
@@ -500,6 +501,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (!current || current.phase !== 'prepared') return
       if (outcome.kind === 'retry' || outcome.kind === 'cancelled') return
       if (outcome.kind === 'fail') {
+        logNearAccessKeyFailure('settle', outcome.code)
         try {
           await rollback(current)
         } catch {
@@ -533,7 +535,8 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
     let listed: NearAccessKeyChainRead
     try {
       listed = await deps.chain.readKeys({ nearAccountId: op.nearAccountId, signal })
-    } catch {
+    } catch (error) {
+      logNearAccessKeyFailure('broadcast', nearAccessKeyErrorName(error))
       return { kind: 'retry' }
     }
     if (listed.status === 'unavailable') return { kind: 'retry' }
@@ -547,15 +550,18 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
     let result: Awaited<ReturnType<NearAccessKeyChainPort['execute']>>
     try {
       result = await deps.chain.execute(executionInput(op), signal)
-    } catch {
+    } catch (error) {
+      logNearAccessKeyFailure('broadcast', nearAccessKeyErrorName(error))
       return { kind: 'retry' }
     }
     if (result.status === 'confirmed')
       return op.action === 'delete' ? { kind: 'absent' } : { kind: 'present' }
     if (!result.code) return { kind: 'retry' }
     if (result.code === 'cancelled') return { kind: 'cancelled' }
-    if (result.code === 'rpc-failed' || result.code === 'confirmation-timeout')
+    if (result.code === 'rpc-failed' || result.code === 'confirmation-timeout') {
+      logNearAccessKeyFailure('broadcast', result.code)
       return { kind: 'retry' }
+    }
     const again = await deps.chain.readKeys({ nearAccountId: op.nearAccountId, signal })
     if (again.status === 'unavailable') return { kind: 'retry' }
     const still = again.status === 'ready' && chainHasFullAccess(again.keys ?? [], op.publicKey)

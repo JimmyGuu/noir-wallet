@@ -4,6 +4,7 @@
  * `{ result }` or `{ error: code }` into catalog keys.
  */
 import type { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
+import { logNearAccessKeyFailure, nearAccessKeyErrorName } from '@/lib/near-access-key-log'
 
 export type NearAccessKeyCopyKey = keyof typeof nearAccessKeyMessages
 
@@ -412,12 +413,22 @@ async function sendNearAccessKey<T>(
   try {
     const response = await send(message)
     const envelope = readEnvelope(response)
-    if (!envelope) return { ok: false, messageKey: 'requestFailed' }
-    if ('error' in envelope)
+    if (!envelope) {
+      logNearAccessKeyFailure(message.type, 'empty-response')
+      return { ok: false, messageKey: 'requestFailed' }
+    }
+    if ('error' in envelope) {
+      logNearAccessKeyFailure(message.type, envelope.error)
       return { ok: false, messageKey: nearAccessKeyMessageKey(envelope.error, operation) }
+    }
     const value = parse(envelope.result)
-    return value === null ? { ok: false, messageKey: 'requestFailed' } : { ok: true, value }
-  } catch {
+    if (value === null) {
+      logNearAccessKeyFailure(message.type, 'invalid-result')
+      return { ok: false, messageKey: 'requestFailed' }
+    }
+    return { ok: true, value }
+  } catch (error) {
+    logNearAccessKeyFailure(message.type, nearAccessKeyErrorName(error))
     return { ok: false, messageKey: 'requestFailed' }
   }
 }
@@ -582,6 +593,7 @@ export async function pollNearAccessKeyOperation(input: {
     if (!status.ok) return { ok: false, status: 'failed', messageKey: status.messageKey }
     if (status.value.status === 'confirmed') return { ok: true, status: 'confirmed' }
     if (status.value.status === 'failed' || status.value.status === 'cancelled') {
+      logNearAccessKeyFailure('poll', status.value.failureCode ?? 'missing-failure-code')
       return {
         ok: false,
         status: 'failed',
@@ -594,6 +606,7 @@ export async function pollNearAccessKeyOperation(input: {
     input.onPhase('confirming')
     await wait(pollMs)
   }
+  logNearAccessKeyFailure('poll', 'timeout')
   return { ok: false, status: 'failed', messageKey: 'requestFailed' }
 }
 

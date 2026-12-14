@@ -1,4 +1,5 @@
 import { SerialTaskQueue } from '@/lib/async-utils'
+import { logNearAccessKeyFailure, nearAccessKeyErrorName } from '@/lib/near-access-key-log'
 import { parseNearAccountId, parseNearAnyPublicKey } from '@/core/chains/near'
 import {
   NearAccessKeyActionError,
@@ -237,8 +238,15 @@ export class NearAccessKeyExecutor {
       return confirmed(broadcast.transactionHash)
     } catch (error) {
       if (signal?.aborted || isAbort(error)) return failed('cancelled')
-      if (error instanceof NearRpcError) return failed(rpcCode(error))
-      if (error instanceof NearAccessKeyActionError) return failed(error.code)
+      if (error instanceof NearRpcError) {
+        logNearAccessKeyFailure('execute', error.code)
+        return failed(rpcCode(error))
+      }
+      if (error instanceof NearAccessKeyActionError) {
+        logNearAccessKeyFailure('execute', error.code)
+        return failed(error.code)
+      }
+      logNearAccessKeyFailure('execute', nearAccessKeyErrorName(error))
       return failed('rpc-failed')
     }
   }
