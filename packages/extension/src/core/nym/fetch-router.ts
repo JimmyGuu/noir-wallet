@@ -64,7 +64,7 @@ export interface NymFetchRouterOptions<D extends NymRouterDecision = NymRouterDe
    * Debug builds follow each routed request with this; without it the router records nothing.
    * A request the policy sends directly is never traced, so the log stays about Nym.
    */
-  trace?(request: NymRouterRequest, decision: Extract<D, { route: 'nym' }>): NymRouteTrace
+  trace?(request: NymRouterRequest, decision: Extract<D, { route: 'nym' }>): NymRouteTrace | null
 }
 
 /** The absolute URL the platform fetch would request; an unresolvable one is left as written. */

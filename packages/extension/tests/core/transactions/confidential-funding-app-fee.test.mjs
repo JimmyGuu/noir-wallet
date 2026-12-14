@@ -127,6 +127,7 @@ function clusterHarness() {
     batchSubmissions: 0,
     allowSigning: false,
     formalKeepsGross: false,
+    feeRecipient: 'platform.near',
     quoteCalls: [],
     legs: new Map()
   }
@@ -197,7 +198,7 @@ function clusterHarness() {
           slippageTolerance: input.slippageBps,
           deadline,
           dry: input.dry,
-          appFees: [{ recipient: 'platform.near', fee: APP_FEE_BPS }]
+          appFees: [{ recipient: state.feeRecipient, fee: APP_FEE_BPS }]
         },
         quote: {
           amountIn: input.amountRaw,
@@ -312,6 +313,18 @@ test('does not submit a cluster whose quoted fee rounds to 0 raw', async () => {
     500n
   )
   expect(retried.amountOutRaw).toBe('498')
+  expect(state.batchSubmissions).toBe(0)
+})
+
+test('rejects a changed Cluster fee recipient before signing even at the reviewed rate', async () => {
+  const { coordinator, state, request } = clusterHarness()
+  const review = await coordinator.prepare(request('3000'))
+  state.feeRecipient = 'other.near'
+  await expect(coordinator.confirm(review.planId, review.payloadFingerprint)).rejects.toThrow(
+    'Shield withdraw fees changed'
+  )
+  expect(state.intents).toBe(0)
+  expect(state.signatures).toBe(0)
   expect(state.batchSubmissions).toBe(0)
 })
 

@@ -1,6 +1,7 @@
 import { Icon } from '@iconify/react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { collectNearDirectoryIncognitoAccountIds } from '@/core/accounts/near-address-role'
 import { parseNearAccountId } from '@/core/chains/near'
 import { parseSolanaPublicKey } from '@/core/chains/solana'
 import type { PortfolioAssetView, PortfolioChainView } from '@/core/portfolio'
@@ -8,14 +9,13 @@ import { bitcoinAccountTypeDescription } from '@/popup/components/bitcoin/Bitcoi
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import type { ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import { EvmSendAdapter, type EvmSendAdapterProps } from '../evm/EvmSendAdapter'
-import {
-  NearPrivateSendForm,
-  useNearSendAccount
-} from '@/popup/components/transaction/NearPrivateSendForm'
+import { NearPrivateSendForm } from '@/popup/components/transaction/NearPrivateSendForm'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
 import { SendTransferView } from '@/popup/components/transaction/SendTransferView'
 import { useBitcoinSendTransfer } from '@/popup/hooks/useBitcoinSendTransfer'
 import { useSendTransfer, type SendTransferConfig } from '@/popup/hooks/useSendTransfer'
+import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
+import type { AccountNetworksCatalogView } from '@/popup/services/account-networks-client'
 import type { BitcoinTransferSubmission } from '@/popup/services/bitcoin-wallet-client'
 import { projectNearPublicSendAsset } from '@/popup/services/near-quote-asset-execution'
 import {
@@ -41,7 +41,8 @@ import {
 } from '@/popup/services/near-send-validation'
 import {
   guardNearPublicPrepare,
-  isNearPrivateSendAsset
+  isNearPrivateSendAsset,
+  selectNearSendCatalogAccount
 } from '@/popup/services/near-send-receive-page'
 import {
   getSolanaSendApprovalError,
@@ -55,10 +56,16 @@ export type SendTransferSubmission =
 
 interface NetworkSendFormProps {
   readonly family: SendTransferSubmission['family']
+  readonly accountContext: {
+    readonly scope: ActiveAccountIdentity | null
+    readonly catalog: AccountNetworksCatalogView | null
+    readonly loading: boolean
+  }
   readonly active: boolean
   readonly selection: { readonly asset: PortfolioAssetView; readonly chain: PortfolioChainView }
   readonly initialRecipient?: string
   readonly initialAmount?: string
+  readonly initialSendPrivately?: boolean
   readonly destinationNetworks?: readonly ChainSelectorOption[]
   readonly onSelectDestinationNetwork?: (
     chainId: string,
@@ -113,9 +120,11 @@ export function NetworkSendForm(
     case 'near':
       return (
         <NearSendBranch
+          accountContext={props.accountContext}
           selection={selection}
           initialRecipient={initialRecipient}
           initialAmount={initialAmount}
+          initialSendPrivately={props.initialSendPrivately}
           destinationNetworks={props.destinationNetworks}
           onSelectDestinationNetwork={props.onSelectDestinationNetwork}
           onSelectAsset={props.onSelectAsset}
@@ -126,18 +135,22 @@ export function NetworkSendForm(
 }
 
 function NearSendBranch({
+  accountContext,
   selection,
   initialRecipient,
   initialAmount,
+  initialSendPrivately = false,
   destinationNetworks = [],
   onSelectDestinationNetwork,
   onSelectAsset,
   onSubmitted
 }: Pick<
   NetworkSendFormProps,
+  | 'accountContext'
   | 'selection'
   | 'initialRecipient'
   | 'initialAmount'
+  | 'initialSendPrivately'
   | 'destinationNetworks'
   | 'onSelectDestinationNetwork'
   | 'onSelectAsset'
@@ -146,16 +159,17 @@ function NearSendBranch({
 }) {
   const [params] = useSearchParams()
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
-  const [sendPrivately, setSendPrivately] = useState(
-    source === 'incognito' || params.get('mode') === 'private'
-  )
+  const [sendPrivately, setSendPrivately] = useState(source === 'incognito' || initialSendPrivately)
   const [draft, setDraft] = useState({
     recipient: initialRecipient ?? '',
     amount: initialAmount ?? ''
   })
   const chainId = selection.chain.chain.id
   const assetId = selection.asset.asset.id
-  const accountState = useNearSendAccount(chainId)
+  const { scope, catalog, loading } = accountContext
+  const accounts = catalog?.accounts ?? []
+  const account = scope ? selectNearSendCatalogAccount({ accounts, ...scope, chainId }) : null
+  const accountStatus = account ? 'ready' : loading ? 'loading' : 'error'
   const mainnetPrivateAsset = isNearPrivateSendAsset(selection.asset.asset)
   const publicNetworks = source === 'incognito' ? [] : destinationNetworks
   const selectPublicNetwork = source === 'incognito' ? undefined : onSelectDestinationNetwork
@@ -164,7 +178,7 @@ function NearSendBranch({
       <NearPrivateSendForm
         selection={selection}
         source={source}
-        accountState={accountState}
+        accountState={{ scope, account, status: accountStatus }}
         initialRecipient={draft.recipient}
         initialAmount={draft.amount}
         destinationNetworks={publicNetworks}
@@ -221,7 +235,7 @@ function NearSendBranch({
         prepareError: getNearSendPrepareError,
         approvalError: getNearSendApprovalError,
         recipientSelection: {
-          sendingAddress: accountState.account?.mainAccountId,
+          sendingAddress: account?.mainAccountId,
           disablePrivateExecutionAddresses: true,
           recipientExecutionMode: 'main'
         },
@@ -231,10 +245,12 @@ function NearSendBranch({
             amountRaw,
             chainId,
             assetId,
-            accountStatus: accountState.status,
-            account: accountState.account,
+            accountStatus,
+            account,
             now: Date.now(),
-            localIncognito: accountState.localIncognitoAccountIds.has(recipient)
+            localIncognito: collectNearDirectoryIncognitoAccountIds(chainId, accounts).has(
+              recipient
+            )
           }),
         privacy: mainnetPrivateAsset
           ? { checked: false, onChange: () => setSendPrivately(true) }

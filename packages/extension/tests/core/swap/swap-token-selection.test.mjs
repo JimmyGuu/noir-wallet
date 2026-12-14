@@ -1,10 +1,9 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import {
-  compareSwapTokenSearchRelevance,
   createSwapTokenPreferenceScope,
+  filterTokenPickerRows,
   findSavedSwapToken,
-  matchesSwapTokenSearch,
   resolveSharedSwapPair,
   resolveSwapTokenSelection,
   selectSwapCatalogCandidates
@@ -128,31 +127,21 @@ test.describe('account-scoped Swap token selection', () => {
     expect(resolveSwapTokenSelection(input)).toEqual({ tokenIn: ETH, tokenOut: ETH_USDC })
     expect(resolveSwapTokenSelection({ ...input, walletSourceTokens: [] })).toBeNull()
   })
-  test('fuzzy-matches symbols but requires a complete contract address', () => {
-    expect(matchesSwapTokenSearch(ETH_USDC, 'usd')).toBe(true)
-    expect(matchesSwapTokenSearch(ETH_USDC, 'sDc')).toBe(true)
-    expect(matchesSwapTokenSearch(ETH_USDC, '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48')).toBe(
-      true
-    )
-    expect(matchesSwapTokenSearch(ETH_USDC, '0xa0b86991')).toBe(false)
-    expect(matchesSwapTokenSearch(ETH_USDC, 'ethereum')).toBe(false)
-    expect(matchesSwapTokenSearch(ETH_USDC, '  USDC  ')).toBe(true)
-    expect(matchesSwapTokenSearch(ZEC, '')).toBe(true)
-  })
-
-  test('ranks exact symbols and complete contracts before fuzzy symbol matches', () => {
+  test('ranks exact symbols before fuzzy matches and requires complete contract addresses', () => {
     const fuzzy = token('fuzzy', 'eth', '$AAVETHENA')
-    const exact = token('exact', 'eth', 'ETH')
-    const contract = token(
-      'contract',
-      'eth',
-      'Wrapped',
-      '0x3333333333333333333333333333333333333333'
-    )
-    expect(compareSwapTokenSearchRelevance(exact, fuzzy, 'ETH')).toBeLessThan(0)
-    expect(
-      compareSwapTokenSearchRelevance(contract, fuzzy, '0x3333333333333333333333333333333333333333')
-    ).toBeLessThan(0)
+    const rows = [fuzzy, ETH, ETH_USDC, ZEC]
+    const search = query =>
+      filterTokenPickerRows(rows, 'all', query, {
+        chainId: row => row.blockchain,
+        searchFields: row => row
+      })
+    expect(search('')).toEqual(rows)
+    expect(search('ETH')).toEqual([ETH, fuzzy, ETH_USDC])
+    for (const query of ['usd', 'sDc', '  USDC  ', ETH_USDC.contractAddress.toLowerCase()]) {
+      expect(search(query)).toEqual([ETH_USDC])
+    }
+    expect(search('0xa0b86991')).toEqual([])
+    expect(search('ethereum')).toEqual([])
   })
 
   test('shares one persistent scope per wallet account and network', () => {

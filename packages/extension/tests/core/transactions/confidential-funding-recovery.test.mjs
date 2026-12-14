@@ -5343,6 +5343,11 @@ test.describe('confidential funding persisted recovery', () => {
     }
   }
 
+  const reviewedNearFees = [
+    { recipient: 'noir_swap.near', fee: 2 },
+    { recipient: 'platform.near', fee: 10 }
+  ]
+
   async function stuckNearUnshield(deadline) {
     const h = await harness('submitting', true, false, false, true)
     const evmSigner = '0xa1bf5fd8413d771e62f325d22a49a930c92fdb9b'
@@ -5380,7 +5385,7 @@ test.describe('confidential funding persisted recovery', () => {
       requestFingerprint: await fingerprintConfidentialValue(frozenRequest),
       swapQuote: {
         correlationId: 'unbound-review',
-        quoteRequest: { dry: false, recipientType: 'DESTINATION_CHAIN' },
+        quoteRequest: { dry: false, recipientType: 'DESTINATION_CHAIN', appFees: reviewedNearFees },
         quote: {
           depositAddress: row.depositAddress,
           amountOut: row.amountRaw,
@@ -5393,7 +5398,7 @@ test.describe('confidential funding persisted recovery', () => {
     return { h, plan, evmSigner, oldPayload: row.signedPayload }
   }
 
-  test('re-quotes and submits a stuck NEAR unshield with the EVM owner order', async () => {
+  async function nearUnshieldRecovery(appFees, minAmountOut = '980') {
     const { h, plan, evmSigner, oldPayload } = await stuckNearUnshield(60_000)
     const newDeposit = 'c'.repeat(64)
     const deadline = new Date(120_000).toISOString()
@@ -5406,6 +5411,7 @@ test.describe('confidential funding persisted recovery', () => {
         correlationId: 'rebound-quote',
         oneClickOrder: { depositAddress: newDeposit, viewer: input.viewer },
         quoteRequest: {
+          appFees,
           swapType: 'EXACT_INPUT',
           confidentiality: 'basic',
           originAsset: input.originAsset,
@@ -5423,7 +5429,7 @@ test.describe('confidential funding persisted recovery', () => {
         quote: {
           amountIn: input.amountRaw,
           amountOut: '990',
-          minAmountOut: '980',
+          minAmountOut,
           depositAddress: newDeposit,
           deadline
         }
@@ -5494,6 +5500,26 @@ test.describe('confidential funding persisted recovery', () => {
       }
     }
 
+    return { h, plan, evmSigner, oldPayload, newDeposit, quotes, signs, trace }
+  }
+
+  test('requires a new review if NEAR unshield recovery changes a fee or its recipient', async () => {
+    for (const [platform, minimum] of [
+      [{ ...reviewedNearFees[1], fee: 11 }, '980'],
+      [{ ...reviewedNearFees[1], fee: 11 }, '979'],
+      [{ ...reviewedNearFees[1], recipient: 'other.near' }, '980']
+    ]) {
+      const { h, plan, signs } = await nearUnshieldRecovery([reviewedNearFees[0], platform], minimum)
+      const result = await h.restart().continuePlan(plan.planId)
+      expect(result).toMatchObject({ phase: 'failed', errorStatus: 'QUOTE_CHANGED' })
+      expect(signs).toHaveLength(0)
+      expect(h.state.submissions).toHaveLength(0)
+    }
+  })
+
+  test('re-quotes and submits a stuck NEAR unshield with the EVM owner order', async () => {
+    const { h, plan, evmSigner, oldPayload, newDeposit, quotes, signs, trace } =
+      await nearUnshieldRecovery([...reviewedNearFees].reverse())
     const result = await h.restart().continuePlan(plan.planId)
     expect(quotes.map(input => input.viewer)).toEqual([
       { chainFamily: 'evm', walletAddress: evmSigner, signingMode: 'public' }

@@ -296,6 +296,7 @@ import {
 } from './rhea-swap-solana'
 import {
   createBackgroundRheaSwapNearCoordinator,
+  handleRheaSwapNearMessage,
   type RheaSwapNearCoordinator
 } from './rhea-swap-near'
 import { parseKeyDomainId } from '@/core/keyring/domain'
@@ -4694,6 +4695,12 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
+  const nearSwapMessage =
+    message.type === 'PREPARE_RHEA_SWAP_NEAR' ||
+    message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD' ||
+    message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE' ||
+    message.type === 'CONFIRM_RHEA_SWAP_NEAR' ||
+    message.type === 'CANCEL_RHEA_SWAP_NEAR'
   if (
     message.type === 'GET_RHEA_SWAP_TOKENS' ||
     message.type === 'QUOTE_RHEA_SWAP' ||
@@ -4707,11 +4714,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'PREPARE_RHEA_SWAP_SOLANA' ||
     message.type === 'CONFIRM_RHEA_SWAP_SOLANA' ||
     message.type === 'CANCEL_RHEA_SWAP_SOLANA' ||
-    message.type === 'PREPARE_RHEA_SWAP_NEAR' ||
-    message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD' ||
-    message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE' ||
-    message.type === 'CONFIRM_RHEA_SWAP_NEAR' ||
-    message.type === 'CANCEL_RHEA_SWAP_NEAR' ||
+    nearSwapMessage ||
     message.type === 'RECORD_RHEA_SWAP_SUBMISSION' ||
     message.type === 'REPORT_RHEA_SWAP_SUBMISSION' ||
     message.type === 'DISCARD_RHEA_SWAP'
@@ -4735,17 +4738,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       sendResponse({ error })
       return true
     }
-    if (
-      (message.type === 'PREPARE_RHEA_SWAP_NEAR' ||
-        message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD' ||
-        message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE' ||
-        message.type === 'CONFIRM_RHEA_SWAP_NEAR' ||
-        message.type === 'CANCEL_RHEA_SWAP_NEAR') &&
-      !nearCoordinator
-    ) {
-      const error = 'RHEA Swap NEAR execution is unavailable in this build'
-      console.error(error)
-      sendResponse({ error })
+    const respondWithSwapError = (error: unknown) => {
+      const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
+      if (!(error instanceof RheaSwapHttpError)) console.error(getErrorCause(error))
+      sendResponse({ error: safeMessage })
+    }
+    if (nearSwapMessage) {
+      if (!nearCoordinator) {
+        sendResponse({ error: 'RHEA Swap NEAR execution is unavailable in this build' })
+        return true
+      }
+      void accountContextTransition
+        .runActiveOperation(() => handleRheaSwapNearMessage(nearCoordinator, message))
+        .then(sendResponse, respondWithSwapError)
       return true
     }
     const runScopedSwap = <T>(
@@ -4859,10 +4864,13 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                 data,
                                 valueRaw: value
                               })
+                              const routing = await readNymRouting()
                               return rpc.estimateGasAfterCall(
                                 toCall(approval.transaction),
                                 toCall(transaction),
-                                AbortSignal.timeout(5_000)
+                                routing.enabled && routing.groups.estimate
+                                  ? undefined
+                                  : AbortSignal.timeout(5_000)
                               )
                             }
                           )
@@ -4932,98 +4940,32 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                       )
                                 )
                                 .then(() => Object.freeze({ success: true }))
-                            : message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD'
-                              ? accountContextTransition.runActiveOperation(async () => {
-                                  if (!nearCoordinator) {
-                                    throw new Error('RHEA Swap NEAR execution is unavailable')
-                                  }
-                                  const holdRaw = await nearCoordinator.readNearDirectNativeHold(
-                                    message.quoteHandle as string,
-                                    message.sender as string
-                                  )
-                                  return Object.freeze({ holdRaw })
-                                })
-                              : message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE'
-                                ? accountContextTransition.runActiveOperation(async () => {
-                                    if (!nearCoordinator) {
-                                      throw new Error('RHEA Swap NEAR execution is unavailable')
-                                    }
-                                    const networkFeeRaw =
-                                      await nearCoordinator.readNearDirectNetworkFee(
+                            : message.type === 'RECORD_RHEA_SWAP_SUBMISSION'
+                              ? rheaSwapService.recordTransactionSubmission(
+                                  message.quoteHandle as string,
+                                  message.sourceHash as string
+                                )
+                              : message.type === 'REPORT_RHEA_SWAP_SUBMISSION'
+                                ? rheaSwapService.reportSubmission(message.quoteHandle as string)
+                                : message.type === 'SELECT_RHEA_SWAP_ROUTE'
+                                  ? runScopedSwap(message.quoteHandle as string, () =>
+                                      rheaSwapService.selectRoute(
                                         message.quoteHandle as string,
-                                        message.sender as string
+                                        message.routeIndex as number
                                       )
-                                    return Object.freeze({ networkFeeRaw })
-                                  })
-                                : message.type === 'PREPARE_RHEA_SWAP_NEAR'
-                                  ? accountContextTransition.runActiveOperation(() =>
-                                      nearCoordinator
-                                        ? nearCoordinator.prepare(
-                                            message.quoteHandle as string,
-                                            message.binding
-                                          )
-                                        : Promise.reject(
-                                            new Error('RHEA Swap NEAR execution is unavailable')
-                                          )
                                     )
-                                  : message.type === 'CONFIRM_RHEA_SWAP_NEAR'
-                                    ? accountContextTransition.runActiveOperation(() =>
-                                        nearCoordinator
-                                          ? nearCoordinator.confirm(
-                                              message.quoteHandle as string,
-                                              message.payloadFingerprint as string
-                                            )
-                                          : Promise.reject(
-                                              new Error('RHEA Swap NEAR execution is unavailable')
-                                            )
-                                      )
-                                    : message.type === 'CANCEL_RHEA_SWAP_NEAR'
-                                      ? accountContextTransition
-                                          .runActiveOperation(() =>
-                                            nearCoordinator
-                                              ? nearCoordinator.cancel(
-                                                  message.quoteHandle as string
-                                                )
-                                              : Promise.reject(
-                                                  new Error(
-                                                    'RHEA Swap NEAR execution is unavailable'
-                                                  )
-                                                )
-                                          )
-                                          .then(() => Object.freeze({ success: true }))
-                                      : message.type === 'RECORD_RHEA_SWAP_SUBMISSION'
-                                        ? rheaSwapService.recordTransactionSubmission(
-                                            message.quoteHandle as string,
-                                            message.sourceHash as string
-                                          )
-                                        : message.type === 'REPORT_RHEA_SWAP_SUBMISSION'
-                                          ? rheaSwapService.reportSubmission(
-                                              message.quoteHandle as string
-                                            )
-                                          : message.type === 'SELECT_RHEA_SWAP_ROUTE'
-                                            ? runScopedSwap(message.quoteHandle as string, () =>
-                                                rheaSwapService.selectRoute(
-                                                  message.quoteHandle as string,
-                                                  message.routeIndex as number
-                                                )
-                                              )
-                                            : rheaSwapService.discard(message.quoteHandle as string)
+                                  : rheaSwapService.discard(message.quoteHandle as string)
     void operation
       .then(result => {
         sendResponse(
           message.type === 'DISCARD_RHEA_SWAP' ||
             message.type === 'CANCEL_RHEA_SWAP_EVM_SIGNATURE' ||
-            message.type === 'CANCEL_RHEA_SWAP_SOLANA' ||
-            message.type === 'CANCEL_RHEA_SWAP_NEAR'
+            message.type === 'CANCEL_RHEA_SWAP_SOLANA'
             ? { success: true }
             : { result }
         )
       })
-      .catch(error => {
-        const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
-        if (!(error instanceof RheaSwapHttpError)) console.error(getErrorCause(error))
-        sendResponse({ error: safeMessage })
-      })
+      .catch(respondWithSwapError)
     return true
   }
 
@@ -8076,14 +8018,7 @@ async function handleSwitchWalletAccount(walletId: string, accountId: string) {
   const select = async () => {
     const walletState = useWalletStore.getState()
     const wallet = walletState.getWallet(walletId)
-    if (!wallet) {
-      return accountContextTransition.runActiveOperation(async () => {
-        const selection = await credentialLifecycle.selectActiveAccount(walletId, accountId)
-        if (selection.status === 'storage-v2-inactive') throw new Error('Wallet not found')
-        await synchronizeNativeActiveAccount(walletId, accountId)
-        return { selectionStatus: selection.status, generationId: selection.generationId }
-      })
-    }
+    if (!wallet) return selectNativeActiveAccount(walletId, accountId)
     const activePointer = await walletStorageRepository.getActivePointer()
     const snapshot = activePointer
       ? await walletStorageRepository.getSnapshot(activePointer.generationId)

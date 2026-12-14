@@ -6,7 +6,7 @@ import { useOnboardingStore } from '@/store/onboarding-store'
 import { getDefaultImportNetworkFamilies } from '@/core/wallet/account-network-selection'
 import { availableSoftwareAccountFamilies } from '@/popup/services/account-network-selection-client'
 import { AccountNetworkFamilyChoices } from '@/popup/components/account/AccountNetworkFamilyChoices'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { DEFAULT_ACCOUNT_NAME } from '@/core/wallet/account-name'
 import { ImportZcashHistorySheet } from '@/popup/components/onboarding/ImportZcashHistorySheet'
 import { InlineError } from '@/popup/components/common/InlineError'
@@ -18,7 +18,7 @@ import type { SoftwareWalletAddressPreview } from '@/background/software-wallet-
 import { Checkbox } from '../../components/ui/checkbox'
 
 export function ImportAccounts() {
-  const { t, errorText } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate, replace } = useNavigate()
   const {
     flowMode,
@@ -140,15 +140,17 @@ export function ImportAccounts() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('importAccounts')} showBack backDisabled={isLoading} />
+      <PageHeader title={t('onboarding.importAccounts')} showBack backDisabled={isLoading} />
       <div className="page-content min-w-0 px-4 pb-5 !pt-3">
-        <p className="mb-1.5 px-1 text-sm leading-5 text-muted">{t('foundAccount')}</p>
+        <p className="mb-1.5 px-1 text-sm leading-5 text-muted">{t('onboarding.foundAccount')}</p>
         <label className="mb-3.5 flex min-h-[46px] cursor-pointer items-center justify-between gap-3 rounded-lg bg-popover px-4">
           <span className="text-base font-medium">
-            {t(selected.length > 0 ? 'accountSelected' : 'noAccountsSelected')}
+            {t(
+              selected.length > 0 ? 'onboarding.accountSelected' : 'onboarding.noAccountsSelected'
+            )}
           </span>
           <Checkbox
-            aria-label={t('selectAccount')}
+            aria-label={t('onboarding.selectAccount')}
             checked={selected.length > 0}
             disabled={isLoading}
             onCheckedChange={checked => {
@@ -182,8 +184,8 @@ export function ImportAccounts() {
             />
             {previewFailed && (
               <InlineError
-                message={t('addressesFailed')}
-                retryLabel={t('retry')}
+                message={t('onboarding.addressesFailed')}
+                retryLabel={t('common.retry')}
                 onRetry={() => setPreviewAttempt(attempt => attempt + 1)}
                 className="mt-3"
               />
@@ -194,7 +196,7 @@ export function ImportAccounts() {
       <div className="page-footer">
         {error && (
           <p role="alert" className="mb-2 text-sm text-destructive">
-            {errorText(error, 'importFailed')}
+            {error}
           </p>
         )}
         <Button
@@ -204,7 +206,7 @@ export function ImportAccounts() {
           isLoading={isLoading}
           className="h-[45px] w-full"
         >
-          {t('continue')}
+          {t('onboarding.continue')}
         </Button>
       </div>
       {historyOpen && <ImportZcashHistorySheet onClose={() => setHistoryOpen(false)} />}

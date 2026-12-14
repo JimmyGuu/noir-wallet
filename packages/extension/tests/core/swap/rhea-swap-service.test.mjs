@@ -96,7 +96,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
   const originalFetch = globalThis.fetch
   let referral
   let destination = usdc
-  let feeChangedInBuild = false
+  let buildFees
   let expectedToken = 'send-jwt'
   let shieldRefundAddress
   let wrongBuildRefund = false
@@ -124,24 +124,19 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
         userChainFamily: 'evm'
       })
     }
-    expect(body.appFees).toBeUndefined()
-    const walletFee = { recipient: 'noir_swap.near', fee: expectedToken === 'swap-jwt' ? 20 : 2 }
-    const echoedFees = feeChangedInBuild
-      ? [{ recipient: 'noir_swap.near', fee: 4 }]
-      : referral === 'noir_swap' && expectedToken !== 'swap-jwt'
-        ? []
-        : [walletFee]
+    expect(body).not.toHaveProperty('appFees')
+    const fee = expectedToken === 'swap-jwt' ? 20 : 2
     return Response.json({
       correlationId: 'public-confidential-quote',
       quoteRequest: {
         ...body,
-        appFees: echoedFees,
+        appFees: !body.dry && buildFees ? buildFees : [{ recipient: 'noir_swap.near', fee }],
         ...(!body.dry && wrongBuildRefund ? { refundTo: request.sender } : {})
       },
       quote: {
         amountIn: body.amount,
-        amountOut: echoedFees.length > 0 ? '999800' : '1000000',
-        minAmountOut: echoedFees.length > 0 ? '994801' : '995000',
+        amountOut: '999800',
+        minAmountOut: '994801',
         deadline: body.deadline,
         depositAddress: body.dry ? undefined : depositAddress
       }
@@ -177,9 +172,9 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       const quote = await service.quote(request, undefined, { ...scope, purpose })
       const privateRefund = purpose === 'private-dapp-transfer'
       expect(quote).toMatchObject({
-        estimatedOut: privateRefund ? '1000000' : '999800',
-        minAmountOut: privateRefund ? '995000' : '994801',
-        appFeeBps: privateRefund ? 0 : 2
+        estimatedOut: '999800',
+        minAmountOut: '994801',
+        appFeeBps: 2
       })
       const review = await service.prepare(quote.quoteHandle)
       const prepared = await service.readPreparedBuild(quote.quoteHandle)
@@ -314,9 +309,15 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       { ...scope, purpose: 'private-swap' }
     )
     expect(privateSwap.appFeeBps).toBe(20)
-    feeChangedInBuild = true
-    await expect(service.prepare(privateSwap.quoteHandle)).rejects.toThrow('fees changed')
-    feeChangedInBuild = false
+    for (const fees of [
+      [{ recipient: 'noir_swap.near', fee: 4 }],
+      [{ recipient: 'other.near', fee: 20 }],
+      []
+    ]) {
+      buildFees = fees
+      await expect(service.prepare(privateSwap.quoteHandle)).rejects.toThrow('fees changed')
+    }
+    buildFees = undefined
     await expect(service.prepare(privateSwap.quoteHandle)).resolves.toMatchObject({ appFeeBps: 20 })
   } finally {
     globalThis.fetch = originalFetch
@@ -376,11 +377,11 @@ test('quotes a NEAR public-private move through 1Click and pays the solver depos
     } else {
       expect(body).toMatchObject({ user: request.sender, userChainFamily: 'near' })
     }
-    expect(body.appFees).toBeUndefined()
-    const appFees = fees
+    expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
+    expect(body).not.toHaveProperty('appFees')
     return Response.json({
       correlationId: 'near-public-confidential-quote',
-      quoteRequest: { ...body, appFees },
+      quoteRequest: { ...body, appFees: fees },
       quote: {
         amountIn: body.amount,
         amountOut: '999800',
@@ -575,6 +576,9 @@ test('Quantum-Safe RHEA funding uses the selected receiver for refunds and the e
         async quote(input) {
           pricingRequests.push(input)
           return {
+            quoteRequest: {
+              appFees: [{ recipient: 'noir_swap.near', fee: input.feePurpose === 'swap' ? 20 : 2 }]
+            },
             quote: {
               amountIn: input.amountRaw,
               amountOut: '99000000',

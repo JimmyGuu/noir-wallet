@@ -10,12 +10,14 @@ import {
 } from '../../../src/core/services/rhea-swap/combined-swap-review.ts'
 import {
   buildLiveSwapQuoteRequest,
+  confidentialDestinationFormToken,
   resolveNativeZecIntentsDestination,
   resolveScopedSwapZcashRecipient,
   resolveShieldDomainZecFundingSource,
   resolveShieldSwapZecRouteSource,
   shieldConfidentialSwapActive
 } from '../../../src/popup/services/swap-page-model.ts'
+import { resolveNativeShieldDestination } from '../../../src/popup/services/swap-token-selection.ts'
 import {
   canReviewQuote,
   compareQuoteTerms,
@@ -729,6 +731,66 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
   }
 })
 
+it('restores the native Shield destination once and quotes the subsequent picker choice', () => {
+  const destinations = [
+    ['eip155:1', 'eth', 'ETH', '60', 'nep141:eth.omft.near', 18],
+    ['near:mainnet', 'near', 'NEAR', '397', 'nep141:wrap.near', 24]
+  ].map(([chainId, blockchain, symbol, reference, protocolAssetId, decimals]) => {
+    const assetId = `${chainId}/slip44:${reference}`
+    return {
+      asset: {
+        asset: { id: assetId, kind: 'native', reference },
+        metadata: { symbol, decimals }
+      },
+      chain: { chain: { family: blockchain === 'eth' ? 'evm' : 'near' } },
+      managed: { assetId, chainId, protocolAssetId },
+      token: { assetId: protocolAssetId, blockchain, decimals }
+    }
+  })
+  const tokens = destinations.map(asset => confidentialDestinationFormToken(asset, asset.token))
+  const [eth, near] = tokens
+  const initial = {
+    tokens,
+    currentAssetId: eth.assetId,
+    requestedAssetId: null,
+    savedAssetId: near.assetId,
+    restoring: true,
+    catalogSettled: false,
+    portfolioSettled: true,
+    isLedgerWallet: true
+  }
+  assert.equal(resolveNativeShieldDestination({ ...initial, tokens: [eth] }), undefined)
+  assert.equal(resolveNativeShieldDestination(initial), near)
+  const routed = { ...initial, requestedAssetId: eth.assetId, catalogSettled: true }
+  const saved = { ...initial, savedAssetId: eth.assetId, catalogSettled: true }
+  const zec = { assetId: 'bip122:00040fe8ec8471911baa1db1266ea15d/slip44:133', blockchain: 'zec' }
+  for (const preference of [routed, saved]) {
+    const pending = {
+      ...preference,
+      tokens: [zec, near],
+      currentAssetId: zec.assetId,
+      portfolioSettled: false
+    }
+    assert.equal(resolveNativeShieldDestination(pending), undefined)
+    const settled = { ...pending, portfolioSettled: true }
+    assert.equal(resolveNativeShieldDestination({ ...settled, tokens: [zec, near, eth] }), eth)
+    assert.equal(resolveNativeShieldDestination(settled), zec)
+  }
+  for (const isLedgerWallet of [true, false]) {
+    const selected = resolveNativeShieldDestination({
+      ...routed,
+      isLedgerWallet,
+      restoring: false,
+      currentAssetId: near.assetId
+    })
+    assert.equal(selected, near)
+    assert.deepEqual(
+      resolveNativeZecIntentsDestination(selected, null, 'mainnet', [], [], destinations),
+      destinations[1].managed
+    )
+  }
+})
+
 it('uses the Intents protocol ID when quoting native Shield ZEC to Base USDC', () => {
   const assetId = 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
   const protocolAssetId = 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near'
@@ -1101,15 +1163,24 @@ it('keeps actionable quote errors and omits nested provider metadata', () => {
     getRheaSwapErrorMessage(new RheaSwapClientError('Unsupported destination token')),
     'This destination is unavailable for this swap. Choose another asset.'
   )
-  assert.equal(getSwapQuoteFailureMessage(new Error('Confidential quote has expired')), 'Quote expired.')
+  assert.equal(
+    getSwapQuoteFailureMessage(new Error('Confidential quote has expired')),
+    'Quote expired.'
+  )
   const pairUnavailable = 'Quoting for this pair is not available'
   for (const [message, retryable] of [
     [pairUnavailable, false],
     ['HTTP 400: ' + JSON.stringify({ message: pairUnavailable, path: '/v0/quote' }), false],
     ['confidential_route_unavailable', false],
     ['Quote response does not contain a valid best route', false],
-    ['No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}', false],
-    ['No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}', true],
+    [
+      'No confidential route available: quote failed (400): {"msg":"No route found","timeout":6000}',
+      false
+    ],
+    [
+      'No confidential route available: quote failed (400): {"msg":"No route found","error":{"reason":"quote_timeout"}}',
+      true
+    ],
     ['{invalid response', true],
     ['unknown upstream error: requestId=abc', true],
     ['fetch failed', true],

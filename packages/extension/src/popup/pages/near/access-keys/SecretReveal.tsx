@@ -1,7 +1,6 @@
 import { Icon } from '@iconify/react'
 import nearSecretWarningIcon from '@/images/near-secret-warning.svg'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 export function SecretReveal({
@@ -19,7 +18,7 @@ export function SecretReveal({
   readonly onVisible: (visible: boolean) => void
   readonly onCopy: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <div className="flex min-h-0 flex-auto flex-col">
       <div className="mt-[31px] flex items-start gap-2 rounded-[10px] border border-[#febc504d] bg-[#febc500d] px-3 py-2.5">
@@ -31,13 +30,17 @@ export function SecretReveal({
           className="mt-0.5 shrink-0"
         />
         <p className="text-sm leading-[1.2] text-warning">
-          {t(kind === 'private-key' ? 'privateKeyWarning' : 'phraseWarning')}
+          {t(
+            kind === 'private-key'
+              ? 'nearAccessKey.privateKeyWarning'
+              : 'nearAccessKey.phraseWarning'
+          )}
         </p>
       </div>
       <div
         className={cn('relative mt-4 min-h-0 flex-auto', visible && 'cursor-pointer')}
         tabIndex={visible ? 0 : undefined}
-        aria-label={visible ? t('hideSecret') : undefined}
+        aria-label={visible ? t('nearAccessKey.hideSecret') : undefined}
         onClick={() => {
           if (!visible || window.getSelection()?.isCollapsed === false) return
           onVisible(false)
@@ -95,7 +98,7 @@ export function SecretReveal({
           <button
             type="button"
             className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 focus-visible:outline-2 focus-visible:outline-ring"
-            aria-label={t('revealSecret')}
+            aria-label={t('nearAccessKey.revealSecret')}
             onClick={() => onVisible(true)}
           >
             <Icon icon="lucide:eye-off" width={26} height={26} className="text-white" />
@@ -108,7 +111,7 @@ export function SecretReveal({
         onClick={onCopy}
       >
         <Icon icon="lucide:copy" width={14} height={14} className="shrink-0" />
-        {t('copy')}
+        {t('nearAccessKey.copy')}
       </button>
     </div>
   )

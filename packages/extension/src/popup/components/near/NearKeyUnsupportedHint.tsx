@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 import { InlineError } from '@/popup/components/common/InlineError'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { useNavigate } from '@/popup/provider/Router'
 import {
   nearAccessKeysPath,
@@ -16,9 +16,9 @@ export function NearKeyUnsupportedHint({
   readonly walletId?: string | null
   readonly accountId?: string | null
 }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
-  const text = t('nearKeyUnsupported')
+  const text = t('onboarding.nearKeyUnsupported')
   const scope = readNearAccessKeyScope(walletId ?? null, accountId ?? null)
   if (!scope) return <InlineError tone="warning" message={text} className={className} />
   const path = nearAccessKeysPath(scope)

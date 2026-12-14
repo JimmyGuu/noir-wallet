@@ -1575,6 +1575,7 @@ test.describe('confidential funding safety rules', () => {
     globalThis.fetch = async (_url, init) => {
       const request = JSON.parse(init.body)
       expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
+      expect(request).not.toHaveProperty('appFees')
       requests.push(request)
       if ((!request.dry || !drySucceeds) && BigInt(request.amount) < BigInt(bridgeMinimumRaw)) {
         return new Response(
@@ -1589,8 +1590,8 @@ test.describe('confidential funding safety rules', () => {
           correlationId: 'flex-quote',
           quoteRequest: {
             ...request,
-            recipient: tamper ? refundTo : request.recipient,
-            appFees: omitTransferFee ? [] : [transferFee]
+            recipient: tamper && !request.dry ? refundTo : request.recipient,
+            ...(!omitTransferFee && { appFees: [transferFee] })
           },
           quote: {
             amountIn: request.amount,
@@ -1614,16 +1615,12 @@ test.describe('confidential funding safety rules', () => {
         [false, '38500000000002', 'FLEX_INPUT']
       ])
       expect(requests.map(request => request.slippageTolerance)).toEqual([125, 125])
-      expect(requests.map(request => request.appFees)).toEqual([undefined, undefined])
+      expect(requests.every(request => !('appFees' in request))).toBe(true)
       expect(quote.quoteRequest.appFees).toEqual([transferFee])
       expect(requests[0].user).toBeUndefined()
       expect(requests[0].userChainFamily).toBeUndefined()
-      expect(requests[1]).toMatchObject({
-        refundTo,
-        refundType: 'ORIGIN_CHAIN',
-        user: refundTo,
-        userChainFamily: 'evm'
-      })
+      expect(requests[1]).toMatchObject({ refundTo, refundType: 'ORIGIN_CHAIN' })
+      expect(requests[1]).toMatchObject({ user: refundTo, userChainFamily: 'evm' })
       expect(quote.oneClickOrder).toEqual({
         depositAddress: quote.quote.depositAddress,
         depositMemo,
@@ -1655,8 +1652,7 @@ test.describe('confidential funding safety rules', () => {
       )
       finalMinimumTooHigh = false
       omitTransferFee = true
-      const withoutFee = await api.quoteFlexibleDeposit(input)
-      expect(withoutFee.quoteRequest.appFees).toEqual([])
+      await expect(api.quoteFlexibleDeposit(input)).rejects.toThrow('missing the wallet fee')
     } finally {
       globalThis.fetch = originalFetch
     }
@@ -1683,7 +1679,7 @@ test.describe('confidential funding safety rules', () => {
       return new Response(
         JSON.stringify({
           correlationId: 'flex-zero-floor',
-          quoteRequest: request,
+          quoteRequest: { ...request, appFees: [{ recipient: 'noir_swap.near', fee: 2 }] },
           quote: {
             amountIn: request.amount,
             minAmountIn: tenthToken,
@@ -1711,7 +1707,7 @@ test.describe('confidential funding safety rules', () => {
         [true, '1'],
         [false, buffered]
       ])
-      expect(requests.map(request => request.appFees)).toEqual([undefined, undefined])
+      expect(requests.every(request => !('appFees' in request))).toBe(true)
       expect(quote.quote).toMatchObject({ amountIn: buffered, minAmountIn: tenthToken })
       followUpFails = true
       const failedAt = requests.length
@@ -1758,7 +1754,7 @@ test.describe('confidential funding safety rules', () => {
       return new Response(
         JSON.stringify({
           correlationId: 'flex-zero-floor-retry',
-          quoteRequest: request,
+          quoteRequest: { ...request, appFees: [{ recipient: 'noir_swap.near', fee: 2 }] },
           quote: {
             amountIn: request.amount,
             minAmountIn: namedFloor,
@@ -1787,7 +1783,7 @@ test.describe('confidential funding safety rules', () => {
         [false, tenthBuffered],
         [false, namedBuffered]
       ])
-      expect(requests.map(request => request.appFees)).toEqual([undefined, undefined, undefined])
+      expect(requests.every(request => !('appFees' in request))).toBe(true)
       expect(quote.quote).toMatchObject({ amountIn: namedBuffered, minAmountIn: namedFloor })
       reportedFloor = tenthToken
       const failedAt = requests.length
@@ -2000,17 +1996,18 @@ test.describe('confidential funding safety rules', () => {
       const auth = new Headers(init.headers).get('Authentication')
       expect(request).not.toHaveProperty('appFees')
       requests.push({ request, auth })
-      const fee = feeOverride ?? (auth === 'Bearer swap-jwt' ? 20 : 2)
       return Response.json({
         correlationId: 'quote-1',
         quoteRequest: {
           ...request,
-          appFees: [{ recipient: 'noir_swap.near', fee }]
+          appFees: feeOverride ?? [
+            { recipient: 'noir_swap.near', fee: auth === 'Bearer swap-jwt' ? 20 : 2 }
+          ]
         },
         quote: {
           amountIn: request.amount,
           amountOut: '900',
-          ...(request.dry ? {} : { depositAddress: 'deposit.near' }),
+          depositAddress: request.dry ? undefined : 'deposit.near',
           deadline: request.deadline
         }
       })
@@ -2045,10 +2042,7 @@ test.describe('confidential funding safety rules', () => {
         expect(requests.splice(0)).toEqual([
           {
             auth: `Bearer ${token}`,
-            request: expect.objectContaining({
-              dry,
-              ...(dry ? {} : { user: input.signerId })
-            })
+            request: expect.objectContaining({ dry, ...(dry ? {} : { user: input.signerId }) })
           }
         ])
         if (dry) expect(quote.oneClickOrder).toBeUndefined()
@@ -2057,34 +2051,44 @@ test.describe('confidential funding safety rules', () => {
       await expect(
         api.quote({ ...swap, destinationAsset: swap.originAsset, dry: true })
       ).rejects.toThrow('Confidential quote route is invalid')
-      feeOverride = 40
-      expect((await api.quote({ ...swap, dry: true })).quoteRequest.appFees[0].fee).toBe(40)
-      feeOverride = -1
-      await expect(api.quote({ ...swap, dry: true })).rejects.toThrow('app fees are invalid')
+      const wallet = { recipient: 'noir_swap.near', fee: 40 }
+      const platform = { recipient: 'provider.near', fee: 25 }
+      feeOverride = [platform, wallet]
+      expect((await api.quote({ ...swap, dry: true })).quoteRequest.appFees).toEqual(feeOverride)
+      for (const [fees, error] of [
+        [[wallet, { ...wallet, fee: 2 }], 'duplicate wallet fees'],
+        [[{ ...wallet, fee: -1 }], 'app fees are invalid'],
+        [[{ ...wallet, recipient: 'Invalid!' }], 'canonical NEAR account ID'],
+        [[{ ...wallet, recipient: 'other.near', fee: 2 }], 'missing the wallet fee'],
+        [[], 'missing the wallet fee'],
+        [[wallet, { ...platform, fee: 26 }], 'provider fee quote is invalid'],
+        [[wallet, platform, { recipient: 'other.near', fee: 1 }], 'provider fee quote is invalid']
+      ]) {
+        feeOverride = fees
+        await expect(api.quote({ ...swap, dry: true })).rejects.toThrow(error)
+      }
     } finally {
       globalThis.fetch = originalFetch
     }
   })
 
-  test('keeps the echoed transfer fee for a native NEAR Unshield', async () => {
+  test('uses the Send token for native NEAR Unshield and deposit quotes', async () => {
     const originalFetch = globalThis.fetch
     const transferFee = { recipient: 'noir_swap.near', fee: 2 }
-    let echoedFee = transferFee
+    let appFees = [transferFee]
     const requests = []
     globalThis.fetch = async (url, init) => {
       expect(url).toBe('https://api.rhea.finance/proxy/1click/quote')
+      expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
       const request = JSON.parse(init.body)
       expect(request).not.toHaveProperty('appFees')
       requests.push(request)
       return Response.json({
         correlationId: 'withdraw-fee',
-        quoteRequest: {
-          ...request,
-          appFees: [echoedFee]
-        },
+        quoteRequest: { ...request, appFees },
         quote: {
           amountIn: request.amount,
-          amountOut: String(BigInt(request.amount) - 1n),
+          amountOut: '999800',
           deadline: request.deadline
         }
       })
@@ -2109,15 +2113,18 @@ test.describe('confidential funding safety rules', () => {
         const quote = await api.quote({ ...withdrawal, dry })
         expect(requests).toHaveLength(1)
         expect(requests[0]).toMatchObject({ dry, depositMode: 'SIMPLE' })
+        expect(requests[0]).not.toHaveProperty('appFees')
         expect(quote.quoteRequest).toMatchObject({ appFees: [transferFee], depositMode: 'SIMPLE' })
         expect(BigInt(quote.quote.amountOut) < BigInt(quote.quote.amountIn)).toBe(true)
       }
 
-      echoedFee = { recipient: 'cross_confidential.near', fee: 50 }
-      const quotedProviderFee = await api.quote({ ...withdrawal, dry: true })
-      expect(quotedProviderFee.quoteRequest.appFees).toEqual([echoedFee])
-
-      echoedFee = transferFee
+      appFees = [transferFee, { recipient: 'cross_confidential.near', fee: 50 }]
+      for (const dry of [true, false]) {
+        await expect(api.quote({ ...withdrawal, dry })).rejects.toThrow(
+          'Confidential provider fee quote is invalid'
+        )
+      }
+      appFees = [transferFee]
       requests.length = 0
       const deposit = await api.quote({
         ...withdrawal,
@@ -2129,28 +2136,30 @@ test.describe('confidential funding safety rules', () => {
       })
       expect(requests).toHaveLength(1)
       expect(requests[0]).not.toHaveProperty('appFees')
+      expect(requests.map(request => request.dry)).toEqual([false])
       expect(deposit.quoteRequest.appFees).toEqual([transferFee])
     } finally {
       globalThis.fetch = originalFetch
     }
   })
 
-  test('binds Cluster quotes to the application fees required by batch submission', async () => {
+  test('validates proxy Cluster fees and preserves the selected NEAR order viewer', async () => {
     const originalFetch = globalThis.fetch
     const charges = [
       { recipient: 'wallet.near', fee: 35 },
       { recipient: 'platform.near', fee: 50 }
     ]
     const requests = []
-    let echoedCharges = charges
+    let appliedCharges = charges
     globalThis.fetch = async (url, init) => {
       expect(url).toBe('https://api.rhea.finance/proxy/1click/quote')
+      expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
       const request = JSON.parse(init.body)
       expect(request).not.toHaveProperty('appFees')
       requests.push(request)
       return Response.json({
         correlationId: 'cluster-quote',
-        quoteRequest: { ...request, ...(echoedCharges.length > 0 ? { appFees: echoedCharges } : {}) },
+        quoteRequest: { ...request, appFees: appliedCharges },
         quote: {
           amountIn: request.amount,
           amountOut: '900',
@@ -2179,21 +2188,22 @@ test.describe('confidential funding safety rules', () => {
         slippageBps: 50,
         settlement: 'cluster'
       }
-      const [dryQuote, liveQuote] = await Promise.all([
+      const quotes = await Promise.all([
         api.quote({ ...cluster, dry: true }),
         api.quote({ ...cluster, dry: false })
       ])
-      expect(requests).toHaveLength(2)
-      expect(requests.every(request => request.appFees === undefined)).toBe(true)
+      expect(requests.every(request => !('appFees' in request))).toBe(true)
       expect(requests.map(request => request.dry).sort()).toEqual([false, true])
-      expect(dryQuote.quoteRequest.appFees).toEqual(charges)
-      expect(liveQuote.quoteRequest.appFees).toEqual(charges)
-
-      echoedCharges = []
-      const uncharged = await api.quote({ ...cluster, dry: false })
-      expect(requests.at(-1)).not.toHaveProperty('appFees')
-      expect(uncharged.quoteRequest.appFees).toBeUndefined()
-      echoedCharges = charges
+      for (const quote of quotes) expect(quote.quoteRequest.appFees).toEqual(charges)
+      appliedCharges = [...charges, { recipient: 'extra.near', fee: 1 }]
+      await expect(api.quote({ ...cluster, dry: false })).rejects.toThrow(
+        'Cluster quote app fees are invalid'
+      )
+      appliedCharges = [charges[0], { ...charges[1], fee: 10_000 }]
+      await expect(api.quote({ ...cluster, dry: false })).rejects.toThrow(
+        'app fee total is invalid'
+      )
+      appliedCharges = []
 
       for (const viewer of [
         { chainFamily: 'near', walletAddress: 'ab'.repeat(32) },
@@ -2239,7 +2249,7 @@ test.describe('confidential funding safety rules', () => {
           deadline: request.deadline.replace(/Z$/, '+00:00'),
           ...(changeRefundAddress ? { refundTo: request.refundTo.toUpperCase() } : {}),
           appFees: [{ recipient: 'noir_swap.near', fee: auth === 'Bearer swap-jwt' ? 20 : 2 }],
-          ...formalOverrides
+          ...(request.dry ? {} : formalOverrides)
         },
         quote: {
           amountIn: request.amount,

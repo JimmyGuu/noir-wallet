@@ -8,13 +8,10 @@ import { CopyToast, useCopyToClipboard } from '../../components/common/CopyToast
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { Skeleton } from '../../components/ui/skeleton'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
-import { useTranslation } from '@/popup/i18n'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation } from '@/i18n'
 
 export function ViewPhrase() {
-  const { t, locale, errorText } = useOnboardingTranslation()
-  const { t: shellText } = useTranslation(shellMessages, locale)
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const {
     seedPhrase,
@@ -47,7 +44,7 @@ export function ViewPhrase() {
     return (
       <div className="page-container">
         <PageHeader showBack />
-        <div role="status" aria-label={t('loadingPhrase')} className="flex-1 px-5 pt-3">
+        <div role="status" aria-label={t('onboarding.loadingPhrase')} className="flex-1 px-5 pt-3">
           <div className="space-y-2">
             <Skeleton className="h-3 w-full" />
             <Skeleton className="h-3 w-[82%]" />
@@ -76,9 +73,9 @@ export function ViewPhrase() {
         <div className="flex-1 flex items-center justify-center px-5">
           <InlineError
             className="w-full"
-            message={errorText(error, 'generatePhraseFailed')}
+            message={error}
             onRetry={() => generateSeedPhrase()}
-            retryLabel={t('retry')}
+            retryLabel={t('common.retry')}
           />
         </div>
       </div>
@@ -87,12 +84,12 @@ export function ViewPhrase() {
 
   return (
     <div className="page-container">
-      <CopyToast show={showToast} lang={locale} errorMessage={shellText('copyFailed')} />
-      <PageHeader title={t('viewPhrase')} showBack />
+      <CopyToast show={showToast} errorMessage={t('common.copyFailed')} />
+      <PageHeader title={t('onboarding.viewPhrase')} showBack />
 
       <div className="flex-1 px-5 pt-3 overflow-y-auto">
         <p className="text-sm text-muted mb-4">
-          {t('savePhraseWarning', { count: mnemonicWordCount })}
+          {t('onboarding.savePhraseWarning', { count: mnemonicWordCount })}
         </p>
 
         <div className="relative mb-4">
@@ -111,11 +108,11 @@ export function ViewPhrase() {
           <LabeledCheckbox
             checked={acknowledgedWarning}
             onChange={setAcknowledgedWarning}
-            label={t('phraseSaved')}
+            label={t('onboarding.phraseSaved')}
           />
         </div>
         <Button onClick={handleNext} disabled={!acknowledgedWarning} className="w-full h-[45px]">
-          {t('next')}
+          {t('onboarding.next')}
         </Button>
       </div>
     </div>

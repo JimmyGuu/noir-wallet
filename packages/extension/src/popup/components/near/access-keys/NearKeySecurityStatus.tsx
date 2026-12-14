@@ -1,5 +1,5 @@
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
+import type { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 import type { NearKeySecurityState } from './types'
 
 const STATUS_LABEL = {
@@ -9,10 +9,10 @@ const STATUS_LABEL = {
 } as const satisfies Record<NearKeySecurityState, keyof typeof nearAccessKeyMessages>
 
 export function NearKeySecurityStatus({ status }: { readonly status: NearKeySecurityState }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <span className="inline-flex shrink-0 items-center rounded-md border border-white/10 px-2 py-0.5 text-xs text-foreground">
-      {t(STATUS_LABEL[status])}
+      {t(`nearAccessKey.${STATUS_LABEL[status]}`)}
     </span>
   )
 }

@@ -209,22 +209,6 @@ function parseNearDirectNetworkFee(value: unknown): string {
   return networkFeeRaw
 }
 
-function unwrap<T>(value: unknown, parse: (input: unknown) => T): T {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new RheaSwapClientError('RHEA Swap returned an invalid response')
-  }
-  const response = value as Record<string, unknown>
-  if (typeof response.error === 'string') throw new RheaSwapClientError(response.error)
-  if (!Object.prototype.hasOwnProperty.call(response, 'result')) {
-    throw new RheaSwapClientError('RHEA Swap returned an invalid response')
-  }
-  try {
-    return parse(response.result)
-  } catch {
-    throw new RheaSwapClientError('RHEA Swap returned an invalid response')
-  }
-}
-
 export function createRheaSwapClient(send: RuntimeMessenger) {
   type Request = Readonly<{ type: string } & Record<string, unknown>>
   const request = async <T>(message: Request, parse: (input: unknown) => T): Promise<T> => {
@@ -478,13 +462,13 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         parseRheaSwapNearTransactionBatchReview
       ),
     readNearDirectNativeHold: async (quoteHandle: string, sender: string): Promise<string> =>
-      unwrap(
-        await send({ type: 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD', quoteHandle, sender }),
+      request(
+        { type: 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD', quoteHandle, sender },
         parseNearDirectNativeHold
       ),
     readNearDirectNetworkFee: async (quoteHandle: string, sender: string): Promise<string> =>
-      unwrap(
-        await send({ type: 'READ_RHEA_SWAP_NEAR_NETWORK_FEE', quoteHandle, sender }),
+      request(
+        { type: 'READ_RHEA_SWAP_NEAR_NETWORK_FEE', quoteHandle, sender },
         parseNearDirectNetworkFee
       ),
     confirmNearTransactionBatch: async (

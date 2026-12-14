@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils'
 
 interface ReceivingAddressLayoutProps {
   readonly onClose?: () => void
-  readonly closeLabel?: string
   readonly sheet?: boolean
+  readonly closeLabel?: string
   readonly title?: string
   readonly identity?: ReactNode
   readonly headerAction?: ReactNode
@@ -22,8 +22,8 @@ interface ReceivingAddressLayoutProps {
 
 export function ReceivingAddressLayout({
   onClose,
-  closeLabel = 'Close receiving address',
   sheet = false,
+  closeLabel = 'Close receiving address',
   title = 'Receiving Address',
   identity,
   headerAction,

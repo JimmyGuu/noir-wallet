@@ -2,6 +2,7 @@ import * as secp256k1 from '@bitcoinerlab/secp256k1'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import { address, initEccLib, networks, payments, Psbt } from 'bitcoinjs-lib'
+import { bitcoinFundingTransaction } from '../../../helpers/bitcoin-funding.ts'
 
 import {
   createAssetRegistry,
@@ -41,6 +42,8 @@ function keyMaterial(digit) {
 function context(selfTransfer = false) {
   const sender = keyMaterial(1)
   const recipient = selfTransfer ? sender : keyMaterial(2)
+  const funding = bitcoinFundingTransaction(sender.address, 50300)
+  const fundingTransactionId = funding.getId()
   const selection = selectBitcoinCoins({
     chainId,
     accountIndex: 0,
@@ -58,7 +61,7 @@ function context(selfTransfer = false) {
         address: sender.address,
         derivationPath: "m/84'/0'/0'/0/0",
         publicKey: `0x${sender.publicKey.toString('hex')}`,
-        transactionId: 'b'.repeat(64),
+        transactionId: fundingTransactionId,
         outputIndex: 0,
         valueSats: '50300',
         blockHeight: 900_000
@@ -68,7 +71,10 @@ function context(selfTransfer = false) {
   const prepared = buildBitcoinPsbt({
     selection,
     masterFingerprint: '0x01020304',
-    lockTime: 900_001
+    lockTime: 900_001,
+    previousTransactions: [
+      { transactionId: fundingTransactionId, rawTransactionHex: funding.toHex() }
+    ]
   })
   const graph = createBitcoinTransferGraph({
     prepared,
@@ -93,7 +99,7 @@ function context(selfTransfer = false) {
       inputs: [
         {
           index: 0,
-          transactionId: 'b'.repeat(64),
+          transactionId: fundingTransactionId,
           outputIndex: 0,
           amountSats: '50300',
           sequence: 0xfffffffd,

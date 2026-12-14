@@ -1,5 +1,5 @@
 import { InlineError } from '@/popup/components/common/InlineError'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { BalanceSkeleton } from '@/popup/components/ui/skeleton'
 import { Button } from '@/popup/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -38,7 +38,7 @@ export function NearAccountDiscoveryList({
   readonly onCreateNamedAccount: () => void
   readonly onUseImplicitAccount: () => void
 }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const empty =
     accounts.length === 0 && emptyState
       ? nearDiscoveryEmptyView({ ...emptyState, truncated })
@@ -56,7 +56,7 @@ export function NearAccountDiscoveryList({
         <>
           <div
             role={mode === 'single' ? 'radiogroup' : 'group'}
-            aria-label={t('nearDiscoveryAccounts')}
+            aria-label={t('onboarding.nearDiscoveryAccounts')}
             className="space-y-1.5"
           >
             {accounts.map(account => (
@@ -72,7 +72,9 @@ export function NearAccountDiscoveryList({
               />
             ))}
           </div>
-          {truncated && <p className="text-xs text-muted">{t('nearDiscoveryTruncated')}</p>}
+          {truncated && (
+            <p className="text-xs text-muted">{t('onboarding.nearDiscoveryTruncated')}</p>
+          )}
         </>
       )}
     </div>
@@ -88,14 +90,16 @@ function DiscoveryEmpty({
   readonly onCreateNamedAccount: () => void
   readonly onUseImplicitAccount: () => void
 }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   return (
     <div className="space-y-3">
-      <p className="text-sm leading-relaxed text-muted">{t(view.messageKey)}</p>
-      {view.showTruncation && <p className="text-xs text-muted">{t('nearDiscoveryTruncated')}</p>}
+      <p className="text-sm leading-relaxed text-muted">{t(`onboarding.${view.messageKey}`)}</p>
+      {view.showTruncation && (
+        <p className="text-xs text-muted">{t('onboarding.nearDiscoveryTruncated')}</p>
+      )}
       {view.showCreateNamed && (
         <Button type="button" className="h-[45px] w-full" onClick={onCreateNamedAccount}>
-          {t('nearCreateNamedAccount')}
+          {t('onboarding.nearCreateNamedAccount')}
         </Button>
       )}
       {view.showUseImplicit && (
@@ -105,7 +109,7 @@ function DiscoveryEmpty({
           className="h-auto w-full"
           onClick={onUseImplicitAccount}
         >
-          {t('nearUseImplicitAccount')}
+          {t('onboarding.nearUseImplicitAccount')}
         </Button>
       )}
     </div>
@@ -140,9 +144,9 @@ function DiscoveryRow({
   readonly onSelectedAccountIdsChange: (accountIds: readonly string[]) => void
   readonly onRetryBalance: (accountId: string) => void
 }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const row = nearDiscoveryRowView(account)
-  const title = row.primaryLabelKey ? t(row.primaryLabelKey) : row.primaryText
+  const title = row.primaryLabelKey ? t(`onboarding.${row.primaryLabelKey}`) : row.primaryText
   const disabled =
     selectImported && account.alreadyImported && row.hintKey === null ? false : row.disabled
 
@@ -177,12 +181,12 @@ function DiscoveryRow({
           </span>
         </span>
       </button>
-      {row.hintKey && <p className="mt-1 text-xs text-danger">{t(row.hintKey)}</p>}
+      {row.hintKey && <p className="mt-1 text-xs text-danger">{t(`onboarding.${row.hintKey}`)}</p>}
       {row.balance.status === 'error' && (
         <InlineError
           className="mt-1"
-          message={t('nearBalanceUnavailable')}
-          retryLabel={t('retry')}
+          message={t('onboarding.nearBalanceUnavailable')}
+          retryLabel={t('common.retry')}
           onRetry={() => onRetryBalance(account.accountId)}
         />
       )}
@@ -191,9 +195,9 @@ function DiscoveryRow({
 }
 
 function DiscoveryBalance({ balance }: { readonly balance: NearDiscoveryBalanceView }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   if (balance.status === 'added') {
-    return <span className="shrink-0 text-xs text-muted">{t('nearAdded')}</span>
+    return <span className="shrink-0 text-xs text-muted">{t('onboarding.nearAdded')}</span>
   }
   if (balance.status === 'loading') return <BalanceSkeleton />
   if (balance.status === 'error') {

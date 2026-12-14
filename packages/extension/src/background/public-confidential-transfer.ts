@@ -21,7 +21,10 @@ import { acceptNearDirectDeposit } from '@/core/chains/near/near-incognito-move'
 import type { SwapToken } from '@/core/services/intents-api'
 import { backgroundSwapTokenCatalog } from './swap-token-catalog'
 import { isDeprecatedIntentsToken } from '@/core/services/intents-evm-assets'
-import { confidentialQuoteAppFeeBps } from '@/core/services/confidential-funding'
+import {
+  confidentialQuoteAppFeeBps,
+  fingerprintConfidentialValue
+} from '@/core/services/confidential-funding'
 import type { OneClickOrder, OneClickViewer } from '@/core/services/near-intents/one-click-order'
 import { isEvmNativeQuoteAddress, resolveRheaSwapCanonicalAssetId } from '@/core/services/rhea-swap'
 import type { PublicConfidentialBuildScope } from './rhea-swap-catalog-client'
@@ -46,6 +49,7 @@ import type {
 } from '@/core/services/rhea-swap/rhea-swap-protocol'
 import {
   parseConfidentialOneClickStatus,
+  readConfidentialQuoteAppFees,
   type ConfidentialFundingApi
 } from '@/services/confidential/confidential-funding-api'
 import type { queryOneClickOrderStatus, resolveZcashOneClickViewer } from './one-click-status'
@@ -185,6 +189,9 @@ export class PublicConfidentialTransfer {
         estimatedOut: result.quote.amountOut,
         minAmountOut: result.quote.minAmountOut,
         appFeeBps: confidentialQuoteAppFeeBps(result),
+        appFeesFingerprint: await fingerprintConfidentialValue(
+          readConfidentialQuoteAppFees(result)
+        ),
         expiresAt: Date.parse(result.quote.deadline),
         bridge: {
           provider: ONE_CLICK_CONFIDENTIAL_BRIDGE,
@@ -265,7 +272,11 @@ export class PublicConfidentialTransfer {
     const { amountIn, amountOut, minAmountOut, depositAddress, depositMemo, timeEstimate } =
       result.quote
     const quotedFeeBps = quote.route.raw.appFeeBps
-    if (typeof quotedFeeBps === 'number' && quotedFeeBps !== confidentialQuoteAppFeeBps(result)) {
+    if (
+      quotedFeeBps !== confidentialQuoteAppFeeBps(result) ||
+      quote.route.raw.appFeesFingerprint !==
+        (await fingerprintConfidentialValue(readConfidentialQuoteAppFees(result)))
+    ) {
       throw new Error('Confidential transfer fees changed. Get a new quote.')
     }
     if (depositMemo || !depositAddress)

@@ -26,8 +26,7 @@ import { PageHeader } from '@/popup/components/common/PageHeader'
 import { CenteredNotice } from '@/popup/components/hardware/CenteredNotice'
 import { Button } from '@/popup/components/ui/button'
 import { Input } from '@/popup/components/ui/input'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { useLocation } from '@/popup/provider/Router'
 import { parseLedgerAccountIndex } from '@/popup/services/ledger-connect-model'
 import {
@@ -41,7 +40,7 @@ type Phase = 'loading' | 'ready' | 'connecting' | 'done' | 'error' | 'unavailabl
 
 export function NearLedgerAccessKey() {
   const { search } = useLocation()
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const [phase, setPhase] = useState<Phase>('loading')
   const [purpose, setPurpose] = useState<NearLedgerKeyRequest['purpose']>('add')
   const [error, setError] = useState('')
@@ -169,7 +168,7 @@ export function NearLedgerAccessKey() {
         })
         if (!started.ok) {
           if (started.messageKey !== 'keyAlreadyAdded') {
-            await fail(t(started.messageKey))
+            await fail(t(`nearAccessKey.${started.messageKey}`))
             return
           }
           const imported = await requestNearAccessKeyImportHardware({
@@ -181,7 +180,7 @@ export function NearLedgerAccessKey() {
           if (!imported.ok) {
             const messageKey =
               imported.messageKey === 'keyNotForAccount' ? 'keyAlreadyAdded' : imported.messageKey
-            await fail(t(messageKey))
+            await fail(t(`nearAccessKey.${messageKey}`))
             return
           }
           await publish({ status: 'done' })
@@ -200,7 +199,7 @@ export function NearLedgerAccessKey() {
         })
         if (!polled.ok) {
           if (polled.status === 'stopped' || controller.signal.aborted) return
-          await fail(t(polled.messageKey))
+          await fail(t(`nearAccessKey.${polled.messageKey}`))
           return
         }
       } else {
@@ -213,7 +212,7 @@ export function NearLedgerAccessKey() {
           request.absentPublicKeys.some(key => samePublicKey(key, item.publicKey))
         )
         if (!match) {
-          await fail(t('keyNotForAccount'))
+          await fail(t('nearAccessKey.keyNotForAccount'))
           return
         }
         const confirmed = await exportLedgerNearAccount(match.path, {
@@ -228,7 +227,7 @@ export function NearLedgerAccessKey() {
           password: request.password
         })
         if (!imported.ok) {
-          await fail(t(imported.messageKey))
+          await fail(t(`nearAccessKey.${imported.messageKey}`))
           return
         }
       }
@@ -254,7 +253,7 @@ export function NearLedgerAccessKey() {
     void closeNearLedgerKeyTab()
   }
 
-  const title = purpose === 'import' ? t('importKey') : t('addKey')
+  const title = purpose === 'import' ? t('nearAccessKey.importKey') : t('nearAccessKey.addKey')
   const accountIndex = parseLedgerAccountIndex(pathIndex)
   const derivationPath =
     accountIndex === null ? null : composeLedgerNearDerivationPath(pathPrefix, accountIndex)
@@ -262,25 +261,29 @@ export function NearLedgerAccessKey() {
 
   return (
     <div className="page-container page-container--tab">
-      <PageHeader title={phase === 'unavailable' ? t('connectLedger') : title} />
+      <PageHeader title={phase === 'unavailable' ? t('nearAccessKey.connectLedger') : title} />
       {phase === 'unavailable' ? (
         <CenteredNotice
           icon="lucide:alert-triangle"
           iconClass="text-warning"
-          title={t('connectLedger')}
-          description={t('ledgerRequestExpired')}
-          actionText={t('done')}
+          title={t('nearAccessKey.connectLedger')}
+          description={t('nearAccessKey.ledgerRequestExpired')}
+          actionText={t('nearAccessKey.done')}
           onAction={close}
         />
       ) : phase === 'loading' ? (
-        <div className="page-content" role="status" aria-label={t('connectingLedger')} />
+        <div
+          className="page-content"
+          role="status"
+          aria-label={t('nearAccessKey.connectingLedger')}
+        />
       ) : (
         <>
           <div className="page-content flex flex-col gap-4">
             {pathReady ? (
               <div className="w-full space-y-3 text-left">
                 <label htmlFor="near-ledger-hd-path" className="block text-sm text-muted">
-                  {t('hdPath')}
+                  {t('nearAccessKey.hdPath')}
                 </label>
                 <Input
                   id="near-ledger-hd-path"
@@ -294,7 +297,7 @@ export function NearLedgerAccessKey() {
                   onChange={event => setPathPrefix(event.target.value)}
                 />
                 <label htmlFor="near-ledger-index" className="block text-sm text-muted">
-                  {t('derivationIndex')}
+                  {t('nearAccessKey.derivationIndex')}
                 </label>
                 <Input
                   id="near-ledger-index"
@@ -310,17 +313,17 @@ export function NearLedgerAccessKey() {
                 />
                 {derivationPath === null ? (
                   <p role="alert" className="text-xs text-danger">
-                    {t('invalidDerivationPath')}
+                    {t('nearAccessKey.invalidDerivationPath')}
                   </p>
                 ) : null}
               </div>
             ) : null}
             <p className="text-center text-sm text-foreground">
               {phase === 'connecting'
-                ? t(statusKey)
+                ? t(`nearAccessKey.${statusKey}`)
                 : phase === 'done'
-                  ? t('keyAdded')
-                  : t('hardwareKeyBody')}
+                  ? t('nearAccessKey.keyAdded')
+                  : t('nearAccessKey.hardwareKeyBody')}
             </p>
             {phase === 'error' ? (
               <p role="alert" className="max-w-full break-words text-center text-sm text-danger">
@@ -339,11 +342,11 @@ export function NearLedgerAccessKey() {
                   if (derivationPath) void connect(derivationPath)
                 }}
               >
-                {t('connectLedger')}
+                {t('nearAccessKey.connectLedger')}
               </Button>
             ) : null}
             <Button type="button" variant="outline" className="h-[45px] w-full" onClick={close}>
-              {phase === 'done' ? t('done') : t('cancel')}
+              {phase === 'done' ? t('nearAccessKey.done') : t('nearAccessKey.cancel')}
             </Button>
           </div>
         </>

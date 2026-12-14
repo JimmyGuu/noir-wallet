@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import { Icon } from '@iconify/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { formatInsufficientBalance } from '@/lib/format'
@@ -27,7 +27,7 @@ export function SendTransferScreen({
   readonly review: ComponentProps<typeof SendReviewDialog>
   readonly destinationPicker?: DestinationPicker
 }) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   return (
     <>
       <SendFormSlot {...form} />
@@ -35,7 +35,7 @@ export function SendTransferScreen({
         <ChainSelector
           {...destinationPicker}
           enabledFirst
-          label={t('networksFor', { symbol: form.adapter.asset.symbol })}
+          label={t('send.networksFor', { symbol: form.adapter.asset.symbol })}
         />
       )}
       <SendReviewDialog {...review} />
@@ -110,7 +110,7 @@ export function SendTransferView({
     readonly picker: DestinationPicker
   }
 }) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   const { asset, family, networkName, feeSymbol, review, selectedRecipient, approving } = state
   const titleId = `${family}-send-review-title`
   const balanceKnown = state.balanceKnown ?? true
@@ -123,7 +123,7 @@ export function SendTransferView({
         inline: !shareForm,
         adapter: {
           amount: {
-            ariaLabel: t('assetAmount', { symbol: asset.symbol }),
+            ariaLabel: t('send.assetAmount', { symbol: asset.symbol }),
             value: state.amount,
             invalid: insufficientBalance,
             onChange: state.setInputAmount,
@@ -220,7 +220,7 @@ export function SendTransferView({
             ...(review.registration
               ? [
                   {
-                    label: t('registration'),
+                    label: t('send.registration'),
                     content: (
                       <AmountDisplay value={review.registration} symbol={feeSymbol} profile="fee" />
                     )

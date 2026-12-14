@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { Icon } from '@iconify/react'
 import nearAccessKeyAddIcon from '@/images/near-access-key-add.svg'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation, type Translator } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { NearAccessKeyCard } from '@/popup/components/near/access-keys/NearAccessKeyCard'
 import type { NearAccessKeyCardModel, NearAccessKeysScreenModel } from './access-key-screen'
@@ -33,27 +32,27 @@ export function NearAccessKeysScreen({
   readonly onImport: () => void
   readonly onAdd: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const [appKeysOpen, setAppKeysOpen] = useState(false)
   return (
     <div className="page-content flex flex-col gap-5">
       {screen.readOnlyNotice ? (
-        <InlineError tone="muted" message={t(screen.readOnlyNotice)} />
+        <InlineError tone="muted" message={t(`nearAccessKey.${screen.readOnlyNotice}`)} />
       ) : null}
       {screen.footerVisible ? (
         <div className="flex flex-col gap-3">
           <AccessKeyEntryCard
-            title={t('addNewAccessKey')}
-            body={t('addNewAccessKeyBody')}
-            action={t('addAction')}
+            title={t('nearAccessKey.addNewAccessKey')}
+            body={t('nearAccessKey.addNewAccessKeyBody')}
+            action={t('nearAccessKey.addAction')}
             disabled={screen.addDisabled}
             onClick={onAdd}
           />
           {screen.importVisible ? (
             <AccessKeyEntryCard
-              title={t('addKnownAccessKey')}
-              body={t('addKnownAccessKeyBody')}
-              action={t('importAction')}
+              title={t('nearAccessKey.addKnownAccessKey')}
+              body={t('nearAccessKey.addKnownAccessKeyBody')}
+              action={t('nearAccessKey.importAction')}
               onClick={onImport}
             />
           ) : null}
@@ -66,7 +65,11 @@ export function NearAccessKeysScreen({
             <AccessKeyRow
               key={card.publicKey}
               card={card}
-              label={stored && stored.length > 0 ? stored : t('keyNumber', { n: index + 1 })}
+              label={
+                stored && stored.length > 0
+                  ? stored
+                  : t('nearAccessKey.keyNumber', { n: index + 1 })
+              }
               onEditLabel={onEditLabel ? () => onEditLabel(card.publicKey) : undefined}
               onRevealPrivateKey={() => onRevealPrivateKey(card.publicKey)}
               onRevealPhrase={() => onRevealPhrase(card.publicKey)}
@@ -84,7 +87,7 @@ export function NearAccessKeysScreen({
             aria-expanded={appKeysOpen}
             onClick={() => setAppKeysOpen(open => !open)}
           >
-            {t('appKeysCount', { count: screen.appKeys.length })}
+            {t('nearAccessKey.appKeysCount', { count: screen.appKeys.length })}
             <Icon
               icon={appKeysOpen ? 'lucide:chevron-down' : 'lucide:chevron-right'}
               width={16}
@@ -144,12 +147,9 @@ function AccessKeyEntryCard({
   )
 }
 
-function appKeyLabel(
-  card: NearAccessKeyCardModel,
-  t: (key: 'schemeEd25519' | 'schemeMlDsa65') => string
-): string {
+function appKeyLabel(card: NearAccessKeyCardModel, t: Translator): string {
   if (card.scheme === 'secp256k1') return 'secp256k1'
-  return t(SCHEME_LABEL[card.scheme])
+  return t(`nearAccessKey.${SCHEME_LABEL[card.scheme]}`)
 }
 
 function AccessKeyRow({

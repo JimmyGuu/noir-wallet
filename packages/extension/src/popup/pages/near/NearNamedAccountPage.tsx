@@ -21,7 +21,7 @@ import {
   type NearAccountKind
 } from '@/popup/components/near/near-account-ui-model'
 import { Button } from '@/popup/components/ui/button'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { useLocation, useNavigate } from '@/popup/provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
@@ -50,7 +50,7 @@ function randomNearAccountNameBytes(size: number): Uint8Array {
 }
 
 function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { replace } = useNavigate()
   const location = useLocation()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
@@ -335,7 +335,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
   return (
     <div className="page-container">
       <PageHeader
-        title={t('nearAccountKindLabel')}
+        title={t('onboarding.nearAccountKindLabel')}
         showBack={deferred && !walletCommitted}
         backDisabled={busy}
       />
@@ -364,7 +364,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
             {kindSelector}
             {errorView && (
               <p role="alert" className="text-sm text-danger">
-                {t(errorView.messageKey)}
+                {t(`onboarding.${errorView.messageKey}`)}
               </p>
             )}
           </div>
@@ -376,7 +376,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
               isLoading={busy}
               onClick={deferred ? confirmDeferredImplicit : abandon}
             >
-              {t('continue')}
+              {t('onboarding.continue')}
             </Button>
           </div>
         </>
@@ -386,7 +386,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
 }
 
 export function NearNamedAccountPage() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const [mode, setMode] = useState<
     'pending' | 'create' | 'import' | 'deferred-import' | 'deferred-create'
   >('pending')
@@ -445,7 +445,7 @@ export function NearNamedAccountPage() {
   if (mode === 'create') return <NearWalletCreateAccountPage />
   return (
     <div className="page-container">
-      <PageHeader title={t('nearAccountKindLabel')} />
+      <PageHeader title={t('onboarding.nearAccountKindLabel')} />
     </div>
   )
 }

@@ -5,6 +5,7 @@ import { ChainIcon } from '../common/ChainIcon'
 import { ChainSelector } from '../common/ChainSelector'
 import { ListSkeleton } from '../ui/skeleton'
 import { SearchInput } from '../ui/input'
+import { useTranslation } from '@/i18n'
 import { Button } from '../ui/button'
 import {
   isExtraTokenPickerAsset,
@@ -90,13 +91,15 @@ export function TokenPicker<Row>({
   emptyAction,
   selectedKey,
   onSelect,
-  emptyMessage = 'No tokens found',
+  emptyMessage: customEmptyMessage,
   loading = false,
   toolbar,
   afterRows,
   discovery,
   spotPrices
 }: TokenPickerProps<Row>) {
+  const { t } = useTranslation()
+  const emptyMessage = customEmptyMessage ?? t('common.noTokens')
   const [localSearch, setSearch] = useState('')
   const [localNetwork, setNetwork] = useState(initialNetwork)
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
@@ -164,19 +167,25 @@ export function TokenPicker<Row>({
   const disabled = orderedNetworks.filter(network => network.disabledReason)
   const inspectedResult = tokenDiscovery.result
   const discoveredAddress = inspectedResult?.candidate.contractAddress
-  const discoveredNetwork = available.find(network => network.id === effectiveNetwork)?.label
+  const discoveredNetwork =
+    available.find(network => network.id === effectiveNetwork)?.label ?? t('common.selectedNetwork')
   const discoveredItem: TokenSelectionItem | null = inspectedResult
     ? {
         key: 'discovered:' + inspectedResult.candidate.assetId,
         symbol: inspectedResult.token.symbol,
-        subtitle: `${discoveredNetwork ?? 'Selected network'} · ${discoveredAddress?.slice(0, 8)}...${discoveredAddress?.slice(-6)}`,
+        subtitle: `${discoveredNetwork} · ${discoveredAddress?.slice(0, 8)}...${discoveredAddress?.slice(-6)}`,
         title: discoveredAddress,
-        ariaLabel: `${tokenDiscovery.adding ? 'Adding' : 'Add'} ${inspectedResult.token.symbol} on ${discoveredNetwork ?? 'selected network'} to wallet`,
+        ariaLabel: t(tokenDiscovery.adding ? 'common.addingToWallet' : 'common.addToWallet', {
+          symbol: inspectedResult.token.symbol,
+          network: discoveredNetwork
+        }),
         icon: <TokenIcon token={inspectedResult.token} size={32} />,
         symbolSuffix: (
-          <span className="text-xs text-primary">{tokenDiscovery.adding ? 'Adding' : 'Add'}</span>
+          <span className="text-xs text-primary">
+            {t(tokenDiscovery.adding ? 'common.adding' : 'common.add')}
+          </span>
         ),
-        disabledReason: tokenDiscovery.adding ? 'Adding token' : undefined,
+        disabledReason: tokenDiscovery.adding ? t('common.addingToken') : undefined,
         busy: tokenDiscovery.adding
       }
     : null
@@ -189,7 +198,7 @@ export function TokenPicker<Row>({
         selectedId={effectiveNetwork}
         onSelect={selectNetwork}
         options={[
-          { id: 'all', name: 'All networks' },
+          { id: 'all', name: t('common.allNetworks') },
           ...orderedNetworks.map(network => ({
             id: network.id,
             name: network.label,
@@ -203,8 +212,8 @@ export function TokenPicker<Row>({
         <SearchInput
           value={search}
           onChange={event => onSearchChange(event.target.value)}
-          aria-label="Search tokens"
-          placeholder="Search tokens"
+          aria-label={t('common.searchTokens')}
+          placeholder={t('common.searchTokens')}
           className="h-[45px] rounded-xl border-transparent bg-card"
           autoFocus
         />
@@ -213,13 +222,13 @@ export function TokenPicker<Row>({
           <div
             className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1"
             role="group"
-            aria-label="Filter assets by network"
+            aria-label={t('common.filterAssets')}
           >
             <button
               type="button"
               onClick={() => selectNetwork('all')}
               aria-pressed={effectiveNetwork === 'all'}
-              title="All networks"
+              title={t('common.allNetworks')}
               className={cn(
                 'wallet-interactive flex size-9 shrink-0 items-center justify-center rounded-md border text-sm focus-visible:outline-2 focus-visible:outline-primary',
                 effectiveNetwork === 'all'
@@ -227,7 +236,7 @@ export function TokenPicker<Row>({
                   : 'border-transparent bg-card text-muted hover:text-foreground'
               )}
             >
-              All
+              {t('common.all')}
             </button>
             {primary.map(network => (
               <button
@@ -258,8 +267,8 @@ export function TokenPicker<Row>({
             {(more.length > 0 || disabled.length > 0) && (
               <button
                 type="button"
-                aria-label="More networks"
-                title="More networks"
+                aria-label={t('common.moreNetworks')}
+                title={t('common.moreNetworks')}
                 onClick={() => setNetworkPickerOpen(true)}
                 className={cn(
                   'wallet-interactive flex size-9 shrink-0 items-center justify-center rounded-md border bg-card focus-visible:outline-2 focus-visible:outline-primary',
@@ -275,11 +284,11 @@ export function TokenPicker<Row>({
         )}
         {tokenDiscovery.inspecting && (
           <p role="status" className="mt-2 text-xs text-muted">
-            Verifying token...
+            {t('common.verifyingToken')}
           </p>
         )}
         {tokenDiscovery.needsChain && (
-          <p className="mt-2 text-xs text-muted">Select an EVM network to find this token</p>
+          <p className="mt-2 text-xs text-muted">{t('common.selectEvm')}</p>
         )}
         {tokenDiscovery.error && (
           <p role="alert" className="mt-2 text-xs text-destructive">
@@ -301,7 +310,7 @@ export function TokenPicker<Row>({
             onSelect={() => void tokenDiscovery.addToken()}
           />
         ) : (loading || tokenDiscovery.inspecting) && filtered.length === 0 ? (
-          <ListSkeleton rows={5} label="Loading tokens" className="px-1" />
+          <ListSkeleton rows={5} label={t('common.loadingTokens')} className="px-1" />
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center">
             <p className="text-sm text-muted" role={tokenDiscovery.added ? 'status' : undefined}>
@@ -348,7 +357,7 @@ export function TokenPicker<Row>({
             aria-expanded={showExtraAssets}
             onClick={() => setShowExtraAssets(value => !value)}
           >
-            {showExtraAssets ? 'Show fewer assets' : 'Show more assets'}
+            {t(showExtraAssets ? 'common.fewerAssets' : 'common.moreAssets')}
           </button>
         )}
       </div>

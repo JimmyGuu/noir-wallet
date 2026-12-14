@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
+import type { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 import type { NearAccessKeyScheme, NearKeyTypeOption } from './types'
 
 const SCHEME_ORDER = ['ed25519', 'ml-dsa-65'] as const satisfies readonly NearAccessKeyScheme[]
@@ -26,13 +26,13 @@ export function NearKeyTypeSelector({
   readonly options: readonly NearKeyTypeOption[]
   readonly disabled?: boolean
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const ordered = SCHEME_ORDER.flatMap(scheme => {
     const option = options.find(item => item.scheme === scheme)
     return option ? [option] : []
   })
   return (
-    <div role="radiogroup" aria-label={t('keyType')} className="grid gap-2.5">
+    <div role="radiogroup" aria-label={t('nearAccessKey.keyType')} className="grid gap-2.5">
       {ordered.map(option => {
         const selected = value === option.scheme
         return (
@@ -57,10 +57,10 @@ export function NearKeyTypeSelector({
                   selected ? 'font-semibold' : 'font-medium'
                 )}
               >
-                {t(SCHEME_LABEL[option.scheme])}
+                {t(`nearAccessKey.${SCHEME_LABEL[option.scheme]}`)}
               </span>
               <span className="mt-1 block text-sm text-foreground/85">
-                {t(SCHEME_BODY[option.scheme])}
+                {t(`nearAccessKey.${SCHEME_BODY[option.scheme]}`)}
               </span>
             </span>
             <span

@@ -3,10 +3,10 @@ import { PageHeader } from '../../components/common/PageHeader'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { BackupWarningBox } from '../../components/seed-phrase/BackupWarningBox'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function SecureWallet() {
-  const { t, errorText } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const { mnemonicWordCount, generateSeedPhrase, isLoading, error } = useOnboardingStore()
 
@@ -20,19 +20,19 @@ export function SecureWallet() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('secureWallet')} showBack />
+      <PageHeader title={t('onboarding.secureWallet')} showBack />
 
       <div className="flex-1 px-5 pt-4">
         <div className="text-base text-muted leading-relaxed space-y-4">
-          <p>{t('backUpNow')}</p>
-          <p>{t('backupNextScreen', { count: mnemonicWordCount })}</p>
-          <BackupWarningBox title={t('protectPhrase')}>
+          <p>{t('onboarding.backUpNow')}</p>
+          <p>{t('onboarding.backupNextScreen', { count: mnemonicWordCount })}</p>
+          <BackupWarningBox title={t('onboarding.protectPhrase')}>
             <ul className="list-disc space-y-2 pl-5 text-foreground/80 marker:text-danger/70">
               <li>
-                <strong>{t('storeSafely')}</strong> {t('writeDown')}
+                <strong>{t('onboarding.storeSafely')}</strong> {t('onboarding.writeDown')}
               </li>
               <li>
-                <strong>{t('neverShare')}</strong> {t('phraseAccessWarning')}
+                <strong>{t('onboarding.neverShare')}</strong> {t('onboarding.phraseAccessWarning')}
               </li>
             </ul>
           </BackupWarningBox>
@@ -40,7 +40,7 @@ export function SecureWallet() {
 
         {error && (
           <p role="alert" className="text-danger text-sm mt-4">
-            {errorText(error, 'generatePhraseFailed')}
+            {error}
           </p>
         )}
       </div>
@@ -52,7 +52,7 @@ export function SecureWallet() {
           className="w-full h-[45px]"
           isLoading={isLoading}
         >
-          {t('startBackup')}
+          {t('onboarding.startBackup')}
         </Button>
       </div>
     </div>

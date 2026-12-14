@@ -120,7 +120,10 @@ test('transaction status lookups use the Nym relay and never the direct fetch', 
     return reply(200, { result: { txid: TXID, confirmations: 3 } })
   })
 
-  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'confirmed', confirmations: 3 })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), {
+    status: 'confirmed',
+    confirmations: 3
+  })
   assert.equal(relayed.length, 1)
   assert.equal(relayed[0].url, NODE)
   assert.equal(relayed[0].method, 'POST')
@@ -159,7 +162,10 @@ test('with Nym routing turned off status lookups use the direct path', async t =
   setNymPrivateFetchRelay(async () => {
     throw new Error('relay must not be used')
   })
-  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'confirmed', confirmations: 1 })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), {
+    status: 'confirmed',
+    confirmations: 1
+  })
   assert.deepEqual(directCalls, [NODE])
 })
 
@@ -419,6 +425,48 @@ for (const [directGroup, historyRoute, statusRoute] of [
     assert.deepEqual(routes(), { direct: 0, relay: 0, [historyRoute]: 1 })
     await lookupTransaction({ nodeRpcUrl: NODE }, TXID)
     assert.deepEqual(routes(), { direct: 1, relay: 1 })
+  })
+
+  test(`lightwalletd uses ${historyRoute} for history and ${statusRoute} for status with ${directGroup} off`, async t => {
+    stubNymPreference(t, true, [directGroup])
+    const rpc = { rpcUrl: NODE }
+    const calls = []
+    const original = globalThis.fetch
+    globalThis.fetch = async url => {
+      calls.push(['direct', url])
+      return new Response(null, {
+        headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '5' }
+      })
+    }
+    t.after(() => {
+      globalThis.fetch = original
+    })
+    setNymPrivateFetchRelay(async request => {
+      calls.push(['relay', request.url])
+      throw new Error('Tunnel unavailable')
+    })
+    const history = await lookupTransaction(rpc, TXID, undefined, 'transparentHistory')
+    const status = await lookupTransaction(rpc, TXID)
+    const url = `${NODE}/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTransaction`
+    assert.deepEqual(calls, [
+      [historyRoute, url],
+      [statusRoute, url]
+    ])
+    assert.equal(history.status, historyRoute === 'relay' ? 'error' : 'notfound')
+    assert.equal(status.status, statusRoute === 'relay' ? 'error' : 'notfound')
+    const local = { rpcUrl: 'https://localhost:9067' }
+    const category = historyRoute === 'relay' ? 'transparentHistory' : 'transactionLookup'
+    const localResult = await lookupTransaction(local, TXID, undefined, category)
+    assert.equal(localResult.status, 'notfound')
+    assert.deepEqual(calls.slice(2), [
+      ['direct', `${local.rpcUrl}/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTransaction`]
+    ])
+    t.mock.method(globalThis.chrome.storage.local, 'get', async () => {
+      throw new Error('storage unavailable')
+    })
+    assert.equal((await lookupTransaction(local, TXID, undefined, category)).status, 'notfound')
+    assert.equal((await lookupTransaction(rpc, TXID, undefined, category)).status, 'error')
+    assert.deepEqual(calls.slice(3), [calls[2]])
   })
 }
 

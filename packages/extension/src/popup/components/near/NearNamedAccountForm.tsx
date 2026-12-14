@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 import { InlineError } from '@/popup/components/common/InlineError'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { Button } from '@/popup/components/ui/button'
 import { Input } from '@/popup/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -32,7 +32,7 @@ export function NearNamedAccountForm({
   readonly onAbandon: () => void
   readonly leading?: ReactNode
 }) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const inputId = useId()
   const hintId = useId()
   const submit = nearNamedAccountSubmitState({ validation, availability, phase })
@@ -57,7 +57,7 @@ export function NearNamedAccountForm({
       <div className="page-content">
         {leading}
         <label htmlFor={inputId} className="mb-2 block text-sm text-muted">
-          {t('accountName')}
+          {t('onboarding.accountName')}
         </label>
         <Input
           id={inputId}
@@ -87,7 +87,7 @@ export function NearNamedAccountForm({
                 type="button"
                 className="text-muted enabled:hover:text-foreground disabled:opacity-50"
                 disabled={busy}
-                aria-label={t('nearSuggestName')}
+                aria-label={t('onboarding.nearSuggestName')}
                 onClick={onSuggestName}
               >
                 <Icon icon="lucide:refresh-cw" width={16} height={16} aria-hidden="true" />
@@ -98,12 +98,12 @@ export function NearNamedAccountForm({
         />
         {checking && (
           <span className="sr-only" role="status">
-            {t('nearCheckingAvailability')}
+            {t('onboarding.nearCheckingAvailability')}
           </span>
         )}
         {invalid && (
           <p id={hintId} role="alert" className="mt-1 text-xs text-danger">
-            {t('nearNameInvalid')}
+            {t('onboarding.nearNameInvalid')}
           </p>
         )}
         {availableAccount && (
@@ -115,7 +115,7 @@ export function NearNamedAccountForm({
               className="mt-0.5 shrink-0"
               aria-hidden="true"
             />
-            <span>{t('nearNameAvailable', { account: availableAccount })}</span>
+            <span>{t('onboarding.nearNameAvailable', { account: availableAccount })}</span>
           </p>
         )}
         {taken && (
@@ -127,14 +127,14 @@ export function NearNamedAccountForm({
               className="mt-0.5 shrink-0"
               aria-hidden="true"
             />
-            <span>{t('nearNameTaken')}</span>
+            <span>{t('onboarding.nearNameTaken')}</span>
           </p>
         )}
         {otherError && (
           <InlineError
             className="mt-2"
-            message={t(otherError.messageKey)}
-            retryLabel={t('retry')}
+            message={t(`onboarding.${otherError.messageKey}`)}
+            retryLabel={t('common.retry')}
             onRetry={otherError.retry ? onRetry : undefined}
           />
         )}
@@ -146,11 +146,11 @@ export function NearNamedAccountForm({
           disabled={submit.disabled}
           isLoading={submit.loading}
         >
-          {t(submit.labelKey)}
+          {t(`onboarding.${submit.labelKey}`)}
         </Button>
         {canAbandon && (
           <Button type="button" variant="link" className="h-auto w-full" onClick={onAbandon}>
-            {t('nearUseImplicitInstead')}
+            {t('onboarding.nearUseImplicitInstead')}
           </Button>
         )}
       </div>

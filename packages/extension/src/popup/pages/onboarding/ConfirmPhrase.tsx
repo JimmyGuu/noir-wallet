@@ -9,14 +9,14 @@ import {
   nearMnemonicCreateOpensAccountPage
 } from '@/core/chains/near/mnemonic-create'
 import { shuffleVerificationWordOptions } from '@/core/wallet/recovery-phrase-confirmation'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 import { useWalletStore } from '@/store/wallet-store'
 
 const englishOrdinal = new Intl.PluralRules('en', { type: 'ordinal' })
 const ordinalSuffix = { one: 'st', two: 'nd', few: 'rd', other: 'th', zero: 'th', many: 'th' }
 
 export function ConfirmPhrase() {
-  const { t, locale, errorText } = useOnboardingTranslation()
+  const { t, locale } = useTranslation()
   const { navigate, replace } = useNavigate()
   const {
     flowMode,
@@ -59,11 +59,11 @@ export function ConfirmPhrase() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('confirmPhrase')} showBack />
+      <PageHeader title={t('onboarding.confirmPhrase')} showBack />
 
       <div className="flex-1 px-5 pt-3 overflow-y-auto">
         <p className="text-sm text-muted mb-4">
-          {t('selectPhraseWords', {
+          {t('onboarding.selectPhraseWords', {
             first: formatPosition(verificationIndices[0] + 1),
             second: formatPosition(verificationIndices[1] + 1)
           })}
@@ -84,12 +84,14 @@ export function ConfirmPhrase() {
 
         {selectedVerificationWords.length > 0 && (
           <div className="mt-4 p-3 bg-card rounded-lg">
-            <p className="text-sm text-muted mb-2">{t('selectedWords')}</p>
+            <p className="text-sm text-muted mb-2">{t('onboarding.selectedWords')}</p>
             <div className="flex gap-2">
               {selectedVerificationWords.map((option, index) => (
                 <span key={option.optionId} className="text-foreground font-mono">
-                  {t('ordinal', { number: formatPosition(verificationIndices[index] + 1) })}:{' '}
-                  {option.word}
+                  {t('onboarding.ordinal', {
+                    number: formatPosition(verificationIndices[index] + 1)
+                  })}
+                  : {option.word}
                 </span>
               ))}
             </div>
@@ -98,7 +100,7 @@ export function ConfirmPhrase() {
 
         {error && (
           <p role="alert" className="mt-4 text-sm text-danger">
-            {errorText(error, 'createFailed')}
+            {error}
           </p>
         )}
 
@@ -106,7 +108,7 @@ export function ConfirmPhrase() {
           <div className="mt-4 flex items-center gap-2 text-muted">
             <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
             <span className="text-sm" role="status">
-              {t('creatingWallet')}
+              {t('onboarding.creatingWallet')}
             </span>
           </div>
         )}
@@ -118,7 +120,7 @@ export function ConfirmPhrase() {
           disabled={selectedVerificationWords.length !== 2 || isLoading}
           className="w-full h-[45px]"
         >
-          {t(isLoading ? 'creating' : 'confirm')}
+          {t(isLoading ? 'onboarding.creating' : 'onboarding.confirm')}
         </Button>
       </div>
     </div>

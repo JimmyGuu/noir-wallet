@@ -1,12 +1,21 @@
 import { NYM_PRIVATE_BROADCAST } from '../config/nym-private-broadcast.ts'
-import { nymDirectFetch, type NymRouteTrace } from '../core/nym/fetch-router.ts'
+import {
+  createNymRoutedFetch,
+  nymDirectFetch,
+  type NymRouteTrace
+} from '../core/nym/fetch-router.ts'
 import {
   NYM_CATEGORY_GROUPS,
   zcashNodeRpcRouteCategory,
   type NymRouteCategory
 } from '../core/nym/private-broadcast-protocol.ts'
-import { nymRelayFetchUntil, type NymRelayResponse } from '../core/nym/private-fetch-relay.ts'
+import {
+  nymPrivateFetch,
+  nymRelayFetchUntil,
+  type NymRelayResponse
+} from '../core/nym/private-fetch-relay.ts'
 import { traceNymRequest } from '../core/nym/route-log.ts'
+import { nymRouteForKind } from '../core/nym/route-policy.ts'
 import { readNymRouting } from '../infrastructure/chains/nym-private-broadcast-preferences.ts'
 import { FetchHttpError, fetchJsonWithTimeout, jsonRequestInit } from './fetch-utils.ts'
 import type { NetworkConfig } from '@/config/networks'
@@ -81,8 +90,26 @@ async function readNymRoute(category: NymRouteCategory): Promise<ZcashRpcRoute> 
   return { routed: true }
 }
 
-async function usesNym(category: NymRouteCategory | null): Promise<boolean> {
-  return isRoutableCategory(category) && (await readNymRoute(category)).routed
+async function transactionHeightTransport(rpcUrl: string, category: NymRouteCategory) {
+  const decision = nymRouteForKind(new URL(rpcUrl), category)
+  if (decision.route === 'direct' || !isRoutableCategory(category)) {
+    return { fetcher: nymDirectFetch, timeoutMs: RPC_TIMEOUT_MS }
+  }
+  const routing = await readNymRouting()
+  const fetcher = createNymRoutedFetch(nymDirectFetch, {
+    classify: () => decision,
+    readRouting: async () => routing,
+    tunnelFetch: nymPrivateFetch,
+    trace: traceNymRequest
+  })
+  return {
+    fetcher,
+    timeoutMs: rpcTimeoutMs(routing.enabled && routing.groups[decision.group], RPC_TIMEOUT_MS)
+  }
+}
+
+function rpcTimeoutMs(routed: boolean, timeoutMs: number): number {
+  return routed ? Math.max(timeoutMs, NYM_PRIVATE_BROADCAST.relayTimeoutMs) : timeoutMs
 }
 
 /**
@@ -94,8 +121,9 @@ export async function zcashNodeRpcTimeoutMs(
   timeoutMs: number
 ): Promise<number> {
   // A request whose routing choice is unreadable is rejected at once, whatever the wait.
-  const routed = await usesNym(category).catch(() => false)
-  return routed ? Math.max(timeoutMs, NYM_PRIVATE_BROADCAST.relayTimeoutMs) : timeoutMs
+  if (!isRoutableCategory(category)) return timeoutMs
+  const route = await readNymRoute(category).catch(() => null)
+  return rpcTimeoutMs(route?.routed === true, timeoutMs)
 }
 
 /**
@@ -244,11 +272,13 @@ export async function lookupTransaction(
   rpc: ZcashConfirmationRpc,
   txid: string,
   signal?: AbortSignal,
-  category?: NymRouteCategory
+  category: NymRouteCategory = 'transactionLookup'
 ): Promise<TxLookup> {
   try {
     if (!rpc.nodeRpcUrl) {
-      const height = await fetchTransactionHeight(rpc.rpcUrl, txid, signal)
+      if (signal?.aborted) throw signal.reason
+      const { fetcher, timeoutMs } = await transactionHeightTransport(rpc.rpcUrl, category)
+      const height = await fetchTransactionHeight(rpc.rpcUrl, txid, signal, fetcher, timeoutMs)
       if (height === null) return { status: 'notfound' }
       if (height === 0) return { status: 'mempool' }
       const tip = await fetchLatestBlockHeight(rpc.rpcUrl, undefined, RPC_TIMEOUT_MS, signal)

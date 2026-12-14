@@ -6,10 +6,10 @@ import WalletIcon from '@/images/wallet-icon.svg'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { openHardwareConnectTab } from '@/lib/hardware-tab'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function Welcome() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const { setMode, reset } = useOnboardingStore()
 
@@ -38,25 +38,23 @@ export function Welcome() {
 
       <div className="flex-1 flex flex-col items-center px-5">
         <div className="my-20">
-          <img src={WalletIcon} alt={t('wallet')} />
+          <img src={WalletIcon} alt={t('onboarding.wallet')} />
         </div>
 
-        <h1 className="text-lg font-semibold text-center mb-3">{t('welcome')}</h1>
-
-        <p className="text-xs text-muted text-center">{t('welcomeDescription')}</p>
+        <h1 className="text-lg font-semibold text-center mb-3">{t('onboarding.welcome')}</h1>
 
         <div className="w-full mt-auto mb-8 space-y-3">
           <Button onClick={handleCreateWallet} className="w-full h-[45px]">
-            {t('createWalletButton')}
+            {t('onboarding.createWalletButton')}
           </Button>
 
           <Button variant="outline" onClick={handleImportWallet} className="w-full h-[45px]">
-            {t('importWallet')}
+            {t('onboarding.importWallet')}
           </Button>
 
           <Button variant="ghost" onClick={handleConnectHardware} className="w-full h-[45px]">
             <Icon icon="lucide:shield" width={16} height={16} className="mr-2" />
-            {t('connectHardwareWallet')}
+            {t('onboarding.connectHardwareWallet')}
           </Button>
         </div>
       </div>
