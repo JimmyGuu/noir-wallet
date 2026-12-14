@@ -315,6 +315,7 @@ export interface NearImportPageInput {
   readonly namedAccounts: readonly NearImportPageAccount[]
   readonly boundImplicitAccounts: readonly NearImportPageAccount[]
   readonly truncated: boolean
+  readonly namedLookup: 'ready' | 'unavailable'
 }
 
 export interface NearImportPageRowView {
@@ -340,7 +341,10 @@ export function nearImportPageView(input: NearImportPageInput): NearImportPageVi
     account => account.accountId !== input.implicitAddress
   )
   const showCreateNamed =
-    named.length === 0 && boundImplicit.length === 0 && input.network === 'mainnet'
+    input.namedLookup !== 'unavailable' &&
+    named.length === 0 &&
+    boundImplicit.length === 0 &&
+    input.network === 'mainnet'
   const rows: NearImportPageRowView[] = []
   if (showCreateNamed) {
     rows.push({

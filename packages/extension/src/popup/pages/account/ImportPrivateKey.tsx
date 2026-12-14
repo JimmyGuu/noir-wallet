@@ -2,6 +2,7 @@ import { ANALYTICS_EVENTS, sendAnalyticsEvent } from '@/lib/analytics'
 import { getResponseErrorMessage } from '@/lib/errors'
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@iconify/react'
+import { InlineError } from '../../components/common/InlineError'
 import { PageHeader } from '../../components/common/PageHeader'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -426,6 +427,23 @@ export function ImportPrivateKey() {
               const implicitAccountId = preview.nearDiscovery?.implicitAccountId
               if (!implicitAccountId) return
               void importNearAccounts([implicitAccountId])
+            }}
+          />
+        )}
+        {preview?.nearDiscovery?.namedLookup === 'unavailable' && (
+          <InlineError
+            className="mt-3"
+            message={t('nearNamedAccountsUnavailable')}
+            retryLabel={t('retry')}
+            onRetry={() => {
+              void loadPreview()
+                .then(nextPreview => {
+                  setPreview(nextPreview)
+                  setSelectedAccountIds(current => keepSelectableAccounts(nextPreview, current))
+                })
+                .catch(reason => {
+                  setError(reason instanceof Error ? reason.message : 'Private-key preview failed')
+                })
             }}
           />
         )}

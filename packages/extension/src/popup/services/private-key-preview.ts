@@ -15,6 +15,7 @@ export interface PrivateKeyNearDiscoveryPreview {
   readonly nearKeyType: 'ed25519' | 'ml-dsa-65'
   readonly implicitAccountId: string | null
   readonly truncated: boolean
+  readonly namedLookup: 'ready' | 'unavailable'
   readonly accounts: readonly PrivateKeyNearDiscoveryAccount[]
 }
 
@@ -106,6 +107,10 @@ function parseNearDiscovery(value: unknown): PrivateKeyNearDiscoveryPreview {
   ) {
     throw new Error('Private-key preview response is invalid')
   }
+  const namedLookup = record.namedLookup
+  if (namedLookup !== 'ready' && namedLookup !== 'unavailable') {
+    throw new Error('Private-key preview response is invalid')
+  }
   const accounts = record.accounts.map(item => {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
       throw new Error('Private-key preview response is invalid')
@@ -139,6 +144,7 @@ function parseNearDiscovery(value: unknown): PrivateKeyNearDiscoveryPreview {
     nearKeyType: record.nearKeyType,
     implicitAccountId: record.implicitAccountId,
     truncated: record.truncated,
+    namedLookup,
     accounts: Object.freeze(accounts)
   })
 }

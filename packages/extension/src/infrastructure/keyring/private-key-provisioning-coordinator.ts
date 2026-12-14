@@ -122,6 +122,7 @@ export interface PrivateKeyNearDiscovery {
   readonly nearKeyType: NearPrivateKeyType
   readonly implicitAccountId: string | null
   readonly truncated: boolean
+  readonly namedLookup: 'ready' | 'unavailable'
   readonly accounts: readonly PrivateKeyNearDiscoveryAccount[]
 }
 
@@ -1198,6 +1199,7 @@ export class PrivateKeyProvisioningCoordinator {
         nearKeyType,
         implicitAccountId,
         truncated: false,
+        namedLookup: 'ready',
         accounts: Object.freeze([])
       })
     }
@@ -1211,6 +1213,7 @@ export class PrivateKeyProvisioningCoordinator {
       nearKeyType,
       implicitAccountId,
       truncated: discovered.truncated,
+      namedLookup: discovered.namedLookup,
       accounts: Object.freeze(
         discovered.candidates.map(candidate => {
           const owner = imported.get(candidate.accountId)

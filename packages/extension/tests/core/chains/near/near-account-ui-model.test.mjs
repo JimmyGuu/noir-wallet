@@ -818,6 +818,31 @@ test('mnemonic import lists named, bound implicit, and index 0 accounts on one p
   assert.equal(namedAndBound.showCreateNamed, false)
 })
 
+test('an unavailable named-account lookup hides create-named and keeps the implicit row', () => {
+  const page = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: null,
+    implicitBalanceState: 'error',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false,
+    namedLookup: 'unavailable'
+  })
+  assert.equal(page.showCreateNamed, false)
+  assert.equal(
+    page.rows.some(row => row.selection.type === 'implicit' && row.accountId === IMPLICIT_ID),
+    true
+  )
+  assert.equal(
+    page.rows.some(row => row.selection.type === 'create-named'),
+    false
+  )
+})
+
 test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', () => {
   assert.deepEqual([...WALLET_LOCALES], ['en', 'ko', 'zh-TW'])
   const english = {
@@ -850,6 +875,7 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
     nearUseImplicitInstead: 'Use an implicit account instead',
     nearCheckingAvailability: 'Checking availability',
     nearBalanceUnavailable: 'Balance unavailable',
+    nearNamedAccountsUnavailable: 'Named accounts could not be loaded.',
     nearPhraseKeyRemoved:
       "This recovery phrase's key was removed from this account and cannot be imported.",
     nearPrivateKeyRemoved: 'This private key was removed from this account and cannot be imported.',

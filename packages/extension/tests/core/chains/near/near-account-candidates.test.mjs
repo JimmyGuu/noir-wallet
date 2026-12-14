@@ -8,6 +8,7 @@ import {
   NEAR_ML_DSA_65_PUBLIC_KEY_BYTES
 } from '../../../../src/core/chains/near/index.ts'
 import { discoverNearAccountCandidates } from '../../../../src/infrastructure/chains/near/discovery/index.ts'
+import { FetchTimeoutError } from '../../../../src/lib/fetch-utils.ts'
 
 const FULL_ACCESS = { kind: 'full-access' }
 const FUNCTION_CALL = {
@@ -185,7 +186,7 @@ describe('NEAR account candidate discovery', () => {
       fetchImpl: near.fetchImpl,
       rpc: near.rpc
     })
-    assert.deepEqual(result, { candidates: [], truncated: false })
+    assert.deepEqual(result, { candidates: [], truncated: false, namedLookup: 'ready' })
   })
 
   test('mnemonic keeps another full-access implicit account and drops the derived and function-call rows', async () => {
@@ -390,7 +391,8 @@ describe('NEAR account candidate discovery', () => {
             alreadyImported: false
           }
         ],
-        truncated: false
+        truncated: false,
+        namedLookup: 'ready'
       })
     })
   }
@@ -454,7 +456,7 @@ describe('NEAR account candidate discovery', () => {
       fetchImpl: near.fetchImpl,
       rpc: near.rpc
     })
-    assert.deepEqual(result, { candidates: [], truncated: false })
+    assert.deepEqual(result, { candidates: [], truncated: false, namedLookup: 'ready' })
     await assert.rejects(
       () =>
         discover({
@@ -511,37 +513,40 @@ describe('NEAR account candidate discovery', () => {
     ])
   })
 
-  test('an ML-DSA FastNEAR response with a different hash is rejected', async () => {
+  test('an ML-DSA FastNEAR response with a different hash is one fetch and an unavailable lookup', async () => {
     const key = mlDsa(7)
     const rpc = { getAccount: async () => null, getAccessKey: async () => null }
-    await assert.rejects(
-      () =>
-        discover({
-          flow: 'mnemonic',
-          publicKeys: [key.publicKey],
-          fetchImpl: async () =>
-            new Response(JSON.stringify({ account_ids: [], public_key: mlDsa(8).hash }), {
-              status: 200,
-              headers: { 'content-type': 'application/json' }
-            }),
-          rpc
-        }),
-      /Invalid NEAR account discovery response/
-    )
-    await assert.rejects(
-      () =>
-        discover({
-          flow: 'mnemonic',
-          publicKeys: [key.publicKey],
-          fetchImpl: async () =>
-            new Response(JSON.stringify({ account_ids: [], public_key: key.publicKey }), {
-              status: 200,
-              headers: { 'content-type': 'application/json' }
-            }),
-          rpc
-        }),
-      /Invalid NEAR account discovery response/
-    )
+    let calls = 0
+    const mismatched = await discover({
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(JSON.stringify({ account_ids: [], public_key: mlDsa(8).hash }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      },
+      rpc
+    })
+    assert.equal(calls, 1)
+    assert.equal(mismatched.namedLookup, 'unavailable')
+    assert.deepEqual(mismatched.candidates, [])
+    const echoedFullKey = await discover({
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(JSON.stringify({ account_ids: [], public_key: key.publicKey }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      },
+      rpc
+    })
+    assert.equal(calls, 2)
+    assert.equal(echoedFullKey.namedLookup, 'unavailable')
+    assert.deepEqual(echoedFullKey.candidates, [])
   })
 
   test('the same account found through ed25519 and ML-DSA becomes one candidate', async () => {
@@ -691,12 +696,12 @@ describe('NEAR account candidate discovery', () => {
     assert.deepEqual(first, second)
   })
 
-  test('a failed FastNEAR lookup rejects and the next call can try again', async () => {
+  test('an HTTP 503 FastNEAR lookup retries once and the next call is not served from that failure', async () => {
     const key = ed25519(0x1e)
     let calls = 0
     const fetchImpl = async () => {
       calls += 1
-      if (calls === 1) return new Response('unavailable', { status: 503 })
+      if (calls < 3) return new Response('unavailable', { status: 503 })
       return new Response(JSON.stringify({ account_ids: [], public_key: key.publicKey }), {
         status: 200,
         headers: { 'content-type': 'application/json' }
@@ -706,24 +711,204 @@ describe('NEAR account candidate discovery', () => {
       getAccount: async () => null,
       getAccessKey: async () => null
     }
-    await assert.rejects(
-      () =>
-        discover({
-          flow: 'private-key',
-          publicKeys: [key.publicKey],
-          fetchImpl,
-          rpc
-        }),
-      /NEAR account discovery failed with HTTP 503/
-    )
-    const result = await discover({
+    const input = {
       flow: 'private-key',
       publicKeys: [key.publicKey],
       fetchImpl,
       rpc
-    })
+    }
+    const failed = await discover(input)
     assert.equal(calls, 2)
+    assert.equal(failed.namedLookup, 'unavailable')
+    assert.equal(failed.candidates[0].accountId, key.implicitAccountId)
+    assert.equal(failed.candidates[0].balanceYocto, null)
+    const result = await discover(input)
+    assert.equal(calls, 3)
+    assert.equal(result.namedLookup, 'ready')
     assert.equal(result.candidates[0].accountId, key.implicitAccountId)
     assert.equal(result.candidates[0].kind, 'implicit')
+  })
+
+  test('a FastNEAR timeout resolves with no named account and an unavailable lookup', async () => {
+    const key = ed25519(0x36)
+    const result = await discover({
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl: async () => {
+        throw new FetchTimeoutError(5000)
+      },
+      rpc: { getAccount: async () => null, getAccessKey: async () => null }
+    })
+    assert.equal(result.namedLookup, 'unavailable')
+    assert.deepEqual(result.candidates, [])
+  })
+
+  test('a FastNEAR timeout then a successful lookup returns the confirmed account', async () => {
+    const key = ed25519(0x37)
+    const near = fakeNear({
+      accountsByKey: new Map([[key.publicKey, ['alice.near']]]),
+      chain: chainAccounts([
+        { accountId: 'alice.near', amountRaw: '9', keys: [[key.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    let calls = 0
+    const result = await discover({
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl: async url => {
+        calls += 1
+        if (calls === 1) throw new FetchTimeoutError(5000)
+        return near.fetchImpl(url)
+      },
+      rpc: near.rpc
+    })
+    assert.equal(calls, 2)
+    assert.equal(result.namedLookup, 'ready')
+    assert.deepEqual(
+      result.candidates.map(candidate => candidate.accountId),
+      ['alice.near']
+    )
+  })
+
+  test('an HTTP 400 or invalid FastNEAR body is one fetch and an unavailable lookup', async () => {
+    const badStatus = ed25519(0x34)
+    let statusCalls = 0
+    const statusResult = await discover({
+      flow: 'mnemonic',
+      publicKeys: [badStatus.publicKey],
+      fetchImpl: async () => {
+        statusCalls += 1
+        return new Response('no', { status: 400 })
+      },
+      rpc: { getAccount: async () => null, getAccessKey: async () => null }
+    })
+    assert.equal(statusCalls, 1)
+    assert.equal(statusResult.namedLookup, 'unavailable')
+    assert.deepEqual(statusResult.candidates, [])
+
+    const badBody = ed25519(0x35)
+    let bodyCalls = 0
+    const bodyResult = await discover({
+      flow: 'mnemonic',
+      publicKeys: [badBody.publicKey],
+      fetchImpl: async () => {
+        bodyCalls += 1
+        return new Response('not-json', {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      },
+      rpc: { getAccount: async () => null, getAccessKey: async () => null }
+    })
+    assert.equal(bodyCalls, 1)
+    assert.equal(bodyResult.namedLookup, 'unavailable')
+    assert.deepEqual(bodyResult.candidates, [])
+  })
+
+  test('one public key failing keeps the other confirmed account and marks the lookup unavailable', async () => {
+    const failed = ed25519(0x39)
+    const found = ed25519(0x3a)
+    const near = fakeNear({
+      accountsByKey: new Map([[found.publicKey, ['bob.near']]]),
+      chain: chainAccounts([
+        { accountId: 'bob.near', amountRaw: '6', keys: [[found.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    const result = await discover({
+      flow: 'mnemonic',
+      publicKeys: [failed.publicKey, found.publicKey],
+      fetchImpl: async url => {
+        const publicKey = decodeURIComponent(String(url).split('/v0/public_key/')[1])
+        if (publicKey === failed.publicKey) throw new FetchTimeoutError(5000)
+        return near.fetchImpl(url)
+      },
+      rpc: near.rpc
+    })
+    assert.equal(result.namedLookup, 'unavailable')
+    assert.deepEqual(
+      result.candidates.map(candidate => candidate.accountId),
+      ['bob.near']
+    )
+  })
+
+  test('one account read throwing keeps the other confirmed account and marks the lookup unavailable', async () => {
+    const key = ed25519(0x3b)
+    const near = fakeNear({
+      accountsByKey: new Map([[key.publicKey, ['alice.near', 'bob.near']]]),
+      chain: chainAccounts([
+        { accountId: 'alice.near', amountRaw: '4', keys: [[key.publicKey, FULL_ACCESS]] },
+        { accountId: 'bob.near', amountRaw: '8', keys: [[key.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    const result = await discover({
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl: near.fetchImpl,
+      rpc: {
+        getAccount: async accountId => {
+          if (accountId === 'alice.near') throw new Error('view_account failed')
+          return near.rpc.getAccount(accountId)
+        },
+        getAccessKey: near.rpc.getAccessKey
+      }
+    })
+    assert.equal(result.namedLookup, 'unavailable')
+    assert.deepEqual(
+      result.candidates.map(candidate => candidate.accountId),
+      ['bob.near']
+    )
+  })
+
+  test('private-key keeps the implicit candidate when its account read throws', async () => {
+    const key = ed25519(0x3c)
+    const near = fakeNear({
+      accountsByKey: new Map([[key.publicKey, ['alice.near']]]),
+      chain: chainAccounts([
+        { accountId: 'alice.near', amountRaw: '5', keys: [[key.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    const result = await discover({
+      flow: 'private-key',
+      publicKeys: [key.publicKey],
+      fetchImpl: near.fetchImpl,
+      rpc: {
+        getAccount: async accountId => {
+          if (accountId === key.implicitAccountId) throw new Error('view_account failed')
+          return near.rpc.getAccount(accountId)
+        },
+        getAccessKey: near.rpc.getAccessKey
+      }
+    })
+    const implicit = result.candidates.find(
+      candidate => candidate.accountId === key.implicitAccountId
+    )
+    assert.equal(implicit?.kind, 'implicit')
+    assert.equal(implicit?.balanceYocto, null)
+    assert.equal(
+      result.candidates.some(candidate => candidate.accountId === 'alice.near'),
+      true
+    )
+  })
+
+  test('a failed FastNEAR lookup is not served from the cache', async () => {
+    const key = ed25519(0x38)
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      throw new FetchTimeoutError(5000)
+    }
+    const input = {
+      flow: 'mnemonic',
+      publicKeys: [key.publicKey],
+      fetchImpl,
+      rpc: { getAccount: async () => null, getAccessKey: async () => null }
+    }
+    const first = await discover(input)
+    const afterFirst = calls
+    const second = await discover(input)
+    assert.equal(first.namedLookup, 'unavailable')
+    assert.equal(second.namedLookup, 'unavailable')
+    assert.equal(afterFirst > 0, true)
+    assert.equal(calls > afterFirst, true)
   })
 })

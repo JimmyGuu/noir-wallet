@@ -558,6 +558,17 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
 
   const choices = view ? (
     <div className="mb-5">
+      {data?.namedLookup === 'unavailable' && !failed && (
+        <InlineError
+          className="mb-3"
+          message={t('nearNamedAccountsUnavailable')}
+          retryLabel={t('retry')}
+          onRetry={() => {
+            setReady(false)
+            setAttempt(value => value + 1)
+          }}
+        />
+      )}
       <div role="radiogroup" aria-label={t('nearAccountKindLabel')} className="grid gap-3">
         {view.rows.map(row => {
           const selected = selection !== null && sameSelection(row.selection, selection)
@@ -751,6 +762,7 @@ function pageView(data: NearImportAccountPageData) {
     implicitAlreadyImported: data.implicitAlreadyImported,
     implicitEd25519FullAccess: data.implicitEd25519FullAccess,
     truncated: data.truncated,
+    namedLookup: data.namedLookup,
     namedAccounts: data.namedAccounts.map(account => ({
       accountId: account.accountId,
       balanceYocto: account.balanceYocto,
