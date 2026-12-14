@@ -12,8 +12,8 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { PRIVACY } from '../seo'
 import { prefersReducedMotion, useReveals } from './motion'
 import { PqReadiness } from './PqReadiness'
-import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from './privacy/pq-snapshot'
 import {
+  addressQuery,
   buildDataset,
   chainsOf,
   filtersFromQuery,
@@ -29,7 +29,9 @@ import {
   type Dataset,
   type Filters,
   type FixProgress,
-  type Row
+  type Row,
+  type View,
+  viewFromAddress
 } from './privacy/dataset'
 import {
   formatAgo,
@@ -823,19 +825,6 @@ function Methodology({
       href: 'https://defillama.com/',
       what: 'BN254 protocols’ token balances, for net withdrawals',
       fetchedAt: market.flows.fetchedAt
-    },
-    // The post-quantum section falls back to its own snapshot, so the sources do too
-    {
-      name: 'PQ Tracker',
-      href: 'https://pqtracker.xyz/chains/',
-      what: 'each chain’s post-quantum stages',
-      fetchedAt: (market.pq ?? PQ_SNAPSHOT).fetchedAt
-    },
-    {
-      name: 'Noir RPC registry',
-      href: (market.bonsai ?? BONSAI_SNAPSHOT).url,
-      what: 'where Quantum-Safe ZEC is on',
-      fetchedAt: (market.bonsai ?? BONSAI_SNAPSHOT).fetchedAt
     }
   ].filter(source => source !== null)
   return (
@@ -873,10 +862,9 @@ function Methodology({
         </p>
         <h3>Sources</h3>
         <p>
-          Prices refresh every 5 minutes, TVL, pool balances and Noir’s Quantum-Safe ZEC switch
-          every 15, net flows and post-quantum stages every hour. Classifications are checked
-          against each project’s own sources, and every figure keeps its source and the time it was
-          read.
+          Prices refresh every 5 minutes, TVL and pool balances every 15, net flows every hour.
+          Classifications are checked against each project’s own sources, and every figure keeps its
+          source and the time it was read.
         </p>
         <ul className="pd-sources">
           {sources.map(source => (
@@ -890,6 +878,34 @@ function Methodology({
         </ul>
       </div>
     </section>
+  )
+}
+
+const VIEWS: readonly (readonly [View, string])[] = [
+  ['bn254', 'BN254 security'],
+  ['pq', 'Post-quantum readiness']
+]
+const PQ_TITLE = 'Post-Quantum Readiness · Noir Wallet'
+
+/** The two tabs at the top; each shows its own part of the page */
+function Tabs({ view, onPick }: { view: View; onPick: (view: View) => void }) {
+  return (
+    <div className="wrap-n pd-tabs" role="tablist" aria-label="Monitor">
+      {VIEWS.map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          id={`pd-tab-${key}`}
+          aria-selected={view === key}
+          aria-controls={`pd-view-${key}`}
+          className={view === key ? 'is-on' : undefined}
+          onClick={() => onPick(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -909,6 +925,22 @@ export default function PrivacyDashboard() {
   const [scrollTo, setScrollTo] = useState<{ id: string; smooth: boolean } | null>(() =>
     open ? { id: open, smooth: false } : null
   )
+  // ?view=pq or #post-quantum opens the post-quantum tab; a link to a row stays on BN254
+  const [view, setView] = useState<View>(() =>
+    open ? 'bn254' : viewFromAddress(window.location.search, window.location.hash)
+  )
+  const pickView = (next: View) => {
+    if (next === view) return
+    setView(next)
+    // The new tab starts at its top, and the address drops a row or section it no longer shows
+    const { pathname } = window.location
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${pathname}${addressQuery(next, filters)}`
+    )
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' })
+  }
 
   // Runs after the list has rendered the opened row
   useEffect(() => {
@@ -933,18 +965,20 @@ export default function PrivacyDashboard() {
 
   useEffect(() => {
     const previous = document.title
-    document.title = PRIVACY.title
     return () => {
       document.title = previous
     }
   }, [])
+  useEffect(() => {
+    document.title = view === 'pq' ? PQ_TITLE : PRIVACY.title
+  }, [view])
 
   useEffect(() => {
     const { pathname, search, hash } = window.location
-    const query = filtersToQuery(filters)
+    const query = addressQuery(view, filters)
     if (query !== search)
       window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`)
-  }, [filters])
+  }, [view, filters])
 
   const toggle = (risk: RiskClass) =>
     setFilters(current => ({ ...current, risk: current.risk === risk ? 'all' : risk }))
@@ -960,20 +994,35 @@ export default function PrivacyDashboard() {
     <>
       <SiteHeader base="/" />
       <main className="pd">
-        <PageTitle dataset={dataset} now={now} />
-        <Exposure dataset={dataset} risk={filters.risk} onPick={toggle} />
-        <FixProgressSection progress={progress} onOpen={openRow} onShowAll={() => show('bn254')} />
-        <AssetList
-          dataset={dataset}
-          filters={filters}
-          onChange={setFilters}
-          sectionRef={listRef}
-          open={open}
-          onToggle={toggleRow}
-        />
-        <Bn254Warning />
-        <PqReadiness market={market} now={now} />
-        <Methodology dataset={dataset} market={market} now={now} />
+        <Tabs view={view} onPick={pickView} />
+        {/* Both tabs stay rendered, so each keeps its filters, open rows and scroll reveals */}
+        <div
+          id="pd-view-bn254"
+          role="tabpanel"
+          aria-labelledby="pd-tab-bn254"
+          hidden={view !== 'bn254'}
+        >
+          <PageTitle dataset={dataset} now={now} />
+          <Exposure dataset={dataset} risk={filters.risk} onPick={toggle} />
+          <FixProgressSection
+            progress={progress}
+            onOpen={openRow}
+            onShowAll={() => show('bn254')}
+          />
+          <AssetList
+            dataset={dataset}
+            filters={filters}
+            onChange={setFilters}
+            sectionRef={listRef}
+            open={open}
+            onToggle={toggleRow}
+          />
+          <Bn254Warning />
+          <Methodology dataset={dataset} market={market} now={now} />
+        </div>
+        <div id="pd-view-pq" role="tabpanel" aria-labelledby="pd-tab-pq" hidden={view !== 'pq'}>
+          <PqReadiness market={market} now={now} />
+        </div>
       </main>
       <SiteFooter statue={false} />
     </>

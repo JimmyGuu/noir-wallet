@@ -1,5 +1,5 @@
 /**
- * /BN254Monitor's post-quantum section, after the BN254 warning: where Noir already signs with
+ * /BN254Monitor's post-quantum tab (?view=pq): where Noir already signs with
  * post-quantum keys, then how far each chain has got in replacing its elliptic-curve signatures.
  * The table lists the chains in Noir and those coming soon; every other chain PQ Tracker follows
  * folds into one line until asked for. The stages, the corrections and the rules for Noir's own
@@ -173,10 +173,8 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
   const { noir, soon, other } = groupChains(data)
   const stale = now - Date.parse(data.fetchedAt) > STALE_AFTER_MS
   return (
-    <section id="post-quantum" className="wrap-n pd-sec pd-pq" aria-labelledby="pd-pq-title">
-      <h2 id="pd-pq-title" className="pd-h2">
-        Post-quantum readiness
-      </h2>
+    <section id="post-quantum" className="wrap-n pd-title pd-pq" aria-labelledby="pd-pq-title">
+      <h1 id="pd-pq-title">Post-Quantum Readiness</h1>
       <p className="pd-sub">
         BN254 fails today, without a quantum computer. A large quantum computer would break far
         more: the elliptic-curve signatures behind every wallet and validator on these chains,

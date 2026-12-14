@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   buildDataset,
   chainsOf,
+  addressQuery,
   filtersFromQuery,
   filtersToQuery,
   matches,
@@ -11,7 +12,8 @@ import {
   poolChange,
   segmentOf,
   STALE_AFTER_MS,
-  summarize
+  summarize,
+  viewFromAddress
 } from '../src/home/privacy/dataset.ts'
 import {
   formatAgo,
@@ -555,4 +557,15 @@ test('the page sets no typeface of its own and keeps to three weights', () => {
   for (const [, weight] of css.matchAll(/font-weight\s*:\s*([^;]+);/g)) {
     assert.ok(['400', '500', '600'].includes(weight.trim()), `font-weight: ${weight.trim()}`)
   }
+})
+
+test('the address opens a tab, and each tab keeps its own address', () => {
+  assert.equal(viewFromAddress('', ''), 'bn254')
+  assert.equal(viewFromAddress('?view=pq', ''), 'pq')
+  assert.equal(viewFromAddress('?risk=bn254&view=pq', ''), 'pq')
+  assert.equal(viewFromAddress('', '#post-quantum'), 'pq')
+  assert.equal(viewFromAddress('?view=other', '#railgun'), 'bn254')
+  assert.equal(addressQuery('bn254', NO_FILTERS), '')
+  assert.equal(addressQuery('pq', NO_FILTERS), '?view=pq')
+  assert.equal(addressQuery('pq', { ...NO_FILTERS, risk: 'bn254' }), '?risk=bn254&view=pq')
 })
