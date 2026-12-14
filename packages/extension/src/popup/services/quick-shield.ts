@@ -1,6 +1,7 @@
 import Big from 'big.js'
 import type { PortfolioAssetView, PortfolioReadModel } from '@/core/portfolio'
 import { getZcashChainId, type ChainDefinition } from '@/core/chains/registry'
+import { getNearMoveChainIds } from '@/core/chains/near/near-incognito-move'
 import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import { isNewWalletFamilyEnabled } from '@/core/chains/feature-runtime-policy'
@@ -65,6 +66,17 @@ export function getQuickShieldAssets({
   const nearConfidentialChain =
     nearAddressShield &&
     canAuthorizeNearConfidentialShield(account, network === 'mainnet', nearMessageKey)
+  // An EVM principal still deposits its own NEAR public balance. The NEAR
+  // account sends the deposit; the confidential recipient stays the EVM session.
+  const nearPublicDepositChains =
+    !nearAddressShield &&
+    canAuthorizeNearConfidentialShield(account, network === 'mainnet', nearMessageKey)
+      ? getNearMoveChainIds({
+          account,
+          mainnet: network === 'mainnet',
+          enabledFlags
+        })
+      : []
   const nearChains = new Set<string>([
     // A NEAR principal does not fund the shared EVM Shield account.
     ...(nearAddressShield
@@ -73,7 +85,8 @@ export function getQuickShieldAssets({
           account,
           network === 'mainnet' && isNewWalletFamilyEnabled('evm', enabledFlags)
         )),
-    ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : [])
+    ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : []),
+    ...nearPublicDepositChains
   ])
   const nativeZcashChain = getZcashChainId(network)
   const { walletSource } = account
