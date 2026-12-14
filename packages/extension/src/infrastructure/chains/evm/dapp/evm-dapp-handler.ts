@@ -1,32 +1,22 @@
-import { transactionBroadcasted } from '@/core/transactions/transaction-analytics'
-import { createEvmWalletRuntimeError, supportsEvmPrivateExecution } from '@/core/chains/evm'
-import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
-import { ANALYTICS_EVENTS } from '../../../lib/analytics/constants'
-import type { TrackOptions } from '../../../lib/analytics/types'
-import { classifyError, isUnmappedError } from '../../../lib/errors'
-import {
-  emitDAppEvent,
-  formatKnownAssetAmount,
-  isErc20ApprovalCall,
-  observeDAppRequest,
-  type DAppAnalyticsSink
-} from '../shared/dapp-analytics'
-import { ConfidentialFundingApiError } from '@/services/clients/near-intents/confidential/client'
+import { formatUnits, toHex, type Hex } from 'viem'
 import type { EvmNetworkConfig } from '@/config/networks'
-import type { SigningSummary } from '@/core/keyring/domain'
+import { createEvmWalletRuntimeError, supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { bundledTrustedErc20Metadata } from '@/core/chains/evm/trusted-erc20-metadata'
 import type { DisplayedErc20Metadata } from '@/core/chains/evm/displayed-erc20-metadata'
-import { evmDisplayTokenContracts } from '@/infrastructure/chains/evm/evm-display-token-contracts'
-import { readErc20DisplayMetadataBatch } from '@/infrastructure/chains/evm/evm-erc20-metadata-reader'
+import { parseChainId } from '@/core/chains/registry'
+import type { ChainEvmSigner } from '@/core/chains/module'
+import type { DAppExecutionMode } from '@/core/dapp/dapp-execution-mode'
 import {
-  EvmRpcError,
-  EvmTransactionError,
-  type ActiveEvmPortfolioContext,
-  type EvmBalanceRpc,
-  type EvmDAppReadRpc
-} from '@/infrastructure/chains/evm'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
-import type { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
+  connectionHasEvmAuthorization,
+  type AccountRef,
+  type DAppManager
+} from '@/core/dapp/dapp-manager'
+import {
+  activeDAppSessionAccountMatches,
+  selectDAppSessionAccounts,
+  type DAppSessionAccountProposal,
+  type DAppSessionAccountSelection
+} from '@/core/dapp/dapp-session-accounts'
 import {
   Eip1193ProviderError,
   EVM_DAPP_READ_METHODS,
@@ -43,43 +33,122 @@ import {
   type EvmDAppRuntimeMethod,
   type ParsedEip1193Transfer
 } from '@/core/dapp/eip1193'
-import { parseChainId } from '@/core/chains/registry'
-import {
-  connectionHasEvmAuthorization,
-  type AccountRef,
-  type DAppManager
-} from '@/core/dapp/dapp-manager'
+import type { SigningSummary } from '@/core/keyring/domain'
 import type { SigningResult } from '@/core/keyring/ports'
-import type { DAppExecutionMode } from '@/core/dapp/dapp-execution-mode'
-import type { BackgroundEvmTransferController } from '@/infrastructure/chains/evm'
-import type { EvmDAppOperationRecord } from './evm-dapp-operation-store'
-import type { DAppChainAccountDescriptor } from '../shared/dapp-chain-account-catalog'
-import type {
-  EvmDAppPrivateTransferPort,
-  EvmDAppPrivateTransferPreparation
-} from './evm-dapp-private-transfer'
-import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
-import { decodeErc20CalldataRequest } from '@/infrastructure/chains/evm/evm-contract-call-classification'
-import { replaceErc20ApproveAmount } from '@/infrastructure/chains/evm/erc20-approve-amount'
-import { evmTypedDataJsonForDigest } from '@/infrastructure/chains/evm/evm-typed-data-copy'
+import { transactionBroadcasted } from '@/core/transactions/transaction-analytics'
+import { ANALYTICS_EVENTS } from '@/lib/analytics/constants'
 import {
-  activeDAppSessionAccountMatches,
-  selectDAppSessionAccounts,
-  type DAppSessionAccountProposal,
-  type DAppSessionAccountSelection
-} from '@/core/dapp/dapp-session-accounts'
-import { toHex, type Hex } from 'viem'
-import { requestLedgerSignature } from '../../hardware/ledger-signing-coordinator'
+  emitDAppEvent,
+  observeDAppRequest,
+  type DAppAnalyticsSink
+} from '@/lib/analytics/dapp-request'
+import type { TrackOptions } from '@/lib/analytics/types'
+import { classifyError, isUnmappedError } from '@/lib/errors'
+import type { LedgerEvmSigningRequest } from '@/lib/ledger/evm'
 import {
   digestLedgerPayload,
   ledgerEvmPersonalSummary,
   ledgerEvmTypedDataSummary
 } from '@/lib/ledger/evm-review'
-import type { LedgerEvmSigningRequest } from '@/lib/ledger/evm'
 import {
   evmPersonalSignatureRecovers,
   evmTypedDataSignatureRecovers
 } from '@/lib/ledger/evm-signature'
+import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
+import type { LedgerSigningBinding } from '@/ports/runtime/ledger-signing'
+import { decodeErc20CalldataRequest } from '../evm-contract-call-classification'
+import { evmDisplayTokenContracts } from '../evm-display-token-contracts'
+import { readErc20DisplayMetadataBatch } from '../evm-erc20-metadata-reader'
+import type { EvmFeeSelection } from '../evm-fee-tier'
+import { parseEvmAccountBinding } from '../evm-account'
+import type { ActiveEvmPortfolioContext } from '../evm-portfolio-coordinator'
+import { EvmRpcError, type EvmBalanceRpc, type EvmDAppReadRpc } from '../evm-rpc-client'
+import { EvmTransactionError, type EvmTransferIntent } from '../evm-transaction-builder'
+import { evmTypedDataJsonForDigest } from '../evm-typed-data-copy'
+import { replaceErc20ApproveAmount } from '../erc20-approve-amount'
+import type { BackgroundEvmTransferController } from '../wallet/evm-transfer-controller'
+import type { EvmDAppOperationRecord } from './evm-dapp-operation-store'
+
+export interface DAppChainAccountDescriptor {
+  readonly id: string
+  readonly label: string
+  readonly reference: AccountRef
+  readonly address: string
+  readonly messageSigningSupported?: boolean
+}
+
+export interface EvmDAppPrivateTransferInput {
+  readonly origin: string
+  readonly chainId: string
+  readonly account: Readonly<{
+    keyDomainId: string
+    accountId: string
+    address: string
+    addressIndex: number
+  }>
+  readonly intent: EvmTransferIntent
+  readonly tokenContract?: string
+  readonly tabInfo: Readonly<{ title?: string; favIconUrl?: string; pageUrl?: string }>
+  readonly ensureIdentity: () => Promise<void>
+}
+
+export interface EvmDAppPrivateTransferPreparation {
+  readonly approvalData: Readonly<Record<string, unknown>>
+  execute(): Promise<string>
+  cancel(): Promise<void>
+}
+
+export interface EvmDAppPrivateTransferPort {
+  readonly send: (input: EvmDAppPrivateTransferInput) => Promise<string>
+  readonly resumePending: (input: EvmDAppPrivateTransferInput) => Promise<string | null>
+  readonly prepareExactOutput: (
+    input: EvmDAppPrivateTransferInput
+  ) => Promise<EvmDAppPrivateTransferPreparation>
+}
+
+type EvmDAppLedgerBinding = LedgerSigningBinding & {
+  readonly displayTokenMetadata?: readonly DisplayedErc20Metadata[]
+}
+
+type EvmDAppMessagePayload =
+  | {
+      readonly kind: string
+      readonly chainId: string
+      readonly addressIndex: number
+      readonly message: Uint8Array
+    }
+  | {
+      readonly kind: string
+      readonly chainId: string
+      readonly addressIndex: number
+      readonly typedDataJson: string
+    }
+
+function formatKnownAssetAmount(raw: string, decimals: number): string | undefined {
+  if (
+    !/^(?:0|[1-9][0-9]*)$/.test(raw) ||
+    !Number.isInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 36
+  ) {
+    return undefined
+  }
+  return formatUnits(BigInt(raw), decimals)
+}
+
+function isErc20ApprovalCall(valueRaw: string, calldata: string): boolean {
+  return valueRaw === '0' && /^0x095ea7b30{24}[0-9a-f]{40}[0-9a-f]{64}$/.test(calldata)
+}
+
+function isConfidentialFundingOutage(error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== 'ConfidentialFundingApiError') return false
+  const record = error as Error & { readonly status?: unknown; readonly ambiguous?: unknown }
+  return (
+    record.ambiguous === true ||
+    record.status === 429 ||
+    (typeof record.status === 'number' && record.status >= 500)
+  )
+}
 
 export interface EvmDAppApprovalPort {
   readonly requestExternalApproval: (
@@ -135,7 +204,11 @@ export interface BackgroundEvmDAppHandlerOptions {
     put: (record: EvmDAppOperationRecord) => Promise<void>
     delete: (transactionId: string) => Promise<void>
   }>
-  readonly signer: EvmMultichainSigningClient
+  readonly requestLedgerSignature: (
+    request: LedgerEvmSigningRequest,
+    binding: EvmDAppLedgerBinding
+  ) => Promise<{ readonly signatureHex: string }>
+  readonly signer: ChainEvmSigner
   readonly rpc: Pick<EvmBalanceRpc, 'getNativeBalance'> & EvmDAppReadRpc
   readonly resolveExecutionIdentity?: (
     account: Readonly<{
@@ -248,10 +321,7 @@ function visitLedgerFailure(
 
 function describePrivateTransferPreparationError(error: unknown): string {
   if (error instanceof Eip1193ProviderError && error.code === 4200) return error.message
-  if (
-    error instanceof ConfidentialFundingApiError &&
-    (error.ambiguous || error.status === 429 || (error.status !== null && error.status >= 500))
-  ) {
+  if (isConfidentialFundingOutage(error)) {
     return 'Confidential quote service is unavailable. Try again later or choose a direct transfer.'
   }
   const classified = classifyError(error)
@@ -1495,7 +1565,7 @@ export class BackgroundEvmDAppHandler {
         ) {
           throw new Error('Ledger EVM signing request is unavailable')
         }
-        const signed = await requestLedgerSignature(external.ledgerRequest, {
+        const signed = await this.options.requestLedgerSignature(external.ledgerRequest, {
           scope: { ...active.context.chainAccount.scope, chainId: this.chainId },
           payloadFingerprint: { algorithm: 'sha256', digestHex: external.payloadFingerprint },
           expiresAt: external.expiresAt,
@@ -1662,7 +1732,7 @@ export class BackgroundEvmDAppHandler {
   private async signMessage(
     origin: string,
     active: ActiveEvmDAppAccount,
-    payload: Parameters<EvmMultichainSigningClient['prepare']>[1],
+    payload: EvmDAppMessagePayload,
     tabInfo: EvmDAppTabInfo
   ): Promise<string> {
     const prepared = await this.options.signer.prepare(
@@ -1788,7 +1858,7 @@ export class BackgroundEvmDAppHandler {
     })
     if (!decision.approved)
       throw new Eip1193ProviderError(4001, 'User rejected the signature request.')
-    const signed = await requestLedgerSignature(request, {
+    const signed = await this.options.requestLedgerSignature(request, {
       scope: { ...active.context.chainAccount.scope, chainId: this.chainId },
       payloadFingerprint: { algorithm: 'sha256', digestHex: payloadFingerprint },
       expiresAt,

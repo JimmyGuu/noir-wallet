@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mapEvmTransactionPreparationError } from '../../../src/background/dapp/evm/evm-dapp-handler'
+import { mapEvmTransactionPreparationError } from '../../../src/infrastructure/chains/evm/dapp/evm-dapp-handler'
 import { toEip1193ErrorShape } from '../../../src/core/dapp/eip1193'
 import { EvmTransactionError } from '../../../src/infrastructure/chains/evm/evm-transaction-builder'
 

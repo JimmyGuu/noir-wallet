@@ -101,7 +101,9 @@ function unavailableChainHostPorts(): ChainHostPorts {
     scheduleNearIntentsMonitorAlarm: unavailable,
     recordRheaSwapBroadcast: unavailable,
     notifyActivityUpdated: unavailable,
-    readEvmMonitorNetworks: unavailable
+    readEvmMonitorNetworks: unavailable,
+    readEvmDappRuntime: unavailable,
+    readEvmDappSessionStorage: unavailable
   }
 }
 

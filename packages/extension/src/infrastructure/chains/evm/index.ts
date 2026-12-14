@@ -48,6 +48,27 @@ export {
   hasBackgroundEvmTransferCapability,
   type BackgroundEvmTransferRuntime
 } from './wallet/evm-transfer'
+export {
+  BackgroundEvmDAppHandler,
+  mapEvmTransactionPreparationError,
+  mapLedgerMessageSigningError,
+  type BackgroundEvmDAppHandlerOptions,
+  type DAppChainAccountDescriptor,
+  type EvmDAppExecutionIdentity,
+  type EvmDAppPrivateTransferInput,
+  type EvmDAppPrivateTransferPort,
+  type EvmDAppPrivateTransferPreparation,
+  type EvmDAppRequest,
+  type EvmDAppSendQueueBlock,
+  type EvmDAppTabInfo
+} from './dapp/evm-dapp-handler'
+export { EvmDAppOriginRuntime } from './dapp/evm-dapp-origin-runtime'
+export {
+  ChromeSessionEvmDAppOperationStore,
+  type EvmDAppOperationRecord,
+  type EvmDAppSessionStorage
+} from './dapp/evm-dapp-operation-store'
+export { createEvmDappModuleHandler } from './dapp/evm-dapp-module'
 
 const EVM_HISTORY_ASSET_KEY = 'all-erc20-v1'
 

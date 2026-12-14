@@ -47,6 +47,7 @@ import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-fla
 import { CHAIN_MODULES } from '@/infrastructure/chains'
 import {
   BackgroundEvmTransactionMonitor,
+  EvmDAppOriginRuntime,
   createBackgroundEvmTransferRuntime,
   hasBackgroundEvmTransferCapability,
   type BackgroundEvmTransferRouter
@@ -71,7 +72,6 @@ import { createBackgroundAdditionalReceiveTargetsCoordinator } from '../../recei
 import { createBackgroundAccountNetworksCoordinator } from '../../account/account-networks'
 import { initializeEvmSiteNetworks } from '../../dapp/connections/wallet-dapp-evm-networks'
 import { createBackgroundEvmDAppHandler } from '../../dapp/evm/evm-dapp'
-import { EvmDAppOriginRuntime } from '../../dapp/evm/evm-dapp-origin-runtime'
 import { Eip1193ProviderError } from '@/core/dapp/eip1193'
 import { createBackgroundBitcoinDAppHandler } from '../../dapp/bitcoin/bitcoin-dapp'
 import {

@@ -5,16 +5,10 @@ import { parseTransactionId, type TransactionId } from '@/core/transactions/doma
 const STORAGE_KEY_PREFIX = 'evm_dapp_operation:'
 const MAX_OPERATIONS = 256
 
-interface SessionStorageArea {
+export interface EvmDAppSessionStorage {
   readonly get: (keys: string | null) => Promise<Record<string, unknown>>
   readonly set: (items: Record<string, unknown>) => Promise<void>
   readonly remove: (keys: string | string[]) => Promise<void>
-}
-
-const chromeSessionStorage: SessionStorageArea = {
-  get: keys => chrome.storage.session.get(keys),
-  set: items => chrome.storage.session.set(items),
-  remove: keys => chrome.storage.session.remove(keys)
 }
 
 export interface EvmDAppOperationRecord {
@@ -68,7 +62,7 @@ function parseRecord(value: unknown): EvmDAppOperationRecord {
 }
 
 export class ChromeSessionEvmDAppOperationStore {
-  constructor(private readonly storage: SessionStorageArea = chromeSessionStorage) {}
+  constructor(private readonly storage: EvmDAppSessionStorage) {}
 
   async put(value: EvmDAppOperationRecord): Promise<void> {
     const record = parseRecord(value)
@@ -102,5 +96,3 @@ export class ChromeSessionEvmDAppOperationStore {
     )
   }
 }
-
-export const evmDAppOperationStore = new ChromeSessionEvmDAppOperationStore()

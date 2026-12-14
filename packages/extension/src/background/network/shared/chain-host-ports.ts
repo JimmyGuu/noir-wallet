@@ -207,6 +207,14 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
     },
     readEvmMonitorNetworks() {
       return getEvmNetworkConfigs(DEFAULT_NETWORK)
+    },
+    readEvmDappRuntime: () => null,
+    readEvmDappSessionStorage() {
+      return {
+        get: keys => chrome.storage.session.get(keys),
+        set: items => chrome.storage.session.set(items),
+        remove: keys => chrome.storage.session.remove(keys)
+      }
     }
   }
   return { ...ports, ...overrides }

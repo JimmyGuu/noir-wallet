@@ -1,6 +1,6 @@
 import { publishRuntimeHandlers } from '@/background/runtime/all-routes'
 import { dappHandler } from '@/background/dapp/shared/dapp-handler'
-import { evmDAppOperationStore } from '@/background/dapp/evm/evm-dapp-operation-store'
+import { evmDAppOperationStore } from '@/background/dapp/evm/evm-dapp'
 import { backgroundZcashWalletRuntime } from '@/background/network/zcash/zcash-wallet-runtime'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { needsUnlock } from '@/lib/lock-utils'

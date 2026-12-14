@@ -26,11 +26,13 @@ import {
 import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
 import {
   ChromeSessionEvmPendingTransferStore,
+  type BackgroundEvmTransferController,
+  type EvmDAppPrivateTransferInput,
+  type EvmDAppPrivateTransferPort,
+  type EvmDAppPrivateTransferPreparation,
   type EvmPendingTransferStore,
-  type EvmTransferIntent,
   type PeaEvmExecutionAccount
 } from '@/infrastructure/chains/evm'
-import type { BackgroundEvmTransferController } from '@/infrastructure/chains/evm'
 
 const DEFAULT_SLIPPAGE_BPS = 100
 const DEFAULT_WAIT_MS = 15 * 60 * 1_000
@@ -38,35 +40,6 @@ const DEFAULT_POLL_MS = 5_000
 const SUBMISSION_CACHE_MS = 20 * 60 * 1_000
 const COMPLETED_CACHE_MS = 5 * 60 * 1_000
 const SUBMISSION_PREFIX = 'evm_dapp_private_transfer:'
-
-export interface EvmDAppPrivateTransferInput {
-  readonly origin: string
-  readonly chainId: string
-  readonly account: Readonly<{
-    keyDomainId: string
-    accountId: string
-    address: string
-    addressIndex: number
-  }>
-  readonly intent: EvmTransferIntent
-  readonly tokenContract?: string
-  readonly tabInfo: Readonly<{ title?: string; favIconUrl?: string; pageUrl?: string }>
-  readonly ensureIdentity: () => Promise<void>
-}
-
-export interface EvmDAppPrivateTransferPort {
-  readonly send: (input: EvmDAppPrivateTransferInput) => Promise<string>
-  readonly resumePending: (input: EvmDAppPrivateTransferInput) => Promise<string | null>
-  readonly prepareExactOutput: (
-    input: EvmDAppPrivateTransferInput
-  ) => Promise<EvmDAppPrivateTransferPreparation>
-}
-
-export interface EvmDAppPrivateTransferPreparation {
-  readonly approvalData: Readonly<Record<string, unknown>>
-  execute(): Promise<string>
-  cancel(): Promise<void>
-}
 
 interface ExactOutputSubmission extends NearIntentsOrder {
   readonly schemaVersion: 2

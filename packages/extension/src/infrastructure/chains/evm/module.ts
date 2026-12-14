@@ -1,6 +1,8 @@
 import { EVM_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import type { ChainModule } from '@/core/chains/module'
+import { Eip1193ProviderError, type Eip1193ErrorCode } from '@/core/dapp/eip1193'
 import { EVM_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
+import { createEvmDappModuleHandler } from './dapp/evm-dapp-module'
 import { createEvmChainMonitor } from './evm-chain-monitor'
 import { attestEvmRpcEndpoint } from './evm-network-attestation'
 import { createEvmConfirmationEstimateHandlers } from './wallet/evm-confirmation-estimate-messages'
@@ -53,5 +55,13 @@ export const evmChainModule = {
         confirmation: confirmation['network/transfer|confirmation|evm']
       }
     }
+  },
+  dapp: {
+    namespace: 'evm',
+    approvalActions: ['evmConnect', 'evmTransaction', 'evmMessage', 'evmGasFunding'],
+    providerError(code: number, message: string) {
+      return new Eip1193ProviderError(code as Eip1193ErrorCode, message)
+    },
+    create: createEvmDappModuleHandler
   }
 } satisfies ChainModule<'evm', Parameters<typeof attestEvmRpcEndpoint>>

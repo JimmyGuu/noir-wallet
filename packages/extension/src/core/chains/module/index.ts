@@ -314,6 +314,12 @@ export interface ChainHostPorts {
   recordRheaSwapBroadcast(graph: TransactionGraph): Promise<void>
   notifyActivityUpdated(): void
   readEvmMonitorNetworks(): readonly unknown[]
+  readEvmDappRuntime(): unknown
+  readEvmDappSessionStorage(): {
+    get(keys: string | null): Promise<Record<string, unknown>>
+    set(items: Record<string, unknown>): Promise<void>
+    remove(keys: string | string[]): Promise<void>
+  }
 }
 
 export interface ChainWalletRouteSpec {
