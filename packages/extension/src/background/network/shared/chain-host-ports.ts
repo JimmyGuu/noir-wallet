@@ -14,13 +14,23 @@ import { trackEvent } from '@/background/platform/analytics/reporter'
 import { credentialSession } from '@/background/wallet/session/credential-session'
 import type { ChainHostPorts, ChainNearSigner, ChainSolanaSigner } from '@/core/chains/module'
 import { dappManager } from '@/core/dapp/dapp-manager'
+import { getEvmNetworkConfigs } from '@/config/networks'
 import { parseNearAccountId } from '@/core/chains/near'
 import {
+  EVM_TRANSACTION_MONITOR_ALARM,
   NEAR_TRANSACTION_MONITOR_ALARM,
   SOLANA_TRANSACTION_MONITOR_ALARM
 } from '@/core/transactions/monitor-alarms'
 import { BITCOIN_TRANSACTION_MONITOR_ALARM } from '@/infrastructure/chains/bitcoin'
 import type { NearReadRpc } from '@/infrastructure/chains/near'
+import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
+import { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { request } from '@/lib/runtime-request'
+import {
+  NEAR_INTENTS_TRANSACTION_MONITOR_ALARM,
+  recordRheaSwapGraphBroadcast
+} from '@/services/swap/dispatch'
 import { parseSolanaPublicKey, type SolanaReadRpc } from '@/infrastructure/chains/solana'
 import {
   NearMultichainSigningClient,
@@ -157,6 +167,46 @@ export function createChainHostPorts(overrides: Partial<ChainHostPorts> = {}): C
     },
     reportSendBroadcast(graph) {
       reportBackgroundSendBroadcast(graph)
+    },
+    readEvmTransferRouter: () => null,
+    readEvmTransferCatalog: async () => null,
+    createEvmSigner() {
+      return new EvmMultichainSigningClient({ credentials: credentialSession })
+    },
+    createEvmHardwareSigner(input) {
+      return new HardwareEvmSigningContextResolver({
+        storageRepository: input.storageRepository,
+        credentialRepository: input.credentialRepository,
+        credentials: credentialSession,
+        network: input.network
+      })
+    },
+    async scheduleEvmMonitorAlarm(options) {
+      await chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, {
+        ...(options.delayInMinutes === undefined ? {} : { delayInMinutes: options.delayInMinutes }),
+        ...(options.when === undefined ? {} : { when: options.when })
+      })
+    },
+    async clearEvmMonitorAlarm() {
+      await chrome.alarms.clear(EVM_TRANSACTION_MONITOR_ALARM)
+    },
+    async hasEvmMonitorAlarm() {
+      return Boolean(await chrome.alarms.get(EVM_TRANSACTION_MONITOR_ALARM))
+    },
+    async scheduleNearIntentsMonitorAlarm(options) {
+      await chrome.alarms.create(NEAR_INTENTS_TRANSACTION_MONITOR_ALARM, {
+        ...(options.delayInMinutes === undefined ? {} : { delayInMinutes: options.delayInMinutes }),
+        ...(options.when === undefined ? {} : { when: options.when })
+      })
+    },
+    recordRheaSwapBroadcast(graph) {
+      return recordRheaSwapGraphBroadcast(graph)
+    },
+    notifyActivityUpdated() {
+      void request({ type: 'activity/updated' }).catch(() => {})
+    },
+    readEvmMonitorNetworks() {
+      return getEvmNetworkConfigs(DEFAULT_NETWORK)
     }
   }
   return { ...ports, ...overrides }

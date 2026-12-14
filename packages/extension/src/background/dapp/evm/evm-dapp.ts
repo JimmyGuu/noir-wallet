@@ -12,7 +12,7 @@ import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import { dappManager } from '@/core/dapp/dapp-manager'
 import { accountContextTransition } from '../../account/account-context-transition'
-import type { BackgroundEvmTransferController } from '../../network/evm/evm-transfer-controller'
+import type { BackgroundEvmTransferController } from '@/infrastructure/chains/evm'
 import { credentialSession } from '../../wallet/session/credential-session'
 import { dappHandler } from '../shared/dapp-handler'
 import {
@@ -39,7 +39,7 @@ import {
   type RheaSwapService
 } from '@/services/swap/dispatch'
 import { EvmDAppPrivateTransferCoordinator } from './evm-dapp-private-transfer'
-import { EVM_TRANSACTION_MONITOR_ALARM } from '@/background/network/evm/evm-transaction-monitor'
+import { EVM_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
 
 const SEND_QUEUE_NOTIFICATION_ID = 'evm-dapp-send-queue'
 

@@ -2,7 +2,8 @@ import '../../services/install-extension-test-globals.mjs'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundEvmTransferController } from '../../../../src/background/network/evm/evm-transfer-controller'
+import { accountContextTransition } from '../../../../src/background/account/account-context-transition'
+import { BackgroundEvmTransferController } from '../../../../src/infrastructure/chains/evm/wallet/evm-transfer-controller'
 
 const chainAccount = Object.freeze({
   id: 'chain-account:evm:active',
@@ -113,7 +114,8 @@ function setup(active = activeContext) {
       readTokenAllowance: async (token, owner, spender) => {
         calls.push(['allowance', token, owner, spender])
         return '2000000'
-      }
+      },
+      runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
     })
   }
 }
@@ -359,7 +361,8 @@ test.describe('Background EVM transfer controller', () => {
       },
       readTokenAllowance: async () => {
         throw new Error('unexpected allowance read')
-      }
+      },
+      runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
     })
     const intent = {
       assetId: 'eip155:1/slip44:60',
@@ -458,6 +461,7 @@ test.describe('Background EVM transfer controller', () => {
         throw new Error('unexpected signer')
       },
       readTokenAllowance: async () => '0',
+      runActiveOperation: operation => accountContextTransition.runActiveOperation(operation),
       validateRheaSwapQuote: async quoteHandle => {
         expect(quoteHandle).toBe(binding.quoteHandle)
         throw new Error('Private quote needs to be refreshed before signing.')

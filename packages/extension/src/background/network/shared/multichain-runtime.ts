@@ -43,7 +43,14 @@ import {
   resolveActiveEvmNetworkConfig,
   resolveEvmNetworkCatalog
 } from '@/core/chains/evm-runtime-config'
-import { BackgroundEvmTransactionMonitor } from '../evm/evm-transaction-monitor'
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
+import {
+  BackgroundEvmTransactionMonitor,
+  createBackgroundEvmTransferRuntime,
+  hasBackgroundEvmTransferCapability,
+  type BackgroundEvmTransferRouter
+} from '@/infrastructure/chains/evm'
 import { createBackgroundEvmPortfolioCoordinator } from '../evm/evm-balance'
 import type { BalanceStore } from '@/store/balance/background'
 import { createBackgroundActivityCoordinator } from '../../activity/activity'
@@ -53,11 +60,7 @@ import { getZcashChainId, type AssetDefinitionInput } from '@/core/chains/regist
 import type { UserEvmAssetCoordinator } from '@/infrastructure/chains/evm'
 import type { DetectedEvmAssetCoordinator } from '@/services/tokens/detected-evm-asset-coordinator'
 import type { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import {
-  createBackgroundEvmTransferRuntime,
-  hasBackgroundEvmTransferCapability,
-  type BackgroundEvmTransferRouter
-} from '../evm/evm-transfer'
+import { createChainModuleHost } from './chain-module-host'
 import { applyTokenDisplayPolicy, type TokenDisplayPolicy } from '@/core/portfolio'
 import type {
   resolveBitcoinFeatureRuntimePolicy,
@@ -317,8 +320,18 @@ export class BackgroundMultichainRuntime {
     }
     await reloadBackgroundBitcoinRuntime(bitcoinRpcUrl, shouldCancelAwaitingApprovals)
 
+    const evmMonitorPorts = createChainHostPorts({
+      readEvmMonitorNetworks: () => catalog
+    })
+    const evmMonitor = createChainModuleHost({
+      modules: CHAIN_MODULES,
+      enabledFlags: readEnabledChainFeatureFlags(),
+      ports: evmMonitorPorts
+    }).monitorFor('evm')
     this.evmTransactionMonitor = this.deps.evmFeatureRuntimePolicy.transactionRecoveryEnabled
-      ? new BackgroundEvmTransactionMonitor(catalog)
+      ? evmMonitor
+        ? (evmMonitor.monitor as BackgroundEvmTransactionMonitor)
+        : new BackgroundEvmTransactionMonitor(catalog, evmMonitorPorts)
       : null
     this.bitcoinTransactionMonitor = this.deps.bitcoinFeatureRuntimePolicy
       .transactionRecoveryEnabled
@@ -430,6 +443,7 @@ export class BackgroundMultichainRuntime {
       this.deps.evmFeatureRuntimePolicy.newOperationsEnabled &&
       hasBackgroundEvmTransferCapability(activeEvm)
         ? createBackgroundEvmTransferRuntime(
+            createChainHostPorts(),
             catalog,
             activeEvm,
             userAssets.definitions,

@@ -54,7 +54,7 @@ import {
 } from '@/background/network/shared/chain-feature-runtime'
 import type { BackgroundRuntimeDependencies } from '@/background/background-context'
 import { formatLogError, logger } from '@/lib/logger'
-import { EVM_TRANSACTION_MONITOR_ALARM } from '@/background/network/evm/evm-transaction-monitor'
+import { EVM_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
 import {
   BITCOIN_TRANSACTION_MONITOR_ALARM,
   ChromeSessionBitcoinPendingTransferStore,
@@ -76,11 +76,13 @@ import {
   ChromeSessionNearPendingTransferStore,
   createNearTransferHandlers
 } from '@/infrastructure/chains/near'
-import { createEvmTransferHandlers } from '@/background/network/evm/evm-transfer-messages'
+import {
+  createEvmConfirmationEstimateHandlers,
+  createEvmTransferHandlers
+} from '@/infrastructure/chains/evm'
 import { selectProjectedAccountForNetworkSwitch } from '@/background/account/account-switch'
 import { createNearAccountHandlers } from '@/background/network/near/messages'
 import { createNetworkSettingsHandlers } from '@/background/network/shared/network-settings-messages'
-import { createEvmConfirmationEstimateHandlers } from '@/background/network/evm/evm-confirmation-estimate-messages'
 import type { BackgroundMessageGroups } from '@/background/message-dispatch'
 
 export const NETWORK_MODE_RESTART_ALARM = 'network-mode-restart'
@@ -115,7 +117,10 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
     ports: createChainHostPorts({
       readSolanaTransferController: () => context.multichainRuntime.solanaTransferController,
       readBitcoinTransferController: () => context.multichainRuntime.bitcoinTransferController,
-      readNearTransferController: () => context.multichainRuntime.nearTransferController
+      readNearTransferController: () => context.multichainRuntime.nearTransferController,
+      readEvmTransferRouter: () => context.multichainRuntime.evmTransferRouter,
+      readEvmTransferCatalog: () =>
+        context.multichainRuntime.accountNetworksCoordinator.readCatalog()
     })
   })
   function createMultichainRuntime(shieldRuntime: ShieldRuntimeDependencies) {
@@ -440,10 +445,19 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
               )
         ),
         publishRuntimeHandlers(
-          createEvmTransferHandlers({
-            getRouter: () => context.multichainRuntime.evmTransferRouter,
-            readCatalog: () => context.multichainRuntime.accountNetworksCoordinator.readCatalog()
-          })
+          chainModuleHost.walletRoutes.some(
+            route => route.handler === 'network/transfer|prepare|evm'
+          )
+            ? {}
+            : {
+                ...createEvmTransferHandlers({
+                  getRouter: () => context.multichainRuntime.evmTransferRouter,
+                  readCatalog: () =>
+                    context.multichainRuntime.accountNetworksCoordinator.readCatalog(),
+                  ports: createChainHostPorts()
+                }),
+                ...createEvmConfirmationEstimateHandlers()
+              }
         ),
         publishRuntimeHandlers(
           createNearAccountHandlers(synchronizeCurrentSoftwareWalletNetworkMetadata)
@@ -456,8 +470,7 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
             getNetworkRestartRequired: () => context.restart.isRequired(),
             switchGlobalNetworkMode
           })
-        ),
-        publishRuntimeHandlers(createEvmConfirmationEstimateHandlers({ evmFeatureRuntimePolicy }))
+        )
       ],
       handlerValidated: []
     }

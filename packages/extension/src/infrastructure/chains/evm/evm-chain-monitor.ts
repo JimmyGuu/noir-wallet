@@ -1,23 +1,33 @@
-import { request } from '@/lib/runtime-request'
 import { getEvmNetworkConfigs, type EvmNetworkConfig } from '@/config/networks'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { listKeySourceAllowedAccountScopes } from '@/core/accounts/application'
 import { parseAccountId } from '@/core/accounts/domain'
+import type { ChainHostPorts, ChainMonitor } from '@/core/chains/module'
 import { parseKeyDomainId } from '@/core/keyring/domain'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import type { TransactionAccountScope } from '@/core/transactions/domain'
 import { DedupPromise } from '@/lib/async-utils'
-import {
-  createConfiguredEvmActivityHistorySource,
-  createConfiguredEvmRpcClient,
-  EvmTransactionMonitor,
-  type EvmTransactionMonitorResult
-} from '@/infrastructure/chains/evm'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
-import { loadTransactionMonitorScopes } from '../shared/transaction-monitor-scopes'
+import { createConfiguredEvmActivityHistorySource } from './index'
+import { createConfiguredEvmRpcClient } from './evm-configured-rpc-client'
+import { EvmTransactionMonitor, type EvmTransactionMonitorResult } from './evm-transaction-monitor'
 
-export const EVM_TRANSACTION_MONITOR_ALARM = 'evm-transaction-monitor-alarm'
+async function loadEvmMonitorScopes(
+  repository: Parameters<typeof readActiveStorageV2Snapshot>[0],
+  chainId: string
+) {
+  const snapshot = await readActiveStorageV2Snapshot(repository)
+  if (!snapshot) return Object.freeze([])
+  return listKeySourceAllowedAccountScopes({
+    chainId,
+    family: 'evm',
+    keyDomains: snapshot.keyDomains,
+    chainAccounts: snapshot.chainAccounts
+  })
+}
 const POLL_DELAY_MINUTES = 0.5
 const MAXIMUM_FAILURE_DELAY_MINUTES = 8
 
@@ -49,7 +59,7 @@ function parseScopes(value: unknown): readonly TransactionAccountScope[] {
   )
 }
 
-export class BackgroundEvmTransactionMonitor {
+export class BackgroundEvmTransactionMonitor implements ChainMonitor {
   private readonly storageRepository = new IndexedDbStorageV2Repository()
   private consecutiveFailurePolls = 0
   private nextPollAt = 0
@@ -59,7 +69,10 @@ export class BackgroundEvmTransactionMonitor {
     monitor: EvmTransactionMonitor
   }>[]
 
-  constructor(networks: readonly EvmNetworkConfig[] = getEvmNetworkConfigs(DEFAULT_NETWORK)) {
+  constructor(
+    networks: readonly EvmNetworkConfig[] = getEvmNetworkConfigs(DEFAULT_NETWORK),
+    private readonly ports: ChainHostPorts
+  ) {
     this.monitors = Object.freeze(
       networks.map(network => {
         const replacementSource = createConfiguredEvmActivityHistorySource(DEFAULT_NETWORK, network)
@@ -85,7 +98,7 @@ export class BackgroundEvmTransactionMonitor {
     return this.pollDedup.run(async () => {
       const remainingMs = this.nextPollAt - Date.now()
       if (remainingMs > 1_000) {
-        await chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, {
+        await this.ports.scheduleEvmMonitorAlarm({
           delayInMinutes: remainingMs / 60_000
         })
         return Object.freeze({ checked: 0, applied: 0, unchanged: 0, errors: 0 })
@@ -107,7 +120,7 @@ export class BackgroundEvmTransactionMonitor {
     if (!entry) return
     const result = await entry.monitor.poll([scope])
     if (result.applied > 0) {
-      void request({ type: 'activity/updated' }).catch(() => {})
+      this.ports.notifyActivityUpdated()
     }
   }
 
@@ -117,10 +130,7 @@ export class BackgroundEvmTransactionMonitor {
         this.monitors.map(async entry =>
           Object.freeze({
             ...entry,
-            scopes: await loadTransactionMonitorScopes(this.storageRepository, {
-              chainId: entry.network.chainId,
-              family: 'evm'
-            })
+            scopes: await loadEvmMonitorScopes(this.storageRepository, entry.network.chainId)
           })
         )
       )
@@ -144,7 +154,7 @@ export class BackgroundEvmTransactionMonitor {
       console.warn(`[EVM Transaction Monitor] ${result.errors} observation(s) failed`)
     }
     if (result.applied > 0) {
-      void request({ type: 'activity/updated' }).catch(() => {})
+      this.ports.notifyActivityUpdated()
     }
     this.consecutiveFailurePolls = result.errors > 0 ? this.consecutiveFailurePolls + 1 : 0
     if (result.checked > 0 || result.errors > 0) {
@@ -156,13 +166,20 @@ export class BackgroundEvmTransactionMonitor {
             )
           : POLL_DELAY_MINUTES
       this.nextPollAt = Date.now() + delayInMinutes * 60_000
-      await chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, {
+      await this.ports.scheduleEvmMonitorAlarm({
         delayInMinutes
       })
     } else {
       this.nextPollAt = 0
-      await chrome.alarms.clear(EVM_TRANSACTION_MONITOR_ALARM)
+      await this.ports.clearEvmMonitorAlarm()
     }
     return result
   }
+}
+
+export function createEvmChainMonitor(ports: ChainHostPorts): BackgroundEvmTransactionMonitor {
+  return new BackgroundEvmTransactionMonitor(
+    ports.readEvmMonitorNetworks() as readonly EvmNetworkConfig[],
+    ports
+  )
 }

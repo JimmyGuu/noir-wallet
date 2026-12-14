@@ -7,17 +7,21 @@ import {
 } from '@/core/transactions/domain'
 import type { TransactionRepository } from '@/ports/repositories'
 import {
+  type EvmPendingTransferStore,
+  type PendingEvmTransfer
+} from '../evm-pending-transfer-store'
+import {
   parseEvmContractCallIntent,
   parseEvmTransferIntent,
-  type EvmPendingTransferStore,
   type EvmFeeEstimate,
   type EvmReviewedFeeBudget,
-  type EvmNonceRecoveryState,
-  type PeaEvmExecutionAccount,
-  type EvmTransferApprovalResult,
-  type EvmTransferSubmission,
-  type PendingEvmTransfer
-} from '@/infrastructure/chains/evm'
+  type PeaEvmExecutionAccount
+} from '../evm-transaction-builder'
+import type {
+  EvmNonceRecoveryState,
+  EvmTransferApprovalResult,
+  EvmTransferSubmission
+} from '../evm-transfer-orchestrator'
 import type {
   BackgroundEvmExternalSigningRequest,
   BackgroundEvmTransferReview,

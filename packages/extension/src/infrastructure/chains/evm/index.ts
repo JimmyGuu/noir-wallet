@@ -1,27 +1,11 @@
 import {
   getEvmNetworkConfig,
   getEvmAnkrHistoryBlockchain,
-  findBuiltinEvmNetworkConfig,
   type EvmNetworkConfig
 } from '@/config/networks'
-import type { RpcEndpointOption } from '@/config/rpc-endpoints'
-import { getEvmRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
 import type { Network } from '@/types'
-import {
-  findChainEndpointOverride,
-  getActiveChainEndpointSettings
-} from '@/core/chains/chain-endpoint-settings'
-import {
-  type EvmBalanceRpc,
-  type EvmBroadcastRpc,
-  type EvmContractRpc,
-  type EvmDAppReadRpc,
-  type EvmNonceQueueEndpointSelector,
-  type EvmSequentialSimulationRpc,
-  type EvmTransactionRpc
-} from './evm-rpc-client'
-import { createEvmRpcFailoverClient } from './evm-rpc-failover-client'
 import { createEvmBlockscoutHistoryClient } from './evm-blockscout-history-client'
+import { createConfiguredEvmRpcClient } from './evm-configured-rpc-client'
 import type {
   EvmActivityHistorySource,
   ReadEvmAddressActivityInput,
@@ -37,43 +21,33 @@ import {
 const evmHistoryApiOrigin =
   typeof __EVM_HISTORY_API_ORIGIN__ === 'string' ? __EVM_HISTORY_API_ORIGIN__ : ''
 
-/** `direct` keeps every request of the client outside the Nym router. */
-export function createConfiguredEvmRpcClient(
-  network: Network,
-  configuredNetwork: EvmNetworkConfig = getEvmNetworkConfig(network),
-  options: { readonly direct?: boolean } = {}
-): EvmBalanceRpc &
-  EvmContractRpc &
-  EvmTransactionRpc &
-  EvmBroadcastRpc &
-  EvmDAppReadRpc &
-  EvmSequentialSimulationRpc &
-  EvmNonceQueueEndpointSelector {
-  const builtin = findBuiltinEvmNetworkConfig(network, configuredNetwork.chainId)
-  const bundled = builtin ? getEvmRpcEndpointOptions(network, configuredNetwork.chainId) : []
-  const preferredUrl = new URL(configuredNetwork.rpcUrl).toString()
-  const matching = bundled.find(option => new URL(option.url).toString() === preferredUrl)
-  const preferred: RpcEndpointOption =
-    matching ??
-    Object.freeze({ id: 'preferred', label: 'Preferred', url: configuredNetwork.rpcUrl })
-  const manuallySelected = findChainEndpointOverride(
-    getActiveChainEndpointSettings(),
-    configuredNetwork.chainId
-  )?.rpc
-  const endpoints = manuallySelected
-    ? [preferred]
-    : builtin
-      ? () => getEvmRpcEndpointOptions(network, configuredNetwork.chainId)
-      : [preferred]
-  return createEvmRpcFailoverClient({
-    chainId: configuredNetwork.chainId,
-    endpoints,
-    ...(options.direct ? { direct: true } : {})
-  })
-}
-
+export { createConfiguredEvmRpcClient } from './evm-configured-rpc-client'
 export { attestEvmRpcEndpoint, type AttestEvmRpcEndpointInput } from './evm-network-attestation'
 export { evmChainModule } from './module'
+export { BackgroundEvmTransactionMonitor, createEvmChainMonitor } from './evm-chain-monitor'
+export { evmTransferRouteSpecs } from './wallet/evm-transfer-routes'
+export { createEvmTransferHandlers } from './wallet/evm-transfer-messages'
+export { createEvmConfirmationEstimateHandlers } from './wallet/evm-confirmation-estimate-messages'
+export { mapEvmWalletRuntimeError } from './wallet/evm-wallet-runtime-error'
+export { createBackgroundEvmTransferAssetRegistry } from './wallet/evm-transfer-assets'
+export {
+  BackgroundEvmTransferController,
+  type BackgroundEvmExternalSigningRequest,
+  type BackgroundEvmTransferControllerOptions,
+  type BackgroundEvmTransferReview
+} from './wallet/evm-transfer-controller'
+export {
+  BackgroundEvmTransferRouter,
+  type BackgroundEvmTransferRouteController,
+  type BackgroundEvmTransferRouterOptions
+} from './wallet/evm-transfer-router'
+export {
+  createBackgroundEvmTransferController,
+  createBackgroundEvmTransferOrchestrator,
+  createBackgroundEvmTransferRuntime,
+  hasBackgroundEvmTransferCapability,
+  type BackgroundEvmTransferRuntime
+} from './wallet/evm-transfer'
 
 const EVM_HISTORY_ASSET_KEY = 'all-erc20-v1'
 

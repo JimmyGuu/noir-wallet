@@ -1,6 +1,7 @@
 import { createEvmWalletRuntimeError, type EvmWalletRuntimeError } from '@/core/chains/evm'
 import { KeyringError } from '@/core/keyring/ports'
-import { EvmRpcError, EvmTransactionError } from '@/infrastructure/chains/evm'
+import { EvmTransactionError } from '../evm-transaction-builder'
+import { EvmRpcError } from '../evm-rpc-client'
 
 export function mapEvmWalletRuntimeError(
   error: unknown,

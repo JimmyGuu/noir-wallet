@@ -11,8 +11,6 @@
   "packages/extension/src/background/dapp/evm/evm-dapp-handler.ts packages/extension/src/infrastructure/chains/evm/evm-typed-data-copy.ts R3",
   "packages/extension/src/background/dapp/evm/evm-dapp.ts packages/extension/src/infrastructure/chains/evm/evm-account.ts R3",
   "packages/extension/src/background/network/evm/evm-balance.ts packages/extension/src/infrastructure/chains/evm/evm-account.ts R3",
-  "packages/extension/src/background/network/evm/evm-confirmation-estimate.ts packages/extension/src/infrastructure/chains/evm/evm-rpc-client.ts R3",
-  "packages/extension/src/background/network/evm/evm-transfer.ts packages/extension/src/infrastructure/chains/evm/evm-token-allowance.ts R3",
   "packages/extension/src/background/wallet/wallet-cleanup.ts packages/extension/src/infrastructure/chains/evm/evm-activity-history-cache.ts R3",
   "packages/extension/src/infrastructure/activity/configured-history-sources.ts packages/extension/src/infrastructure/chains/evm/evm-base-across-receipts.ts R3",
   "packages/extension/src/infrastructure/keyring/hardware-evm-signing-context.ts packages/extension/src/infrastructure/chains/evm/evm-account.ts R3",

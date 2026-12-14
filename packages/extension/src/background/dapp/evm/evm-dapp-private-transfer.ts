@@ -30,7 +30,7 @@ import {
   type EvmTransferIntent,
   type PeaEvmExecutionAccount
 } from '@/infrastructure/chains/evm'
-import type { BackgroundEvmTransferController } from '@/background/network/evm/evm-transfer-controller'
+import type { BackgroundEvmTransferController } from '@/infrastructure/chains/evm'
 
 const DEFAULT_SLIPPAGE_BPS = 100
 const DEFAULT_WAIT_MS = 15 * 60 * 1_000

@@ -51,7 +51,7 @@ import {
 } from '@/core/dapp/dapp-manager'
 import type { SigningResult } from '@/core/keyring/ports'
 import type { DAppExecutionMode } from '@/core/dapp/dapp-execution-mode'
-import type { BackgroundEvmTransferController } from '../../network/evm/evm-transfer-controller'
+import type { BackgroundEvmTransferController } from '@/infrastructure/chains/evm'
 import type { EvmDAppOperationRecord } from './evm-dapp-operation-store'
 import type { DAppChainAccountDescriptor } from '../shared/dapp-chain-account-catalog'
 import type {

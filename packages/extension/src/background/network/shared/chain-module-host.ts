@@ -90,7 +90,18 @@ function unavailableChainHostPorts(): ChainHostPorts {
     notifyBitcoinBalanceChanged: unavailable,
     scheduleNearMonitorAlarm: unavailable,
     clearNearMonitorAlarm: unavailable,
-    reportSendBroadcast: unavailable
+    reportSendBroadcast: unavailable,
+    readEvmTransferRouter: unavailable,
+    readEvmTransferCatalog: unavailable,
+    createEvmSigner: unavailable,
+    createEvmHardwareSigner: unavailable,
+    scheduleEvmMonitorAlarm: unavailable,
+    clearEvmMonitorAlarm: unavailable,
+    hasEvmMonitorAlarm: unavailable,
+    scheduleNearIntentsMonitorAlarm: unavailable,
+    recordRheaSwapBroadcast: unavailable,
+    notifyActivityUpdated: unavailable,
+    readEvmMonitorNetworks: unavailable
   }
 }
 

@@ -1,3 +1,4 @@
+import type { ChainAccount } from '@/core/accounts/domain'
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import type { ChainId } from '@/core/chains/domain'
 import type { ChainFamily } from '@/core/chains/registry/capabilities'
@@ -25,7 +26,8 @@ import type {
 import type { TransactionGraph } from '@/core/transactions/domain'
 import type { AnalyticsEventName } from '@/lib/analytics/constants'
 import type { TrackOptions } from '@/lib/analytics/types'
-import type { StorageV2ReadRepository } from '@/ports/repositories'
+import type { AccountNetworksCatalog } from '@/ports/runtime/account-context'
+import type { CredentialRepository, StorageV2ReadRepository } from '@/ports/repositories'
 
 export type ChainModuleFamily = Exclude<ChainFamily, 'tron'>
 
@@ -232,6 +234,44 @@ export interface ChainNearNativeDappInput {
   readonly loadActiveContext: () => Promise<ActiveNativeTransferContext | null>
 }
 
+export interface ChainEvmSigner {
+  prepare(
+    keyDomainId: KeyDomainId,
+    payload: unknown,
+    signal?: AbortSignal
+  ): Promise<PreparedSigningCommand>
+  confirm(
+    keyDomainId: KeyDomainId,
+    commandId: SigningCommandId,
+    signal?: AbortSignal
+  ): Promise<SigningResult>
+  cancel(keyDomainId: KeyDomainId, commandId: SigningCommandId, signal?: AbortSignal): Promise<void>
+  deriveGlobalPea(
+    keyDomainId: KeyDomainId,
+    addressIndex: number,
+    signal?: AbortSignal
+  ): Promise<{ readonly address: string }>
+}
+
+export interface ChainEvmExternalSigner {
+  resolve(chainAccount: ChainAccount): Promise<{
+    readonly derivationPath: string
+    readonly masterFingerprintHex?: string
+    readonly address: string
+  }>
+}
+
+export interface ChainEvmHardwareSignerInput {
+  readonly storageRepository: Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
+  readonly credentialRepository: CredentialRepository
+  readonly network: 'mainnet' | 'testnet'
+}
+
+export interface ChainMonitorAlarmOptions {
+  readonly delayInMinutes?: number
+  readonly when?: number
+}
+
 export interface ChainHostPorts {
   readSolanaTransferController(): ChainSolanaTransferController | null
   readSolanaDappHandler(): ChainSolanaDappHandler | null
@@ -250,28 +290,30 @@ export interface ChainHostPorts {
   createSolanaNativeDapp(input: ChainSolanaNativeDappInput): ChainSolanaNativeDapp
   createNearSigner(rpc?: unknown): ChainNearSigner
   createNearNativeDapp(input: ChainNearNativeDappInput): ChainNearNativeDapp
-  scheduleSolanaMonitorAlarm(options: {
-    readonly delayInMinutes?: number
-    readonly when?: number
-  }): Promise<void>
+  scheduleSolanaMonitorAlarm(options: ChainMonitorAlarmOptions): Promise<void>
   clearSolanaMonitorAlarm(): Promise<void>
   readBitcoinTransferController(): ChainBitcoinTransferController | null
   readBitcoinDappHandler(): ChainBitcoinDappHandler | null
-  scheduleBitcoinMonitorAlarm(options: {
-    readonly delayInMinutes?: number
-    readonly when?: number
-  }): Promise<void>
+  scheduleBitcoinMonitorAlarm(options: ChainMonitorAlarmOptions): Promise<void>
   clearBitcoinMonitorAlarm(): Promise<void>
   notifyBitcoinBalanceChanged(scope: {
     readonly keyDomainId: string
     readonly accountId: string
   }): Promise<void>
-  scheduleNearMonitorAlarm(options: {
-    readonly delayInMinutes?: number
-    readonly when?: number
-  }): Promise<void>
+  scheduleNearMonitorAlarm(options: ChainMonitorAlarmOptions): Promise<void>
   clearNearMonitorAlarm(): Promise<void>
   reportSendBroadcast(graph: TransactionGraph): void
+  readEvmTransferRouter(): unknown
+  readEvmTransferCatalog(): Promise<AccountNetworksCatalog | null>
+  createEvmSigner(): ChainEvmSigner
+  createEvmHardwareSigner(input: ChainEvmHardwareSignerInput): ChainEvmExternalSigner
+  scheduleEvmMonitorAlarm(options: ChainMonitorAlarmOptions): Promise<void>
+  clearEvmMonitorAlarm(): Promise<void>
+  hasEvmMonitorAlarm(): Promise<boolean>
+  scheduleNearIntentsMonitorAlarm(options: ChainMonitorAlarmOptions): Promise<void>
+  recordRheaSwapBroadcast(graph: TransactionGraph): Promise<void>
+  notifyActivityUpdated(): void
+  readEvmMonitorNetworks(): readonly unknown[]
 }
 
 export interface ChainWalletRouteSpec {

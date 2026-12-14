@@ -1,4 +1,4 @@
-import type { EvmDAppReadRpc } from '@/infrastructure/chains/evm/evm-rpc-client'
+import type { EvmDAppReadRpc } from '../evm-rpc-client'
 
 export interface EvmConfirmationEstimateRequest {
   readonly chainId: string

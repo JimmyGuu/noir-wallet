@@ -16,7 +16,7 @@ import {
   createEvmTransferGraph,
   EvmTransactionError
 } from '../../../../src/infrastructure/chains/evm/index'
-import { mapEvmWalletRuntimeError } from '../../../../src/background/network/evm/evm-wallet-runtime-error'
+import { mapEvmWalletRuntimeError } from '../../../../src/infrastructure/chains/evm/wallet/evm-wallet-runtime-error'
 import { getEvmSendPrepareError } from '../../../../src/popup/services/evm-send-validation'
 import { EvmWalletClientError } from '../../../../src/popup/services/evm-wallet-client'
 

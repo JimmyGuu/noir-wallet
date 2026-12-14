@@ -4,41 +4,67 @@ import {
   getEvmNetworkConfig,
   type EvmNetworkConfig
 } from '@/config/networks'
+import type { ChainHostPorts } from '@/core/chains/module'
 import {
   createInitialProductChainRegistry,
   parseChainId,
   type AssetDefinitionInput
 } from '@/core/chains/registry'
+import type { KeyDomainSource } from '@/core/keyring/domain'
+import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
+import { ChromeSessionEvmPendingTransferStore } from '../evm-pending-transfer-store'
+import { createConfiguredEvmRpcClient } from '../evm-configured-rpc-client'
 import {
-  ChromeSessionEvmPendingTransferStore,
-  createConfiguredEvmRpcClient,
   EvmTransferOrchestrator,
-  loadActiveEvmPortfolioContext,
-  parseEvmAccountBinding,
   type EvmTransferOrchestratorOptions
-} from '@/infrastructure/chains/evm'
-import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
+} from '../evm-transfer-orchestrator'
+import { loadActiveEvmPortfolioContext } from '../evm-portfolio-coordinator'
+import { parseEvmAccountBinding } from '../evm-account'
 import {
   IndexedDbCredentialRepository,
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
-import { credentialSession } from '@/background/wallet/session/credential-session'
-import { EVM_TRANSACTION_MONITOR_ALARM } from '@/background/network/evm/evm-transaction-monitor'
-import {
-  NEAR_INTENTS_TRANSACTION_MONITOR_ALARM,
-  recordRheaSwapGraphBroadcast
-} from '@/services/swap/dispatch'
+import { isStoredAccountNetworkEnabledForSource } from '@/lib/wallet-metadata-storage'
 import {
   BackgroundEvmTransferController,
   type BackgroundEvmTransferControllerOptions
 } from './evm-transfer-controller'
 import { BackgroundEvmTransferRouter } from './evm-transfer-router'
-import { reportBackgroundSendBroadcast } from '@/background/platform/analytics/send-broadcast'
-import { readEvmTokenAllowance } from '@/infrastructure/chains/evm/evm-token-allowance'
+import { readEvmTokenAllowance } from '../evm-token-allowance'
 import { createBackgroundEvmTransferAssetRegistry } from './evm-transfer-assets'
-import { requireSelectedTransferNetwork } from '../../account/transfer-account-network-selection'
+
+interface TransferAccountContext {
+  readonly chainAccount: {
+    readonly scope: {
+      readonly keyDomainId: string
+      readonly accountId: string
+      readonly chainId: string
+    }
+  }
+  readonly keyDomainSource: KeyDomainSource
+}
+
+async function requireSelectedTransferNetwork<Context extends TransferAccountContext>(
+  context: Context | null,
+  family: AccountNetworkFamily
+): Promise<Context | null> {
+  if (!context) return null
+  const { keyDomainId, accountId } = context.chainAccount.scope
+  if (
+    !(await isStoredAccountNetworkEnabledForSource(
+      context.keyDomainSource,
+      keyDomainId,
+      accountId,
+      DEFAULT_NETWORK,
+      family,
+      context.chainAccount.scope.chainId
+    ))
+  ) {
+    throw new Error('The active Account has not enabled this network')
+  }
+  return context
+}
 
 export { BackgroundEvmTransferController } from './evm-transfer-controller'
 export { BackgroundEvmTransferRouter } from './evm-transfer-router'
@@ -59,24 +85,23 @@ export interface BackgroundEvmTransferRuntime {
 }
 
 export function createBackgroundEvmTransferOrchestrator(
+  ports: ChainHostPorts,
   network: EvmNetworkConfig = getEvmNetworkConfig(DEFAULT_NETWORK),
   userEvmAssets: readonly AssetDefinitionInput[] = [],
   assertSpeedUpAllowed?: EvmTransferOrchestratorOptions['assertSpeedUpAllowed']
 ): EvmTransferOrchestrator {
   const assets = createBackgroundEvmTransferAssetRegistry(network, userEvmAssets)
   const scheduleMonitor = async () => {
-    const existing = await chrome.alarms.get(EVM_TRANSACTION_MONITOR_ALARM)
+    const existing = await ports.hasEvmMonitorAlarm()
     await Promise.all([
-      existing
-        ? Promise.resolve()
-        : chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 }),
-      chrome.alarms.create(NEAR_INTENTS_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 })
+      existing ? Promise.resolve() : ports.scheduleEvmMonitorAlarm({ delayInMinutes: 0.1 }),
+      ports.scheduleNearIntentsMonitorAlarm({ delayInMinutes: 0.1 })
     ])
   }
   return new EvmTransferOrchestrator({
     repository: new IndexedDbTransactionRepository(),
     pendingStore: new ChromeSessionEvmPendingTransferStore(),
-    signer: new EvmMultichainSigningClient({ credentials: credentialSession }),
+    signer: ports.createEvmSigner(),
     rpc: createConfiguredEvmRpcClient(DEFAULT_NETWORK, network),
     assets,
     networkMode: DEFAULT_NETWORK,
@@ -84,8 +109,8 @@ export function createBackgroundEvmTransferOrchestrator(
     onPendingBroadcast: scheduleMonitor,
     onBroadcastAccepted: (graph, recovered) => {
       if (recovered || graph.root.intent?.protocol?.provider === 'rhea-cross-chain-dex')
-        reportBackgroundSendBroadcast(graph)
-      return recordRheaSwapGraphBroadcast(graph)
+        ports.reportSendBroadcast(graph)
+      return ports.recordRheaSwapBroadcast(graph)
     },
     onMonitoringRequired: scheduleMonitor
   })
@@ -105,23 +130,24 @@ export function hasBackgroundEvmTransferCapability(
 }
 
 export function createBackgroundEvmTransferController(
+  ports: ChainHostPorts,
   network: EvmNetworkConfig = getEvmNetworkConfig(DEFAULT_NETWORK),
   userEvmAssets: readonly AssetDefinitionInput[] = [],
   validateRheaSwapQuote?: BackgroundEvmTransferControllerOptions['validateRheaSwapQuote'],
   assertSpeedUpAllowed?: EvmTransferOrchestratorOptions['assertSpeedUpAllowed']
 ): BackgroundEvmTransferController {
   const storageRepository = new IndexedDbStorageV2Repository()
-  const externalSigner = new HardwareEvmSigningContextResolver({
+  const externalSigner = ports.createEvmHardwareSigner({
     storageRepository,
     credentialRepository: new IndexedDbCredentialRepository(),
-    credentials: credentialSession,
     network: DEFAULT_NETWORK
   })
-  const peaSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
+  const peaSigner = ports.createEvmSigner()
   const allowanceRpc = createConfiguredEvmRpcClient(DEFAULT_NETWORK, network)
   return new BackgroundEvmTransferController({
     validateRheaSwapQuote,
     orchestrator: createBackgroundEvmTransferOrchestrator(
+      ports,
       network,
       userEvmAssets,
       assertSpeedUpAllowed
@@ -134,6 +160,7 @@ export function createBackgroundEvmTransferController(
         'evm'
       ),
     resolveExternalSigner: chainAccount => externalSigner.resolve(chainAccount),
+    runActiveOperation: operation => ports.runActiveOperation(operation),
     resolvePrivateExecutionAccount: async context => {
       const binding = parseEvmAccountBinding(
         context.chainAccount,
@@ -153,6 +180,7 @@ export function createBackgroundEvmTransferController(
 }
 
 export function createBackgroundEvmTransferRuntime(
+  ports: ChainHostPorts,
   networks: readonly EvmNetworkConfig[],
   activeNetwork: EvmNetworkConfig,
   userEvmAssets: readonly AssetDefinitionInput[] = [],
@@ -166,6 +194,7 @@ export function createBackgroundEvmTransferRuntime(
         [
           parseChainId(network.chainId).id,
           createBackgroundEvmTransferController(
+            ports,
             network,
             userEvmAssets,
             validateRheaSwapQuote,

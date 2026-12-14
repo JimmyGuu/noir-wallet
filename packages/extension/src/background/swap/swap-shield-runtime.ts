@@ -12,7 +12,7 @@ import {
 import { requestLedgerSignature } from '@/background/hardware/ledger-signing-coordinator'
 import type { BackgroundMultichainRuntime } from '@/background/network/shared/multichain-runtime'
 import { transactionRecorder } from '@/background/activity/transaction-recorder'
-import { mapEvmWalletRuntimeError } from '@/background/network/evm/evm-wallet-runtime-error'
+import { mapEvmWalletRuntimeError } from '@/infrastructure/chains/evm'
 import { loadActiveNearTransferContext } from '@/infrastructure/chains/near'
 import { loadActiveSolanaTransferContext } from '@/infrastructure/chains/solana'
 import { zcashTxMonitor } from '@/background/network/zcash/zcash-tx-monitor'

@@ -1,20 +1,21 @@
 import { resolveEvmAddressRole } from '@/core/accounts/evm-address-role'
 import { createEvmWalletRuntimeError } from '@/core/chains/evm'
+import type { ChainHostPorts } from '@/core/chains/module'
 import { parseAssetId } from '@/core/chains/registry'
-import {
-  EvmRpcError,
-  EvmTransactionError,
-  parseEvmTransferIntent
-} from '@/infrastructure/chains/evm'
 import { logDebugTiming, logger } from '@/lib/logger'
 import { isOwnExtensionRouteSender } from '@/lib/runtime-message-security'
-import type { MessageHandlers, MessageHandler } from '../../message-dispatch'
-import type { AccountNetworksCoordinator } from '../../account/account-networks'
-import { EVM_TRANSACTION_MONITOR_ALARM } from './evm-transaction-monitor'
+import type { AccountNetworksCatalog } from '@/ports/runtime/account-context'
+import { EvmRpcError } from '../evm-rpc-client'
+import { EvmTransactionError, parseEvmTransferIntent } from '../evm-transaction-builder'
 import type { EvmTransferExecutionMode } from './evm-transfer-controller'
 import type { BackgroundEvmTransferRouter } from './evm-transfer-router'
-import { runtimeFailure } from '@/background/runtime/response'
 import { mapEvmWalletRuntimeError } from './evm-wallet-runtime-error'
+
+function runtimeFailure(error: unknown): Error {
+  if (error instanceof Error) return error
+  if (typeof error === 'string' && error.length > 0) return new Error(error)
+  return new Error(JSON.stringify(error))
+}
 
 interface EvmExecutionOptions {
   readonly executionMode?: EvmTransferExecutionMode
@@ -58,7 +59,8 @@ interface TransferApprovalRequest extends TransferRequest {
 
 interface EvmTransferMessageOptions {
   readonly getRouter: () => BackgroundEvmTransferRouter | null
-  readonly readCatalog: AccountNetworksCoordinator['readCatalog']
+  readonly readCatalog: () => Promise<AccountNetworksCatalog | null>
+  readonly ports: ChainHostPorts
 }
 
 export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
@@ -69,33 +71,46 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
       debugRequestId: string | undefined
     ) => Promise<unknown>,
     { hardwareOnly = false, monitor = false, timePreparation = false } = {}
-  ): MessageHandler<Message & { readonly type: string; readonly debugRequestId?: string }> {
-    return (message, sender, sendResponse) => {
+  ) {
+    return (message: unknown, sender?: unknown, sendResponse?: (response?: unknown) => void) => {
+      const request = message as Message & {
+        readonly type: string
+        readonly debugRequestId?: string
+      }
+      const reply = sendResponse as (response?: unknown) => void
       const router = options.getRouter()
       if (!router) {
-        sendResponse(runtimeFailure(createEvmWalletRuntimeError('unavailable')))
+        reply(runtimeFailure(createEvmWalletRuntimeError('unavailable')))
         return true
       }
       if (
         hardwareOnly &&
-        !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/evm-sign') &&
-        !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign')
+        !isOwnExtensionRouteSender(
+          sender as Parameters<typeof isOwnExtensionRouteSender>[0],
+          chrome.runtime.id,
+          '/hardware/evm-sign'
+        ) &&
+        !isOwnExtensionRouteSender(
+          sender as Parameters<typeof isOwnExtensionRouteSender>[0],
+          chrome.runtime.id,
+          '/hardware/ledger-sign'
+        )
       ) {
-        sendResponse(runtimeFailure(createEvmWalletRuntimeError('invalid-request')))
+        reply(runtimeFailure(createEvmWalletRuntimeError('invalid-request')))
         return true
       }
 
-      const debugRequestId = timePreparation ? message.debugRequestId : undefined
+      const debugRequestId = timePreparation ? request.debugRequestId : undefined
       const operationStartedAt = performance.now()
-      void run(router, message, debugRequestId)
+      void run(router, request, debugRequestId)
         .then(result => {
           if (debugRequestId) {
             logDebugTiming(debugRequestId, 'background-evm-prepare', operationStartedAt)
           }
           if (monitor) {
-            void chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, { when: Date.now() + 100 })
+            void options.ports.scheduleEvmMonitorAlarm({ when: Date.now() + 100 })
           }
-          sendResponse(result)
+          reply(result)
         })
         .catch(error => {
           const rpcError =
@@ -105,10 +120,10 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
                 ? error.cause
                 : null
           logger.warn(
-            `[EVM Transfer] ${message.type} failed (${error instanceof Error ? error.name : 'UnknownError'})`
+            `[EVM Transfer] ${request.type} failed (${error instanceof Error ? error.name : 'UnknownError'})`
           )
           console.error('[EVM Transfer] Request failed', {
-            operation: message.type,
+            operation: request.type,
             errorName: error instanceof Error ? error.name : 'UnknownError',
             errorMessage: error instanceof Error ? error.message : 'EVM transfer request failed',
             ...(rpcError
@@ -119,7 +134,7 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
                 }
               : {})
           })
-          sendResponse(runtimeFailure(mapEvmWalletRuntimeError(error, message.type)))
+          reply(runtimeFailure(mapEvmWalletRuntimeError(error, request.type)))
         })
       return true
     }
@@ -225,7 +240,7 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
       (router, message: TransferRequest) => router.resumeBroadcast(message.transactionId),
       { monitor: true }
     )
-  } satisfies MessageHandlers
+  }
 }
 
 async function prepareEvmTransfer(
