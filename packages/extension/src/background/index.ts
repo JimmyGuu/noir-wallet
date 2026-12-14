@@ -4967,18 +4967,16 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                           )
                                     )
                                   : message.type === 'CONFIRM_RHEA_SWAP_NEAR'
-                                    ? accountContextTransition
-                                        .runActiveOperation(() =>
-                                          nearCoordinator
-                                            ? nearCoordinator.confirm(
-                                                message.quoteHandle as string,
-                                                message.payloadFingerprint as string
-                                              )
-                                            : Promise.reject(
-                                                new Error('RHEA Swap NEAR execution is unavailable')
-                                              )
-                                        )
-                                        .then(() => Object.freeze({ success: true }))
+                                    ? accountContextTransition.runActiveOperation(() =>
+                                        nearCoordinator
+                                          ? nearCoordinator.confirm(
+                                              message.quoteHandle as string,
+                                              message.payloadFingerprint as string
+                                            )
+                                          : Promise.reject(
+                                              new Error('RHEA Swap NEAR execution is unavailable')
+                                            )
+                                      )
                                     : message.type === 'CANCEL_RHEA_SWAP_NEAR'
                                       ? accountContextTransition
                                           .runActiveOperation(() =>
