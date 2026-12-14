@@ -16,6 +16,7 @@ import {
   isValidZcashBirthdayHeight
 } from '../../../src/core/wallet/birthday-height.ts'
 import { WALLET_CONFIG, ZEC_DECIMALS } from '../../../src/config/wallet.ts'
+import { parseAccountHistoryBatch } from '../../../src/core/worker/account-history.ts'
 import {
   runSpendabilitySnapshotRefresh,
   runWithSpendabilityRecovery
@@ -129,6 +130,7 @@ function createRuntime(overrides = {}) {
     '@/lib/sync-job-store': { syncJobStore: overrides.syncJobStore },
     '@/lib/wallet-metadata-storage': { clearWalletHistoryJobs: overrides.clearWalletHistoryJobs },
     '@/lib/sync-abort': { async clearSyncAbort() {}, signalSyncAbort: overrides.signalSyncAbort },
+    '@/core/worker/account-history': { parseAccountHistoryBatch },
     '@/core/worker/client': {
       getWorkerClient:
         overrides.getWorkerClient ?? (() => ({ abortPendingInit() {}, clearUnhealthy() {} }))

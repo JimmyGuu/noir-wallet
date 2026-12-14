@@ -2977,54 +2977,6 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
-  const historyType = runtimeMessage.type
-  if (
-    historyType === 'ZCASH_HISTORY_STATUS' ||
-    historyType === 'ZCASH_HISTORY_MONTH' ||
-    historyType === 'ZCASH_HISTORY_START' ||
-    historyType === 'ZCASH_HISTORY_RESUME'
-  ) {
-    if (getOwnExtensionSenderContext(sender, chrome.runtime.id) !== 'extension-page') {
-      sendResponse({ error: 'Unauthorized runtime message sender' })
-      return true
-    }
-    const { walletId, accountId, month, day } = runtimeMessage
-    const requiredKeys = ['type', 'walletId', 'accountId']
-    if (historyType === 'ZCASH_HISTORY_MONTH') requiredKeys.push('month')
-    if (historyType === 'ZCASH_HISTORY_START') requiredKeys.push('day')
-    if (
-      typeof walletId !== 'string' ||
-      !walletId.trim() ||
-      walletId.length > 256 ||
-      typeof accountId !== 'string' ||
-      !accountId.trim() ||
-      accountId.length > 256 ||
-      !hasExactRuntimeKeys(runtimeMessage, requiredKeys)
-    ) {
-      sendResponse({ error: 'Invalid Zcash history request' })
-      return true
-    }
-    const scope = createZcashRecoveryScope(walletId, accountId)
-    const operation =
-      historyType === 'ZCASH_HISTORY_MONTH' && typeof month === 'string'
-        ? getHistoryMonth(scope, month)
-        : historyType === 'ZCASH_HISTORY_START' && typeof day === 'string'
-          ? runHistoryScan(scope, day)
-          : historyType === 'ZCASH_HISTORY_STATUS'
-            ? getHistoryStatus(scope)
-            : historyType === 'ZCASH_HISTORY_RESUME'
-              ? runHistoryScan(scope)
-              : Promise.reject(new Error('Invalid Zcash history request'))
-    void operation
-      .then(data => sendResponse({ success: true, data }))
-      .catch(error =>
-        sendResponse({
-          error: error instanceof Error ? error.message : 'Zcash history unavailable.'
-        })
-      )
-    return true
-  }
-
   if (runtimeMessage.type === 'DAPP_REQUEST') {
     const candidateRequestId = runtimeMessage.requestId
     const requestId =
@@ -5561,6 +5513,29 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .catch(error =>
         sendResponse({
           error: error instanceof Error ? error.message : 'Private-key export failed'
+        })
+      )
+    return true
+  }
+
+  if (
+    message.type === 'ZCASH_HISTORY_STATUS' ||
+    message.type === 'ZCASH_HISTORY_MONTH' ||
+    message.type === 'ZCASH_HISTORY_START' ||
+    message.type === 'ZCASH_HISTORY_RESUME'
+  ) {
+    const scope = createZcashRecoveryScope(message.walletId, message.accountId)
+    const operation =
+      message.type === 'ZCASH_HISTORY_STATUS'
+        ? getHistoryStatus(scope)
+        : message.type === 'ZCASH_HISTORY_MONTH'
+          ? getHistoryMonth(scope, message.month)
+          : runHistoryScan(scope, message.day)
+    void operation
+      .then(data => sendResponse({ success: true, data }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Zcash history unavailable.'
         })
       )
     return true

@@ -131,18 +131,14 @@ function EarlierHistory({
 
   function selectOneYearEarlier() {
     setSelectedKey(presetDay.format('YYYY-MM-DD'))
-    setBrowsedMonth(presetDay.format('YYYY-MM'))
+    setBrowsedMonth(null)
     setCalendarKey(current => current + 1)
   }
 
-  const alreadyScanned =
-    selectedKey &&
-    selectedCoverage?.kind === 'ready' &&
-    selectedCoverage.scannedDays.has(selectedKey)
-  const readyDay =
-    selectedKey && canScanDay(selectedKey) && selectedCoverage?.kind === 'ready' && !alreadyScanned
-      ? selectedKey
-      : null
+  const checkedSelection =
+    selectedKey !== null && canScanDay(selectedKey) && selectedCoverage?.kind === 'ready'
+  const alreadyScanned = checkedSelection && selectedCoverage.scannedDays.has(selectedKey)
+  const readyDay = checkedSelection && !alreadyScanned ? selectedKey : null
 
   return (
     <>
@@ -160,9 +156,7 @@ function EarlierHistory({
               initialMonth={dayjs(`${month}-01`)}
               minDate={first}
               maxDate={dayjs(dayjs.utc().format('YYYY-MM-DD'))}
-              onChange={date => {
-                if (getDayState(date) === 'available') setSelectedKey(date.format('YYYY-MM-DD'))
-              }}
+              onChange={date => setSelectedKey(date.format('YYYY-MM-DD'))}
               getDayState={getDayState}
               onMonthChange={onMonthChange}
             />
@@ -216,7 +210,7 @@ function EarlierHistory({
             retrying={selectionRequest.retryingCoverage}
           />
         )}
-        {alreadyScanned && canSelect && selectedKey && canScanDay(selectedKey) && (
+        {alreadyScanned && (
           <InlineError message="This day has already been scanned." tone="muted" />
         )}
         {actionError && <InlineError message={actionError} />}

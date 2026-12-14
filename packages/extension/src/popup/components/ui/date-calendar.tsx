@@ -24,16 +24,7 @@ const VIEWS = {
   days: { unit: 'day', period: 'month', pageSize: 1, columns: 7, rows: 6 },
   months: { unit: 'month', period: 'year', pageSize: 1, columns: 3, rows: 4 },
   years: { unit: 'year', period: 'year', pageSize: YEARS_PER_PAGE, columns: 3, rows: 4 }
-} satisfies Record<
-  string,
-  {
-    unit: dayjs.ManipulateType
-    period: dayjs.ManipulateType
-    pageSize: number
-    columns: number
-    rows: number
-  }
->
+} as const
 
 type CalendarView = keyof typeof VIEWS
 
@@ -274,10 +265,9 @@ export function DateCalendar({
             {Array.from({ length: columns }, (_, column) => {
               const date = gridStart.add(row * columns + column, unit)
               const inRange = inBounds(date.startOf(unit), date.endOf(unit))
-              const dayState =
-                view === 'days' && inRange ? (getDayState?.(date) ?? 'available') : 'available'
-              const disabled = !inRange || dayState === 'disabled'
+              const dayState = view === 'days' && inRange ? getDayState?.(date) : undefined
               const scanned = dayState === 'scanned'
+              const disabled = !inRange || dayState === 'disabled'
               const selectable = !disabled && !scanned
               const selected = value?.isSame(date, unit) ?? false
               const active = activeDay.isSame(date, unit)

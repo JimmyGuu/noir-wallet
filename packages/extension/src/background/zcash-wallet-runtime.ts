@@ -14,6 +14,7 @@ import {
 } from '@/core/wallet/hardware-wallet-data'
 import { createDebugRequestId, logDebugTiming, logger, traceDebugStage } from '@/lib/logger'
 import type { FeeQuote, QuotedFeeEstimate } from '@/config/fee'
+import { parseAccountHistoryBatch } from '@/core/worker/account-history'
 import type { MaxTransferEstimate, RPCSchema, ZcashRecoveryRange } from '@/core/worker/types'
 import { MnemonicGenerator } from '@/core/wallet/mnemonic'
 import type {
@@ -3841,17 +3842,7 @@ export class BackgroundZcashWalletRuntime {
     signal: AbortSignal
   ): Promise<'applied' | 'incompatible'> {
     const { accountIndex, network, assertCurrent } = this.captureHistoryAccount(walletId, accountId)
-    if (
-      !isValidZcashBirthdayHeight(targetHeight) ||
-      targetHeight < getFullZcashRecoveryBirthdayHeight(network) ||
-      !isValidZcashBirthdayHeight(range.startHeight) ||
-      !isValidZcashBirthdayHeight(range.endExclusive) ||
-      range.startHeight < targetHeight ||
-      range.startHeight >= range.endExclusive ||
-      range.endExclusive - range.startHeight > WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
-    ) {
-      throw new Error('Invalid Zcash history extension batch')
-    }
+    const batch = parseAccountHistoryBatch(network, range, targetHeight)
     const assertCheckpointCurrent = async () => {
       signal.throwIfAborted()
       assertCurrent()
@@ -3888,7 +3879,11 @@ export class BackgroundZcashWalletRuntime {
         signal.throwIfAborted()
         await client.beginSyncSession()
         await assertCheckpointCurrent()
-        const result = await client.extendAccountHistoryBatch(accountIndex, range, targetHeight)
+        const result = await client.extendAccountHistoryBatch(
+          accountIndex,
+          batch.range,
+          batch.targetHeight
+        )
         await assertCheckpointCurrent()
         if (result === 'applied' && !(await client.recoveryCheckpoint('commit'))) {
           throw new Error('Zcash recovery checkpoint could not be saved')

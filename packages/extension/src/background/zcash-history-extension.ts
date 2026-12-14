@@ -5,9 +5,7 @@ import { readWalletMetadata, saveZcashHistoryJob } from '@/lib/wallet-metadata-s
 import {
   fullyScannedHistoryDays,
   getCommittedHistoryProgress,
-  isHistoryDay,
   isHistoryJob,
-  isHistoryMonth,
   type ZcashHistoryJob,
   type ZcashHistoryStatus
 } from '@/lib/zcash-history-extension'
@@ -16,8 +14,8 @@ import { syncScheduler } from './sync-scheduler'
 import { withWalletRecovery, type RecoveryScope } from './zcash-recovery'
 import { backgroundZcashWalletRuntime as runtime } from './zcash-wallet-runtime'
 
-const active = new Map<string, ZcashHistoryJob>()
-const activeStatus = new Map<string, ZcashHistoryStatus>()
+type RunningHistory = ZcashHistoryStatus & { job: ZcashHistoryJob }
+const active = new Map<string, RunningHistory>()
 const monthCache = new Map<string, { expires: number; scannedDays: string[] }>()
 
 const scopeKey = (scope: RecoveryScope) =>
@@ -49,9 +47,8 @@ function save(scope: RecoveryScope, job: ZcashHistoryJob, previous: ZcashHistory
 
 export async function getHistoryStatus(scope: RecoveryScope): Promise<ZcashHistoryStatus> {
   await scope.assertCurrent()
-  const key = scopeKey(scope)
-  const running = activeStatus.get(key)
-  if (running) return { ...running, job: active.get(key) ?? running.job }
+  const running = active.get(scopeKey(scope))
+  if (running) return { ...running }
   const coverage = await runtime.getAccountHistoryCoverage(scope.walletId, scope.accountId)
   return resolveHistoryStatus(scope, coverage, await readJob(scope))
 }
@@ -81,7 +78,6 @@ async function resolveHistoryStatus(
 
 export async function getHistoryMonth(scope: RecoveryScope, month: string) {
   await scope.assertCurrent()
-  if (!isHistoryMonth(month)) throw new Error('Invalid calendar month.')
   const { ranges } = await runtime.getAccountHistoryCoverage(scope.walletId, scope.accountId)
   const today = dayLabel(Date.now() / 1000)
   const cacheKey = JSON.stringify([scopeKey(scope), month, today, ranges])
@@ -121,10 +117,10 @@ export async function resumeInterruptedHistoryScan(scope: RecoveryScope): Promis
   if ((await readJob(scope))?.state === 'running') await runHistoryScan(scope, undefined, true)
 }
 
-async function scan(scope: RecoveryScope, job: ZcashHistoryJob) {
-  const key = scopeKey(scope)
+async function scan(scope: RecoveryScope, running: RunningHistory) {
   let batchSize: number = WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
-  while (job.nextHeight < job.endExclusive) {
+  while (running.job.nextHeight < running.job.endExclusive) {
+    const { job } = running
     await scope.assertCurrent()
     const endExclusive = job.endExclusive - (job.nextHeight - job.startHeight)
     const startHeight = Math.max(job.startHeight, endExclusive - batchSize)
@@ -148,9 +144,9 @@ async function scan(scope: RecoveryScope, job: ZcashHistoryJob) {
     }
     const committed = { ...job, nextHeight: job.nextHeight + endExclusive - startHeight }
     await save(scope, committed, job)
-    job = committed
-    active.set(key, job)
+    running.job = committed
   }
+  const { job } = running
   await syncScheduler.runRecoveryStep(scope.walletId, async schedulerSignal => {
     const signal = AbortSignal.any([schedulerSignal, scope.signal])
     await scope.assertCurrent()
@@ -208,8 +204,7 @@ export function runHistoryScan(
         }
       } else {
         if (status.job?.state === 'paused') throw new Error('Resume the existing history scan.')
-        if (!isHistoryDay(day) || day < status.minDay || day > status.startDay)
-          throw new Error('Select an earlier date.')
+        if (day < status.minDay || day > status.startDay) throw new Error('Select an earlier date.')
         const { birthdayHeight } = coverage
         const startHeight = await runtime.resolveHistoryDayHeight({
           network: scope.network,
@@ -232,19 +227,17 @@ export function runHistoryScan(
       }
       await scope.assertCurrent()
       await save(scope, job, previous)
-      active.set(key, job)
-      activeStatus.set(key, status)
-      resolve({ ...status, job })
+      const running = { ...status, job }
+      active.set(key, running)
+      resolve({ ...running })
       try {
-        await scan(scope, job)
+        await scan(scope, running)
       } catch {
-        const committed = active.get(key) ?? job
         if (scope.isCurrent()) {
-          await save(scope, { ...committed, state: 'paused' }, committed).catch(() => {})
+          await save(scope, { ...running.job, state: 'paused' }, running.job).catch(() => {})
         }
       } finally {
         active.delete(key)
-        activeStatus.delete(key)
       }
     }).catch(reject)
   })

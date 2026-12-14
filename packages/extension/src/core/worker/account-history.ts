@@ -1,22 +1,48 @@
 import { WALLET_CONFIG } from '@/config/wallet'
 import type { AccountHistoryEvidenceLoader, WebWallet } from '@/lib/wasm-pkg/zcash_wallet_wasm'
-import { isValidZcashBirthdayHeight } from '../wallet/birthday-height'
+import type { Network } from '@/types'
+import {
+  getFullZcashRecoveryBirthdayHeight,
+  isValidZcashBirthdayHeight
+} from '../wallet/birthday-height'
 import type { RPCSchema, ZcashAccountHistoryCoverage, ZcashRecoveryRange } from './types'
+
+function hasBatchRangeKeys(value: unknown): value is Record<keyof ZcashRecoveryRange, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return false
+  const keys = Object.keys(value)
+  return keys.length === 2 && keys.includes('startHeight') && keys.includes('endExclusive')
+}
+
+export function parseAccountHistoryBatch(
+  network: Network,
+  range: unknown,
+  targetHeight: unknown
+): { range: ZcashRecoveryRange; targetHeight: number } {
+  if (
+    hasBatchRangeKeys(range) &&
+    isValidZcashBirthdayHeight(targetHeight) &&
+    targetHeight >= getFullZcashRecoveryBirthdayHeight(network) &&
+    isValidZcashBirthdayHeight(range.startHeight) &&
+    isValidZcashBirthdayHeight(range.endExclusive) &&
+    targetHeight <= range.startHeight &&
+    range.startHeight < range.endExclusive &&
+    range.endExclusive - range.startHeight <= WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
+  ) {
+    return {
+      range: { startHeight: range.startHeight, endExclusive: range.endExclusive },
+      targetHeight
+    }
+  }
+  throw new Error('Invalid Zcash history extension batch')
+}
 
 export async function readAccountHistoryCoverage(
   wallet: WebWallet,
   accountId: number
 ): Promise<ZcashAccountHistoryCoverage> {
   return parseAccountHistoryCoverage(await wallet.get_account_history_coverage(accountId))
-}
-
-function isTransparentRefusal(value: unknown): boolean {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'compatibility' in value &&
-    value.compatibility === 'unverifiedTransparentHistory'
-  )
 }
 
 function parseAccountHistoryCoverage(coverage: unknown): ZcashAccountHistoryCoverage {
@@ -32,7 +58,7 @@ function parseAccountHistoryCoverage(coverage: unknown): ZcashAccountHistoryCove
     throw new Error('Invalid Zcash account history coverage')
   }
   const { birthdayHeight, compatibility } = coverage
-  if (isTransparentRefusal(coverage)) {
+  if (compatibility === 'unverifiedTransparentHistory') {
     return {
       birthdayHeight,
       compatible: false,
@@ -72,26 +98,15 @@ export async function extendAccountHistoryBatch(
   wallet: WebWallet,
   accountId: number,
   { startHeight, endExclusive }: ZcashRecoveryRange,
-  targetHeight: number,
-  loadEvidence?: AccountHistoryEvidenceLoader
+  loadEvidence: AccountHistoryEvidenceLoader
 ): Promise<RPCSchema['wallet.extendAccountHistoryBatch']['response']> {
-  if (
-    !isValidZcashBirthdayHeight(targetHeight) ||
-    !isValidZcashBirthdayHeight(startHeight) ||
-    !isValidZcashBirthdayHeight(endExclusive) ||
-    startHeight < targetHeight ||
-    startHeight >= endExclusive ||
-    endExclusive - startHeight > WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
-  ) {
-    throw new Error('Invalid Zcash history extension batch')
-  }
   const coversBatch = ({ ranges }: ZcashAccountHistoryCoverage) =>
     ranges.some(range => range.startHeight <= startHeight && range.endExclusive >= endExclusive)
   const before = await wallet.get_account_history_coverage(accountId)
   const coverage = parseAccountHistoryCoverage(before)
-  if (isTransparentRefusal(before)) return 'incompatible'
+  if (before.compatibility === 'unverifiedTransparentHistory') return 'incompatible'
   if (!coverage.compatible) throw new Error('Zcash account history extension is unavailable')
-  const retry = coverage.birthdayHeight <= startHeight && coversBatch(coverage)
+  const retry = coversBatch(coverage)
   if (!retry && coverage.birthdayHeight !== endExclusive) {
     throw new Error('Zcash history batch is not adjacent to the account birthday')
   }
@@ -102,7 +117,10 @@ export async function extendAccountHistoryBatch(
     loadEvidence
   )
   const extended = parseAccountHistoryCoverage(after)
-  if (isTransparentRefusal(after) && extended.birthdayHeight === coverage.birthdayHeight)
+  if (
+    after.compatibility === 'unverifiedTransparentHistory' &&
+    extended.birthdayHeight === coverage.birthdayHeight
+  )
     return 'incompatible'
   const expectedBirthday = retry ? coverage.birthdayHeight : startHeight
   if (

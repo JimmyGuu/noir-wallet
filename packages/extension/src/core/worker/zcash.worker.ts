@@ -78,7 +78,11 @@ import {
   isVotingWorkerRequest,
   type VotingWorkerStage
 } from './zcash-voting-runtime'
-import { extendAccountHistoryBatch, readAccountHistoryCoverage } from './account-history'
+import {
+  extendAccountHistoryBatch,
+  parseAccountHistoryBatch,
+  readAccountHistoryCoverage
+} from './account-history'
 import { createAccountHistoryEvidenceLoader } from './account-history-evidence'
 
 /**
@@ -1568,22 +1572,21 @@ self.addEventListener('message', async (event: MessageEvent<RPCRequest<RPCMethod
         const { walletId, accountIndex, range, targetHeight } =
           payload as RPCSchema['wallet.extendAccountHistoryBatch']['request']
         result = await runForWallet(walletId, async () => {
-          const wallet = getWallet(walletId)
-          const network = wallets.get(walletId)?.network
-          if (network !== 'mainnet' && network !== 'testnet') {
+          const entry = wallets.get(walletId)
+          if (!entry || (entry.network !== 'mainnet' && entry.network !== 'testnet')) {
             throw new Error('Invalid Zcash network')
           }
+          const { instance: wallet, network } = entry
+          const batch = parseAccountHistoryBatch(network, range, targetHeight)
           const evidence = new AbortController()
           activeRecoveryCalls++
           try {
             const accountId = await resolveHistoryAccountId(walletId, wallet, accountIndex)
-            const loadEvidence = createAccountHistoryEvidenceLoader(network, range, evidence.signal)
             return await extendAccountHistoryBatch(
               wallet,
               accountId,
-              range,
-              targetHeight,
-              loadEvidence
+              batch.range,
+              createAccountHistoryEvidenceLoader(network, batch.range, evidence.signal)
             )
           } catch {
             throw new Error('Zcash account history extension failed')

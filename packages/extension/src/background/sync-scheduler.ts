@@ -164,7 +164,7 @@ export class SyncScheduler {
     }
   }
 
-  abortSync(walletId?: string): void {
+  abortSync(walletId?: string): Promise<void> | void {
     if (this.readinessWait && (!walletId || this.readinessWait.walletId === walletId)) {
       this.readinessWait.controller.abort()
     }
@@ -192,8 +192,8 @@ export class SyncScheduler {
       this.syncAbortControllers.get(key)?.abort()
       this.cancelledPreflightWalletIds.add(walletId)
       backgroundZcashWalletRuntime.finishSyncPreflight(walletId)
-      signalSyncAbort(walletId).catch(() => {})
       logger.log('Sync abort requested', walletId)
+      return signalSyncAbort(walletId)
     } else {
       for (const k of this.activeSyncPromises.keys()) {
         this.syncAbortFlags.set(k, true)
@@ -328,8 +328,7 @@ export class SyncScheduler {
     walletId: string,
     timeoutMs = WALLET_CONFIG.SYNC.MAX_BLOCKING_WAIT_MS
   ): Promise<boolean> {
-    this.abortSync(walletId)
-    await signalSyncAbort(walletId).catch(() => {})
+    await this.abortSync(walletId)
     return this.waitForWalletSyncIdle(walletId, timeoutMs)
   }
 

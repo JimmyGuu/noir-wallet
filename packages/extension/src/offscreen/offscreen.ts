@@ -2,13 +2,9 @@ self.addEventListener('error', e => e.preventDefault())
 self.addEventListener('unhandledrejection', e => e.preventDefault())
 
 import { getOffscreenClient } from '@/core/worker/client'
+import { parseAccountHistoryBatch } from '@/core/worker/account-history'
 import { isZcashAccountIndex } from '@/core/wallet/account-index'
-import type {
-  RPCSchema,
-  SyncOwner,
-  ZcashRecoveryRange,
-  ZcashTransactionContext
-} from '@/core/worker/types'
+import type { RPCSchema, SyncOwner, ZcashTransactionContext } from '@/core/worker/types'
 import { decodeWorkerRpcError, encodeWorkerRpcError } from '@/core/worker/rpc-errors'
 import {
   isTransactionSubmissionUnknown,
@@ -60,10 +56,7 @@ import {
 } from '@/infrastructure/keyring/migration'
 import { incompatibleHardwareCredentialError } from '@/infrastructure/keyring/migration/keystone-hardware-verification'
 import { SecureStorage } from '@/core/wallet/secure-storage'
-import {
-  getRetainedZcashHardwareBirthdayHeight,
-  isValidZcashBirthdayHeight
-} from '@/core/wallet/birthday-height'
+import { getRetainedZcashHardwareBirthdayHeight } from '@/core/wallet/birthday-height'
 import {
   legacyZcashHardwareWalletData,
   parseStoredHardwareCredential
@@ -332,20 +325,6 @@ function assertActiveSyncOwner(walletId: string, owner: SyncOwner): SyncSessionE
     throw new Error('STALE_WALLET_RPC: active sync session required')
   }
   return active
-}
-
-function parseRecoveryRange(value: unknown): ZcashRecoveryRange {
-  if (
-    isRuntimeRecord(value) &&
-    hasExactRuntimeKeys(value, ['startHeight', 'endExclusive']) &&
-    isValidZcashBirthdayHeight(value.startHeight) &&
-    isValidZcashBirthdayHeight(value.endExclusive) &&
-    value.endExclusive > value.startHeight &&
-    value.endExclusive - value.startHeight <= WALLET_CONFIG.SYNC.BATCH_MAX_BLOCKS
-  ) {
-    return { startHeight: value.startHeight, endExclusive: value.endExclusive }
-  }
-  throw new Error('Invalid Zcash recovery request')
 }
 
 function parseSyncBatchTarget(payload: Readonly<Record<string, unknown>>): {
@@ -1698,8 +1677,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     rpcMessage.method === 'wallet.extendAccountHistoryBatch'
   ) {
     const { walletId, stage, range, accountIndex, targetHeight } = rpcMessage.payload
-    if (typeof walletId !== 'string' || !walletId) {
-      sendResponse({ error: 'Missing Zcash recovery wallet' })
+    const fields =
+      rpcMessage.method === 'wallet.recoveryCheckpoint'
+        ? ['stage']
+        : ['accountIndex', 'range', 'targetHeight']
+    if (
+      !hasExactRuntimeKeys(rpcMessage.payload, [
+        'walletId',
+        'ownerId',
+        'ownerStartedAt',
+        ...fields
+      ]) ||
+      typeof walletId !== 'string' ||
+      !walletId
+    ) {
+      sendResponse({ error: 'Invalid Zcash recovery request' })
       return true
     }
     if (rpcMessage.method === 'wallet.recoveryCheckpoint' && stage === 'prepare') {
@@ -1751,14 +1743,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       let request: Promise<RPCSchema['wallet.extendAccountHistoryBatch']['response'] | true>
       if (rpcMessage.method === 'wallet.extendAccountHistoryBatch' && !session.historyCheckpoint) {
-        const recoveryRange = parseRecoveryRange(range)
-        if (
-          !isZcashAccountIndex(accountIndex) ||
-          !isValidZcashBirthdayHeight(targetHeight) ||
-          targetHeight > recoveryRange.startHeight
-        ) {
-          throw new Error('Invalid Zcash history extension batch')
-        }
+        if (!isZcashAccountIndex(accountIndex)) throw new Error('Invalid Zcash history account')
+        const batch = parseAccountHistoryBatch(payload.network, range, targetHeight)
         request = (async () => {
           const journal = await getJournalManifest(payload.network, walletId, true)
           assertCheckpointCurrent()
@@ -1772,8 +1758,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ...owner,
               walletId,
               accountIndex,
-              range: recoveryRange,
-              targetHeight
+              ...batch
             }
           )
           assertCheckpointCurrent()

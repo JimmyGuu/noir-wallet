@@ -72,26 +72,20 @@ export function ResyncZcashContent({
 
       if (height <= 0 && requiredOnNetwork === undefined) {
         const resolved = await zcashWalletRuntimeClient.resolveBirthdayHeight(walletId, accountId)
+        if (!canLoad()) return
         height = resolved.height
         source = resolved.source
       }
 
-      if (!canLoad()) return
-
       if (height <= 0) {
-        setResolvedHeight(0)
-        setEditHeight('')
-        setSyncDate(null)
-        setHeightSource('none')
-        setBlockTimestamp(null)
-        return
+        height = 0
+        source = 'none'
       }
-
       setResolvedHeight(height)
-      setEditHeight(height.toString())
+      setEditHeight(height ? height.toString() : '')
       setHeightSource(source)
 
-      if (source === 'fallback') {
+      if (height === 0 || source === 'fallback') {
         setSyncDate(null)
         setBlockTimestamp(null)
         return
@@ -124,24 +118,12 @@ export function ResyncZcashContent({
     setIsLoading(true)
 
     try {
-      let height: number
-
-      if (editMode === 'date') {
-        if (!syncDate) {
-          height = resolvedHeight
-        } else {
-          const timestamp = getUtcDayStartTimestamp(syncDate)
-          height = await zcashWalletRuntimeClient.getBlockByTime(timestamp)
-        }
-      } else {
-        if (parsedHeight === null) {
-          setError('Enter a valid whole-number Zcash block height.')
-          return
-        }
-        height = parsedHeight
+      let height = editMode === 'height' ? parsedHeight : resolvedHeight
+      if (editMode === 'date' && syncDate) {
+        height = await zcashWalletRuntimeClient.getBlockByTime(getUtcDayStartTimestamp(syncDate))
+        if (!canSubmit()) return
       }
 
-      if (!canSubmit()) return
       if (!isValidZcashBirthdayHeight(height)) {
         setError('Enter a valid whole-number Zcash block height.')
         return
@@ -226,15 +208,13 @@ export function ResyncZcashContent({
             </p>
           </>
         ) : (
-          <>
-            <DatePicker
-              value={syncDate}
-              onChange={setSyncDate}
-              ariaLabel="Wallet creation date"
-              minDate={dayjs(network === 'mainnet' ? '2018-10-01' : '2018-01-01')}
-              placeholder="Select wallet creation date"
-            />
-          </>
+          <DatePicker
+            value={syncDate}
+            onChange={setSyncDate}
+            ariaLabel="Wallet creation date"
+            minDate={dayjs(network === 'mainnet' ? '2018-10-01' : '2018-01-01')}
+            placeholder="Select wallet creation date"
+          />
         )}
       </div>
 
