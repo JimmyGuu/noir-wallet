@@ -21,8 +21,7 @@ import {
 } from '@/popup/components/ui/dropdown-menu'
 import { NetworkFilter, NetworkFilterToolbar } from '@/popup/components/common/NetworkFilter'
 import type { AssetDomain } from '@/popup/services/asset-domains'
-import { useTranslation } from '@/popup/i18n'
-import { portfolioMessages, type PortfolioTranslator } from '@/popup/i18n/portfolio-messages'
+import { useTranslation, type Translator } from '@/i18n'
 import {
   PortfolioAssetGroupCard,
   PortfolioChainAssetRow,
@@ -77,9 +76,9 @@ function StatePanel({ icon, title }: { readonly icon: string; readonly title: st
   )
 }
 
-function LoadingPanel({ t }: { readonly t: PortfolioTranslator }) {
+function LoadingPanel({ t }: { readonly t: Translator }) {
   return (
-    <div role="status" aria-label={t('loadingPortfolio')} className="space-y-2 px-4 py-3">
+    <div role="status" aria-label={t('portfolio.loadingPortfolio')} className="space-y-2 px-4 py-3">
       {[0, 1, 2].map(index => (
         <div
           key={index}
@@ -93,34 +92,36 @@ function LoadingPanel({ t }: { readonly t: PortfolioTranslator }) {
           <div className="h-3 w-16 rounded bg-foreground/10" />
         </div>
       ))}
-      <span className="sr-only">{t('loadingPortfolioBalances')}</span>
+      <span className="sr-only">{t('portfolio.loadingPortfolioBalances')}</span>
     </div>
   )
 }
 
 function BalanceReadError({
   chain,
+  t,
   onRetry,
   disabled
 }: {
   readonly chain: PortfolioChainView
+  readonly t: Translator
   readonly onRetry?: () => void
   readonly disabled?: boolean
 }) {
   return (
     <div className="flex items-center justify-between gap-2 text-xs">
       <span role="status" className="text-muted">
-        Balance unavailable
+        {t('portfolio.balanceUnavailable')}
       </span>
       {onRetry && (
         <button
           type="button"
-          aria-label={`Retry ${chain.chain.displayName} balance`}
+          aria-label={t('portfolio.retryNamedBalance', { name: chain.chain.displayName })}
           disabled={disabled}
           onClick={onRetry}
           className="wallet-interactive shrink-0 rounded px-1 py-1 text-primary disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary"
         >
-          Retry
+          {t('common.retry')}
         </button>
       )}
     </div>
@@ -129,11 +130,13 @@ function BalanceReadError({
 
 function UnavailableChainBalance({
   chain,
+  t,
   balancesHidden = false,
   onRetry,
   disabled
 }: {
   readonly chain: PortfolioChainView
+  readonly t: Translator
   readonly balancesHidden?: boolean
   readonly onRetry?: () => void
   readonly disabled?: boolean
@@ -142,7 +145,7 @@ function UnavailableChainBalance({
     return (
       <div
         role="status"
-        aria-label="ZEC balance unavailable"
+        aria-label={t('portfolio.namedBalanceUnavailable', { name: 'ZEC' })}
         className={portfolioAssetRowClassName}
       >
         <PortfolioAssetRowContent
@@ -156,7 +159,7 @@ function UnavailableChainBalance({
             />
           }
           title={<p className="truncate text-base font-medium">ZEC</p>}
-          subtitle={<BalanceReadError chain={chain} onRetry={onRetry} disabled={disabled} />}
+          subtitle={<BalanceReadError chain={chain} t={t} onRetry={onRetry} disabled={disabled} />}
           balance={
             balancesHidden ? (
               <>
@@ -164,7 +167,7 @@ function UnavailableChainBalance({
                 <p className="mt-0.5 text-xs text-muted">••••</p>
               </>
             ) : (
-              <span className="text-xs text-muted">Unavailable</span>
+              <span className="text-xs text-muted">{t('portfolio.unavailable')}</span>
             )
           }
         />
@@ -174,7 +177,7 @@ function UnavailableChainBalance({
   return (
     <div
       role="status"
-      aria-label={`${chain.chain.displayName} balance unavailable`}
+      aria-label={t('portfolio.namedBalanceUnavailable', { name: chain.chain.displayName })}
       className="flex min-h-16 items-center gap-3 rounded-xl bg-card/60 px-3 py-3"
     >
       <ChainIcon
@@ -185,9 +188,9 @@ function UnavailableChainBalance({
       />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{chain.chain.displayName}</p>
-        <BalanceReadError chain={chain} onRetry={onRetry} disabled={disabled} />
+        <BalanceReadError chain={chain} t={t} onRetry={onRetry} disabled={disabled} />
       </div>
-      <span className="text-xs text-muted">Unavailable</span>
+      <span className="text-xs text-muted">{t('portfolio.unavailable')}</span>
     </div>
   )
 }
@@ -244,7 +247,7 @@ export function PortfolioShell({
   onShieldForAsset,
   onMoveZecToQuantumSafe
 }: PortfolioShellProps) {
-  const { t } = useTranslation(portfolioMessages, domain === 'public' ? undefined : 'en')
+  const { t } = useTranslation()
   const {
     prices,
     confidentialZec,
@@ -324,6 +327,7 @@ export function PortfolioShell({
           <div className="px-4 pb-2 pl-16">
             <BalanceReadError
               chain={unavailableZcash}
+              t={t}
               onRetry={onRefresh}
               disabled={refreshDisabled}
             />
@@ -335,13 +339,13 @@ export function PortfolioShell({
 
   return (
     <section
-      aria-label={domain === 'shield' ? 'Shield assets' : t('portfolio')}
+      aria-label={domain === 'shield' ? 'Shield assets' : t('portfolio.portfolio')}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <h2 className="sr-only">{t('portfolio')}</h2>
+      <h2 className="sr-only">{t('portfolio.portfolio')}</h2>
       <NetworkFilterToolbar>
         <NetworkFilter
-          ariaLabelPrefix={t('filterNetworks')}
+          ariaLabelPrefix={t('portfolio.filterNetworks')}
           options={networkOptions}
           selectedIds={selectedChainIds}
           onSelectionChange={onSelectedChainIdsChange}
@@ -349,19 +353,23 @@ export function PortfolioShell({
 
         <div className="flex shrink-0 items-center gap-1">
           {refreshing && (
-            <span role="status" aria-label={t('portfolioDataSyncing')} className="sr-only">
-              {t('portfolioSyncing')}
+            <span
+              role="status"
+              aria-label={t('portfolio.portfolioDataSyncing')}
+              className="sr-only"
+            >
+              {t('portfolio.portfolioSyncing')}
             </span>
           )}
           <div
             role="group"
-            aria-label={t('portfolioView')}
+            aria-label={t('portfolio.portfolioView')}
             className="flex h-8 items-center gap-0.5 rounded-lg bg-[var(--home-toolbar-surface,var(--color-wallet-surface))] p-1"
           >
-            <Tooltip content={t('viewByToken')} side="bottom">
+            <Tooltip content={t('portfolio.viewByToken')} side="bottom">
               <button
                 type="button"
-                aria-label={t('showTokenView')}
+                aria-label={t('portfolio.showTokenView')}
                 aria-pressed={view === 'assets'}
                 onClick={() => onViewChange('assets')}
                 className="wallet-interactive flex size-6 items-center justify-center rounded-md hover:bg-wallet-selected active:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 aria-pressed:bg-wallet-selected"
@@ -369,10 +377,10 @@ export function PortfolioShell({
                 <PortfolioViewIcon view="assets" active={view === 'assets'} />
               </button>
             </Tooltip>
-            <Tooltip content={t('viewByNetwork')} side="bottom">
+            <Tooltip content={t('portfolio.viewByNetwork')} side="bottom">
               <button
                 type="button"
-                aria-label={t('showChainView')}
+                aria-label={t('portfolio.showChainView')}
                 aria-pressed={view === 'chains'}
                 onClick={() => onViewChange('chains')}
                 className="wallet-interactive flex size-6 items-center justify-center rounded-md hover:bg-wallet-selected active:bg-wallet-selected focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 aria-pressed:bg-wallet-selected"
@@ -386,7 +394,7 @@ export function PortfolioShell({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  aria-label={t('portfolioOptions')}
+                  aria-label={t('portfolio.portfolioOptions')}
                   className="wallet-interactive flex h-8 w-6 items-center justify-center rounded-lg text-wallet-secondary hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
                 >
                   <Icon icon="lucide:ellipsis" width={16} height={16} className="rotate-90" />
@@ -394,11 +402,13 @@ export function PortfolioShell({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="bg-[var(--color-wallet-surface)]">
                 {onManageTokens && (
-                  <DropdownMenuItem onSelect={onManageTokens}>{t('manageTokens')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={onManageTokens}>
+                    {t('portfolio.manageTokens')}
+                  </DropdownMenuItem>
                 )}
                 {onRefresh && (
                   <DropdownMenuItem disabled={refreshDisabled} onSelect={onRefresh}>
-                    {t('refreshList')}
+                    {t('portfolio.refreshList')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -417,10 +427,10 @@ export function PortfolioShell({
         ) : model.status === 'empty' && visibleConfidential.length === 0 ? (
           <StatePanel
             icon="lucide:layers"
-            title={t(domain === 'all' ? 'noNetworks' : 'noAssets')}
+            title={t(domain === 'all' ? 'portfolio.noNetworks' : 'portfolio.noAssets')}
           />
         ) : showContent && selectedChainIds.length === 0 ? (
-          <StatePanel icon="lucide:network" title={t('noNetworkSelected')} />
+          <StatePanel icon="lucide:network" title={t('portfolio.noNetworkSelected')} />
         ) : showContent &&
           view === 'assets' &&
           primaryAssetGroups.length === 0 &&
@@ -430,14 +440,19 @@ export function PortfolioShell({
           !hasPendingBalances ? (
           <StatePanel
             icon="lucide:wallet-cards"
-            title={t(selectedChainIds.length === 1 ? 'noNetworkAssets' : 'noAssets')}
+            title={t(
+              selectedChainIds.length === 1 ? 'portfolio.noNetworkAssets' : 'portfolio.noAssets'
+            )}
           />
         ) : view === 'assets' ? (
           <div className="pb-2">
             {pendingStarterZcash && (
               <button
                 type="button"
-                aria-label={`View ZEC details on ${pendingStarterZcash.chain.displayName}`}
+                aria-label={t('portfolio.viewDetailsOnNetwork', {
+                  symbol: 'ZEC',
+                  network: pendingStarterZcash.chain.displayName
+                })}
                 className={cn(
                   portfolioAssetRowClassName,
                   'home-list-row wallet-interactive focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
@@ -450,7 +465,7 @@ export function PortfolioShell({
                   subtitle={null}
                   balance={
                     <span className="text-xs text-muted" role="status">
-                      {balancesHidden ? '••••' : t('syncing')}
+                      {balancesHidden ? '••••' : t('portfolio.syncing')}
                     </span>
                   }
                 />
@@ -472,6 +487,7 @@ export function PortfolioShell({
               <UnavailableChainBalance
                 key={chain.chain.id}
                 chain={chain}
+                t={t}
                 balancesHidden={balancesHidden}
                 onRetry={onRefresh}
                 disabled={refreshDisabled}
@@ -482,13 +498,26 @@ export function PortfolioShell({
                 <button
                   type="button"
                   aria-expanded={lowValueExpanded}
-                  aria-label={t(lowValueExpanded ? 'collapseLowValue' : 'expandLowValue')}
+                  aria-label={t(
+                    lowValueExpanded ? 'portfolio.collapseLowValue' : 'portfolio.expandLowValue'
+                  )}
                   onClick={() => setLowValueExpanded(current => !current)}
                   className="home-list-row wallet-interactive flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                 >
                   <Icon icon="lucide:archive" width={16} height={16} className="text-muted" />
-                  <span className="min-w-0 flex-1 text-sm font-medium">{t('lowValue')}</span>
-                  <span className="text-xs text-muted">{lowValueAssetGroups.length} Assets</span>
+                  <span className="min-w-0 flex-1 text-sm font-medium">
+                    {t('portfolio.lowValue')}
+                  </span>
+                  <span className="text-xs text-muted">
+                    {t(
+                      lowValueAssetGroups.length === 1
+                        ? 'portfolio.assetCountOne'
+                        : 'portfolio.assetCount',
+                      {
+                        count: String(lowValueAssetGroups.length)
+                      }
+                    )}
+                  </span>
                   <Icon
                     icon="lucide:chevron-down"
                     width={13}
@@ -517,13 +546,18 @@ export function PortfolioShell({
                 <section
                   key={chain.chain.id}
                   className="overflow-hidden"
-                  aria-label={t('namedPortfolio', { name: chain.chain.displayName })}
+                  aria-label={t('portfolio.namedPortfolio', { name: chain.chain.displayName })}
                 >
                   <button
                     type="button"
-                    aria-label={t(expanded ? 'collapseNetworkTokens' : 'expandNetworkTokens', {
-                      name: chain.chain.displayName
-                    })}
+                    aria-label={t(
+                      expanded
+                        ? 'portfolio.collapseNetworkTokens'
+                        : 'portfolio.expandNetworkTokens',
+                      {
+                        name: chain.chain.displayName
+                      }
+                    )}
                     aria-expanded={expanded}
                     onClick={() =>
                       setExpandedChainIds(current => {
@@ -578,6 +612,7 @@ export function PortfolioShell({
                       <div className="px-4 pb-2 pl-16">
                         <BalanceReadError
                           chain={chain}
+                          t={t}
                           onRetry={onRefresh}
                           disabled={refreshDisabled}
                         />
@@ -589,6 +624,7 @@ export function PortfolioShell({
                     balanceStatus === 'unavailable' && (
                       <UnavailableChainBalance
                         chain={chain}
+                        t={t}
                         balancesHidden={balancesHidden}
                         onRetry={onRefresh}
                         disabled={refreshDisabled}
@@ -597,7 +633,9 @@ export function PortfolioShell({
                   {expanded && (chain.assets.length > 0 || separateHoldings.length > 0) && (
                     <div
                       role="region"
-                      aria-label={t('networkTokenBalances', { name: chain.chain.displayName })}
+                      aria-label={t('portfolio.networkTokenBalances', {
+                        name: chain.chain.displayName
+                      })}
                       className="divide-y divide-border/70 border-t border-border/70"
                     >
                       {assets.map(asset => (
@@ -654,7 +692,7 @@ export function PortfolioShell({
                 onClick={() => onChainListExpandedChange(!chainListExpanded)}
                 className="home-list-row wallet-interactive flex min-h-11 w-full items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
               >
-                {t(chainListExpanded ? 'collapse' : 'viewMore')}
+                {t(chainListExpanded ? 'portfolio.collapse' : 'portfolio.viewMore')}
                 <Icon
                   icon={chainListExpanded ? 'lucide:chevron-up' : 'lucide:chevron-down'}
                   width={14}

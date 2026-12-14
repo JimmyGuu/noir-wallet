@@ -16,8 +16,7 @@ import {
   DialogTitle
 } from '@/popup/components/ui/dialog'
 import { useNavigate } from '@/popup/provider/Router'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation, type Translator } from '@/i18n'
 import { toast } from '@/store/toast-store'
 import {
   pollNearAccessKeyOperation,
@@ -95,13 +94,13 @@ type SheetState =
 
 export function NearAccessKeysPage() {
   const route = useNearAccessKeyRoute()
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   if (!route.scope) {
     return (
       <div className="page-container">
-        <PageHeader title={t('privateKeyManagement')} showBack />
+        <PageHeader title={t('nearAccessKey.privateKeyManagement')} showBack />
         <div className="page-content">
-          <InlineError message={t('reopenToContinue')} />
+          <InlineError message={t('nearAccessKey.reopenToContinue')} />
         </div>
       </div>
     )
@@ -137,7 +136,7 @@ function NearAccessKeysLoaded({
   readonly requestedSheet: 'add' | 'import' | null
 }) {
   const scope = { walletId, accountId }
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const { replace } = useNavigate()
   const { copyToClipboard, showToast, copyFailed } = useCopyToClipboard()
   const [load, setLoad] = useState<ListLoad>({ status: 'loading' })
@@ -281,7 +280,7 @@ function NearAccessKeysLoaded({
       return
     }
     if (needsFunding) {
-      toast.error(t('addNearToAddKey'))
+      toast.error(t('nearAccessKey.addNearToAddKey'))
       return
     }
     openPassword({ kind: 'add' })
@@ -360,7 +359,7 @@ function NearAccessKeysLoaded({
         })
         if (!mounted.current || sheetEpoch.current !== epoch) return
         if (result.ok) {
-          toast.success(t('primaryKeyUpdated'))
+          toast.success(t('nearAccessKey.primaryKeyUpdated'))
           closeSheet()
         } else if (result.status !== 'stopped' && pollAlive.current) {
           setSheet({
@@ -443,22 +442,26 @@ function NearAccessKeysLoaded({
 
   const title =
     sheet.status === 'secret'
-      ? t(sheet.kind === 'private-key' ? 'privateKeyDrawerTitle' : 'secretPhrase')
+      ? t(
+          sheet.kind === 'private-key'
+            ? 'nearAccessKey.privateKeyDrawerTitle'
+            : 'nearAccessKey.secretPhrase'
+        )
       : sheet.status === 'revoke-confirm'
-        ? t('revoke')
+        ? t('nearAccessKey.revoke')
         : sheet.status === 'import'
-          ? t('importKey')
+          ? t('nearAccessKey.importKey')
           : sheet.status === 'add'
-            ? t(addTitleKey ?? 'addNewAccessKey')
+            ? t(`nearAccessKey.${addTitleKey ?? 'addNewAccessKey'}`)
             : sheet.status === 'password'
-              ? t(titleKey(sheet.intent))
+              ? t(`nearAccessKey.${titleKey(sheet.intent)}`)
               : ''
 
   const notices =
     sheet.status === 'password' && sheet.intent.kind === 'primary'
-      ? setPrimaryNoticeKeys(sheet.intent.card).map(key => t(key))
+      ? setPrimaryNoticeKeys(sheet.intent.card).map(key => t(`nearAccessKey.${key}`))
       : sheet.status === 'password' && sheet.intent.kind === 'revoke'
-        ? revokeNoticeKeys(sheet.intent.card).map(key => t(key))
+        ? revokeNoticeKeys(sheet.intent.card).map(key => t(`nearAccessKey.${key}`))
         : []
 
   const body = sheetBody(sheet, {
@@ -502,21 +505,21 @@ function NearAccessKeysLoaded({
   return (
     <div className="page-container">
       <CopyToast show={showToast} error={copyFailed} />
-      <PageHeader title={t('privateKeyManagement')} showBack />
+      <PageHeader title={t('nearAccessKey.privateKeyManagement')} showBack />
       {load.status === 'loading' ? (
         <div className="page-content">
-          <NearAccessKeyListSkeleton label={t('privateKeyManagement')} />
+          <NearAccessKeyListSkeleton label={t('nearAccessKey.privateKeyManagement')} />
         </div>
       ) : null}
       {load.status === 'error' ? (
         <div className="page-content">
           <InlineError
-            message={t(load.messageKey)}
+            message={t(`nearAccessKey.${load.messageKey}`)}
             onRetry={() => {
               setLoad({ status: 'loading' })
               void refresh()
             }}
-            retryLabel={t('retry')}
+            retryLabel={t('nearAccessKey.retry')}
           />
         </div>
       ) : null}
@@ -529,7 +532,7 @@ function NearAccessKeysLoaded({
             if (index < 0) return
             setLabelEdit({
               publicKey,
-              draft: customLabels[publicKey] ?? t('keyNumber', { n: index + 1 }),
+              draft: customLabels[publicKey] ?? t('nearAccessKey.keyNumber', { n: index + 1 }),
               busy: false,
               error: false
             })
@@ -551,7 +554,7 @@ function NearAccessKeysLoaded({
             const card = openCard(publicKey)
             if (!card || !card.showSetPrimary || card.setPrimaryDisabled) return
             if (card.presence === 'not-added' && needsFunding) {
-              toast.error(t('addNearToAddKey'))
+              toast.error(t('nearAccessKey.addNearToAddKey'))
               return
             }
             openPassword({ kind: 'primary', card })
@@ -561,7 +564,7 @@ function NearAccessKeysLoaded({
           }}
           onAdd={() => {
             if (needsFunding) {
-              toast.error(t('addNearToAddKey'))
+              toast.error(t('nearAccessKey.addNearToAddKey'))
               return
             }
             openPassword({ kind: 'add' })
@@ -576,7 +579,11 @@ function NearAccessKeysLoaded({
         title={title}
         notices={notices}
         password={sheet.status === 'password' ? sheet.password : ''}
-        errorMessage={sheet.status === 'password' && sheet.errorKey ? t(sheet.errorKey) : null}
+        errorMessage={
+          sheet.status === 'password' && sheet.errorKey
+            ? t(`nearAccessKey.${sheet.errorKey}`)
+            : null
+        }
         busy={sheet.status === 'password' && sheet.busy}
         confirmVariant={
           sheet.status === 'password' && sheet.intent.kind === 'revoke' ? 'destructive' : 'default'
@@ -635,12 +642,12 @@ function NearAccessKeysLoaded({
 function labelPlaceholder(
   screen: ReturnType<typeof nearAccessKeysScreen> | null,
   edit: LabelEdit | null,
-  t: (key: 'keyNumber', values: { readonly n: number }) => string
+  t: Translator
 ): string {
   const index = edit
     ? (screen?.fullAccess.findIndex(card => card.publicKey === edit.publicKey) ?? -1)
     : -1
-  return t('keyNumber', { n: index >= 0 ? index + 1 : 1 })
+  return t('nearAccessKey.keyNumber', { n: index >= 0 ? index + 1 : 1 })
 }
 
 function KeyLabelSheet({
@@ -656,7 +663,7 @@ function KeyLabelSheet({
   readonly onClose: () => void
   readonly onSave: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <Dialog
       open={edit !== null}
@@ -666,8 +673,8 @@ function KeyLabelSheet({
     >
       <DialogContent position="bottom" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{t('keyLabel')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('keyLabel')}</DialogDescription>
+          <DialogTitle>{t('nearAccessKey.keyLabel')}</DialogTitle>
+          <DialogDescription className="sr-only">{t('nearAccessKey.keyLabel')}</DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
@@ -682,14 +689,14 @@ function KeyLabelSheet({
             maxLength={NEAR_ACCESS_KEY_LABEL_MAX_LENGTH}
             placeholder={placeholder}
             disabled={edit?.busy === true}
-            aria-label={t('keyLabel')}
+            aria-label={t('nearAccessKey.keyLabel')}
             onChange={event =>
               onDraft(
                 event.target.value.replace(/[\r\n]/g, '').slice(0, NEAR_ACCESS_KEY_LABEL_MAX_LENGTH)
               )
             }
           />
-          {edit?.error ? <InlineError message={t('requestFailed')} /> : null}
+          {edit?.error ? <InlineError message={t('nearAccessKey.requestFailed')} /> : null}
           <div className="grid grid-cols-2 gap-2">
             <Button
               type="button"
@@ -698,7 +705,7 @@ function KeyLabelSheet({
               disabled={edit?.busy === true}
               onClick={onClose}
             >
-              {t('cancel')}
+              {t('nearAccessKey.cancel')}
             </Button>
             <Button
               type="submit"
@@ -706,7 +713,7 @@ function KeyLabelSheet({
               disabled={edit?.busy === true}
               isLoading={edit?.busy === true}
             >
-              {t('saveLabel')}
+              {t('nearAccessKey.saveLabel')}
             </Button>
           </div>
         </form>
@@ -810,20 +817,20 @@ function RevokeConfirm({
   readonly onCancel: () => void
   readonly onConfirm: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   return (
     <div className="space-y-4">
-      <p className="text-sm text-foreground">{t('revokeConfirmBody')}</p>
-      <p className="text-sm text-danger">{t('revokeConfirmWarning')}</p>
+      <p className="text-sm text-foreground">{t('nearAccessKey.revokeConfirmBody')}</p>
+      <p className="text-sm text-danger">{t('nearAccessKey.revokeConfirmWarning')}</p>
       {card.otherWalletPrimary ? (
-        <p className="text-sm text-muted">{t('otherWalletPrimaryWarning')}</p>
+        <p className="text-sm text-muted">{t('nearAccessKey.otherWalletPrimaryWarning')}</p>
       ) : null}
       <div className="grid grid-cols-2 gap-2">
         <Button type="button" variant="outline" className="h-[45px]" onClick={onCancel}>
-          {t('cancel')}
+          {t('nearAccessKey.cancel')}
         </Button>
         <Button type="button" variant="destructive" className="h-[45px]" onClick={onConfirm}>
-          {t('removeKey')}
+          {t('nearAccessKey.removeKey')}
         </Button>
       </div>
     </div>

@@ -8,12 +8,12 @@ import { validateEnglishMnemonicWords } from '@/core/wallet/mnemonic-validation'
 import { getDefaultImportNetworkFamilies } from '@/core/wallet/account-network-selection'
 import { availableSoftwareAccountFamilies } from '@/popup/services/account-network-selection-client'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 type ValidationError = 'exactWordCount' | 'invalidEnglishWords' | 'invalidChecksum'
 
 export function ImportWallet() {
-  const { t, errorText } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate, replace } = useNavigate()
   const {
     flowMode,
@@ -135,20 +135,20 @@ export function ImportWallet() {
 
   const isAllFilled = words.every(word => word.trim() !== '')
   const message = duplicateBlocked
-    ? t('walletAlreadyImported')
+    ? t('onboarding.walletAlreadyImported')
     : previewFailed
-      ? t('addressesFailed')
+      ? t('onboarding.addressesFailed')
       : validationError
-        ? t(validationError, { count: mnemonicWordCount })
-        : error && errorText(error, 'importFailed')
+        ? t(`onboarding.${validationError}`, { count: mnemonicWordCount })
+        : error
 
   return (
     <div className="page-container">
-      <PageHeader title={t('importPhrase')} showBack />
+      <PageHeader title={t('onboarding.importPhrase')} showBack />
       <div className="page-content px-5 py-6">
         <div className="mb-6">
           <div className="flex items-center gap-1.5 text-sm text-muted">
-            <span>{t('enterPhrase', { count: mnemonicWordCount })}</span>
+            <span>{t('onboarding.enterPhrase', { count: mnemonicWordCount })}</span>
           </div>
         </div>
 
@@ -163,7 +163,7 @@ export function ImportWallet() {
                 value={word}
                 onChange={e => handleWordChange(index, e.target.value)}
                 onKeyDown={e => handleKeyDown(index, e)}
-                aria-label={t('wordNumber', { number: index + 1 })}
+                aria-label={t('onboarding.wordNumber', { number: index + 1 })}
                 aria-invalid={invalidWordIndexes.has(index)}
                 placeholder=""
                 className="w-full h-[52px] text-sm rounded-xl px-3 pl-8"
@@ -188,7 +188,7 @@ export function ImportWallet() {
           isLoading={checking}
           className="w-full h-[45px]"
         >
-          {t('continue')}
+          {t('onboarding.continue')}
         </Button>
       </div>
     </div>

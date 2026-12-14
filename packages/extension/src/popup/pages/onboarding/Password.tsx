@@ -1,10 +1,10 @@
 import { PasswordForm } from '../../components/auth/PasswordForm'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function Password() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate, goBack } = useNavigate()
   const { setPassword } = useOnboardingStore()
 
@@ -22,9 +22,9 @@ export function Password() {
   return (
     <PasswordForm
       mode="create"
-      title={t('createPassword')}
-      description={t('createPasswordDescription')}
-      submitText={t('create')}
+      title={t('onboarding.createPassword')}
+      description={t('onboarding.createPasswordDescription')}
+      submitText={t('onboarding.create')}
       showTerms={true}
       onSubmit={handleSubmit}
       onBack={handleBack}

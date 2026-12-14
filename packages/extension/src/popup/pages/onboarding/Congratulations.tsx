@@ -3,10 +3,10 @@ import { PageHeader } from '../../components/common/PageHeader'
 import WalletIcon from '@/images/wallet-icon.svg'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function Congratulations() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { replace } = useNavigate()
   const { dappRequestId, reset } = useOnboardingStore()
 
@@ -29,17 +29,21 @@ export function Congratulations() {
 
       <div className="flex-1 flex flex-col items-center justify-center px-5">
         <div className="mb-8">
-          <img src={WalletIcon} alt={t('wallet')} />
+          <img src={WalletIcon} alt={t('onboarding.wallet')} />
         </div>
 
-        <h1 className="text-lg font-semibold text-center mb-3">{t('congratulations')}</h1>
+        <h1 className="text-lg font-semibold text-center mb-3">
+          {t('onboarding.congratulations')}
+        </h1>
 
-        <p className="text-base text-muted text-center leading-relaxed">{t('walletReady')}</p>
+        <p className="text-base text-muted text-center leading-relaxed">
+          {t('onboarding.walletReady')}
+        </p>
       </div>
 
       <div className="px-5 pb-5">
         <Button onClick={handleComplete} className="w-full h-[45px]">
-          {t('gotIt')}
+          {t('onboarding.gotIt')}
         </Button>
       </div>
     </div>

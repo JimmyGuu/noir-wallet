@@ -90,7 +90,7 @@ export function DatePicker({
           <Icon icon="lucide:calendar" width={16} height={16} className="text-muted" />
         </button>
       </PopoverTrigger>
-      <PopoverContent lang={locale} className="z-[60] w-[280px] p-3" align="start">
+      <PopoverContent className="z-[60] w-[280px] p-3" align="start">
         <div className="mb-2 flex items-center justify-between">
           <Button
             type="button"

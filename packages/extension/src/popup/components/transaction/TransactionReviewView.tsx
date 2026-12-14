@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import type { ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 
@@ -30,6 +30,7 @@ export interface TransactionReviewAsset {
 
 export interface TransactionReviewRow {
   readonly label: string
+  readonly showDuringSubmission?: boolean
   readonly content: ReactNode
 }
 
@@ -50,21 +51,20 @@ export function TransactionReviewDialog({
   readonly fullHeight?: boolean
   readonly children: ReactNode
 }) {
-  const { copy } = useSendCopy()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         position="bottom"
         showCloseButton={false}
-        aria-label={titleId ? undefined : copy(title)}
+        aria-label={titleId ? undefined : title}
         aria-labelledby={titleId}
         scroll="body"
         className={cn('gap-0 p-0', fullHeight && fullHeightTransactionDialogClassName)}
       >
         <DialogTitle className="sr-only" aria-hidden={titleId ? true : undefined}>
-          {copy(title)}
+          {title}
         </DialogTitle>
-        <DialogDescription className="sr-only">{copy(description)}</DialogDescription>
+        <DialogDescription className="sr-only">{description}</DialogDescription>
         {children}
       </DialogContent>
     </Dialog>
@@ -130,10 +130,12 @@ export function SendReviewDialog({
   readonly onCancel: () => void
   readonly onConfirm: () => void
 }) {
+  const { t } = useTranslation()
+  const title = t('send.confirmSend')
   return (
     <TransactionReviewDialog
       open={active && review !== null}
-      title="Confirm Send"
+      title={title}
       titleId={titleId}
       description={description}
       fullHeight={approving}
@@ -144,7 +146,7 @@ export function SendReviewDialog({
       {review && (
         <TransactionReviewView
           {...review}
-          title="Confirm Send"
+          title={title}
           titleId={titleId}
           variant="figma"
           amountPrefix="-"
@@ -187,20 +189,20 @@ export function TransactionReviewView({
   onCancel,
   onConfirm
 }: TransactionReviewViewProps) {
-  const { t, copy } = useSendCopy()
+  const { t } = useTranslation()
   const figma = variant !== 'default'
   if (submitting) {
     return (
       <TransactionResult
         status="loading"
-        title={t('submitting')}
+        title={t('send.submitting')}
         titleId={titleId}
         layout={figma ? 'single-asset' : 'default'}
         onClose={figma && showTitle ? onCancel : undefined}
         closeDisabled={cancelDisabled || confirming}
       >
         <div>
-          <TransactionResultDetailRow label={t('amount')}>
+          <TransactionResultDetailRow label={t('send.amount')}>
             <AmountDisplay value={amount} symbol={asset?.symbol} prefix={amountPrefix} />
           </TransactionResultDetailRow>
           {submissionDestination && (
@@ -209,18 +211,20 @@ export function TransactionReviewView({
             </TransactionResultDetailRow>
           )}
           {rows
-            .filter(row =>
-              [
-                'From',
-                'To',
-                'Send from',
-                'Network',
-                'Recipient',
-                'Send To',
-                'Recipient receive',
-                'Expected receive',
-                'Estimated receive'
-              ].includes(row.label)
+            .filter(
+              row =>
+                row.showDuringSubmission ||
+                [
+                  'From',
+                  'To',
+                  'Send from',
+                  'Network',
+                  'Recipient',
+                  'Send To',
+                  'Recipient receive',
+                  'Expected receive',
+                  'Estimated receive'
+                ].includes(row.label)
             )
             .map((row, index) => (
               <TransactionResultDetailRow key={`${row.label}-${index}`} label={row.label}>
@@ -228,7 +232,9 @@ export function TransactionReviewView({
               </TransactionResultDetailRow>
             ))}
           {network && !rows.some(row => row.label === 'Network') && (
-            <TransactionResultDetailRow label={t('network')}>{network}</TransactionResultDetailRow>
+            <TransactionResultDetailRow label={t('send.network')}>
+              {network}
+            </TransactionResultDetailRow>
           )}
         </div>
       </TransactionResult>
@@ -239,11 +245,11 @@ export function TransactionReviewView({
       {showTitle && figma && (
         <div className="flex h-14 shrink-0 items-center justify-between bg-background px-5">
           <h2 id={titleId} className="min-w-0 truncate text-lg font-medium leading-[23px]">
-            {copy(title)}
+            {title}
           </h2>
           <button
             type="button"
-            aria-label={t('close')}
+            aria-label={t('common.close')}
             onClick={onCancel}
             disabled={cancelDisabled || confirming}
             className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background hover:bg-accent disabled:opacity-50"
@@ -261,7 +267,7 @@ export function TransactionReviewView({
       >
         {showTitle && !figma && (
           <h2 id={titleId} className="text-center text-base font-semibold">
-            {copy(title)}
+            {title}
           </h2>
         )}
 
@@ -330,7 +336,7 @@ export function TransactionReviewView({
                     : 'shrink-0 text-xs text-muted'
                 }
               >
-                {copy(row.label)}
+                {row.label}
               </span>
               <div
                 className={
@@ -363,7 +369,7 @@ export function TransactionReviewView({
             disabled={cancelDisabled || confirming}
             onClick={onCancel}
           >
-            {t('cancel')}
+            {t('common.cancel')}
           </Button>
           <Button
             size={figma ? 'wallet' : 'default'}
@@ -375,7 +381,7 @@ export function TransactionReviewView({
             isLoading={preparing || confirming}
             onClick={onConfirm}
           >
-            {copy(confirmLabel)}
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </div>

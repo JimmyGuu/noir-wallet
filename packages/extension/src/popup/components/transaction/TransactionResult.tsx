@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Icon } from '@iconify/react'
 
@@ -51,7 +51,7 @@ export function TransactionResult({
   className,
   bodyClassName
 }: TransactionResultProps) {
-  const { t } = useSendCopy()
+  const { t } = useTranslation()
   const config = statusConfig[status]
   const singleAsset = layout === 'single-asset'
 
@@ -66,7 +66,7 @@ export function TransactionResult({
       {onClose && (
         <button
           type="button"
-          aria-label={t('close')}
+          aria-label={t('common.close')}
           onClick={onClose}
           disabled={closeDisabled}
           className="absolute right-5 top-3 z-10 flex size-8 items-center justify-center rounded-md bg-background hover:bg-accent disabled:opacity-50"
@@ -128,10 +128,9 @@ export function TransactionResultDetailRow({
   readonly label: string
   readonly children: React.ReactNode
 }) {
-  const { copy } = useSendCopy()
   return (
     <div className="flex min-w-0 items-start justify-between gap-3 border-b border-border/60 py-4 text-sm">
-      <span className="shrink-0 text-muted">{copy(label)}</span>
+      <span className="shrink-0 text-muted">{label}</span>
       <span className="min-w-0 break-all text-right font-medium">{children}</span>
     </div>
   )

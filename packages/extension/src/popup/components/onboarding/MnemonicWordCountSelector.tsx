@@ -1,6 +1,6 @@
 import { MNEMONIC_WORD_COUNTS, type MnemonicWordCount } from '@/config/wallet'
 import { cn } from '@/lib/utils'
-import { useOnboardingTranslation } from './useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 interface MnemonicWordCountSelectorProps {
   value: MnemonicWordCount
@@ -9,9 +9,13 @@ interface MnemonicWordCountSelectorProps {
 
 /** Selects one of the product-supported canonical recovery phrase lengths. */
 export function MnemonicWordCountSelector({ value, onChange }: MnemonicWordCountSelectorProps) {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   return (
-    <div role="radiogroup" aria-label={t('phraseLength')} className="grid grid-cols-2 gap-3">
+    <div
+      role="radiogroup"
+      aria-label={t('onboarding.phraseLength')}
+      className="grid grid-cols-2 gap-3"
+    >
       {MNEMONIC_WORD_COUNTS.slice()
         .reverse()
         .map(wordCount => {
@@ -42,7 +46,7 @@ export function MnemonicWordCountSelector({ value, onChange }: MnemonicWordCount
                 {selected && <span className="size-2 rounded-full bg-primary" />}
               </span>
               <span className={cn('text-sm', selected ? 'font-medium' : 'font-normal')}>
-                {t('words', { count: wordCount })}
+                {t('onboarding.words', { count: wordCount })}
               </span>
             </button>
           )

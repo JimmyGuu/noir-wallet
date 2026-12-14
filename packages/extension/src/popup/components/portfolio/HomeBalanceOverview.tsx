@@ -8,9 +8,8 @@ import type {
 import type { HomeAssetDomain } from '@/popup/services/home-navigation'
 import { BalanceSkeleton } from '../ui/skeleton'
 import { IncognitoSetupButton } from '../account/IncognitoSetupButton'
-import { useTranslation } from '@/popup/i18n'
-import { portfolioMessages } from '@/popup/i18n/portfolio-messages'
 import { useZcashFundingLabels } from '../zcash/ZcashFundingBadge'
+import { useTranslation } from '@/i18n'
 
 const balanceCards = [
   { domain: 'shield', label: 'Shield', icon: 'lucide:shield-check' },
@@ -53,8 +52,8 @@ export function HomeBalanceOverview({
   onToggleHidden,
   onSelect
 }: HomeBalanceOverviewProps) {
-  const { t } = useTranslation(portfolioMessages)
   const labels = useZcashFundingLabels()
+  const { t } = useTranslation()
   const [collapsedDomain, setCollapsedDomain] = useState<HomeAssetDomain | null>(null)
   const expandedDomain = collapsedDomain === domain ? null : domain
   const selectCard = (cardDomain: HomeAssetDomain) => {
@@ -67,7 +66,7 @@ export function HomeBalanceOverview({
   )
 
   function balance(cardDomain: HomeAssetDomain | 'all', skeleton: string) {
-    if (hidden) return <span aria-label={t('balanceHidden')}>••••</span>
+    if (hidden) return <span aria-label={t('portfolio.balanceHidden')}>••••</span>
     if (display.loading[cardDomain]) return <BalanceSkeleton className={skeleton} />
     if (cardDomain === 'shield' && shieldEmpty) return <span className="tabular-nums">$0.00</span>
     return (
@@ -75,7 +74,7 @@ export function HomeBalanceOverview({
         className="tabular-nums wrap-anywhere"
         title={
           display.partial[cardDomain] && display.totals[cardDomain] !== null
-            ? 'Partial balance'
+            ? t('portfolio.partialBalance')
             : undefined
         }
       >
@@ -85,15 +84,15 @@ export function HomeBalanceOverview({
   }
 
   return (
-    <section aria-label={t('walletBalances')} className="shrink-0 px-4">
+    <section aria-label={t('portfolio.walletBalances')} className="shrink-0 px-4">
       <div className="mb-1.5 flex h-[27px] items-center gap-1">
         <div data-testid="home-total-assets" className="flex min-w-0 items-baseline gap-1.5">
-          <span className="text-sm text-[#bcbcc8]">{t('total')}</span>
+          <span className="text-sm text-[#bcbcc8]">{t('portfolio.total')}</span>
           <div className="min-w-0 text-sm leading-5">{balance('all', 'h-4 w-20')}</div>
         </div>
         <button
           type="button"
-          aria-label={t(hidden ? 'showBalances' : 'hideBalances')}
+          aria-label={t(hidden ? 'portfolio.showBalances' : 'portfolio.hideBalances')}
           aria-pressed={hidden}
           onClick={onToggleHidden}
           className="wallet-interactive flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
@@ -104,7 +103,7 @@ export function HomeBalanceOverview({
 
       <div
         role="group"
-        aria-label={t('walletBalanceMode')}
+        aria-label={t('portfolio.walletBalanceMode')}
         className="home-balance-stack relative isolate"
         data-active-domain={expandedDomain ?? undefined}
       >
@@ -121,11 +120,9 @@ export function HomeBalanceOverview({
               <div className="h-full overflow-hidden rounded-t-[inherit]">
                 <button
                   type="button"
-                  aria-label={
-                    cardDomain === 'public'
-                      ? t('namedBalance', { name: t('public') })
-                      : `${label} balance`
-                  }
+                  aria-label={t('portfolio.namedBalance', {
+                    name: cardDomain === 'public' ? t('portfolio.public') : label
+                  })}
                   aria-pressed={selected}
                   aria-expanded={expanded}
                   disabled={modeSelectionDisabled}
@@ -134,7 +131,7 @@ export function HomeBalanceOverview({
                 >
                   <span className="home-balance-card-label flex shrink-0 items-center gap-2">
                     <span className="home-balance-indicator size-2 shrink-0 rounded-full" />
-                    {cardDomain === 'public' ? t('public') : label}
+                    {cardDomain === 'public' ? t('portfolio.public') : label}
                   </span>
                   <span className="home-balance-card-amount min-w-0 text-right">
                     {balance(
@@ -181,7 +178,7 @@ export function HomeBalanceOverview({
                                   </dt>
                                   <dd className="min-w-0 text-right tabular-nums wrap-anywhere">
                                     {hidden ? (
-                                      <span aria-label="Balance hidden">••••</span>
+                                      <span aria-label={t('portfolio.balanceHidden')}>••••</span>
                                     ) : (
                                       formatFiatAmount(value, { showSign: true })
                                     )}
@@ -206,27 +203,26 @@ export function HomeBalanceOverview({
                           {shieldEmpty ? (
                             <>
                               <p className="home-balance-description">
-                                Your combined balance across privacy providers. Shielding keeps this
-                                balance hidden from public view onchain.
+                                {t('portfolio.shieldBalanceInfo')}
                               </p>
                               <button
                                 type="button"
                                 className="wallet-interactive mt-1 inline-flex items-center gap-1 rounded text-[#28f4af] hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                                 onClick={onExploreShieldProviders}
                               >
-                                Explore privacy providers
+                                {t('portfolio.exploreProviders')}
                                 <Icon icon="lucide:arrow-right" width={13} aria-hidden="true" />
                               </button>
                             </>
                           ) : (
                             <p className="home-balance-description">
-                              Total across privacy providers
+                              {t('portfolio.providersTotal')}
                             </p>
                           )}
                           {quickShieldLabel && onQuickShield && (
                             <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2">
                               <span className="min-w-0 wrap-anywhere">
-                                {quickShieldLabel} remains unshielded.
+                                {t('portfolio.unshieldedAmount', { amount: quickShieldLabel })}
                               </span>
                               <button
                                 type="button"

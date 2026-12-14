@@ -1,4 +1,4 @@
-import { useSendCopy } from '@/popup/i18n/send-scope'
+import { useTranslation } from '@/i18n'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -27,14 +27,14 @@ export function TransactionNotice({
   message,
   onRetry,
   tone = onRetry ? 'warning' : 'error',
-  retryLabel = 'Try again',
+  retryLabel,
   retrying = false,
   role = tone === 'error' ? 'alert' : 'status',
   id,
   className,
   presentation = 'banner'
 }: TransactionNoticeProps) {
-  const { copy } = useSendCopy()
+  const { t } = useTranslation()
   if (!message) return null
 
   return (
@@ -49,7 +49,7 @@ export function TransactionNotice({
         styles[tone].text
       )}
     >
-      {typeof message === 'string' ? copy(message) : message}
+      {message}
       {onRetry && (
         <>
           {' '}
@@ -60,7 +60,7 @@ export function TransactionNotice({
             aria-busy={retrying || undefined}
             className="inline cursor-pointer whitespace-nowrap rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50"
           >
-            {copy(retryLabel)}
+            {retryLabel ?? t('send.tryAgain')}
           </button>
         </>
       )}

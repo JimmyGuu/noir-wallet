@@ -2,8 +2,7 @@ import type { ReactNode } from 'react'
 import nearAccessKeyEditIcon from '@/images/near-access-key-edit.svg'
 import nearAccessKeyRevokeIcon from '@/images/near-access-key-revoke.svg'
 import { parseNearAnyPublicKey } from '@/core/chains/near/keys/public-key'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import type { NearAccessKeyBadge } from './types'
 
@@ -56,7 +55,7 @@ export function NearAccessKeyCard({
   readonly onRevoke?: () => void
   readonly onSetPrimary?: () => void
 }) {
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const shownBadge = badge === 'not-added' ? undefined : badge
   const statusBadge =
     shownBadge === 'primary' || shownBadge === 'not-on-device' ? shownBadge : undefined
@@ -73,7 +72,7 @@ export function NearAccessKeyCard({
             <button
               type="button"
               className="wallet-interactive inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted focus-visible:outline-2 focus-visible:outline-primary"
-              aria-label={t('editKeyLabel')}
+              aria-label={t('nearAccessKey.editKeyLabel')}
               onClick={onEditLabel}
             >
               <img src={nearAccessKeyEditIcon} alt="" width={10.9999} height={11} />
@@ -89,22 +88,22 @@ export function NearAccessKeyCard({
                 disabled={setPrimaryDisabled}
                 onClick={onSetPrimary}
               >
-                {t('setAsPrimaryKey')}
+                {t('nearAccessKey.setAsPrimaryKey')}
               </button>
             ) : statusBadge === 'primary' ? (
               <span className="inline-flex h-6 items-center rounded-full bg-white/10 px-2.5 text-xs text-white/85">
-                {t('primaryKey')}
+                {t('nearAccessKey.primaryKey')}
               </span>
             ) : statusBadge === 'not-on-device' ? (
               <span className="inline-flex h-6 items-center rounded-full bg-white/10 px-2.5 text-xs text-muted">
-                {t('notOnThisDevice')}
+                {t('nearAccessKey.notOnThisDevice')}
               </span>
             ) : null}
             {showRevoke ? (
               <button
                 type="button"
                 className="wallet-interactive inline-flex h-6 w-[25px] shrink-0 items-center justify-center rounded-full border border-[#f0616d] focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
-                aria-label={t('revoke')}
+                aria-label={t('nearAccessKey.revoke')}
                 disabled={revokeDisabled}
                 onClick={onRevoke}
               >
@@ -114,7 +113,9 @@ export function NearAccessKeyCard({
           </div>
         ) : null}
       </div>
-      <p className="mt-4 text-[15px] font-bold leading-[1.2]">{t('publicKeyLabel')}</p>
+      <p className="mt-4 text-[15px] font-bold leading-[1.2]">
+        {t('nearAccessKey.publicKeyLabel')}
+      </p>
       <p className="mt-2 break-all font-mono text-xs leading-[1.2] text-muted" title={publicKey}>
         {displayNearAccessKey(publicKey)}
       </p>
@@ -128,7 +129,7 @@ export function NearAccessKeyCard({
               className="wallet-interactive h-10 rounded-xl bg-white/10 text-[15px] font-medium text-white focus-visible:outline-2 focus-visible:outline-primary"
               onClick={onRevealPrivateKey}
             >
-              {t('privateKey')}
+              {t('nearAccessKey.privateKey')}
             </button>
           ) : null}
           {revealPhrase ? (
@@ -137,7 +138,7 @@ export function NearAccessKeyCard({
               className="wallet-interactive h-10 rounded-xl bg-white/10 text-[15px] font-medium text-white focus-visible:outline-2 focus-visible:outline-primary"
               onClick={onRevealPhrase}
             >
-              {t('seedPhrase')}
+              {t('nearAccessKey.seedPhrase')}
             </button>
           ) : null}
         </div>

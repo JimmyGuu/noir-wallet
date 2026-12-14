@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { WALLET_LOCALES } from '../../../../src/popup/i18n/locale.ts'
-import { onboardingMessages } from '../../../../src/popup/i18n/onboarding-messages.ts'
+import { WALLET_LOCALES } from '../../../../src/i18n/locale.ts'
+import { onboardingMessages } from '../../../../src/i18n/messages/onboarding.ts'
 import {
   isNearAccountNamePrefix,
   nearAccountNamePrefixValidation,

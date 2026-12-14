@@ -8,10 +8,10 @@ import { getAccountNameValidationError } from '@/core/wallet/account-name'
 import { getDefaultImportNetworkFamilies } from '@/core/wallet/account-network-selection'
 import { availableSoftwareAccountFamilies } from '@/popup/services/account-network-selection-client'
 import { AccountNetworkFamilyChoices } from '@/popup/components/account/AccountNetworkFamilyChoices'
-import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export function CreateWordCount() {
-  const { t } = useOnboardingTranslation()
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const {
     mnemonicWordCount,
@@ -28,25 +28,27 @@ export function CreateWordCount() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('createWallet')} showBack />
+      <PageHeader title={t('onboarding.createWallet')} showBack />
 
       <div className="page-content pt-6">
         <div className="mt-1">
           <OnboardingAccountNameField
             value={accountName}
             onChange={setAccountName}
-            label={t('firstAccountName')}
+            label={t('onboarding.firstAccountName')}
           />
         </div>
 
         <div className="mt-5 pb-2">
-          <p className="text-sm text-muted mb-3">{t('phraseLength')}</p>
-          <p className="mb-3 text-sm leading-relaxed text-muted">{t('phraseRestoresAccounts')}</p>
+          <p className="text-sm text-muted mb-3">{t('onboarding.phraseLength')}</p>
+          <p className="mb-3 text-sm leading-relaxed text-muted">
+            {t('onboarding.phraseRestoresAccounts')}
+          </p>
           <MnemonicWordCountSelector value={mnemonicWordCount} onChange={setMnemonicWordCount} />
         </div>
 
         <div className="mt-5 pb-5">
-          <h2 className="mb-2 text-sm text-muted">{t('networks')}</h2>
+          <h2 className="mb-2 text-sm text-muted">{t('onboarding.networks')}</h2>
           <AccountNetworkFamilyChoices
             availableFamilies={availableFamilies}
             selectedFamilies={selected}
@@ -64,7 +66,7 @@ export function CreateWordCount() {
           disabled={Boolean(accountNameError) || selected.length === 0}
           className="w-full h-[45px]"
         >
-          {t('continue')}
+          {t('onboarding.continue')}
         </Button>
       </div>
     </div>

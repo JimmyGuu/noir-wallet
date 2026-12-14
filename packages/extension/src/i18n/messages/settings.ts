@@ -1,10 +1,10 @@
-import type { MessageCatalog } from './messages'
+import type { MessageCatalog } from '../translator'
 
 export const settingsMessages = {
   settings: ['Settings', '설정', '設定'],
   general: ['General', '일반', '一般'],
   addressBook: ['Address Book', '주소록', '通訊錄'],
-  dappConnections: ['DApps Connection', '디앱 연결', 'DApp 連線'],
+  dappConnections: ['DApp Connections', '디앱 연결', 'DApp 連線'],
   securityPrivacy: ['Security & Privacy', '보안 및 개인정보 보호', '安全與隱私'],
   networks: ['Networks', '네트워크', '網路'],
   defaultEvmWallet: ['Default EVM Wallet', '기본 EVM 지갑', '預設 EVM 錢包'],

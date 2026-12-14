@@ -15,7 +15,7 @@ import {
   AccessKeyPhraseConfirm
 } from '@/popup/pages/near/access-keys/access-key-phrase-panels'
 import { rememberCreatedAccessKeyLabel } from '@/popup/pages/near/access-keys/access-key-labels'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 import {
   mlDsa65PublicKeyHash,
   NEAR_ML_DSA_65_PUBLIC_KEY_BYTES

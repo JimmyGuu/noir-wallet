@@ -9,9 +9,9 @@ import walletPrivateIcon from './lib/wallet-private-icon.json'
 import walletDesignIcons from './lib/wallet-design-icons.json'
 import './index.css'
 import { initializeRuntimeNetwork } from '@/lib/runtime-network'
-import { LocaleProvider } from './i18n'
-import { getBrowserWalletLocale, readLocalePreference } from './i18n/locale'
 import { WalletStartupRetry } from './components/ui/wallet-initializing'
+import { LocaleProvider } from '@/i18n'
+import { getBrowserWalletLocale, readLocalePreference } from '@/i18n/locale'
 
 // Navigation and action icons must remain available without the Iconify API.
 addCollection(walletUiIcons)
@@ -22,31 +22,29 @@ if (new URLSearchParams(window.location.search).get('surface') === 'side-panel')
   document.documentElement.dataset.surface = 'side-panel'
 }
 
-const browserLocale = getBrowserWalletLocale()
-const initialPreferenceReady = readLocalePreference().catch(() => 'browser' as const)
+async function loadApp() {
+  await initializeRuntimeNetwork()
+  return (await import('./App')).default
+}
 
-async function bootstrap(): Promise<void> {
-  const [initialPreference] = await Promise.all([
-    initialPreferenceReady,
-    initializeRuntimeNetwork()
+async function bootstrap() {
+  const [initialPreference, App] = await Promise.all([
+    readLocalePreference().catch(() => 'browser' as const),
+    loadApp().catch(error => {
+      console.error('[Popup] Initialization failed:', error)
+      return WalletStartupRetry
+    })
   ])
-  const { default: App } = await import('./App')
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      <LocaleProvider initialPreference={initialPreference} browserLocale={browserLocale}>
+      <LocaleProvider
+        initialPreference={initialPreference}
+        browserLocale={getBrowserWalletLocale()}
+      >
         <App />
       </LocaleProvider>
     </React.StrictMode>
   )
 }
 
-void bootstrap().catch(async error => {
-  console.error('[Popup] Initialization failed:', error)
-  const preference = await initialPreferenceReady
-  const locale = preference === 'browser' ? browserLocale : preference
-  ReactDOM.createRoot(document.getElementById('root')!).render(
-    <main lang={locale}>
-      <WalletStartupRetry />
-    </main>
-  )
-})
+void bootstrap()

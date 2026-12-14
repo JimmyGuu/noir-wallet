@@ -9,9 +9,7 @@ import { getNewPasswordValidationError, isNewPasswordValid } from '@/core/wallet
 import { classifyError } from '@/lib/errors'
 import { openModal } from '../../provider/ModalManager'
 import { TermsOfUse } from '../../pages/settings/TermsOfUse'
-import { useOnboardingTranslation } from '../onboarding/useOnboardingTranslation'
-import { useTranslation } from '@/popup/i18n'
-import { shellMessages } from '@/popup/i18n/shell-messages'
+import { useTranslation } from '@/i18n'
 
 type PasswordFormMode = 'create' | 'import' | 'change'
 
@@ -34,8 +32,7 @@ export function PasswordForm({
   onSubmit,
   onBack
 }: PasswordFormProps) {
-  const { t, locale, errorText } = useOnboardingTranslation()
-  const { t: shellText } = useTranslation(shellMessages, locale)
+  const { t } = useTranslation()
   const [currentPassword, setCurrentPassword] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -45,7 +42,7 @@ export function PasswordForm({
 
   const passwordError = password ? getNewPasswordValidationError(password) : null
   const passwordLength = { min: PASSWORD_POLICY.MIN_LENGTH, max: PASSWORD_POLICY.MAX_LENGTH }
-  const [termsPrefix, termsSuffix] = t('agreeToTerms').split('{terms}')
+  const [termsPrefix, termsSuffix] = t('onboarding.agreeToTerms').split('{terms}')
   const isValid =
     isNewPasswordValid(password) &&
     password === confirmPassword &&
@@ -88,28 +85,32 @@ export function PasswordForm({
           )}
 
           <PasswordInput
-            label={mode === 'change' ? 'New Password' : t('password')}
+            label={mode === 'change' ? 'New Password' : t('onboarding.password')}
             value={password}
             onChange={setPassword}
             placeholder={
-              mode === 'change' ? 'Enter new password' : t('passwordLength', passwordLength)
+              mode === 'change'
+                ? 'Enter new password'
+                : t('onboarding.passwordLength', passwordLength)
             }
-            error={passwordError ? errorText(passwordError, 'passwordInvalid') : undefined}
+            error={passwordError ?? undefined}
           />
 
           <PasswordStrength password={password} />
 
           <PasswordInput
-            label={t('confirmPassword')}
+            label={t('onboarding.confirmPassword')}
             value={confirmPassword}
             onChange={setConfirmPassword}
-            placeholder={t('confirmPasswordPlaceholder')}
+            placeholder={t('onboarding.confirmPasswordPlaceholder')}
             error={
-              (error && errorText(error, mode === 'import' ? 'importFailed' : 'createFailed')) ||
-              (confirmPassword && password !== confirmPassword ? t('passwordsMismatch') : undefined)
+              error ||
+              (confirmPassword && password !== confirmPassword
+                ? t('onboarding.passwordsMismatch')
+                : undefined)
             }
           />
-          <div className="text-xs text-muted">{t('passwordInstructions', passwordLength)}</div>
+          <div className="text-xs text-muted">{t('onboarding.passwordInstructions')}</div>
         </div>
       </div>
 
@@ -127,13 +128,13 @@ export function PasswordForm({
                     onClick={() =>
                       openModal({
                         showCloseButton: true,
-                        closeLabel: shellText('close'),
+                        closeLabel: t('common.close'),
                         body: () => <TermsOfUse embedded />
                       })
                     }
                     className="text-muted hover:text-foreground underline cursor-pointer"
                   >
-                    {t('termsOfUse')}
+                    {t('onboarding.termsOfUse')}
                   </button>
                   {termsSuffix}
                 </span>
@@ -146,7 +147,7 @@ export function PasswordForm({
           disabled={!isValid || isSubmitting}
           className="w-full h-[45px]"
         >
-          {isSubmitting ? t('processing') : submitText}
+          {isSubmitting ? t('onboarding.processing') : submitText}
         </Button>
       </div>
     </div>

@@ -5,7 +5,7 @@ import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { getFullZcashRecoveryBirthdayHeight } from '@/core/wallet/birthday-height'
 import { cn } from '@/lib/utils'
 import dayjs from '@/lib/dayjs'
-import { useOnboardingTranslation } from '../onboarding/useOnboardingTranslation'
+import { useTranslation } from '@/i18n'
 
 export type ZcashHistoryMode = 'new' | 'restore'
 export type ZcashRestoreMethod = 'date' | 'height'
@@ -33,20 +33,20 @@ export function ZcashHistoryFields({
   onSyncDateChange,
   onSyncHeightChange
 }: ZcashHistoryFieldsProps) {
-  const { t, locale } = useOnboardingTranslation()
+  const { t, locale } = useTranslation()
   const fullRecoveryHeight = getFullZcashRecoveryBirthdayHeight(DEFAULT_NETWORK)
 
   return (
     <>
       {!requireRestore && (
-        <div role="radiogroup" aria-label={t('zcashSetup')} className="space-y-2">
+        <div role="radiogroup" aria-label={t('onboarding.zcashSetup')} className="space-y-2">
           <HistoryChoice
-            title={t('newZcashAccount')}
+            title={t('onboarding.newZcashAccount')}
             selected={historyMode === 'new'}
             onSelect={() => onHistoryModeChange('new')}
           />
           <HistoryChoice
-            title={t('restoreZcashAccount')}
+            title={t('onboarding.restoreZcashAccount')}
             selected={historyMode === 'restore'}
             onSelect={() => onHistoryModeChange('restore')}
           />
@@ -57,17 +57,17 @@ export function ZcashHistoryFields({
         <div className={cn('space-y-3', !requireRestore && 'mt-4 border-t border-white/10 pt-4')}>
           <div
             role="radiogroup"
-            aria-label={t('zcashHistoryStart')}
+            aria-label={t('onboarding.zcashHistoryStart')}
             className="grid grid-cols-2 gap-2"
           >
             <RestoreMethodChoice
-              label={t('date')}
+              label={t('onboarding.date')}
               icon="lucide:calendar-days"
               selected={restoreMethod === 'date'}
               onSelect={() => onRestoreMethodChange('date')}
             />
             <RestoreMethodChoice
-              label={t('blockHeight')}
+              label={t('onboarding.blockHeight')}
               icon="lucide:blocks"
               selected={restoreMethod === 'height'}
               onSelect={() => onRestoreMethodChange('height')}
@@ -75,31 +75,33 @@ export function ZcashHistoryFields({
           </div>
           {restoreMethod === 'height' ? (
             <div>
-              <label className="mb-2 block text-sm text-muted">{t('blockHeight')}</label>
+              <label className="mb-2 block text-sm text-muted">{t('onboarding.blockHeight')}</label>
               <Input
                 type="text"
                 inputMode="numeric"
                 value={syncHeight}
                 onChange={event => onSyncHeightChange(event.target.value)}
-                placeholder={t('minimumHeight', {
+                placeholder={t('onboarding.minimumHeight', {
                   height: fullRecoveryHeight.toLocaleString(locale)
                 })}
-                aria-label={t('birthdayHeight')}
+                aria-label={t('onboarding.birthdayHeight')}
                 className="h-[45px] rounded-xl font-mono"
               />
             </div>
           ) : (
             <div>
-              <label className="mb-2 block text-sm text-muted">{t('recoveryStartDate')}</label>
+              <label className="mb-2 block text-sm text-muted">
+                {t('onboarding.recoveryStartDate')}
+              </label>
               <DatePicker
                 value={syncDate}
                 onChange={onSyncDateChange}
-                ariaLabel={t('firstTransactionDate')}
+                ariaLabel={t('onboarding.recoveryStartDate')}
                 minDate={dayjs(DEFAULT_NETWORK === 'mainnet' ? '2018-10-01' : '2018-01-01')}
-                placeholder={t('selectDate')}
+                placeholder={t('onboarding.selectDate')}
                 locale={locale === 'en' ? undefined : locale}
-                previousMonthLabel={t('previousMonth')}
-                nextMonthLabel={t('nextMonth')}
+                previousMonthLabel={t('onboarding.previousMonth')}
+                nextMonthLabel={t('onboarding.nextMonth')}
               />
             </div>
           )}

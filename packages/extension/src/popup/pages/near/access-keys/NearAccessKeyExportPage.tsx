@@ -6,8 +6,7 @@ import { PageHeader } from '@/popup/components/common/PageHeader'
 import { WalletPasswordField } from '@/popup/components/auth/WalletPasswordField'
 import { Button } from '@/popup/components/ui/button'
 import { ListSkeleton } from '@/popup/components/ui/skeleton'
-import { useTranslation } from '@/popup/i18n'
-import { nearAccessKeyMessages } from '@/popup/i18n/near-access-key-messages'
+import { useTranslation } from '@/i18n'
 import { useNavigate } from '@/popup/provider/Router'
 import {
   requestNearAccessKeyExport,
@@ -25,13 +24,13 @@ import { useNearAccessKeyRoute } from './use-near-access-key-route'
 export function NearAccessKeyExportPage() {
   const route = useNearAccessKeyRoute()
   const { key: locationKey } = useLocation()
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   if (!route.scope || !route.publicKey) {
     return (
       <div className="page-container">
-        <PageHeader title={t('exportPrivateKey')} showBack />
+        <PageHeader title={t('nearAccessKey.exportPrivateKey')} showBack />
         <div className="page-content">
-          <InlineError message={t('reopenToContinue')} />
+          <InlineError message={t('nearAccessKey.reopenToContinue')} />
         </div>
       </div>
     )
@@ -71,7 +70,7 @@ function NearAccessKeyExportSession({
   readonly network: ReturnType<typeof useNearAccessKeyRoute>['network']
 }) {
   const scope = { walletId, accountId }
-  const { t } = useTranslation(nearAccessKeyMessages)
+  const { t } = useTranslation()
   const { goBack } = useNavigate()
   const [gate, setGate] = useState<'loading' | 'ready' | 'read-only'>('loading')
   const [readOnlyNotice, setReadOnlyNotice] = useState<NearAccessKeyCopyKey | null>(null)
@@ -146,7 +145,7 @@ function NearAccessKeyExportSession({
     <div className="page-container">
       <CopyToast show={showToast} error={copyFailed} />
       <PageHeader
-        title={t('exportPrivateKey')}
+        title={t('nearAccessKey.exportPrivateKey')}
         showBack
         onBack={() => {
           clearRef.current()
@@ -155,17 +154,17 @@ function NearAccessKeyExportSession({
       />
       {expired ? (
         <div className="page-content">
-          <InlineError message={t('reopenToContinue')} />
+          <InlineError message={t('nearAccessKey.reopenToContinue')} />
         </div>
       ) : null}
       {!expired && gate === 'loading' ? (
         <div className="page-content">
-          <ListSkeleton rows={3} label={t('exportPrivateKey')} />
+          <ListSkeleton rows={3} label={t('nearAccessKey.exportPrivateKey')} />
         </div>
       ) : null}
       {!expired && gate === 'read-only' && readOnlyNotice ? (
         <div className="page-content">
-          <InlineError tone="muted" message={t(readOnlyNotice)} />
+          <InlineError tone="muted" message={t(`nearAccessKey.${readOnlyNotice}`)} />
         </div>
       ) : null}
       {!expired && gate === 'ready' && privateKey ? (
@@ -187,13 +186,13 @@ function NearAccessKeyExportSession({
           <div className="page-content space-y-4">
             <WalletPasswordField
               id="near-export-key-password"
-              label={t('walletPassword')}
+              label={t('nearAccessKey.walletPassword')}
               value={password}
               invalid={errorKey === 'incorrectPassword'}
               onChange={setPassword}
               onEnter={() => undefined}
             />
-            {errorKey ? <InlineError message={t(errorKey)} /> : null}
+            {errorKey ? <InlineError message={t(`nearAccessKey.${errorKey}`)} /> : null}
           </div>
           <div className="page-footer">
             <Button
@@ -202,7 +201,7 @@ function NearAccessKeyExportSession({
               disabled={password.length === 0}
               isLoading={busy}
             >
-              {t('revealPrivateKey')}
+              {t('nearAccessKey.revealPrivateKey')}
             </Button>
           </div>
         </form>
