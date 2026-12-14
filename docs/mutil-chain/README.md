@@ -60,7 +60,7 @@ Add a chain module by completing each step.
 2. Add `packages/extension/src/config/chains/{family}.ts` and register it on `CHAIN_CONFIGS` in `packages/extension/src/config/chains/index.ts`.
 3. Add the family name to `ChainFamily` in `packages/extension/src/core/chains/registry/capabilities.ts`.
 
-Keyring signing and derivation remain in the keyring Worker and the WASM package. Popup screens remain in the popup package.
+Keyring signing and derivation remain in the keyring Worker and the WASM package. Popup screens remain in `packages/extension/src/popup`.
 
 When that chain injects a provider, also complete each step below.
 
