@@ -156,22 +156,12 @@ export function createBackgroundSwapRuntime(deps: BackgroundRuntimeDependencies)
       initNear: () => context.multichainRuntime.nearTransactionMonitor?.init(),
       refreshProtocolAssets: catalog.refreshIntentsProtocolAssets,
       signedRecoveries: [
-        {
-          name: 'EVM',
-          recover: () =>
-            swapService.rheaSwapEvmSignatureCoordinator?.recoverSigned() ?? Promise.resolve(0)
-        },
-        {
-          name: 'Solana',
-          recover: () =>
-            context.multichainRuntime.rheaSwapSolanaCoordinator?.recoverSigned() ??
-            Promise.resolve(0)
-        },
-        {
-          name: 'NEAR',
-          recover: () =>
-            context.multichainRuntime.rheaSwapNearCoordinator?.recoverSigned() ?? Promise.resolve(0)
-        }
+        () => swapService.rheaSwapEvmSignatureCoordinator?.recoverSigned() ?? Promise.resolve(0),
+        () =>
+          context.multichainRuntime.rheaSwapSolanaCoordinator?.recoverSigned() ??
+          Promise.resolve(0),
+        () =>
+          context.multichainRuntime.rheaSwapNearCoordinator?.recoverSigned() ?? Promise.resolve(0)
       ]
     })
   }

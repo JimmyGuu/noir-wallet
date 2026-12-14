@@ -53,7 +53,6 @@ it('selects an enabled destination after the ZEC source loads without persisting
     enabledChains
   }
   assert.deepEqual(resolveSwapTokenSelection(input), { tokenIn: zec, tokenOut: null })
-  assert.equal(pickProvisionalSwapSource([zec]), zec)
   assert.equal(
     shouldWaitForSwapDestination({ loading: true, resolvedDestinationAssetId: null }),
     true
@@ -62,14 +61,6 @@ it('selects an enabled destination after the ZEC source loads without persisting
     resolveSwapTokenSelection({ ...input, tokens: [zec, eth], crossChainDestinationTokens: [eth] }),
     { tokenIn: zec, tokenOut: eth }
   )
-})
-
-it('shows the native source as soon as its catalog arrives, before wallet balances or the destination', () => {
-  const source = pickProvisionalSwapSource([
-    { ...usdc, isNative: false },
-    { ...eth, isNative: true }
-  ])
-  assert.equal(source?.assetId, eth.assetId)
 })
 
 it('does not default to an unopened NEAR network, even when its token is cached', () => {

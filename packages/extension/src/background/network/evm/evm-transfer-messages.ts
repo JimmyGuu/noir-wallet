@@ -98,6 +98,12 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
           sendResponse(result)
         })
         .catch(error => {
+          const rpcError =
+            error instanceof EvmRpcError
+              ? error
+              : error instanceof EvmTransactionError && error.cause instanceof EvmRpcError
+                ? error.cause
+                : null
           logger.warn(
             `[EVM Transfer] ${message.type} failed (${error instanceof Error ? error.name : 'UnknownError'})`
           )
@@ -105,15 +111,13 @@ export function createEvmTransferHandlers(options: EvmTransferMessageOptions) {
             operation: message.type,
             errorName: error instanceof Error ? error.name : 'UnknownError',
             errorMessage: error instanceof Error ? error.message : 'EVM transfer request failed',
-            ...(error instanceof EvmRpcError
-              ? { rpcErrorCode: error.code, rpcCode: error.rpcCode, rpcMethod: error.rpcMethod }
-              : error instanceof EvmTransactionError && error.rpcFailure
-                ? {
-                    rpcErrorCode: error.code,
-                    rpcCode: error.rpcFailure.code,
-                    rpcMethod: error.rpcFailure.method
-                  }
-                : {})
+            ...(rpcError
+              ? {
+                  rpcErrorCode: rpcError.code,
+                  rpcCode: rpcError.rpcCode,
+                  rpcMethod: rpcError.rpcMethod
+                }
+              : {})
           })
           sendResponse(runtimeFailure(mapEvmWalletRuntimeError(error, message.type)))
         })

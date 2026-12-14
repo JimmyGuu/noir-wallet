@@ -27,6 +27,7 @@ export interface NearIntentsQuoteRequest {
 export interface NearIntentsQuoteOptions {
   readonly viewer: NearIntentsViewer | null
   readonly signal?: AbortSignal
+  readonly accessToken?: string
 }
 
 export interface NearIntentsChallenge {

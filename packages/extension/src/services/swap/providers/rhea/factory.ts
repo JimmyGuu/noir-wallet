@@ -17,16 +17,21 @@ import {
 } from './service'
 import {
   getPrivateWithdrawAsset,
+  isPrivateQuotePurpose,
+  isRheaQuoteFundingScopeValid,
   parseRheaSwapQuoteRequest,
   rheaSwapReferral,
+  samePrivateWithdrawAsset,
+  sameQuotedAccount,
   toRheaSwapProtocolRequest,
+  type RheaSwapQuoteScope,
   type RheaSwapToken
 } from './index'
 import type { TransactionGraph } from '@/core/transactions/domain'
 import { readRheaSwapStoredString as readStoredString } from './pending-store'
 import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
-import { NOIR_SWAP_REFERRAL } from '@/services/clients/near-intents/constants'
+import { getRheaAccessTokens, NOIR_SWAP_REFERRAL } from '@/services/clients/near-intents/constants'
 import { RHEA_SWAP_TRANSACTION_MONITOR_ALARM } from './transaction-monitor'
 import type { FundingSource, QuoteBinding } from '@/types/wallet'
 import { safeBig } from '@/lib/big'
@@ -42,7 +47,8 @@ export async function readRheaZcashTransferDeadline(
   binding: QuoteBinding | undefined,
   to: string | undefined,
   amount: string | undefined,
-  fundingSource: FundingSource | undefined
+  fundingSource: FundingSource | undefined,
+  from?: string
 ): Promise<number | undefined> {
   if (binding?.provider !== 'rhea-cross-chain-dex') return undefined
   const service = createBackgroundRheaSwapService()
@@ -55,6 +61,7 @@ export async function readRheaZcashTransferDeadline(
   }
   return service.readZcashTransferDeadline(binding.quoteHandle, {
     executionId: binding.executionId,
+    from,
     to,
     amountZats: amountZats.toFixed(0),
     fundingSource
@@ -161,6 +168,32 @@ function parseStoredRequest(value: unknown): QuoteRequest {
   return normalized
 }
 
+function parseStoredQuoteScope(
+  value: unknown,
+  fromChain: QuoteRequest['fromChain']
+): RheaSwapQuoteScope | undefined {
+  if (value === undefined) return undefined
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some(
+      key => !['walletId', 'accountId', 'purpose', 'zcashFundingSource'].includes(key)
+    ) ||
+    typeof value.walletId !== 'string' ||
+    typeof value.accountId !== 'string' ||
+    (value.purpose !== undefined && !isPrivateQuotePurpose(value.purpose)) ||
+    !isRheaQuoteFundingScopeValid(fromChain, value.purpose, value.zcashFundingSource)
+  ) {
+    throw new Error('Stored Private Swap scope is invalid')
+  }
+  const { purpose, zcashFundingSource } = value
+  return Object.freeze({
+    walletId: readStoredString(value.walletId, 'Private Swap wallet ID', 160),
+    accountId: readStoredString(value.accountId, 'Private Swap Account ID', 160),
+    ...(purpose === undefined ? {} : { purpose }),
+    ...(zcashFundingSource === undefined ? {} : { zcashFundingSource })
+  })
+}
+
 function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
   if (!isRecord(value)) throw new Error('Stored RHEA Swap quote session is invalid')
   const allowed = new Set([
@@ -189,46 +222,9 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
     throw new Error('Stored RHEA Swap quote session metadata is invalid')
   }
   const request = parseStoredRequest(value.request)
-  const privateSwapScope = value.privateSwapScope
-  if (
-    privateSwapScope !== undefined &&
-    (!isRecord(privateSwapScope) ||
-      Object.keys(privateSwapScope).some(
-        key => !['walletId', 'accountId', 'purpose', 'zcashFundingSource'].includes(key)
-      ) ||
-      typeof privateSwapScope.walletId !== 'string' ||
-      typeof privateSwapScope.accountId !== 'string' ||
-      (privateSwapScope.zcashFundingSource !== undefined &&
-        ((privateSwapScope.purpose !== 'wallet-swap' &&
-          privateSwapScope.purpose !== 'private-swap') ||
-          request.fromChain !== 'zcash' ||
-          (privateSwapScope.zcashFundingSource !== 'transparent' &&
-            privateSwapScope.zcashFundingSource !== 'shielded'))) ||
-      (privateSwapScope.purpose === 'private-swap' &&
-        request.fromChain === 'zcash' &&
-        privateSwapScope.zcashFundingSource !== 'shielded') ||
-      (privateSwapScope.purpose === 'wallet-swap' &&
-        request.fromChain === 'zcash' &&
-        request.sender.startsWith('u1') &&
-        privateSwapScope.zcashFundingSource !== 'shielded') ||
-      (privateSwapScope.purpose !== undefined &&
-        privateSwapScope.purpose !== 'wallet-swap' &&
-        privateSwapScope.purpose !== 'public-cross-chain-send' &&
-        privateSwapScope.purpose !== 'confidential-funding' &&
-        privateSwapScope.purpose !== 'private-swap' &&
-        privateSwapScope.purpose !== 'private-transfer' &&
-        privateSwapScope.purpose !== 'private-cross-chain-send' &&
-        privateSwapScope.purpose !== 'private-cross-chain-withdraw' &&
-        privateSwapScope.purpose !== 'private-dapp-transfer' &&
-        privateSwapScope.purpose !== 'public-private-move' &&
-        privateSwapScope.purpose !== 'public-private-send'))
-  ) {
-    throw new Error('Stored Private Swap scope is invalid')
-  }
+  const privateSwapScope = parseStoredQuoteScope(value.privateSwapScope, request.fromChain)
   const referral = request.extensions?.referral
-  const expectedReferral = rheaSwapReferral(
-    privateSwapScope?.purpose as Parameters<typeof rheaSwapReferral>[0]
-  )
+  const expectedReferral = rheaSwapReferral(privateSwapScope?.purpose)
   if (referral !== expectedReferral && referral !== NOIR_SWAP_REFERRAL) {
     throw new Error('Stored RHEA Swap referral does not match its route')
   }
@@ -238,16 +234,18 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
   if (value.build !== undefined) {
     if (!isRecord(value.build)) throw new Error('Stored RHEA Swap build is invalid')
     const keys = Object.keys(value.build)
+    const walletGasLimit = value.build.walletGasLimit
     if (
-      keys.length !== 3 ||
-      !keys.includes('executionId') ||
-      !keys.includes('request') ||
-      !keys.includes('raw') ||
+      keys.some(key => !['executionId', 'request', 'raw', 'walletGasLimit'].includes(key)) ||
       typeof value.build.executionId !== 'string' ||
       value.build.executionId.length === 0 ||
       value.build.executionId.length > 160 ||
       !isRecord(value.build.request) ||
-      !isRecord(value.build.raw)
+      !isRecord(value.build.raw) ||
+      (walletGasLimit !== undefined &&
+        (typeof walletGasLimit !== 'string' ||
+          !/^[1-9]\d{0,19}$/.test(walletGasLimit) ||
+          BigInt(walletGasLimit) >= 2n ** 64n))
     ) {
       throw new Error('Stored RHEA Swap build metadata is invalid')
     }
@@ -257,7 +255,8 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
     build = Object.freeze({
       executionId: value.build.executionId,
       request: buildRequest,
-      raw: buildRaw
+      raw: buildRaw,
+      ...(walletGasLimit === undefined ? {} : { walletGasLimit })
     })
   }
   let submission: RheaSwapQuoteSessionRecord['submission']
@@ -323,36 +322,7 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
     schemaVersion: 1,
     quoteHandle: value.quoteHandle,
     request,
-    ...(privateSwapScope === undefined
-      ? {}
-      : {
-          privateSwapScope: Object.freeze({
-            walletId: readStoredString(privateSwapScope.walletId, 'Private Swap wallet ID', 160),
-            accountId: readStoredString(privateSwapScope.accountId, 'Private Swap Account ID', 160),
-            ...(privateSwapScope.zcashFundingSource === undefined
-              ? {}
-              : {
-                  zcashFundingSource: privateSwapScope.zcashFundingSource as
-                    | 'transparent'
-                    | 'shielded'
-                }),
-            ...(privateSwapScope.purpose === undefined
-              ? {}
-              : {
-                  purpose: privateSwapScope.purpose as
-                    | 'wallet-swap'
-                    | 'public-cross-chain-send'
-                    | 'confidential-funding'
-                    | 'private-swap'
-                    | 'private-transfer'
-                    | 'private-cross-chain-send'
-                    | 'private-cross-chain-withdraw'
-                    | 'private-dapp-transfer'
-                    | 'public-private-move'
-                    | 'public-private-send'
-                })
-          })
-        }),
+    ...(privateSwapScope === undefined ? {} : { privateSwapScope }),
     quoteRaw,
     receivedAt: value.receivedAt as number,
     expiresAt: value.expiresAt as number | null,
@@ -378,8 +348,8 @@ export class ChromeRheaSwapQuoteStore implements RheaSwapQuoteSessionStore {
         if (record.submission && record.submission.reportStatus !== 'reported') {
           handles.push(record.quoteHandle)
         }
-      } catch {
-        console.warn('[RHEA Swap Monitor] Invalid persisted quote session', { key })
+      } catch (error) {
+        console.error(error)
       }
     }
     return handles
@@ -427,7 +397,8 @@ export class ChromeRheaSwapQuoteStore implements RheaSwapQuoteSessionStore {
       if (!key.startsWith(RECORD_PREFIX) || key === this.key(parsed.quoteHandle)) continue
       try {
         existing.push({ key, record: parseStoredRecord(value) })
-      } catch {
+      } catch (error) {
+        console.error(error)
         corruptKeys.push(key)
       }
     }
@@ -512,13 +483,17 @@ export async function recoverRheaWithdrawActivity(
     request.toChain !== binding.destination.protocolChainId ||
     request.sender.toLowerCase() !== binding.sender.toLowerCase() ||
     request.sender.toLowerCase() !== intent?.sender?.address.toLowerCase() ||
-    request.recipient?.toLowerCase() !== binding.destination.recipient.toLowerCase() ||
+    !sameQuotedAccount(request.recipient ?? '', binding.destination.recipient, request.toChain) ||
     request.amountIn !== binding.originAmountRaw ||
     (isCrossChainWithdraw
-      ? getPrivateWithdrawAsset(request.fromChain, request.tokenIn)?.id !==
-          binding.origin.assetId ||
-        getPrivateWithdrawAsset(request.toChain, request.tokenOut)?.id !==
-          binding.destination.assetId
+      ? !samePrivateWithdrawAsset(
+          binding.origin.assetId,
+          getPrivateWithdrawAsset(request.fromChain, request.tokenIn)?.id
+        ) ||
+        !samePrivateWithdrawAsset(
+          binding.destination.assetId,
+          getPrivateWithdrawAsset(request.toChain, request.tokenOut)?.id
+        )
       : request.tokenIn.address.toLowerCase() !== request.tokenOut.address.toLowerCase() ||
         request.sender.toLowerCase() === binding.destination.recipient.toLowerCase())
   ) {
@@ -543,29 +518,27 @@ export function createBackgroundRheaSwapService(
   resolvePrivateWithdrawRefundAddress?: ResolvePrivateWithdrawRefundAddress
 ): RheaSwapService | null {
   if (service !== undefined) return service
-  const accessToken = __RHEA_SWAP_ACCESS_TOKEN__.trim()
-  if (!accessToken) {
+  const accessTokens = getRheaAccessTokens()
+  if (!accessTokens.swap) {
     service = null
     return service
   }
   const client = new RheaSwapCatalogClient({
-    apiKey: accessToken,
+    accessTokens,
     timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-    ...{
-      publicConfidentialTransfer: new PublicConfidentialTransfer(
-        new ConfidentialFundingApi('', accessToken),
-        async input =>
-          (
-            await import('@/services/swap/providers/near-intents/status')
-          ).queryNearIntentsOrderStatus(input),
-        undefined,
-        async (...input) =>
-          (
-            await import('@/services/swap/providers/near-intents/status')
-          ).resolveZcashNearIntentsViewer(...input),
-        resolvePrivateWithdrawRefundAddress
-      )
-    }
+    publicConfidentialTransfer: new PublicConfidentialTransfer(
+      new ConfidentialFundingApi('', accessTokens),
+      async input =>
+        (await import('@/services/swap/providers/near-intents/status')).queryNearIntentsOrderStatus(
+          input
+        ),
+      undefined,
+      async (...input) =>
+        (
+          await import('@/services/swap/providers/near-intents/status')
+        ).resolveZcashNearIntentsViewer(...input),
+      resolvePrivateWithdrawRefundAddress
+    )
   })
   service = new RheaSwapService(client, new ChromeRheaSwapQuoteStore())
   return service

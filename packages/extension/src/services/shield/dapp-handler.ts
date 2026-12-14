@@ -1,4 +1,11 @@
 import type { Network } from '@/types'
+import { ZEC_DECIMALS } from '@/config/wallet'
+import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
+import { ZcashFeeQuoteExpiredError } from '@/core/zcash/transfer-result'
+import type {
+  ExternalShieldDepositScope as ShieldScope,
+  ReviewedShieldZcashDeposit
+} from '@/core/transactions/confidential-funding/confidential-external-deposit'
 import { isAddress } from 'viem'
 import type { ConfidentialFundingCoordinator } from './providers/near-confidential/coordinator'
 import { ShieldProviderError } from '@/core/dapp/shield-provider'
@@ -13,12 +20,6 @@ const CATALOG_KEYS = new Set([
   'sourceChainId',
   'destinationChainId'
 ])
-
-type ShieldScope = Readonly<{
-  network: Network
-  keyDomainId: string
-  accountId: string
-}>
 
 /**
  * Imported private-key accounts live in Storage V2 and clear the retained
@@ -52,11 +53,14 @@ function readParams(params: unknown): Record<string, unknown> {
   return params as Record<string, unknown>
 }
 
-function requireLayerOnly(params: unknown, label: string): void {
+function requireBalanceRefreshParams(params: unknown): void {
   const record = readParams(params)
   const keys = Object.keys(record)
   if (keys.length !== 1 || record.layer !== NEAR_CONFIDENTIAL_LAYER) {
-    throw new ShieldProviderError(-32602, `${label} requires layer "near-confidential".`)
+    throw new ShieldProviderError(
+      -32602,
+      'Shield balance refresh requires layer "near-confidential".'
+    )
   }
 }
 
@@ -254,6 +258,21 @@ function requireCatalogQuery(params: unknown): void {
 
 type ShieldApprovalAction = 'shieldReceive' | 'shieldTransfer'
 
+function shieldDepositFee(payment: ReviewedShieldZcashDeposit) {
+  return {
+    networkFee: formatBaseUnitDecimalAmount(payment.feeZats, ZEC_DECIMALS),
+    networkFeeExpiresAt: String(payment.submissionDeadline)
+  }
+}
+
+export interface ShieldDepositApproval {
+  refresh(): Promise<ReturnType<typeof shieldDepositFee>>
+  confirm(
+    displayedFee: string,
+    assertActive: () => void
+  ): Promise<ReturnType<typeof shieldDepositFee> | undefined>
+}
+
 function requireShieldOrigin(origin: string | undefined): string {
   if (typeof origin !== 'string' || origin.length === 0 || origin.length > 2048) {
     throw new ShieldProviderError(4100, 'This site is not authorized for Shield.')
@@ -341,7 +360,8 @@ export async function handleShieldDAppRequest(input: {
   readonly readAuthorizationRevision?: ReadShieldAuthorizationRevision
   readonly requestApproval?: (
     action: ShieldApprovalAction,
-    summary: Readonly<Record<string, string>>
+    summary: Readonly<Record<string, string>>,
+    options?: { readonly shieldDeposit?: ShieldDepositApproval }
   ) => Promise<boolean>
 }): Promise<
   Readonly<
@@ -416,10 +436,10 @@ export async function handleShieldDAppRequest(input: {
     throw new ShieldProviderError(-32602, 'Shield quote requires action "receive" or "transfer".')
   }
   if (input.method === 'shield_refreshBalances') {
-    requireLayerOnly(input.params, 'Shield balance refresh')
+    requireBalanceRefreshParams(input.params)
     const { scope } = await requireConnectedShieldSite(site)
     // Connect no longer creates the confidential session, so the first balance read does.
-    const balances = await coordinator.refreshShieldDappBalances(scope, true)
+    const balances = await coordinator.refreshShieldDappBalances(scope)
     return Object.freeze({ layer: NEAR_CONFIDENTIAL_LAYER, balances })
   }
   if (
@@ -470,6 +490,7 @@ const SHIELD_APPROVAL_FIELDS = [
   'feeBps',
   'networkFee',
   'networkFeeSymbol',
+  'networkFeeExpiresAt',
   'destinationAddress',
   'destinationChainName',
   'destinationSymbol',
@@ -497,7 +518,8 @@ interface ShieldOperationRequest extends AuthorizedShieldSite {
   readonly coordinator: ConfidentialFundingCoordinator
   readonly requestApproval?: (
     action: ShieldApprovalAction,
-    summary: Readonly<Record<string, string>>
+    summary: Readonly<Record<string, string>>,
+    options?: { readonly shieldDeposit?: ShieldDepositApproval }
   ) => Promise<boolean>
   readonly verifySite: () => Promise<AuthorizedShieldSite>
 }
@@ -533,28 +555,65 @@ async function confirmApprovedShieldPlan(
 
 async function approveExternalShieldReceive(
   input: ShieldOperationRequest,
-  prepared: Readonly<{ planId: string }>
+  prepared: Readonly<{ planId: string; payloadFingerprint: string }>
 ): Promise<ShieldDappOperationReport> {
-  const coordinator = input.coordinator
   if (!input.requestApproval) {
     throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
   }
-  let approved = false
-  try {
-    approved = await input.requestApproval('shieldReceive', shieldApprovalSummary(prepared))
-  } catch {
-    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
-  }
-  if (!approved) {
-    throw new ShieldProviderError(4001, 'The Shield receive was rejected.')
-  }
-  const current = await input.verifySite()
-  assertSameShieldAuthorization(input, current)
-  return coordinator.submitShieldDappZcashReceive({
-    ...current,
+  const order = {
+    scope: input.scope,
     operationId: prepared.planId,
-    verifySite: async () => assertSameShieldAuthorization(input, await input.verifySite())
-  })
+    payloadFingerprint: prepared.payloadFingerprint
+  }
+  const initial = await input.coordinator.quoteShieldDappZcashReceive(order)
+  let open = true
+  let submission: Promise<ShieldDappOperationReport> | undefined
+  const verify = async (assertActive?: () => void) => {
+    await input.verifySite()
+    if (!open) throw new ShieldProviderError(4001, 'The Shield receive was rejected.')
+    assertActive?.()
+  }
+  const renew = async (assertActive?: () => void) => {
+    await verify(assertActive)
+    const payment = await input.coordinator.quoteShieldDappZcashReceive(order, initial)
+    await verify(assertActive)
+    return payment
+  }
+  const shieldDeposit: ShieldDepositApproval = {
+    refresh: async () => shieldDepositFee(await renew()),
+    confirm: async (displayedFee, assertActive) => {
+      const verifySite = () => verify(assertActive)
+      await verifySite()
+      if (!submission) {
+        const payment = await renew(assertActive)
+        const fee = shieldDepositFee(payment)
+        if (fee.networkFee !== displayedFee) return fee
+        submission ??= input.coordinator.submitShieldDappZcashReceive({ payment, verifySite })
+      }
+      const attempt = submission
+      try {
+        await attempt
+        return undefined
+      } catch (error) {
+        if (!(error instanceof ZcashFeeQuoteExpiredError)) throw error
+        if (submission === attempt) submission = undefined
+        return shieldDepositFee(await renew(assertActive))
+      }
+    }
+  }
+  await verify()
+  try {
+    const approved = await input.requestApproval(
+      'shieldReceive',
+      shieldApprovalSummary({ ...prepared, ...shieldDepositFee(initial), networkFeeSymbol: 'ZEC' }),
+      { shieldDeposit }
+    )
+    if (!approved) throw new ShieldProviderError(4001, 'The Shield receive was rejected.')
+    if (!submission) throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
+    return await submission
+  } finally {
+    open = false
+  }
 }
 
 async function receiveShield(input: ShieldOperationRequest): Promise<ShieldDappOperationReport> {

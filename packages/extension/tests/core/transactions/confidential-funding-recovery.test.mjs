@@ -1,9 +1,12 @@
-import '../services/install-build-defines.ts'
+import '../services/install-build-defines'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { ConfidentialFundingCoordinator } from '../../../src/services/shield/providers/near-confidential/coordinator'
-import { NearIntentsStatusClient } from '../../../src/services/swap/providers/near-intents/status/client'
+import {
+  NearIntentsStatusClient,
+  OneClickAuthorizationRequired
+} from '../../../src/services/swap/providers/near-intents/status/client'
 import { ConfidentialFundingApiError } from '../../../src/services/clients/near-intents/private/client'
 import { serializeConfidentialFundingPlan } from '../../../src/services/shield/providers/near-confidential/store'
 import {
@@ -34,6 +37,13 @@ const peaAddress = '0x2222222222222222222222222222222222222222'
 const now = 1_000
 const shieldSite = 'https://shield.example.test'
 const shieldAuthorization = { origin: shieldSite, revision: 7 }
+const transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+const unified =
+  'u1nvgt6yr35mhc9wdf4wckvl38476vqy96dx3cwkfdwy4jet9300l5v8l2yg27ql7w9qwm0lf8kncnj9nus4mgete06j3cu3mhrqvstg6swvdya6xgzwhh6a9xxdhxkavvvmztqeuaurjtqfk3dzetuzgnu0zjvmdpe8ehvj53sy6yhzxj'
+const bonsai =
+  'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
+const testnetBonsai =
+  'tutest1fqaahaf63yv5vu3w6kg3jp0u49cq3uhnc0qz98tqr3zal8adanpzgeqqum6907rcn90rnhpwe6gr9tsvnuh2utst'
 
 function ownerOrder(depositAddress, walletAddress = signerId) {
   return {
@@ -453,6 +463,8 @@ function directPreparationHarness(
   const state = {
     now: 1_000,
     signatures: 0,
+    orderSignatures: 0,
+    orderAuthorized: false,
     preparedDeposits: 0,
     allowSigning: false,
     hardware: false,
@@ -467,6 +479,9 @@ function directPreparationHarness(
     settlementStatus: undefined,
     nearIntentsStatuses: [],
     nearIntentsStatusRequests: 0,
+    oneClickStatuses: [],
+    oneClickStatusRequests: 0,
+    beforeStatus: undefined,
     submitError: null,
     submissions: 0,
     lastQuoteAmountRaw: undefined,
@@ -550,6 +565,12 @@ function directPreparationHarness(
       return { rawTransaction: '0xdeadbeef', transactionHash: settlementHash(0) }
     },
     cancelTransaction: async () => {},
+    signHardwarePersonalMessage: async input => {
+      await input.hardwareReview.validate()
+      expect(input.hardwareReview.purpose).toBe('confidential-order-status')
+      state.orderSignatures += 1
+      return new Uint8Array(65)
+    },
     signMessage: async input => {
       state.signatures += 1
       state.signingChains.push(input.chainId)
@@ -647,7 +668,22 @@ function directPreparationHarness(
     getNativeZecActiveAccount,
     readShieldAuthorizationRevision,
     api,
-    queryNearIntentsOrderStatus: async () => ownerStatus(await api.getStatus()),
+    authorizeNearIntentsOrderOwner: async (account, sign) => {
+      expect(account.viewer.walletAddress).toBe(signerId)
+      await sign({ message: 'order status', expiresAt: state.now + 60_000 })
+      state.orderAuthorized = true
+    },
+    queryNearIntentsOrderStatus: async ({ requireAuthorization }) => {
+      if (state.hardware && !state.orderAuthorized) {
+        if (requireAuthorization) throw new OneClickAuthorizationRequired()
+        return null
+      }
+      state.beforeStatus?.()
+      state.oneClickStatusRequests += 1
+      const status = state.oneClickStatuses.shift() ?? state.settlementStatus
+      if (status instanceof Error) throw status
+      return ownerStatus(status ?? { status: 'PROCESSING' })
+    },
     store,
     signer,
     repository,
@@ -697,8 +733,17 @@ function directPreparationHarness(
     state,
     plans,
     request,
-    swapDestinationAssetId,
-    swapDestinationProtocolId,
+    swapRequest: {
+      ...request('60'),
+      operation: 'swap',
+      destinationDomain: 'shield',
+      destination: {
+        chainId: 'eip155:1',
+        chainName: 'eth',
+        assetId: swapDestinationAssetId,
+        protocolAssetId: swapDestinationProtocolId
+      }
+    },
     zcashAssetId,
     zcashProtocolId
   }
@@ -1080,7 +1125,35 @@ test.describe('confidential funding persisted recovery', () => {
       expect(harness.state.submissions).toBe(0)
     })
   }
+  test('authorizes Ledger Shield swaps and resumes a signed order without another intent signature', async () => {
+    const harness = directPreparationHarness()
+    harness.state.hardware = true
+    harness.state.allowSigning = true
+    harness.state.oneClickStatuses.push({ status: 'PENDING_DEPOSIT' })
+    const review = await harness.coordinator.prepare(harness.swapRequest)
+    const signed = await harness.coordinator.confirm(review.planId, review.payloadFingerprint)
+    const first = await harness.coordinator.continuePlan(review.planId)
+    expect(first.phase).toBe('processing')
+    expect(harness.state.submissions).toBe(1)
+    expect(harness.state.orderSignatures).toBe(1)
 
+    harness.state.orderAuthorized = false
+    harness.plans.set(review.planId, signed)
+    const restarted = harness.restart()
+    await expect(restarted.continuePlan(review.planId)).resolves.toMatchObject({
+      phase: 'needs-auth',
+      resumePhase: 'submitting'
+    })
+    expect(harness.state.orderSignatures).toBe(1)
+    expect(harness.state.submissions).toBe(1)
+    await restarted.confirm(review.planId, review.payloadFingerprint)
+    await expect(restarted.continuePlan(review.planId)).resolves.toMatchObject({
+      phase: 'processing'
+    })
+    expect(harness.state.orderSignatures).toBe(2)
+    expect(harness.state.signatures).toBe(1)
+    expect(harness.state.submissions).toBe(1)
+  })
   test('waits for a user before resuming an unsigned hardware Shield intent', async () => {
     const h = directPreparationHarness()
     h.state.hardware = true
@@ -1176,14 +1249,12 @@ test.describe('confidential funding persisted recovery', () => {
   })
 
   test('binds Confidential ZEC Move to the current account native receive address and reviewed purpose', async () => {
-    const transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
-    const unified =
-      'u1nvgt6yr35mhc9wdf4wckvl38476vqy96dx3cwkfdwy4jet9300l5v8l2yg27ql7w9qwm0lf8kncnj9nus4mgete06j3cu3mhrqvstg6swvdya6xgzwhh6a9xxdhxkavvvmztqeuaurjtqfk3dzetuzgnu0zjvmdpe8ehvj53sy6yhzxj'
     let active = {
       network: 'mainnet',
       walletId: scope.keyDomainId,
       accountId: scope.accountId,
-      refundAddresses: [transparent, unified]
+      refundAddresses: [transparent, unified],
+      bonsaiReceiveAddress: bonsai
     }
     const h = directPreparationHarness(undefined, () => active)
     const zec = {
@@ -1202,6 +1273,8 @@ test.describe('confidential funding persisted recovery', () => {
     }
     for (const invalid of [
       { externalRecipient: signerId },
+      { externalRecipient: bonsai },
+      { externalRecipient: bonsai, purpose: 'same-asset-zec-swap' },
       { accountId: 'account:other' },
       { destination: h.request('10').destination },
       { purpose: 'send' }
@@ -1210,6 +1283,9 @@ test.describe('confidential funding persisted recovery', () => {
         'ZEC transfers must use a receive address from the current account'
       )
     }
+    await expect(
+      h.coordinator.prepare({ ...request, purpose: 'same-asset-zec-swap' })
+    ).rejects.toThrow('unified receive address')
     expect(h.state.quoteCalls).toHaveLength(0)
     for (const recipient of [transparent, unified]) {
       const purpose = recipient === unified ? 'same-asset-zec-swap' : 'move'
@@ -1320,7 +1396,7 @@ test.describe('confidential funding persisted recovery', () => {
   })
 
   test('binds a Confidential swap withdrawal to the current account native ZEC recipient', async () => {
-    const recipient = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+    const recipient = transparent
     let active = {
       network: 'mainnet',
       walletId: scope.keyDomainId,
@@ -1414,6 +1490,87 @@ test.describe('confidential funding persisted recovery', () => {
     })
   })
 
+  test('binds native ZEC swap quotes and persisted approvals to the selected Shield or Bonsai recipient', async () => {
+    for (const recipient of [unified, bonsai]) {
+      const active = {
+        network: 'mainnet',
+        walletId: scope.keyDomainId,
+        accountId: scope.accountId,
+        refundAddresses: [transparent, unified]
+      }
+      let bonsaiReceiveAddress
+      const h = directPreparationHarness(undefined, () => ({ ...active, bonsaiReceiveAddress }))
+      const request = {
+        ...h.request('50'),
+        purpose: 'native-zec-swap',
+        destinationDomain: 'public',
+        destination: {
+          chainId: ZCASH_CHAIN_IDS.mainnet,
+          chainName: 'zec',
+          assetId: h.zcashAssetId,
+          protocolAssetId: h.zcashProtocolId
+        },
+        externalRecipient: recipient
+      }
+      if (recipient === bonsai) {
+        await expect(h.coordinator.preview(request)).rejects.toThrow('current account')
+        bonsaiReceiveAddress = testnetBonsai
+        await expect(
+          h.coordinator.prepare({ ...request, externalRecipient: testnetBonsai })
+        ).rejects.toThrow('current account')
+        expect(h.state.quoteCalls).toHaveLength(0)
+        bonsaiReceiveAddress = bonsai
+        await expect(h.coordinator.prepare({ ...request, purpose: undefined })).rejects.toThrow(
+          'request is invalid'
+        )
+      }
+      await h.coordinator.preview(request)
+      expect(h.state.lastQuoteRequest).toMatchObject({ recipient, dry: true })
+      const client = createConfidentialFundingClient(async message => ({
+        result:
+          message.type === 'PREPARE_CONFIDENTIAL_FUNDING'
+            ? await h.coordinator.prepare(message.request)
+            : await h.restart().getPlan(message.planId)
+      }))
+      const review = await client.prepare(request)
+      expect(review.destinationAddress).toBe(recipient)
+      expect(h.state.lastQuoteRequest).toMatchObject({ recipient, dry: false })
+      expect(await client.get(review.planId)).toMatchObject({
+        externalRecipient: recipient,
+        destination: { address: recipient }
+      })
+      if (recipient === bonsai) {
+        bonsaiReceiveAddress = undefined
+        await expect(h.restart().confirm(review.planId, review.payloadFingerprint)).rejects.toThrow(
+          'current account'
+        )
+        expect(h.state.signatures).toBe(0)
+        bonsaiReceiveAddress = bonsai
+      }
+      h.state.allowSigning = true
+      const restarted = h.restart()
+      if (recipient === bonsai) {
+        h.state.settlementStatus = { status: 'PENDING_DEPOSIT' }
+        h.state.beforeStatus = () => {
+          bonsaiReceiveAddress = undefined
+          h.state.beforeStatus = undefined
+        }
+      }
+      const plan = await restarted.confirm(review.planId, review.payloadFingerprint)
+      expect(plan.frozenRequest).toMatchObject({
+        mode: 'SWAP',
+        withdraws: [{ destination_address: recipient }]
+      })
+      if (recipient === bonsai) {
+        await restarted.continuePlan(review.planId)
+        expect(h.state.submissions).toBe(0)
+        bonsaiReceiveAddress = bonsai
+        await restarted.continuePlan(review.planId)
+        expect(h.state.submissions).toBe(1)
+      }
+    }
+  })
+
   test('quotes a Confidential ZEC to EVM swap and an EVM to Confidential ZEC swap', async () => {
     const h = directPreparationHarness([
       { assetId: 'nep141:eth.omft.near', blockchain: 'eth', decimals: 18 },
@@ -1489,18 +1646,7 @@ test.describe('confidential funding persisted recovery', () => {
       recipientType: 'DESTINATION_CHAIN'
     })
 
-    const swap = {
-      ...send,
-      operation: 'swap',
-      destinationDomain: 'shield',
-      destination: {
-        chainId: 'eip155:1',
-        chainName: 'eth',
-        assetId: h.swapDestinationAssetId,
-        protocolAssetId: h.swapDestinationProtocolId
-      }
-    }
-    await h.coordinator.preview(swap)
+    await h.coordinator.preview(h.swapRequest)
     expect(h.state.lastQuoteRequest).toMatchObject({
       dry: true,
       recipientType: 'CONFIDENTIAL_INTENTS',
@@ -1679,17 +1825,7 @@ test.describe('confidential funding persisted recovery', () => {
 
   test('binds a Shield swap preview and reserves its source balance', async () => {
     const h = directPreparationHarness()
-    const request = {
-      ...h.request('60'),
-      operation: 'swap',
-      destinationDomain: 'shield',
-      destination: {
-        chainId: 'eip155:1',
-        chainName: 'eth',
-        assetId: h.swapDestinationAssetId,
-        protocolAssetId: h.swapDestinationProtocolId
-      }
-    }
+    const request = h.swapRequest
     const review = await h.coordinator.prepare(request)
     expect(review).toMatchObject({
       operation: 'swap',
@@ -1705,7 +1841,7 @@ test.describe('confidential funding persisted recovery', () => {
     expect(stored.swapQuote.quoteRequest).toMatchObject({
       dry: false,
       originAsset: request.source.protocolAssetId,
-      destinationAsset: h.swapDestinationProtocolId,
+      destinationAsset: request.destination.protocolAssetId,
       recipientType: 'CONFIDENTIAL_INTENTS',
       refundType: 'CONFIDENTIAL_INTENTS',
       recipient: signerId,
@@ -1771,18 +1907,7 @@ test.describe('confidential funding persisted recovery', () => {
 
   test('uses the reviewed formal Shield swap quote without repricing at confirmation', async () => {
     const h = directPreparationHarness()
-    const request = {
-      ...h.request('60'),
-      operation: 'swap',
-      destinationDomain: 'shield',
-      destination: {
-        chainId: 'eip155:1',
-        chainName: 'eth',
-        assetId: h.swapDestinationAssetId,
-        protocolAssetId: h.swapDestinationProtocolId
-      }
-    }
-    const review = await h.coordinator.prepare(request)
+    const review = await h.coordinator.prepare(h.swapRequest)
     expect(review.quoteAppFeeBps).toBe(50)
     h.state.formalQuoteAppFees = [
       { recipient: 'platform.near', fee: 50 },
@@ -1805,17 +1930,7 @@ test.describe('confidential funding persisted recovery', () => {
       ['service-status-expired', 0, 'cancelled']
     ]) {
       const h = directPreparationHarness()
-      const review = await h.coordinator.prepare({
-        ...h.request('60'),
-        operation: 'swap',
-        destinationDomain: 'shield',
-        destination: {
-          chainId: 'eip155:1',
-          chainName: 'eth',
-          assetId: h.swapDestinationAssetId,
-          protocolAssetId: h.swapDestinationProtocolId
-        }
-      })
+      const review = await h.coordinator.prepare(h.swapRequest)
       h.state.allowSigning = true
       h.state.submitError = new ConfidentialFundingApiError('Quote has expired', 400, false)
       const unfunded = { status: 'PENDING_DEPOSIT' }
@@ -2068,10 +2183,6 @@ test.describe('confidential funding persisted recovery', () => {
         throw new Error('Shield authorization declined')
       },
       getBalances: async () => [],
-      getStatus: async () => ({
-        status: state.depositStatus,
-        ...(state.depositStatus === 'SUCCESS' ? { settledAmountOutRaw: '1000' } : {})
-      }),
       quote: async input => ({
         correlationId: 'quote-one',
         oneClickOrder: ownerOrder(depositAddress, input.viewer.walletAddress),
@@ -2101,7 +2212,15 @@ test.describe('confidential funding persisted recovery', () => {
     const coordinator = new ConfidentialFundingCoordinator({
       network: 'mainnet',
       api,
-      queryNearIntentsOrderStatus: async () => ownerStatus(await api.getStatus()),
+      queryNearIntentsOrderStatus: async () =>
+        ownerStatus(
+          state.depositStatus
+            ? {
+                status: state.depositStatus,
+                ...(state.depositStatus === 'SUCCESS' ? { settledAmountOutRaw: '1000' } : {})
+              }
+            : await api.getStatus()
+        ),
       store,
       signer,
       repository,
@@ -2678,7 +2797,6 @@ test.describe('confidential funding persisted recovery', () => {
       new ConfidentialFundingCoordinator({
         network: 'mainnet',
         api: {
-          getStatus: async () => ({ status: 'PROCESSING' }),
           getBalances: async () => [
             { tokenId: confidentialPrivateTokenId(protocolAssetId), available }
           ]
@@ -2789,7 +2907,7 @@ test.describe('confidential funding persisted recovery', () => {
     })
     const coordinator = new ConfidentialFundingCoordinator({
       network: 'mainnet',
-      api: { getStatus: async () => ({ status: 'PROCESSING' }) },
+      api: {},
       store: {
         getPlan: async () => structuredClone(plan),
         putPlan: async next => {

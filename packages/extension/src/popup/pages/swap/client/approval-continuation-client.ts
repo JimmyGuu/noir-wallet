@@ -1,6 +1,5 @@
 import { request as sendRuntimeRequest } from '@/lib/runtime-request'
 import { readRuntimeResult } from '@/background/runtime/response'
-import type { TransactionGraph } from '@/core/transactions/domain'
 import type {
   CombinedEvmSwapInput,
   CombinedEvmSwapProgress,
@@ -8,6 +7,38 @@ import type {
   SwapApprovalContinuationInput,
   SwapApprovalContinuationResult
 } from '@/services/swap/types/continuation'
+import { parseAccountId } from '@/core/accounts/domain'
+import { parseKeyDomainId } from '@/core/keyring/domain'
+import type { RheaSwapQuoteView } from '@/services/swap/providers/rhea'
+import { parseTransactionId, type TransactionGraph } from '@/core/transactions/domain'
+import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
+import { evmWalletClient } from '@/popup/services/evm-wallet-client'
+import type { QuoteDepositExecutionMode } from '@/popup/pages/swap/model/quote-deposit-transfer-client'
+import { isCurrentRheaSwapQuote } from '@/popup/pages/swap/model/quote-review'
+
+export interface SubmittedSwapApproval {
+  readonly graph: TransactionGraph
+  readonly awaitingHardwareSignature?: boolean
+  readonly token: string
+  readonly spender: string
+  readonly amountRaw: string
+  readonly owner: string
+  readonly executionMode: QuoteDepositExecutionMode
+}
+
+export interface SwapApprovalIntent {
+  readonly sourceAssetId?: string
+  readonly destinationAssetId?: string
+  readonly amountIn: string
+  readonly recipientAddress: string | null | undefined
+  readonly sourceMode: QuoteDepositExecutionMode
+  readonly destinationMode: QuoteDepositExecutionMode
+}
+
+export interface SwapApprovalReview {
+  readonly restoredQuote: RheaSwapQuoteView | null
+  readonly reuseApprovedQuote: boolean
+}
 
 type LedgerSwapApprovalState =
   | { readonly kind: 'submitted'; readonly graph: TransactionGraph }
@@ -83,4 +114,99 @@ export const swapApprovalContinuationClient = {
   continue: (transactionId: string) =>
     request<SwapApprovalContinuationResult>('swap/continuation', 'continue', { transactionId }),
   clear: (transactionId: string) => request<void>('swap/continuation', 'clear', { transactionId })
+}
+
+export function getSubmittedSwapApprovalChainId(approval: SubmittedSwapApproval | null) {
+  const origin = approval?.graph.segments.find(segment => segment.role === 'origin')
+  return origin?.target.kind === 'onchain' ? origin.target.chainId : null
+}
+
+export async function readSubmittedSwapApprovalStatus(input: {
+  walletId: string
+  accountId: string
+  transactionId: string
+}): Promise<
+  | { status: 'failed'; failure: TransactionGraph['root']['failure'] }
+  | { status: 'pending' | 'final' }
+> {
+  const graph = await new IndexedDbTransactionRepository().get(
+    { keyDomainId: parseKeyDomainId(input.walletId), accountId: parseAccountId(input.accountId) },
+    parseTransactionId(input.transactionId)
+  )
+  if (graph?.root.status === 'failed') return { status: 'failed', failure: graph.root.failure }
+  return { status: graph?.root.status === 'final' ? 'final' : 'pending' }
+}
+
+function coversApprovedAmount(amountRaw: string, approval: SubmittedSwapApproval): boolean {
+  return BigInt(amountRaw) >= BigInt(approval.amountRaw)
+}
+
+export async function hasSubmittedSwapApprovalAllowance(
+  chainId: string,
+  approval: SubmittedSwapApproval
+): Promise<boolean> {
+  const allowance = await evmWalletClient.getTokenAllowance(
+    chainId,
+    approval.token,
+    approval.spender,
+    approval.owner,
+    approval.executionMode
+  )
+  return coversApprovedAmount(allowance, approval)
+}
+
+export async function continueSubmittedSwapApproval({
+  approval,
+  chainId,
+  continuation,
+  intent,
+  requestKey,
+  quote,
+  quoteKey
+}: {
+  readonly approval: SubmittedSwapApproval
+  readonly chainId: string
+  readonly continuation: SwapApprovalContinuation | undefined
+  readonly intent: SwapApprovalIntent
+  readonly requestKey: string
+  readonly quote: RheaSwapQuoteView | null
+  readonly quoteKey: string | null
+}): Promise<SwapApprovalReview | 'pending'> {
+  let restoredQuote: RheaSwapQuoteView | null = null
+  if (continuation) {
+    if (
+      continuation.transactionId !== approval.graph.root.id ||
+      continuation.sourceAssetId !== intent.sourceAssetId ||
+      continuation.destinationAssetId !== intent.destinationAssetId ||
+      continuation.amountIn !== intent.amountIn ||
+      continuation.recipientAddress !== intent.recipientAddress ||
+      continuation.sourceMode !== intent.sourceMode ||
+      continuation.destinationMode !== intent.destinationMode
+    ) {
+      throw new Error('Swap details changed. Start a new Swap.')
+    }
+    const resumed = await swapApprovalContinuationClient.continue(continuation.transactionId)
+    if (
+      resumed.status === 'pending' ||
+      !coversApprovedAmount(resumed.approval.amountRaw, approval)
+    ) {
+      return 'pending'
+    }
+    if (
+      resumed.quote &&
+      continuation.quoteHandle === resumed.quote.quoteHandle &&
+      resumed.quote.recipient.toLowerCase() === intent.recipientAddress?.toLowerCase() &&
+      isCurrentRheaSwapQuote(resumed.quote, continuation.quoteRequestKey, requestKey)
+    ) {
+      restoredQuote = resumed.quote
+    }
+  } else if (!(await hasSubmittedSwapApprovalAllowance(chainId, approval))) {
+    return 'pending'
+  }
+
+  return {
+    restoredQuote,
+    reuseApprovedQuote:
+      restoredQuote !== null || isCurrentRheaSwapQuote(quote, quoteKey, requestKey)
+  }
 }

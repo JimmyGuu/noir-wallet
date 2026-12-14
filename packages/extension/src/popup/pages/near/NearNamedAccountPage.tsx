@@ -1,7 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { suggestNearAccountName } from '@/core/chains/near/account-name'
 import {
+  clearNearImportAccountPage,
+  nearMnemonicImportOpensAccountPage,
+  readNearImportAccountPage
+} from '@/core/chains/near/mnemonic-import'
+import {
   NEAR_NAME_AVAILABILITY_DEBOUNCE_MS,
+  nearMnemonicCreateOpensAccountPage,
   nearNamedAccountFinishPath,
   nearNamedAvailabilityAccountId,
   readNearNamedAccountScope
@@ -17,7 +23,9 @@ import {
 import { Button } from '@/popup/components/ui/button'
 import { useOnboardingTranslation } from '@/popup/components/onboarding/useOnboardingTranslation'
 import { useLocation, useNavigate } from '@/popup/provider/Router'
+import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
+import { NearImportAccountPage } from './NearImportAccountPage'
 import {
   namedAccountCreationView,
   nearAccountNamePrefix,
@@ -27,6 +35,7 @@ import {
   nearNamedAccountStatusMessage,
   readRecoverableNamedAccount,
   requestNearNamedAccount,
+  requestNearNamedAccountNameAvailable,
   type NearNamedAccountMessageScope
 } from './near-named-account-client'
 import {
@@ -40,12 +49,13 @@ function randomNearAccountNameBytes(size: number): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(size))
 }
 
-export function NearNamedAccountPage() {
+function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
   const { t } = useOnboardingTranslation()
   const { replace } = useNavigate()
   const location = useLocation()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [kind, setKind] = useState<NearAccountKind>('named')
+  const [walletCommitted, setWalletCommitted] = useState(false)
   const scope = useRef<NearNamedAccountMessageScope | null>(null)
   const left = useRef(false)
   const fromAddAccount = useRef(false)
@@ -55,6 +65,7 @@ export function NearNamedAccountPage() {
   const finish = () => {
     if (left.current) return
     left.current = true
+    void clearNearImportAccountPage().catch(() => undefined)
     const current = scope.current
     const account = current
       ? useWalletStore
@@ -71,6 +82,10 @@ export function NearNamedAccountPage() {
   }
 
   useEffect(() => {
+    if (deferred) {
+      setReady(true)
+      return
+    }
     let cancelled = false
     void (async () => {
       const recovery = await readRecoverableNamedAccount()
@@ -110,7 +125,7 @@ export function NearNamedAccountPage() {
     return () => {
       cancelled = true
     }
-  }, [location.search, replace])
+  }, [deferred, location.search, replace])
 
   useEffect(() => {
     if (!ready || (form.phase !== 'creating' && form.phase !== 'confirming')) return
@@ -148,17 +163,20 @@ export function NearNamedAccountPage() {
     if (!ready || form.phase !== 'idle' || kind !== 'named') return
     const accountId = nearNamedAvailabilityAccountId(form.namePrefix)
     const current = scope.current
-    if (!accountId || !current) return
+    if (!accountId || (!current && !deferred)) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       dispatch({ type: 'checking' })
-      void requestNearNamedAccount(
-        nearNamedAccountCheckMessage({ ...current, nearAccountId: accountId })
-      )
+      const request = current
+        ? requestNearNamedAccount(
+            nearNamedAccountCheckMessage({ ...current, nearAccountId: accountId })
+          )
+        : requestNearNamedAccountNameAvailable(accountId)
+      void request
         .then(result => {
           if (controller.signal.aborted || left.current) return
           if (result.status === 'created') {
-            finish()
+            if (current) finish()
             return
           }
           if (result.status === 'available') dispatch({ type: 'available' })
@@ -173,7 +191,7 @@ export function NearNamedAccountPage() {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [form.namePrefix, form.phase, kind, ready])
+  }, [deferred, form.namePrefix, form.phase, kind, ready])
 
   const suggestName = () => {
     if (form.phase !== 'idle') return
@@ -181,40 +199,107 @@ export function NearNamedAccountPage() {
   }
 
   const submit = () => {
-    const current = scope.current
     const nearAccountId = nearNamedAvailabilityAccountId(form.namePrefix)
-    if (!current || !nearAccountId || form.phase !== 'idle') return
+    if (!nearAccountId || form.phase !== 'idle') return
+    if (deferred && !scope.current) {
+      dispatch({ type: 'creating' })
+      void provisionDeferredNamedAccount(nearAccountId)
+      return
+    }
+    const current = scope.current
+    if (!current) return
     dispatch({ type: 'creating' })
     void requestNearNamedAccount(nearNamedAccountCreateMessage({ ...current, nearAccountId }))
-      .then(async result => {
+      .then(result => {
         if (left.current) return
-        if (result.status === 'abandoned') {
-          const status = await requestNearNamedAccount(nearNamedAccountStatusMessage(current))
-          if (left.current) return
-          const view = namedAccountCreationView(status)
-          if (view.type === 'success') {
-            finish()
-            return
-          }
-          if (view.type === 'confirming') {
-            dispatch({ type: 'confirming' })
-            return
-          }
-          if (view.type === 'pending') {
-            dispatch({ type: 'resume', namePrefix: nearAccountNamePrefix(view.nearAccountId) })
-            return
-          }
-          if (view.type === 'failure') {
-            dispatch({ type: 'failure', error: view.error })
-            return
-          }
-          dispatch({ type: 'idle' })
+        return settleNamedCreation(result, current)
+      })
+      .catch(() => {
+        if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+      })
+  }
+
+  const provisionDeferredNamedAccount = async (nearAccountId: string) => {
+    try {
+      const store = useOnboardingStore.getState()
+      store.setNearAccountKind('named')
+      const path =
+        store.flowMode === 'addWallet' ? await store.addWallet() : await store.createWallet()
+      if (left.current) return
+      if (!path) {
+        dispatch({ type: 'failure', error: 'unavailable' })
+        return
+      }
+      setWalletCommitted(true)
+      const wallet = useWalletStore.getState()
+      const walletId = wallet.currentWalletId
+      const record = walletId ? wallet.getWallet(walletId) : undefined
+      const account =
+        record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
+      if (!walletId || !account) {
+        dispatch({ type: 'failure', error: 'unavailable' })
+        return
+      }
+      const nextScope = { walletId, accountId: account.id }
+      scope.current = nextScope
+      const result = await requestNearNamedAccount(
+        nearNamedAccountCreateMessage({ ...nextScope, nearAccountId })
+      )
+      if (left.current) return
+      await settleNamedCreation(result, nextScope)
+    } catch {
+      if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+    }
+  }
+
+  const settleNamedCreation = async (
+    result: Awaited<ReturnType<typeof requestNearNamedAccount>>,
+    current: NearNamedAccountMessageScope
+  ) => {
+    if (result.status === 'abandoned') {
+      const status = await requestNearNamedAccount(nearNamedAccountStatusMessage(current))
+      if (left.current) return
+      const view = namedAccountCreationView(status)
+      if (view.type === 'success') {
+        finish()
+        return
+      }
+      if (view.type === 'confirming') {
+        dispatch({ type: 'confirming' })
+        return
+      }
+      if (view.type === 'pending') {
+        dispatch({ type: 'resume', namePrefix: nearAccountNamePrefix(view.nearAccountId) })
+        return
+      }
+      if (view.type === 'failure') {
+        dispatch({ type: 'failure', error: view.error })
+        return
+      }
+      dispatch({ type: 'idle' })
+      return
+    }
+    const view = namedAccountCreationView(result)
+    if (view.type === 'success') finish()
+    else if (view.type === 'confirming') dispatch({ type: 'confirming' })
+    else if (view.type === 'failure') dispatch({ type: 'failure', error: view.error })
+  }
+
+  const confirmDeferredImplicit = () => {
+    if (left.current || form.phase !== 'idle') return
+    dispatch({ type: 'creating' })
+    const store = useOnboardingStore.getState()
+    store.setNearAccountKind('implicit')
+    const write = store.flowMode === 'addWallet' ? store.addWallet() : store.createWallet()
+    void write
+      .then(path => {
+        if (left.current) return
+        if (!path) {
+          dispatch({ type: 'failure', error: 'unavailable' })
           return
         }
-        const view = namedAccountCreationView(result)
-        if (view.type === 'success') finish()
-        else if (view.type === 'confirming') dispatch({ type: 'confirming' })
-        else if (view.type === 'failure') dispatch({ type: 'failure', error: view.error })
+        setWalletCommitted(true)
+        replace(path)
       })
       .catch(() => {
         if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
@@ -249,7 +334,11 @@ export function NearNamedAccountPage() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('nearAccountKindLabel')} />
+      <PageHeader
+        title={t('nearAccountKindLabel')}
+        showBack={deferred && !walletCommitted}
+        backDisabled={busy}
+      />
       {ready && kind === 'named' && (
         <NearNamedAccountForm
           namePrefix={form.namePrefix}
@@ -263,7 +352,10 @@ export function NearNamedAccountPage() {
           onSuggestName={suggestName}
           onSubmit={submit}
           onRetry={submit}
-          onAbandon={abandon}
+          onAbandon={() => {
+            if (deferred && !scope.current) confirmDeferredImplicit()
+            else abandon()
+          }}
         />
       )}
       {ready && kind === 'implicit' && (
@@ -282,13 +374,78 @@ export function NearNamedAccountPage() {
               className="h-[45px] w-full"
               disabled={busy}
               isLoading={busy}
-              onClick={abandon}
+              onClick={deferred ? confirmDeferredImplicit : abandon}
             >
               {t('continue')}
             </Button>
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+export function NearNamedAccountPage() {
+  const { t } = useOnboardingTranslation()
+  const [mode, setMode] = useState<
+    'pending' | 'create' | 'import' | 'deferred-import' | 'deferred-create'
+  >('pending')
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const recovery = await readRecoverableNamedAccount()
+      if (cancelled) return
+      if (recovery) {
+        setMode('create')
+        return
+      }
+      const marker = await readNearImportAccountPage()
+      if (cancelled) return
+      if (marker) {
+        setMode('import')
+        return
+      }
+      const onboarding = useOnboardingStore.getState()
+      const network = useWalletStore.getState().currentNetwork === 'mainnet' ? 'mainnet' : 'testnet'
+      if (
+        onboarding.importedSeedPhrase.length > 0 &&
+        nearMnemonicImportOpensAccountPage({
+          nearSelected: onboarding.selectedNetworkFamilies?.includes('near') ?? false,
+          intent: onboarding.nearImportIntent
+        })
+      ) {
+        setMode('deferred-import')
+        return
+      }
+      if (
+        onboarding.verificationPassed &&
+        onboarding.seedPhrase.length > 0 &&
+        nearMnemonicCreateOpensAccountPage({
+          network,
+          nearSelected: onboarding.selectedNetworkFamilies?.includes('near') ?? false,
+          wordCount: onboarding.seedPhrase.length
+        })
+      ) {
+        setMode('deferred-create')
+        return
+      }
+      setMode('create')
+    })().catch(() => {
+      if (!cancelled) setMode('create')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (mode === 'import') return <NearImportAccountPage />
+  if (mode === 'deferred-import') return <NearImportAccountPage deferred />
+  if (mode === 'deferred-create') return <NearWalletCreateAccountPage deferred />
+  if (mode === 'create') return <NearWalletCreateAccountPage />
+  return (
+    <div className="page-container">
+      <PageHeader title={t('nearAccountKindLabel')} />
     </div>
   )
 }

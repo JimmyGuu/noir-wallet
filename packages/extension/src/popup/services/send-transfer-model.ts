@@ -1,8 +1,15 @@
+import { NEAR_STORAGE_DEPOSIT_YOCTO } from '@/core/chains/near/near-intents-deposit-actions'
 import { safeBig } from '@/lib/big'
 import { formatBaseUnitAmount, formatFiatAmount, parseDisplayUnitAmount } from '@/lib/number-format'
 import type { PortfolioAssetView } from '@/core/portfolio'
 import type { SolanaTransferReview } from '@/popup/services/solana-wallet-client'
 import type { NearTransferReview } from '@/popup/services/near-wallet-client'
+
+export function assertRoutableAssetId(assetId: string): void {
+  if (!assetId || assetId.length > 512 || /[\u0000-\u001f\u007f]/.test(assetId)) {
+    throw new Error('Invalid asset route')
+  }
+}
 
 export function parseSendAmount(amount: string, decimals: number): string | null {
   try {
@@ -75,6 +82,22 @@ export function matchesSolanaReview(
   )
 }
 
+export function nearTokenRegistrationDepositRaw(review: NearTransferReview): string | null {
+  const registration = review.review.summary.fields.actions[0]
+  const transfer = review.review.summary.fields.actions[1]
+  if (
+    review.review.summary.fields.actions.length !== 2 ||
+    registration?.kind !== 'function-call' ||
+    registration.methodName !== 'storage_deposit' ||
+    registration.depositYocto !== NEAR_STORAGE_DEPOSIT_YOCTO.toString() ||
+    transfer?.kind !== 'function-call' ||
+    transfer.methodName !== 'ft_transfer'
+  ) {
+    return null
+  }
+  return registration.depositYocto
+}
+
 export function matchesNearReview(
   value: NearTransferReview,
   asset: PortfolioAssetView,
@@ -82,12 +105,15 @@ export function matchesNearReview(
   amountRaw: string
 ): boolean {
   const summary = value.review.summary
-  const transfer = summary.fields.actions[0]
+  const nativeTransfer = summary.fields.actions[0]
+  const tokenTransfer = summary.fields.actions.find(
+    candidate => candidate.kind === 'function-call' && candidate.methodName === 'ft_transfer'
+  )
   const transferMatches =
     asset.asset.kind === 'native'
-      ? transfer?.kind === 'transfer' && transfer.depositYocto === amountRaw
-      : transfer?.kind === 'function-call' &&
-        transfer.methodName === 'ft_transfer' &&
+      ? nativeTransfer?.kind === 'transfer' && nativeTransfer.depositYocto === amountRaw
+      : tokenTransfer?.kind === 'function-call' &&
+        tokenTransfer.methodName === 'ft_transfer' &&
         summary.fields.receiverId === asset.asset.reference.replace(/%5F/gi, '_')
 
   return (

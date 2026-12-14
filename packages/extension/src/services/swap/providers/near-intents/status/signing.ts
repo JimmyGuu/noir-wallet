@@ -12,6 +12,7 @@ import type { KeyDomainId } from '@/core/keyring/domain'
 import type { PreparedSigningCommand, SigningCommandId, SigningResult } from '@/core/keyring/ports'
 import type { NearIntentsViewer } from '@/services/clients/near-intents/types'
 import { isRetryableWalletRpcError } from '@/core/zcash/wallet-rpc-errors'
+import type { FundingSource } from '@/types/wallet'
 import { detectBitcoinAddressType } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
@@ -118,7 +119,7 @@ function zcashP2pkh(address: string, scope: NearIntentsAccount): boolean {
 export async function resolveZcashNearIntentsViewer(
   scope: NearIntentsAccount,
   refundTo: string,
-  fundingSource: 'transparent' | 'shielded'
+  fundingSource: FundingSource
 ): Promise<NearIntentsViewer | undefined> {
   const owner = await loadNearIntentsWallet(scope)
   if (!owner || owner.wallet.keySource === 'ledger' || owner.wallet.keySource === 'keystone') {
@@ -134,11 +135,11 @@ export async function resolveZcashNearIntentsViewer(
   const identity = await runtime.wallet.sync.withTxSyncPause(scope.walletId, async () => {
     await runtime.credentials.getCredentialBinding(scope.walletId)
     const core = await runtime.wallet.zcash.getWalletCore(scope.walletId, scope.accountId)
-    return core.getPublicKey(SIGNING_ACCOUNT_INDEX)
+    return core.getAddresses(undefined, scope.network, SIGNING_ACCOUNT_INDEX)
   })
-  if (!zcashP2pkh(identity.address, scope))
+  if (!identity.transparent || !zcashP2pkh(identity.transparent, scope))
     throw new Error('Zcash Near Intents signing address is invalid')
-  return { chainFamily: 'zcash', walletAddress: identity.address, signingMode: 'derived' }
+  return { chainFamily: 'zcash', walletAddress: identity.transparent, signingMode: 'derived' }
 }
 
 async function resolveZcashSigner(scope: NearIntentsTokenScope) {
@@ -165,8 +166,8 @@ async function resolveZcashSigner(scope: NearIntentsTokenScope) {
             throw new Error('Near Intents order wallet is unavailable')
           await runtime.credentials.getCredentialBinding(scope.walletId)
           const core = await runtime.wallet.zcash.getWalletCore(scope.walletId, scope.accountId)
-          const identity = await core.getPublicKey(accountIndex, addressIndex)
-          if (identity.address !== scope.viewer.walletAddress)
+          const identity = await core.getAddresses(undefined, scope.network, accountIndex)
+          if (identity.transparent !== scope.viewer.walletAddress)
             throw new Error('Wrong Near Intents Zcash signer')
           if (Date.now() >= challenge.expiresAt)
             throw new Error('Near Intents signing challenge expired')

@@ -18,6 +18,7 @@ import { TokenIcon } from '../TokenIcon'
 import { TokenBalanceDisplay } from '../TokenBalanceDisplay'
 import { sortTokenSelectorNetworks } from '@/popup/services/token-selector-chain-order'
 import { useTokenSelectorWindow } from '@/popup/hooks/useTokenSelectorWindow'
+import { usePickerSpotPrices, type PickerSpotPrices } from '@/popup/hooks/useAssetPrices'
 import {
   useTokenPickerDiscovery,
   type TokenPickerDiscovery
@@ -90,9 +91,9 @@ export interface TokenPickerProps<Row> {
   readonly loading?: boolean
   readonly balancesHidden?: boolean
   readonly toolbar?: ReactNode
-  readonly status?: ReactNode
   readonly afterRows?: ReactNode
   readonly discovery?: TokenPickerDiscovery
+  readonly spotPrices?: PickerSpotPrices<Row>
 }
 
 function networksFromAssets(assets: readonly TokenPickerAsset[]): TokenSelectorNetwork[] {
@@ -177,9 +178,9 @@ export function TokenPicker<Row>({
   loading = false,
   balancesHidden = false,
   toolbar,
-  status,
   afterRows,
-  discovery
+  discovery,
+  spotPrices
 }: TokenPickerProps<Row>) {
   const builtin = !toItem && !adapter
   const activeAdapter =
@@ -277,6 +278,7 @@ export function TokenPicker<Row>({
     () => (extras?.size && !showExtraAssets ? matching.filter(row => !extras.has(row)) : matching),
     [extras, matching, showExtraAssets]
   )
+  usePickerSpotPrices(filtered, spotPrices)
   const virtualWindow = useTokenSelectorWindow(
     `${filter?.queryKey ?? `${deferredNetwork}:${deferredSearch}`}:${showExtraAssets}`,
     filtered.length,
@@ -428,12 +430,6 @@ export function TokenPicker<Row>({
             )}
           </div>
         )}
-        {status}
-        {loading && search.trim().length > 0 && (
-          <p role="status" className="mt-2 text-xs text-muted">
-            Searching tokens...
-          </p>
-        )}
         {tokenDiscovery.inspecting && (
           <p role="status" className="mt-2 text-xs text-muted">
             Verifying token...
@@ -464,12 +460,16 @@ export function TokenPicker<Row>({
         ) : (loading || tokenDiscovery.inspecting) && filtered.length === 0 ? (
           <ListSkeleton rows={5} label="Loading tokens" className="px-1" />
         ) : filtered.length === 0 ? (
-          <p
-            className="py-8 text-center text-sm text-muted"
-            role={tokenDiscovery.added ? 'status' : undefined}
-          >
-            {tokenDiscovery.added ?? emptyMessage}
-          </p>
+          <div className="py-8 text-center">
+            <p className="text-sm text-muted" role={tokenDiscovery.added ? 'status' : undefined}>
+              {tokenDiscovery.added ?? emptyMessage}
+            </p>
+            {emptyAction && rows.length === 0 && !search.trim() && (
+              <Button type="button" variant="link" className="mt-1" onClick={emptyAction.onClick}>
+                {emptyAction.label}
+              </Button>
+            )}
+          </div>
         ) : (
           <div>
             <div
@@ -502,13 +502,6 @@ export function TokenPicker<Row>({
           </div>
         )}
         {afterRows}
-        {emptyAction && !loading && rows.length === 0 && !search.trim() && (
-          <div className="px-3 py-3">
-            <Button size="wallet" className="w-full" onClick={emptyAction.onClick}>
-              {emptyAction.label}
-            </Button>
-          </div>
-        )}
         {hasExtraAssets && (
           <button
             type="button"

@@ -28,8 +28,8 @@ export function createWalletSyncHandlers({
   zcashTransactionAccountRuntime
 }: Dependencies) {
   return {
-    'network/sync|progress|'(message, _sender, _sendResponse) {
-      syncScheduler.applySyncProgressMessage(message)
+    'network/sync|progress|'(_message, _sender, _sendResponse) {
+      // Wallet runtime records progress before it broadcasts this message.
       return false
     },
     'network/sync|rpc-changed|'(_message, _sender, sendResponse) {

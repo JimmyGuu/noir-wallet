@@ -1,7 +1,5 @@
-import type {
-  RheaSwapOrderStatusView,
-  RheaSwapSubmissionView
-} from '@/services/swap/providers/rhea/model'
+import type { RheaSwapOrderStatusView } from '@/core/transactions/rhea-swap/rhea-swap-model'
+import type { RheaSwapSubmissionView } from '@/services/swap/providers/rhea/model'
 import {
   parseRheaSwapOrderStatusView,
   parseRheaSwapSubmissionView

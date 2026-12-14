@@ -22,12 +22,14 @@ import {
 } from '../../../../src/core/chains/near/mnemonic-create'
 import {
   applyNearMnemonicImportPlan,
+  nearMnemonicImportOpensAccountPage,
+  nearImportContinueIntent,
   nearImportDirectIntent,
-  nearImportDisplayedAddress,
   nearImportInitialAccountKind,
   nearImportNeedsAccountChoice,
   nearImportPreviewCandidate,
-  parseNearYoctoBalance,
+  parseNearImportAccountPage,
+  planNearImportAccountCommit,
   planNearMnemonicImport,
   resolveNearMnemonicImportChoice,
   shouldSyncImportedSoftwareWallet,
@@ -52,25 +54,7 @@ const base: NearMnemonicImportInput = {
 }
 
 describe('NEAR mnemonic import', () => {
-  it('keeps one discovered account, shows the implicit address when none exist, and leaves several blank', () => {
-    assert.equal(
-      nearImportDisplayedAddress({ candidates: [], implicitAddress: IMPLICIT }),
-      IMPLICIT
-    )
-    assert.equal(
-      nearImportDisplayedAddress({
-        candidates: [{ accountId: 'alice.near' }],
-        implicitAddress: IMPLICIT
-      }),
-      'alice.near'
-    )
-    assert.equal(
-      nearImportDisplayedAddress({
-        candidates: [{ accountId: 'alice.near' }, { accountId: 'bob.near' }],
-        implicitAddress: IMPLICIT
-      }),
-      null
-    )
+  it('keeps one discovered account and leaves several unresolved', () => {
     assert.equal(nearImportNeedsAccountChoice({ nearSelected: true, candidateCount: 0 }), true)
     assert.equal(nearImportNeedsAccountChoice({ nearSelected: true, candidateCount: 1 }), true)
     assert.equal(nearImportNeedsAccountChoice({ nearSelected: true, candidateCount: 2 }), true)
@@ -239,6 +223,305 @@ describe('NEAR mnemonic import', () => {
     assert.equal(short.starts, 0)
   })
 
+  it('stores a pending import like a named account on both networks and leaves the choice until later', async () => {
+    assert.deepEqual(
+      resolveNearMnemonicImportChoice({
+        nearSelected: true,
+        kind: 'named',
+        intent: { type: 'pending' }
+      }),
+      { kind: 'pending' }
+    )
+    assert.deepEqual(
+      resolveNearMnemonicImportChoice({
+        nearSelected: false,
+        kind: 'named',
+        intent: { type: 'pending' }
+      }),
+      { kind: 'skip' }
+    )
+    assert.deepEqual(parseNearImportAccountPage({ wordCount: 24 }), { wordCount: 24 })
+    assert.deepEqual(parseNearImportAccountPage({ wordCount: 12 }), { wordCount: 12 })
+    assert.equal(parseNearImportAccountPage({ wordCount: 18 }), null)
+    assert.equal(parseNearImportAccountPage({ wordCount: 24, extra: true }), null)
+    assert.equal(parseNearImportAccountPage(null), null)
+
+    const pending = await run({ ...base, choice: { kind: 'pending' } })
+    assert.equal(pending.plan.route, 'near-named-account')
+    assert.deepEqual(
+      pending.saves.map(record => record.scheme),
+      ['ed25519', 'ml-dsa-65']
+    )
+    assert.equal(pending.saves[0]?.nearAccountId, IMPLICIT)
+    assert.equal('addedAt' in (pending.saves[0] ?? {}), false)
+    assert.deepEqual(pending.pins, [])
+    assert.equal(pending.starts, 0)
+
+    const short = await run({ ...base, wordCount: 12, choice: { kind: 'pending' } })
+    assert.deepEqual(
+      short.saves.map(record => record.scheme),
+      ['ed25519']
+    )
+    assert.equal(short.starts, 0)
+
+    const testnet = await run({ ...base, network: 'testnet', choice: { kind: 'pending' } })
+    assert.equal(testnet.plan.route, 'near-named-account')
+    assert.deepEqual(
+      testnet.saves.map(record => record.scheme),
+      ['ed25519', 'ml-dsa-65']
+    )
+    assert.deepEqual(testnet.pins, [])
+    assert.equal(testnet.starts, 0)
+
+    const created = planNearMnemonicCreate({
+      source: 'mnemonic',
+      mode: 'create',
+      network: 'mainnet',
+      nearSelected: true,
+      kind: 'named',
+      wordCount: 24,
+      duplicate: false,
+      accountIndex: 0
+    })
+    assert.equal(created.route, 'near-named-account')
+    assert.deepEqual(
+      created.keys.map(key => key.scheme),
+      ['ed25519', 'ml-dsa-65']
+    )
+    assert.equal(created.pinImplicit, false)
+    assert.equal(created.startImplicit, false)
+  })
+
+  it('rewrites a chosen existing account without starting implicit creation', () => {
+    const implicit = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'implicit', mlDsaFullAccess: true }
+    })
+    assert.equal(implicit.startImplicit, false)
+    assert.equal(implicit.pin, 'implicit')
+    assert.equal(implicit.primary, 'ml-dsa-65')
+    assert.deepEqual(
+      implicit.keys.map(key => key.scheme),
+      ['ed25519', 'ml-dsa-65']
+    )
+
+    const freshImplicit = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'implicit', mlDsaFullAccess: false }
+    })
+    assert.equal(freshImplicit.startImplicit, false)
+    assert.deepEqual(
+      freshImplicit.keys.map(key => key.scheme),
+      ['ed25519']
+    )
+
+    const named = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: false }
+    })
+    assert.equal(named.startImplicit, false)
+    assert.equal(named.pin, 'selected')
+    assert.deepEqual(
+      named.keys.map(key => key.scheme),
+      ['ed25519']
+    )
+
+    const namedMlDsa = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: true }
+    })
+    assert.deepEqual(
+      namedMlDsa.keys.map(key => key.scheme),
+      ['ed25519', 'ml-dsa-65']
+    )
+    assert.equal(namedMlDsa.primary, 'ml-dsa-65')
+
+    const testnet = planNearImportAccountCommit({
+      network: 'testnet',
+      wordCount: 12,
+      selection: { type: 'named', accountId: 'alice.testnet', mlDsaFullAccess: false }
+    })
+    assert.equal(testnet.pin, null)
+    assert.equal(testnet.startImplicit, false)
+
+    const implicitHex = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'named', accountId: IMPLICIT, mlDsaFullAccess: true }
+    })
+    assert.deepEqual(implicitHex.keys, [])
+    assert.equal(implicitHex.pin, null)
+
+    const removedKey = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'implicit', mlDsaFullAccess: true },
+      implicitAccount: { exists: true, ed25519FullAccess: false }
+    })
+    assert.equal(removedKey.pin, null)
+    assert.equal(removedKey.primary, null)
+    assert.deepEqual(removedKey.keys, [])
+
+    const liveKey = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 12,
+      selection: { type: 'implicit', mlDsaFullAccess: false },
+      implicitAccount: { exists: true, ed25519FullAccess: true }
+    })
+    assert.equal(liveKey.pin, 'implicit')
+    assert.equal(liveKey.primary, 'ed25519')
+
+    const missingAccount = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 12,
+      selection: { type: 'implicit', mlDsaFullAccess: false },
+      implicitAccount: { exists: false, ed25519FullAccess: false }
+    })
+    assert.equal(missingAccount.pin, 'implicit')
+    assert.equal(missingAccount.primary, 'ed25519')
+  })
+
+  it('opens the testnet chooser when the only extra account is a bound implicit account', () => {
+    const boundId = 'ab'.repeat(32)
+    assert.deepEqual(nearImportPreviewCandidate({ accountId: boundId, kind: 'implicit' }), {
+      accountId: boundId,
+      kind: 'implicit'
+    })
+    assert.equal(nearImportPreviewCandidate({ accountId: IMPLICIT, kind: 'named' }), null)
+    assert.equal(nearImportPreviewCandidate({ accountId: 'alice.near', kind: 'implicit' }), null)
+    const open = nearImportContinueIntent({
+      network: 'testnet',
+      namedCandidateCount: 0,
+      boundImplicitCandidateCount: 1,
+      mlDsaFullAccess: false
+    })
+    assert.deepEqual(open, { type: 'pending' })
+    assert.equal(nearMnemonicImportOpensAccountPage({ nearSelected: true, intent: open }), true)
+    const skip = nearImportContinueIntent({
+      network: 'testnet',
+      namedCandidateCount: 0,
+      boundImplicitCandidateCount: 0,
+      mlDsaFullAccess: true
+    })
+    assert.deepEqual(skip, { type: 'implicit', mlDsaFullAccess: true })
+    assert.equal(nearMnemonicImportOpensAccountPage({ nearSelected: true, intent: skip }), false)
+    assert.deepEqual(
+      nearImportContinueIntent({
+        network: 'mainnet',
+        namedCandidateCount: 0,
+        boundImplicitCandidateCount: 0,
+        mlDsaFullAccess: false
+      }),
+      { type: 'pending' }
+    )
+  })
+
+  it('pins a bound implicit account like a discovered account and rejects the index 0 address', async () => {
+    const boundId = 'ab'.repeat(32)
+    const pinned = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'bound-implicit', accountId: boundId, mlDsaFullAccess: true },
+      implicitAddress: IMPLICIT
+    })
+    const named = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: true }
+    })
+    assert.deepEqual(pinned, named)
+    const saved = await applySelectedPlan(pinned, boundId)
+    assert.deepEqual(saved.pins, [{ address: boundId, implicitAddress: IMPLICIT }])
+    assert.equal(saved.saves.find(record => record.scheme === 'ed25519')?.nearAccountId, IMPLICIT)
+    const mlDsa = saved.saves.find(record => record.scheme === 'ml-dsa-65')
+    assert.equal(mlDsa?.nearAccountId, boundId)
+    assert.equal(mlDsa?.addedAt, 1_700_000_000_000)
+    assert.deepEqual(mlDsa?.signer, { kind: 'wallet-seed', accountIndex: 0 })
+    assert.deepEqual(saved.primaries, [{ scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY }])
+
+    const short = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 12,
+      selection: { type: 'bound-implicit', accountId: boundId, mlDsaFullAccess: false },
+      implicitAddress: IMPLICIT
+    })
+    const shortNamed = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 12,
+      selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: false }
+    })
+    assert.deepEqual(short, shortNamed)
+    const shortSaved = await applySelectedPlan(short, boundId)
+    assert.equal(shortSaved.saves[0]?.nearAccountId, boundId)
+    assert.deepEqual(shortSaved.pins, [{ address: boundId, implicitAddress: IMPLICIT }])
+
+    const rejected = planNearImportAccountCommit({
+      network: 'mainnet',
+      wordCount: 24,
+      selection: { type: 'bound-implicit', accountId: IMPLICIT, mlDsaFullAccess: true },
+      implicitAddress: IMPLICIT
+    })
+    assert.deepEqual(rejected.keys, [])
+    assert.equal(rejected.pin, null)
+    const sneaky = planNearMnemonicImport({
+      ...base,
+      choice: { kind: 'discovered', accountId: IMPLICIT, mlDsaFullAccess: true }
+    })
+    await assert.rejects(
+      () => applySelectedPlan(sneaky, IMPLICIT),
+      /NEAR import account is missing/
+    )
+  })
+
+  it('opens the account page only when NEAR is selected and the import is still pending', () => {
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: true,
+        intent: { type: 'pending' }
+      }),
+      true
+    )
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: false,
+        intent: { type: 'pending' }
+      }),
+      false
+    )
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: true,
+        intent: { type: 'implicit', mlDsaFullAccess: false }
+      }),
+      false
+    )
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: true,
+        intent: null
+      }),
+      false
+    )
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: true,
+        intent: { type: 'create-named' }
+      }),
+      false
+    )
+    assert.equal(
+      nearMnemonicImportOpensAccountPage({
+        nearSelected: true,
+        intent: { type: 'discovered', accountId: 'alice.near', mlDsaFullAccess: true }
+      }),
+      false
+    )
+  })
+
   it('starts implicit creation once after a mainnet implicit save and does not wait for it', async () => {
     const outcome = await run({ ...base, choice: { kind: 'implicit' } })
     assert.equal(outcome.routeName, 'congratulations')
@@ -304,13 +587,21 @@ describe('NEAR mnemonic import', () => {
     }
   })
 
-  it('returns discovered accounts from the address preview without calling FastNEAR or the account API', async () => {
-    const runtime = globalThis as { __ENABLED_CHAIN_FEATURE_FLAGS__?: unknown }
+  it('returns the derived implicit address without discovering accounts', async () => {
+    const runtime = globalThis as {
+      __ENABLED_CHAIN_FEATURE_FLAGS__?: unknown
+      fetch?: typeof fetch
+    }
     const { previewSoftwareWalletAddresses } = loadPreviewModule()
     const flags = runtime.__ENABLED_CHAIN_FEATURE_FLAGS__
+    const originalFetch = runtime.fetch
     runtime.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.near']
+    let fetchCalls = 0
+    runtime.fetch = () => {
+      fetchCalls += 1
+      return Promise.reject(new Error('fetch'))
+    }
     try {
-      let discoverCalls = 0
       let deriveCalls = 0
       const duplicate = await previewSoftwareWalletAddresses(
         { mnemonic: PHRASE_12, selectedNetworkFamilies: ['near'] },
@@ -319,92 +610,51 @@ describe('NEAR mnemonic import', () => {
           deriveNearPreviewKeys: () => {
             deriveCalls += 1
             return Promise.reject(new Error('derive'))
-          },
-          discoverNearAccountCandidates: () => {
-            discoverCalls += 1
-            return Promise.reject(new Error('discover'))
-          },
-          fetchImpl: () => {
-            throw new Error('fetch')
           }
         }
       )
       assert.deepEqual(duplicate, { status: 'duplicate', walletId: 'wallet-1' })
-      assert.equal(discoverCalls, 0)
       assert.equal(deriveCalls, 0)
+      assert.equal(fetchCalls, 0)
 
       const phrase24 = generateMnemonic(wordlist, 256)
-      const seen: string[][] = []
       const ready = await previewSoftwareWalletAddresses(
         { mnemonic: phrase24, selectedNetworkFamilies: ['near'] },
-        previewDependencies(seen, phrase24)
+        {
+          matchExistingMnemonic: async () => null,
+          deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
+        }
       )
       assert.equal(ready.status, 'ready')
       if (ready.status !== 'ready') return
       const near = ready.addresses.find(row => row.family === 'near')
-      assert.equal(near?.address, IMPLICIT)
-      assert.equal(near?.nearCandidates?.length, 1)
-      assert.equal(near?.nearCandidates?.[0]?.accountId, 'alice.near')
-      assert.equal(
-        near?.nearCandidates?.some(candidate => candidate.accountId === IMPLICIT),
-        false
-      )
-      assert.equal(near?.nearImplicitBalanceYocto, '149980000000000000000000')
-      assert.equal(near?.nearCandidates?.[0]?.mlDsaFullAccess, true)
-      assert.equal(near?.nearImplicitMlDsaFullAccess, true)
+      assert.deepEqual(near, { family: 'near', chainId: 'near:mainnet', address: IMPLICIT })
       assert.equal('publicKey' in (near ?? {}), false)
-      assert.equal(seen.length, 1)
-      assert.equal(seen[0]?.includes(PUBLIC_KEY), true)
-      assert.equal(
-        seen[0]?.some(key => key.startsWith('ml-dsa-65:')),
-        true
-      )
+      assert.equal(fetchCalls, 0)
 
-      seen.length = 0
       const short = await previewSoftwareWalletAddresses(
         { mnemonic: PHRASE_12, selectedNetworkFamilies: ['near'] },
-        previewDependencies(seen, PHRASE_12)
+        {
+          matchExistingMnemonic: async () => null,
+          deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
+        }
       )
       assert.equal(short.status, 'ready')
       if (short.status !== 'ready') return
-      const shortNear = short.addresses.find(row => row.family === 'near')
-      assert.equal(shortNear?.nearCandidates?.[0]?.mlDsaFullAccess, false)
-      assert.equal(shortNear?.nearImplicitMlDsaFullAccess, false)
-      assert.deepEqual(seen[0], [PUBLIC_KEY])
+      assert.deepEqual(
+        short.addresses.find(row => row.family === 'near'),
+        {
+          family: 'near',
+          chainId: 'near:mainnet',
+          address: IMPLICIT
+        }
+      )
+      assert.equal(fetchCalls, 0)
     } finally {
       if (flags === undefined) delete runtime.__ENABLED_CHAIN_FEATURE_FLAGS__
       else runtime.__ENABLED_CHAIN_FEATURE_FLAGS__ = flags
-    }
-  })
-
-  it('records a missing implicit account as zero and a failed read as null', async () => {
-    const runtime = globalThis as { __ENABLED_CHAIN_FEATURE_FLAGS__?: unknown }
-    const { previewSoftwareWalletAddresses } = loadPreviewModule()
-    const flags = runtime.__ENABLED_CHAIN_FEATURE_FLAGS__
-    runtime.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.near']
-    try {
-      const missing = await previewSoftwareWalletAddresses(
-        { mnemonic: PHRASE_12, selectedNetworkFamilies: ['near'] },
-        previewDependencies([], PHRASE_12, 'missing')
-      )
-      assert.equal(missing.status, 'ready')
-      if (missing.status !== 'ready') return
-      const missingNear = missing.addresses.find(row => row.family === 'near')
-      assert.equal(missingNear?.nearCandidates?.[0]?.accountId, 'alice.near')
-      assert.equal(missingNear?.nearImplicitBalanceYocto, '0')
-
-      const failed = await previewSoftwareWalletAddresses(
-        { mnemonic: PHRASE_12, selectedNetworkFamilies: ['near'] },
-        previewDependencies([], PHRASE_12, 'failed')
-      )
-      assert.equal(failed.status, 'ready')
-      if (failed.status !== 'ready') return
-      const failedNear = failed.addresses.find(row => row.family === 'near')
-      assert.equal(failedNear?.nearCandidates?.[0]?.accountId, 'alice.near')
-      assert.equal(failedNear?.nearImplicitBalanceYocto, null)
-    } finally {
-      if (flags === undefined) delete runtime.__ENABLED_CHAIN_FEATURE_FLAGS__
-      else runtime.__ENABLED_CHAIN_FEATURE_FLAGS__ = flags
+      if (originalFetch === undefined) delete runtime.fetch
+      else runtime.fetch = originalFetch
     }
   })
 
@@ -422,82 +672,35 @@ describe('NEAR mnemonic import', () => {
   })
 })
 
-function previewDependencies(
-  seen: string[][],
-  mnemonic: string,
-  implicitAccount: 'balance' | 'missing' | 'failed' = 'balance'
-): SoftwareWalletPreviewDependencies {
-  const wordCount = mnemonic.split(' ').length
-  return {
-    matchExistingMnemonic: async () => null,
-    deriveNearPreviewKeys: async () => ({
-      ed25519PublicKey: PUBLIC_KEY,
-      mlDsaPublicKey: 'ml-dsa-65:preview'
-    }),
-    discoverNearAccountCandidates: async input => {
-      seen.push([...input.publicKeys])
-      for (const publicKey of input.publicKeys) {
-        await input.rpc.getAccessKey('alice.near', publicKey)
-      }
-      return {
-        candidates: [
-          {
-            accountId: 'alice.near',
-            kind: 'named' as const,
-            balanceYocto: '1',
-            keySchemes: ['ed25519' as const],
-            fullAccess: true,
-            alreadyImported: false
-          },
-          {
-            accountId: IMPLICIT,
-            kind: 'implicit' as const,
-            balanceYocto: '0',
-            keySchemes: ['ed25519' as const],
-            fullAccess: true,
-            alreadyImported: false
-          }
-        ],
-        truncated: false
-      }
-    },
-    rpc: {
-      async getAccount(accountId: string) {
-        if (implicitAccount === 'failed') throw new Error('implicit balance failed')
-        if (implicitAccount === 'missing' || accountId !== IMPLICIT) return null
-        return {
-          accountId,
-          amountRaw: '149980000000000000000000',
-          lockedRaw: '0',
-          storageUsage: 246,
-          codeHash: 'hash',
-          blockHash: 'hash',
-          blockHeight: 1
-        }
+async function applySelectedPlan(
+  plan: Parameters<typeof applyNearMnemonicImportPlan>[0],
+  selectedAccountId: string
+) {
+  const saves: NearMnemonicImportSavedKey[] = []
+  const pins: Array<{ address: string; implicitAddress: string }> = []
+  const primaries: Array<{ scheme: string; publicKey: string }> = []
+  await applyNearMnemonicImportPlan(
+    plan,
+    {
+      async derive(scheme) {
+        if (scheme === 'ed25519') return { publicKey: PUBLIC_KEY, implicitAddress: IMPLICIT }
+        return { publicKey: ML_DSA_KEY, publicKeyHash: 'hash', implicitAddress: '' }
       },
-      async getAccessKey(accountId: string, publicKey: string) {
-        return {
-          accountId,
-          publicKey,
-          nonce: '0',
-          permission:
-            wordCount === 24 && publicKey.startsWith('ml-dsa-65:')
-              ? { kind: 'full-access' as const }
-              : {
-                  kind: 'function-call' as const,
-                  allowanceRaw: null,
-                  receiverId: 'example.near',
-                  methodNames: []
-                },
-          blockHash: 'hash',
-          blockHeight: 1
-        }
-      }
+      async save(record) {
+        saves.push(record)
+      },
+      async setPrimary(scheme, publicKey) {
+        primaries.push({ scheme, publicKey })
+      },
+      async pin(address, implicitAddress) {
+        pins.push({ address, implicitAddress })
+      },
+      startImplicit: () => Promise.resolve(),
+      now: () => 1_700_000_000_000
     },
-    fetchImpl: () => {
-      throw new Error('fetch')
-    }
-  }
+    selectedAccountId
+  )
+  return { saves, pins, primaries }
 }
 
 async function run(input: NearMnemonicImportInput) {
@@ -606,13 +809,8 @@ function loadPreviewModule(): {
         readonly status: 'ready'
         readonly addresses: readonly {
           readonly family: string
+          readonly chainId: string
           readonly address: string
-          readonly nearCandidates?: readonly {
-            readonly accountId: string
-            readonly mlDsaFullAccess: boolean
-          }[]
-          readonly nearImplicitBalanceYocto?: string | null
-          readonly nearImplicitMlDsaFullAccess?: boolean
         }[]
       }
   >
@@ -647,8 +845,6 @@ function loadPreviewModule(): {
     },
     '@/core/chains/near': { nearImplicitAccountIdFromPublicKey, parseNearPublicKey },
     '@/core/chains/near/mnemonic-import': {
-      nearImportPreviewCandidate,
-      parseNearYoctoBalance,
       shouldSyncImportedSoftwareWallet,
       takeNearMnemonicImportChoice: async () => null
     }

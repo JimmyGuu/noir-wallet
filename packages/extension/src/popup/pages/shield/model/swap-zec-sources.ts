@@ -16,12 +16,20 @@ import {
   createInitialProductChainRegistry
 } from '@/core/chains/registry'
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
-import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
-import type { FundingSource, KeySource, Network } from '@/types'
+import {
+  getFundingSourceUnavailableReason,
+  type FundingSourceOption
+} from '@/core/wallet/funding-source'
+import type { FundingSource, KeySource, Network, ZcashBalance } from '@/types'
 import type { IntentsManagedAsset } from '@/services/clients/near-intents/types/managed-asset'
 import type { NearIntentsToken } from '@/services/clients/near-intents/types'
 import type { AccountNetworksView } from '@/core/accounts/account-networks-view'
 import { getAssetDomainRaw } from '@/popup/services/asset-domains'
+import { ZEC_DECIMALS } from '@/config/wallet'
+import { formatSortAddress } from '@/lib/format'
+import { parseDisplayUnitAmount } from '@/lib/number-format'
+import { bonsaiFundingLabels } from '@/popup/services/account-network-presentation'
+import { getZcashFundingReceivers } from '@/popup/services/zcash-send-validation'
 import type { ShieldFundingAsset } from './transfer'
 import {
   getZcashTokenPickerChain,
@@ -36,6 +44,8 @@ import {
 } from './swap-zec-source-param'
 
 export { parseShieldSwapZecSourceParam, shieldSwapZecSourceParam, type ShieldSwapZecSourceKind }
+
+export type NativeZecSwapRow = ReturnType<typeof buildZcashSwapRows>['sources'][number]
 
 export const SHIELD_SWAP_ZEC_INTENTS_SELECTION_ID = 'shield-swap-source:zec:intents' as const
 export const SHIELD_SWAP_ZEC_NATIVE_SELECTION_ID = 'shield-swap-source:zec:native-shielded' as const
@@ -87,6 +97,43 @@ function zcashShieldNativeAsset(model: PortfolioReadModel | null, network: Netwo
   )
 }
 
+export function buildZcashSwapRows(
+  options: readonly FundingSourceOption[],
+  balance: ZcashBalance | null,
+  network: Network,
+  priceUsd?: string | number | null
+) {
+  const chain = getZcashTokenPickerChain(network)
+  const row = (option: FundingSourceOption, multiple = false) => ({
+    ...chain,
+    key: `${option.type}:${option.address}`,
+    assetId: ZEC_ZCASH_ASSET,
+    symbol: 'ZEC',
+    nativeIconChain: 'zcash',
+    zcashFundingSource: option.type,
+    searchTerms: ['ZEC', 'Zcash', option.type, bonsaiFundingLabels[option.type], option.address],
+    subtitle: multiple ? formatSortAddress(option.address) : chain.chainName,
+    title: multiple ? option.address : undefined,
+    availableRaw: parseDisplayUnitAmount(option.available, ZEC_DECIMALS),
+    decimals: ZEC_DECIMALS,
+    priceUsd,
+    option
+  })
+  const destinations = options.filter(option => option.address).map(option => row(option))
+  const sources = options.flatMap(option => {
+    const receivers = getZcashFundingReceivers(option, balance)
+    return receivers.map(receiver => ({
+      ...row(receiver, receivers.length > 1),
+      quoteSourceAddress: receiver.type === 'bonsai' ? receiver.address : undefined,
+      refundAddress:
+        receiver.type === 'shielded'
+          ? options.find(item => item.type === 'transparent')?.address
+          : receiver.address
+    }))
+  })
+  return { sources, destinations }
+}
+
 export function resolveShieldNativeZecSwapAvailable(input: {
   readonly network: Network
   readonly portfolio: PortfolioReadModel | null
@@ -135,9 +182,8 @@ export function canFundNativeZecConfidential(input: {
 }): boolean {
   const { account, network, enabledFlags, keySource, fundingSource } = input
   return (
-    network === 'mainnet' &&
     !getFundingSourceUnavailableReason(keySource, fundingSource) &&
-    hasNativeZecConfidentialSwapRoute(account, network, enabledFlags) &&
+    (network === 'testnet' || hasNativeZecConfidentialSwapRoute(account, network, enabledFlags)) &&
     resolveShieldNativeZecSwapAvailable({
       network,
       portfolio: null,
@@ -151,6 +197,26 @@ export function canSwapNativeShieldZec(
   input: Omit<Parameters<typeof canFundNativeZecConfidential>[0], 'fundingSource'>
 ): boolean {
   return canFundNativeZecConfidential({ ...input, fundingSource: 'shielded' })
+}
+
+export function buildShieldSwapZecSourceOption(input: {
+  readonly network: Network
+  readonly sources: readonly ShieldFundingAsset[]
+  readonly balances: readonly Readonly<{ tokenId: string; available: string }>[] | null
+}) {
+  const asset = input.sources.find(asset => asset.managed.protocolAssetId === ZEC_ZCASH_ASSET)
+  if (!asset) return null
+  return {
+    key: asset.asset.asset.id,
+    assetId: ZEC_ZCASH_ASSET,
+    symbol: asset.asset.metadata.symbol,
+    iconUrl: asset.asset.metadata.iconUrl,
+    ...getZcashTokenPickerChain(input.network),
+    sourceLabel: 'NEAR Confidential',
+    nativeIconChain: 'zcash',
+    availableRaw: shieldFundingAvailableRaw(asset, input.balances),
+    decimals: asset.asset.metadata.decimals
+  }
 }
 
 export function buildShieldSwapZecSourceOptions(input: {

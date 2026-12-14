@@ -151,8 +151,9 @@ export function getQuickShieldAssets(input: {
   readonly catalog: readonly NearIntentsToken[]
   readonly prices: AssetPriceReadModel | null
   readonly enabledFlags: readonly ChainFeatureFlagValue[]
+  readonly includeBonsai?: boolean
 }): QuickShieldAsset[] {
-  const { ctx, model, catalog, prices, enabledFlags } = input
+  const { ctx, model, catalog, prices, enabledFlags, includeBonsai = false } = input
   const account = ctx.account
   if (!account) return []
   const shieldLoginKind = accountShieldLoginKind(account, ctx.nearMessageKey)
@@ -226,7 +227,12 @@ export function getQuickShieldAssets(input: {
         .map(provider => provider.id)
       const [provider, ...otherProviders] = providers
       if (!provider) continue
-      const availableRaw = shieldSpendableRaw(asset, nativeZec)
+      const includeConfirmedBonsai =
+        includeBonsai &&
+        nativeZec &&
+        canShieldNativeZcash &&
+        account.walletSource.kind === 'software'
+      const availableRaw = shieldSpendableRaw(asset, nativeZec, includeConfirmedBonsai)
       if (availableRaw === null || BigInt(availableRaw) <= 0n) continue
       rows.push({
         asset,

@@ -33,7 +33,6 @@ import {
   softwareNearAccountPresence
 } from '@/background/credentials/software-ed25519-metadata'
 import { dappManager } from '@/core/dapp/dapp-manager'
-import { hasKeystoneWalletMissingNetworkProjection } from '@/store/wallet-network-projection'
 import { cancelAllLedgerSigning } from '@/background/hardware/ledger-signing-coordinator'
 import { cancelAllKeystoneEvmSigning } from '@/background/hardware/keystone-evm-message-signing'
 import {
@@ -67,12 +66,24 @@ import { createSolanaTransferHandlers } from '@/background/network/solana/solana
 import { createNearTransferHandlers } from '@/background/network/near/near-transfer-messages'
 import { createBitcoinTransferHandlers } from '@/background/network/bitcoin/bitcoin-transfer-messages'
 import { createEvmTransferHandlers } from '@/background/network/evm/evm-transfer-messages'
+import { selectProjectedAccountForNetworkSwitch } from '@/background/account/account-switch'
 import { createNearAccountHandlers } from '@/background/network/near/messages'
 import { createNetworkSettingsHandlers } from '@/background/network/shared/network-settings-messages'
 import { createEvmConfirmationEstimateHandlers } from '@/background/network/evm/evm-confirmation-estimate-messages'
 import type { BackgroundMessageGroups } from '@/background/message-dispatch'
 
 export const NETWORK_MODE_RESTART_ALARM = 'network-mode-restart'
+
+function hasKeystoneWalletMissingNetworkProjection(
+  wallets: ReturnType<typeof useWalletStore.getState>['wallets'],
+  network: Network
+): boolean {
+  return wallets.some(
+    wallet =>
+      isZcashHardwareKeySource(wallet.keySource) &&
+      wallet.accounts.some(account => !account.networkAddresses?.[network])
+  )
+}
 
 export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependencies) {
   const { context, peers } = deps
@@ -113,6 +124,7 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
         chainEndpointSettingsCoordinator: chainEndpointSettingsCoordinator,
         notifyEvmSiteChainChanged: peers().dapp.notifyEvmSiteChainChanged,
         isRestartRequired: () => context.restart.isRequired(),
+        refreshSwapCatalog: () => peers().swap.refreshIntentsProtocolAssets(),
         protocolCatalog: {
           get assets() {
             return peers().swap.readSnapshot().assets
@@ -296,11 +308,13 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
       syncScheduler.abortSync()
       let targetProjectionPrepared = false
       let targetModePersisted = false
+      let restoreSelection: (() => Promise<unknown>) | undefined
       try {
         const idle = await syncScheduler.waitForActiveSyncIdle(30_000)
         if (!idle) throw new Error('Wallet sync did not stop before network switch')
         await prepareSoftwareWalletNetworkMetadata(target)
         targetProjectionPrepared = true
+        restoreSelection = await selectProjectedAccountForNetworkSwitch()
         pendingRequestsManager.cancelAll()
         await Promise.all([
           context.multichainRuntime.evmTransferRouter?.cancelAllAwaitingApprovals(),
@@ -333,6 +347,7 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
           useWalletStore.getState().currentNetwork !== DEFAULT_NETWORK
         ) {
           useWalletStore.getState().setCurrentNetwork(DEFAULT_NETWORK)
+          await restoreSelection?.()
           await flushWalletStore()
         }
         throw error

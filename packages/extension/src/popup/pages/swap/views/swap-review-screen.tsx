@@ -113,7 +113,7 @@ export function renderSwapReview({ actions, quote, session }: SwapPageSources) {
         {...(confidential ? { recipientLabel: 'NEAR Confidential account' } : {})}
         sourceAccount={{
           address: currentAccount?.addresses[fundingSource],
-          badge: fundingSource === 'shielded' ? 'Shield' : 'Transparent'
+          badge: fundingSource === 'shielded' ? 'shielded' : 'transparent'
         }}
         destinationAccount={
           confidential
@@ -505,8 +505,8 @@ export function renderSwapReview({ actions, quote, session }: SwapPageSources) {
             : walletOwnedSource?.refundAddress,
           badge: swap.isZecSource
             ? fundingSource === 'shielded'
-              ? 'Shield'
-              : 'Transparent'
+              ? 'shielded'
+              : 'transparent'
             : executionSourceMode === 'private'
               ? 'Incognito'
               : 'Public'
@@ -517,13 +517,13 @@ export function renderSwapReview({ actions, quote, session }: SwapPageSources) {
           badge: requiresRecipientAddress
             ? isZecDestination && isValidSwapZcashRecipient(reviewedQuote.recipient, currentNetwork)
               ? detectAddressType(reviewedQuote.recipient) === 'shielded'
-                ? 'Shield'
-                : 'Transparent'
+                ? 'shielded'
+                : 'transparent'
               : undefined
             : isZecDestination
               ? zecDestinationType === 'shielded'
-                ? 'Shield'
-                : 'Transparent'
+                ? 'shielded'
+                : 'transparent'
               : destinationMode === 'private'
                 ? 'Incognito'
                 : 'Public'
@@ -617,8 +617,7 @@ export function renderSwapReview({ actions, quote, session }: SwapPageSources) {
                   pendingRheaEvmAfterApproval.approval.amountRaw,
                   swap.tokenIn.decimals
                 ),
-                symbol: swap.tokenIn.symbol,
-                signsOrder: rheaReview.execution.kind === 'evm-signature'
+                symbol: swap.tokenIn.symbol
               }
             : undefined
         }

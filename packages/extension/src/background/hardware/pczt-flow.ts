@@ -147,8 +147,22 @@ export function createHardwarePcztFlow({
     return accountContextTransition.runActiveOperation(async () => {
       await validateReview()
       await clearPreparedHardwareSignRequest(requestId)
+      if (request.fundingSource === 'bonsai') {
+        throw new Error('Quantum-Safe funding is not supported by hardware wallets.')
+      }
       const built = await handleHardwarePcztBuild(
-        request,
+        {
+          walletId: request.walletId,
+          accountId: request.accountId,
+          kind: request.kind,
+          to: request.to,
+          amount: request.amount,
+          maxTransfer: request.maxTransfer,
+          memo: request.memo,
+          fundingSource: request.fundingSource,
+          marginalFeeZats: request.marginalFeeZats,
+          feeQuoteId: request.feeQuoteId
+        },
         {
           ...zcashTransactionAccountRuntime,
           getWallet,

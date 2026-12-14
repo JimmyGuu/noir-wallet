@@ -25,7 +25,6 @@ import { resolveTransferMaximum } from '@/popup/services/transfer-maximum'
 import { findAssetPrice } from '@/core/prices'
 import { safeBig } from '@/lib/big'
 import { resolveSelectedSwapMaximum } from '@/popup/pages/swap/model/maximum'
-import { selectSwapFeeEstimate } from '@/lib/swap-fee'
 import { useSettingsStore } from '@/store/settings-store'
 import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
 import { getFundingAmountError, getFundingAmountErrorCopy } from '@/core/wallet/funding-balance'
@@ -232,7 +231,6 @@ export function useSwapLiveQuote(__input: SwapSessionBindings) {
   const nativeMaximum = swap.isZecSource
     ? formatBaseUnitDecimalAmount(
         resolveTransferMaximum({
-          mode: 'reserve',
           family: 'zcash',
           availableRaw: parseDisplayUnitAmount(zcashFundingBalance.available, ZEC_DECIMALS),
           decimals: ZEC_DECIMALS,
@@ -243,9 +241,7 @@ export function useSwapLiveQuote(__input: SwapSessionBindings) {
     : walletOwnedSource
       ? formatBaseUnitDecimalAmount(
           resolveTransferMaximum({
-            mode: 'reserve',
             family: walletOwnedSource.family,
-            chainId: walletOwnedSource.chain.chain.id,
             availableRaw: walletOwnedSource.asset.balance.availableRaw,
             decimals: walletOwnedSource.asset.metadata.decimals,
             payFeeFromAsset: walletOwnedSource.asset.asset.kind === 'native',
@@ -312,7 +308,19 @@ export function useSwapLiveQuote(__input: SwapSessionBindings) {
     })
     if (amount !== null) swap.updateAmountIn(amount)
   }, [maxSelected, viewStep, nativeMaximum, swap.amountIn, swap.updateAmountIn])
-  const selectedFee = selectSwapFeeEstimate(swap.amountIn, false, null, feeEstimate, feeEstimate)
+  const selectedFee = (() => {
+    const feeZats = feeEstimate.feeZats
+    const feeQuote = feeEstimate.feeQuote
+    const ready =
+      feeZats !== null &&
+      Number.isSafeInteger(feeZats) &&
+      feeZats > 0 &&
+      feeQuote !== null &&
+      feeQuote.expiresAt > Date.now() &&
+      !feeEstimate.loading &&
+      !feeEstimate.error
+    return { feeZats, feeQuote, ready, staleMax: false }
+  })()
   const networkFee =
     selectedFee.feeZats === null
       ? estimatedFeeZec
@@ -584,7 +592,7 @@ export function useSwapLiveQuote(__input: SwapSessionBindings) {
           : undefined,
         now: Date.now(),
         purpose: quotePurpose,
-        confidentiality: liveQuoteRequest?.confidentiality,
+        confidentiality: liveQuoteRequest?.request.confidentiality,
         isTransfer: isTransferAnalyticsFlow,
         isZecSource: swap.isZecSource,
         isZecDestination,
@@ -612,7 +620,7 @@ export function useSwapLiveQuote(__input: SwapSessionBindings) {
     zecDestinationType,
     destinationMode,
     quotePurpose,
-    liveQuoteRequest?.confidentiality,
+    liveQuoteRequest?.request.confidentiality,
     requiresRecipientAddress,
     crossChainWithdrawRequested
   ])

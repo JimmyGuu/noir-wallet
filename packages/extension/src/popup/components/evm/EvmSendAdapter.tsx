@@ -9,6 +9,7 @@ import {
 import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { formatInsufficientBalance } from '@/lib/format'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
+import { NO_SWAP_ROUTE_NOTICE } from '@/services/clients/crosschain/error'
 import { getSwapQuoteNotice } from '@/services/swap/providers/rhea/quote-errors'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
@@ -371,7 +372,7 @@ function getEvmSendGlobalNotice(state: EvmSendTransferState): TransactionNoticeC
     return {
       message: quoteNotice ?? privatePreviewError,
       tone: quoteNotice ? 'muted' : 'warning',
-      onRetry: retryPrivatePreview
+      onRetry: quoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryPrivatePreview
     }
   }
   if (route === 'pending' && !support.loading) {

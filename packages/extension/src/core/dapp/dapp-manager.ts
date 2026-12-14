@@ -149,6 +149,7 @@ interface AuthorizationState {
   readonly publicExplicit?: true
   readonly firstPartySession?: 'automatic' | 'explicit'
   readonly disconnectedBySite?: SiteDisconnectedDApp['disconnectedBySite']
+  readonly evmReconnectChainId?: string
 }
 
 function parseAuthorizationState(value: unknown): Record<string, AuthorizationState> {
@@ -167,7 +168,8 @@ function parseAuthorizationState(value: unknown): Record<string, AuthorizationSt
           key !== 'mode' &&
           key !== 'publicExplicit' &&
           key !== 'firstPartySession' &&
-          key !== 'disconnectedBySite'
+          key !== 'disconnectedBySite' &&
+          key !== 'evmReconnectChainId'
       ) ||
       !Number.isSafeInteger(state.revision) ||
       (state.revision as number) < 0 ||
@@ -190,6 +192,9 @@ function parseAuthorizationState(value: unknown): Record<string, AuthorizationSt
       mode: state.mode ?? 'unreviewed',
       ...(state.publicExplicit === true ? { publicExplicit: true } : {}),
       ...(state.disconnectedBySite ? { disconnectedBySite: state.disconnectedBySite } : {}),
+      ...(state.evmReconnectChainId === undefined
+        ? {}
+        : { evmReconnectChainId: normalizeEvmNetworkChainId(state.evmReconnectChainId) }),
       ...(state.firstPartySession === undefined
         ? {}
         : { firstPartySession: state.firstPartySession })
@@ -1408,7 +1413,8 @@ export class DAppManager {
     tabInfo: { title?: string; favIconUrl?: string },
     accounts: AccountRef[],
     binding: AccountRef,
-    expectedRevision?: number
+    expectedRevision?: number,
+    reviewedChainId?: string
   ): Promise<void> {
     return this.enqueueMutation(async () => {
       await this.initialize()
@@ -1424,7 +1430,15 @@ export class DAppManager {
       const { host } = parseHttpOrigin(origin)
       const now = requireMonotonicActivityTime(Date.now(), existing)
       const previousChains = normalizeChainAuthorizations(existing?.chainAuthorizations, origin)
-      const evmNetworkState = existing && connectionEvmNetworkState(existing)
+      const existingNetwork = existing && connectionEvmNetworkState(existing)
+      const evmNetworkState =
+        existingNetwork ??
+        (reviewedChainId === undefined
+          ? undefined
+          : normalizeEvmNetworkState(
+              { activeChainId: reviewedChainId, approvedChainIds: [reviewedChainId] },
+              origin
+            ))
       const caip25Session =
         existing?.caip25Session &&
         retainSessionScopes(
@@ -1454,10 +1468,11 @@ export class DAppManager {
         caip25Session: caip25Session ?? undefined
       })
       const states = { ...this.authorizationState }
+      const { evmReconnectChainId, ...state } = states[origin] ?? {}
       states[origin] = {
-        ...states[origin],
-        revision: states[origin]?.revision ?? 0,
-        mode: states[origin]?.mode ?? 'unreviewed',
+        ...state,
+        revision: state.revision ?? 0,
+        mode: state.mode ?? 'unreviewed',
         firstPartySession: 'explicit'
       }
       await this.commitConnections(next, states)
@@ -1475,6 +1490,13 @@ export class DAppManager {
     return connection && connectionHasEvmAuthorization(connection)
       ? connectionEvmNetworkState(connection)
       : null
+  }
+
+  async getEvmReconnectChainId(origin: string): Promise<string | undefined> {
+    await this.waitForStableState()
+    const connection = this.connectedDApps.get(origin)
+    if (connection && connectionHasEvmAuthorization(connection)) return undefined
+    return this.authorizationState[origin]?.evmReconnectChainId
   }
 
   async setEvmActiveChain(
@@ -1543,6 +1565,10 @@ export class DAppManager {
       if (!dapp) {
         await this.commitConnections(new Map(this.connectedDApps), states)
         return
+      }
+      const lastActiveChain = connectionEvmNetworkState(dapp)?.activeChainId
+      if (lastActiveChain) {
+        states[origin] = { ...states[origin], evmReconnectChainId: lastActiveChain }
       }
       const chainAuthorizations = normalizeChainAuthorizations(
         dapp.chainAuthorizations,
@@ -1940,7 +1966,7 @@ export class DAppManager {
             dapp.evmAuthorization || explicitEvmNetworkState(dapp) ? 'evm' : 'native'
         }
       } else if (initiatedBy === 'wallet') {
-        const { disconnectedBySite: _, ...state } = states[origin]
+        const { disconnectedBySite, evmReconnectChainId, ...state } = states[origin]
         states[origin] = state
       }
       await this.commitConnections(next, states)
@@ -2016,8 +2042,14 @@ export class DAppManager {
         Array.from(this.connectedDApps.values()),
         chainIds
       )
+      const removedChains = new Set(chainIds)
+      const states = { ...this.authorizationState }
+      for (const [origin, { evmReconnectChainId, ...state }] of Object.entries(states)) {
+        if (evmReconnectChainId && removedChains.has(evmReconnectChainId)) states[origin] = state
+      }
       await this.commitConnections(
-        new Map(result.connections.map(connection => [connection.origin, connection]))
+        new Map(result.connections.map(connection => [connection.origin, connection])),
+        states
       )
       return result
     })
@@ -2028,8 +2060,10 @@ export class DAppManager {
       await this.initialize()
       const origins = Object.freeze(Array.from(this.connectedDApps.keys()))
       const states = this.revokeOrigins(origins)
-      for (const [origin, { disconnectedBySite, ...state }] of Object.entries(states)) {
-        if (disconnectedBySite) states[origin] = state
+      for (const [origin, { disconnectedBySite, evmReconnectChainId, ...state }] of Object.entries(
+        states
+      )) {
+        if (disconnectedBySite || evmReconnectChainId) states[origin] = state
       }
       await this.commitConnections(new Map(), states)
       return origins

@@ -616,8 +616,8 @@ export function useShieldSwap({
       if (!from || !trustedBalances) return
       if (!fromId) setFromId(from.asset.asset.id)
       const maximumRaw = resolveTransferMaximum({
-        mode: 'reserve',
         availableRaw: shieldFundingAvailableRaw(from, trustedBalances),
+        decimals: from.asset.metadata.decimals,
         payFeeFromAsset: false
       })
       setAmount(formatBaseUnitDecimalAmount(maximumRaw, from.asset.metadata.decimals))

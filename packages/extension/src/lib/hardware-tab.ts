@@ -6,9 +6,10 @@
  */
 
 import { request as sendRuntimeRequest } from '@/lib/runtime-request'
-import type { QuoteBinding } from '@/types'
+import type { FundingSource, QuoteBinding } from '@/types'
 import type { FeeTier } from '@/config/fee'
 import type { TransactionId } from '@/core/transactions/domain'
+import { isSupportedTransferFundingSource } from '@/core/zcash/address'
 import { launchHardwareSignSurface, type HardwareSignSurface } from './hardware/sign-launcher'
 import { waitForHardwareSignResult, type HardwareSignResult } from './hardware-sign-result'
 import { hardwareConnectRoute, type HardwareConnectVendor } from './hardware-connect-options'
@@ -59,7 +60,7 @@ export interface HardwareSignRequest {
   marginalFeeZats?: number
   feeQuoteId?: string
   feeTier?: FeeTier
-  fundingSource?: 'shielded' | 'transparent'
+  fundingSource?: FundingSource
   createdAt: number
 }
 
@@ -374,8 +375,7 @@ export function parseHardwareSignRequest(value: unknown): HardwareSignRequest {
   }
   if (
     fundingSource !== undefined &&
-    ((kind !== 'send' && kind !== 'swap') ||
-      (fundingSource !== 'shielded' && fundingSource !== 'transparent'))
+    ((kind !== 'send' && kind !== 'swap') || !isSupportedTransferFundingSource(fundingSource))
   ) {
     throw new Error('Invalid hardware funding source')
   }
@@ -435,9 +435,7 @@ export function parseHardwareSignRequest(value: unknown): HardwareSignRequest {
     ...(marginalFeeZats === undefined ? {} : { marginalFeeZats: marginalFeeZats as number }),
     ...(feeQuoteId === undefined ? {} : { feeQuoteId }),
     ...(feeTier === undefined ? {} : { feeTier: feeTier as FeeTier }),
-    ...(fundingSource === undefined
-      ? {}
-      : { fundingSource: fundingSource as 'shielded' | 'transparent' }),
+    ...(fundingSource === undefined ? {} : { fundingSource }),
     ...(maxTransfer === undefined ? {} : { maxTransfer: maxTransfer as boolean })
   }
 }

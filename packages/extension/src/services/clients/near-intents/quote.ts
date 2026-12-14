@@ -17,8 +17,13 @@ import { parseNearIntentsDepositMemo } from '@/services/clients/near-intents/ord
 import {
   NOIR_SWAP_APP_FEES,
   NOIR_SWAP_REFERRAL,
-  ONE_CLICK_API_URL
+  ONE_CLICK_API_URL,
+  getRheaAccessTokens
 } from '@/services/clients/near-intents/constants'
+import {
+  NO_SWAP_ROUTE_NOTICE,
+  getRheaSwapMinimumAmountMessage
+} from '@/services/clients/crosschain/error'
 import type { NearIntentsQuoteOptions, NearIntentsQuoteRequest } from './types/near-intents'
 import { readNearIntentsQuoteString, readNearIntentsRawAmount } from './fields'
 
@@ -50,7 +55,8 @@ export function requestNearIntentsQuote<Result>(
     endpoint,
     { ...quote, user: viewer?.walletAddress, userChainFamily: viewer?.chainFamily },
     request,
-    options.signal
+    options.signal,
+    options.accessToken
   )
 }
 
@@ -107,10 +113,27 @@ export function parseQuoteSuccessResponse(value: unknown): QuoteResult {
   if (BigInt(parsed.minAmountOut) > BigInt(parsed.amountOut)) {
     throw new Error('Near Intents minimum output exceeds its expected output')
   }
+  const appFeeBps = readQuoteAppFeeBps(value.quoteRequest)
   return Object.freeze({
     quoteStatus: 'success' as const,
-    quoteSuccessResult: Object.freeze({ quote: parsed })
+    quoteSuccessResult: Object.freeze({
+      quote: parsed,
+      ...(appFeeBps === undefined ? {} : { appFeeBps })
+    })
   })
+}
+
+function readQuoteAppFeeBps(value: unknown): number | undefined {
+  if (!isRecord(value) || !Array.isArray(value.appFees)) return undefined
+  let total = 0
+  for (const entry of value.appFees) {
+    if (!isRecord(entry) || typeof entry.fee !== 'number' || !Number.isInteger(entry.fee)) {
+      return undefined
+    }
+    if (entry.fee < 0) return undefined
+    total += entry.fee
+  }
+  return total
 }
 
 function getSwapQuoteErrorMessage(error: unknown): string {
@@ -121,10 +144,16 @@ function getSwapQuoteErrorMessage(error: unknown): string {
   if (error instanceof FetchHttpError) {
     if (error.status === 429) return 'Swap service is busy. Please try again shortly.'
     if (error.status >= 500) return 'Swap quotes are temporarily unavailable. Please try again.'
-    return error.detail || 'Unable to get a swap quote. Please try again.'
+    return (
+      getRheaSwapMinimumAmountMessage(error.detail || error.message) ??
+      (error.detail || NO_SWAP_ROUTE_NOTICE)
+    )
   }
   if (error instanceof TypeError) return 'Unable to connect to the swap service. Please try again.'
-  return error instanceof Error ? error.message : 'Unable to get a swap quote. Please try again.'
+  return (
+    getRheaSwapMinimumAmountMessage(error instanceof Error ? error.message : '') ??
+    NO_SWAP_ROUTE_NOTICE
+  )
 }
 
 /**
@@ -153,7 +182,7 @@ export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
       ONE_CLICK_API_URL,
       requestBody,
       (url, init) => fetchWithTimeout(url, { ...init, timeoutMs: 20000, maxBytes: 1024 * 1024 }),
-      { viewer: params.viewer, signal: params.signal }
+      { viewer: params.viewer, signal: params.signal, accessToken: getRheaAccessTokens().swap }
     )
 
     const data = await response.json()

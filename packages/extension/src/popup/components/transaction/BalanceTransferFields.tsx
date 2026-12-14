@@ -12,6 +12,7 @@ import { ChainIcon } from '../common/ChainIcon'
 import { SHIELD_PROVIDERS } from '@/popup/pages/shield/model/provider-presentation'
 import { ShieldProviderLogo } from '../portfolio/shield-providers'
 import { BalanceSkeleton } from '../ui/skeleton'
+import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
 import { TransferMaximumButton, type TransferMaximumControl } from './SendInputCards'
 
 export interface BalanceTransferAmountInput {
@@ -84,8 +85,7 @@ export function BalanceTransferAccountCard({
   showNetwork = false,
   disabled,
   provider = 'near-confidential',
-  external = false,
-  transparent = false
+  external = false
 }: {
   label: 'From' | 'To'
   accountName: string
@@ -99,7 +99,6 @@ export function BalanceTransferAccountCard({
   disabled?: boolean
   provider?: ShieldProvider | null
   external?: boolean
-  transparent?: boolean
 }) {
   const AccountControl = onAccountClick ? 'button' : 'div'
   const NetworkControl = onNetworkClick ? 'button' : 'div'
@@ -107,9 +106,7 @@ export function BalanceTransferAccountCard({
     ? 'External transfer'
     : domain === 'shield' && provider
       ? SHIELD_PROVIDERS[provider].detailName
-      : transparent && domain === 'public'
-        ? 'Transparent'
-        : balanceTransferDomainLabel(domain)
+      : balanceTransferDomainLabel(domain)
   return (
     <div className="w-full rounded-xl border border-white/5 bg-wallet-surface px-4 py-4">
       <AccountControl
@@ -159,14 +156,18 @@ export function BalanceTransferAccountCard({
               <span className="flex min-w-0 items-center gap-2 text-xs text-muted">
                 <span className="shrink-0">{label}</span>
                 <span className="truncate">{accountName}</span>
-                <span
-                  className={cn(
-                    'shrink-0 rounded-md px-2 py-0.5',
-                    domain === 'private' ? 'bg-private/10 text-private' : 'bg-white/10 text-muted'
-                  )}
-                >
-                  {accountLabel}
-                </span>
+                {domain === 'public' && network === 'zec' && address ? (
+                  <ZcashFundingBadge address={address} />
+                ) : (
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-md px-2 py-0.5',
+                      domain === 'private' ? 'bg-private/10 text-private' : 'bg-white/10 text-muted'
+                    )}
+                  >
+                    {accountLabel}
+                  </span>
+                )}
               </span>
               <span className="mt-1 block truncate text-base font-medium" title={address}>
                 {address ? formatSortAddress(address) : '—'}

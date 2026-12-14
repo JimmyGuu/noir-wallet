@@ -25,6 +25,7 @@ export interface ConfidentialFundingContext {
   readonly config: ConfidentialFundingNetworkConfig
   readonly nearRpcUrl: string
   readonly rheaAccessToken: string
+  readonly sendAccessToken: string
   readonly historyRequestOrigin: string | undefined
   readonly loadClusterAppFees: (
     read: () => Promise<readonly IntentsAppFee[]>

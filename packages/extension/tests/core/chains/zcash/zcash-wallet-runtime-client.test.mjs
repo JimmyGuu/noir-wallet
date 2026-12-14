@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { zcashWalletRuntimeClient } from '../../../../src/popup/services/zcash-wallet-runtime-client'
+import { selectDepositFee } from '../../../../src/core/zcash/fee-policy'
 import {
   TRANSFER_SYNC_REQUIRED_MESSAGE,
   ZCASH_SYNC_REQUIRED
@@ -80,6 +81,100 @@ test.describe('Zcash wallet Background client', () => {
           fundingSource: 'transparent'
         }
       ])
+    } finally {
+      globalThis.chrome = originalChrome
+    }
+  })
+
+  test('renews a Shield Max fee only for the exact reviewed amount and fee', async () => {
+    const originalChrome = globalThis.chrome
+    const feeQuote = { id: 'new', standardMarginalFeeZats: 1000, expiresAt: Date.now() + 60000 }
+    const reviewed = selectDepositFee(
+      {
+        feeQuote: { ...feeQuote, id: 'old' },
+        feeZats: 4000,
+        loading: false,
+        error: false
+      },
+      'standard'
+    )
+    const input = {
+      to: 'u1destination',
+      amount: '0.00188',
+      fundingSource: 'transparent',
+      max: true
+    }
+    const estimate = {
+      success: true,
+      feeQuote,
+      maxAmountZats: '188000',
+      feeZats: '4000',
+      marginalFeeZats: '1000'
+    }
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async message => {
+          if (message.type === 'GET_ZCASH_FEE_QUOTE') return { success: true, feeQuote }
+          expect(message).toMatchObject({
+            type: 'ESTIMATE_ZCASH_MAX_TRANSFER',
+            feeQuoteId: 'new',
+            to: input.to,
+            fundingSource: input.fundingSource
+          })
+          return estimate
+        }
+      }
+    }
+    try {
+      const renew = () => zcashWalletRuntimeClient.revalidateTransferFee(reviewed, input)
+      await expect(renew()).resolves.toEqual({
+        feeQuote,
+        payment: { ...reviewed.payment, feeQuoteId: 'new' }
+      })
+      estimate.maxAmountZats = '187999'
+      await expect(renew()).resolves.toBeNull()
+    } finally {
+      globalThis.chrome = originalChrome
+    }
+  })
+
+  test('requires a receiver-bound quote for a Bonsai deposit and rejects a changed amount', async t => {
+    const originalChrome = globalThis.chrome
+    const quoteId = 'a'.repeat(64)
+    const sendMessage = t.mock.fn(async () => ({
+      success: true,
+      quoteId,
+      feeZats: '15000',
+      amountZats: '1000000'
+    }))
+    globalThis.chrome = { runtime: { sendMessage } }
+    try {
+      const input = { to: 'u1destination', fundingSource: 'bonsai' }
+      await expect(
+        zcashWalletRuntimeClient.estimateTransferFee({
+          ...input,
+          marginalFeeZats: 5000,
+          amount: '0.01'
+        })
+      ).rejects.toThrow(/funding source/)
+      await expect(
+        zcashWalletRuntimeClient.estimateMaxTransfer({ ...input, marginalFeeZats: 5000 })
+      ).rejects.toThrow(/funding source/)
+      expect(sendMessage.mock.callCount()).toBe(0)
+      const deposit = { ...input, sourceAddress: 'receiver-2', amount: '0.01', feeTier: 'standard' }
+      await expect(zcashWalletRuntimeClient.estimateDeposit(deposit)).resolves.toEqual({
+        amountZats: '1000000',
+        feeZats: '15000',
+        nu8: { intent: 'payment', sourceAddress: deposit.sourceAddress, feeZats: '15000', quoteId, max: false }
+      })
+      expect(sendMessage.mock.calls[0].arguments[0]).toMatchObject({
+        ...input,
+        sourceAddress: deposit.sourceAddress,
+        amount: deposit.amount
+      })
+      await expect(
+        zcashWalletRuntimeClient.estimateDeposit({ ...deposit, amount: '0.02' })
+      ).rejects.toThrow(/invalid NU8 quote/)
     } finally {
       globalThis.chrome = originalChrome
     }
@@ -196,7 +291,7 @@ test.describe('Zcash wallet Background client', () => {
     }
   })
 
-  test('distinguishes invalid passwords and startup failures from a blocking upgrade failure', async () => {
+  test('distinguishes invalid passwords from network and background operation failures', async () => {
     const originalChrome = globalThis.chrome
     globalThis.chrome = {
       runtime: {
@@ -238,15 +333,6 @@ test.describe('Zcash wallet Background client', () => {
 
   test('accepts repeated NEAR rows and a duplicate preview without secret fields', async () => {
     const originalChrome = globalThis.chrome
-    const candidate = {
-      accountId: 'alice.near',
-      kind: 'named',
-      balanceYocto: '1',
-      keySchemes: ['ed25519'],
-      fullAccess: true,
-      alreadyImported: false,
-      mlDsaFullAccess: false
-    }
     globalThis.chrome = {
       runtime: {
         sendMessage: async () => ({
@@ -256,8 +342,7 @@ test.describe('Zcash wallet Background client', () => {
               family: 'near',
               chainId: 'near:mainnet',
               address: 'a'.repeat(64),
-              nearCandidates: [candidate],
-              nearCandidatesTruncated: false,
+              nearCandidates: [{ accountId: 'alice.near' }],
               nearImplicitBalanceYocto: '149980000000000000000000'
             },
             {
@@ -281,16 +366,12 @@ test.describe('Zcash wallet Background client', () => {
           {
             family: 'near',
             chainId: 'near:mainnet',
-            address: 'a'.repeat(64),
-            nearCandidates: [candidate],
-            nearCandidatesTruncated: false,
-            nearImplicitBalanceYocto: '149980000000000000000000'
+            address: 'a'.repeat(64)
           },
           {
             family: 'near',
             chainId: 'near:mainnet',
-            address: 'b'.repeat(64),
-            nearImplicitBalanceYocto: null
+            address: 'b'.repeat(64)
           }
         ]
       })
@@ -311,16 +392,6 @@ test.describe('Zcash wallet Background client', () => {
 
   test('rejects preview payloads that carry a public key, mnemonic, or password', async () => {
     const originalChrome = globalThis.chrome
-    const candidate = {
-      accountId: 'alice.near',
-      kind: 'named',
-      balanceYocto: null,
-      keySchemes: ['ed25519'],
-      fullAccess: true,
-      alreadyImported: false,
-      mlDsaFullAccess: false,
-      publicKey: 'ed25519:secret'
-    }
     globalThis.chrome = {
       runtime: {
         sendMessage: async () => ({
@@ -330,7 +401,7 @@ test.describe('Zcash wallet Background client', () => {
               family: 'near',
               chainId: 'near:mainnet',
               address: 'a'.repeat(64),
-              nearCandidates: [candidate]
+              publicKey: 'ed25519:secret'
             }
           ]
         })
@@ -342,7 +413,7 @@ test.describe('Zcash wallet Background client', () => {
           mnemonic: `${'abandon '.repeat(11)}about`,
           selectedNetworkFamilies: ['near']
         })
-      ).rejects.toThrow(/invalid address previews|NEAR import candidate is invalid|NEAR import choice is invalid/)
+      ).rejects.toThrow(/invalid address previews/)
       globalThis.chrome.runtime.sendMessage = async () => ({
         success: true,
         addresses: { status: 'duplicate', walletId: 'wallet-1', mnemonic: 'secret' }
@@ -363,23 +434,6 @@ test.describe('Zcash wallet Background client', () => {
           selectedNetworkFamilies: ['near']
         })
       ).rejects.toThrow(/invalid address previews/)
-      globalThis.chrome.runtime.sendMessage = async () => ({
-        success: true,
-        addresses: [
-          {
-            family: 'near',
-            chainId: 'near:mainnet',
-            address: 'a'.repeat(64),
-            nearImplicitBalanceYocto: '1.5'
-          }
-        ]
-      })
-      await expect(
-        zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
-          mnemonic: `${'abandon '.repeat(11)}about`,
-          selectedNetworkFamilies: ['near']
-        })
-      ).rejects.toThrow(/NEAR import candidate is invalid/)
     } finally {
       globalThis.chrome = originalChrome
     }

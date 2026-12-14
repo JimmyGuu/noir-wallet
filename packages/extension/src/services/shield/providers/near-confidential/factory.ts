@@ -7,6 +7,7 @@ import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-fla
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import { DedupPromise } from '@/lib/async-utils'
 import { getIntentsProtocolAssetMappings } from '@/config/intents-asset-ids'
+import { getRheaAccessTokens } from '@/services/clients/near-intents/constants'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import type { EvmNetworkConfig } from '@/config/networks'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
@@ -41,6 +42,7 @@ import {
 import { parseChainId } from '@/core/chains/registry'
 import { parseSigningCommandId } from '@/core/keyring/ports/signing'
 import { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
+import type { HardwareCredentialSessionProvider } from '@/infrastructure/keyring/bitcoin-address-derivation-router'
 import {
   IndexedDbCredentialRepository,
   IndexedDbStorageV2Repository,
@@ -78,12 +80,11 @@ import {
   WNEAR_NEAR_ASSET
 } from '@/services/clients/near-intents/assets'
 import { ChromeConfidentialFundingStore } from './store'
-export function createBackgroundConfidentialFundingApi(
-  nearRpcUrl: string,
-  rheaAccessToken: string
-) {
+import { quoteShieldZcashDeposit } from '@/services/shield/zcash-deposit-broadcast'
+
+export function createBackgroundConfidentialFundingApi(nearRpcUrl: string): ConfidentialFundingApi {
   const clusterAppFeeLookup = new DedupPromise<readonly IntentsAppFee[]>()
-  return new ConfidentialFundingApi(nearRpcUrl, rheaAccessToken, undefined, read =>
+  return new ConfidentialFundingApi(nearRpcUrl, getRheaAccessTokens(), undefined, read =>
     clusterAppFeeLookup.run(read)
   )
 }
@@ -397,7 +398,7 @@ export function createBackgroundConfidentialFundingCoordinator(
   const hardware = new HardwareEvmSigningContextResolver({
     storageRepository: storage,
     credentialRepository: new IndexedDbCredentialRepository(),
-    credentials,
+    credentials: credentials as HardwareCredentialSessionProvider,
     network: DEFAULT_NETWORK
   })
   const near = resolveNearRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
@@ -443,8 +444,14 @@ export function createBackgroundConfidentialFundingCoordinator(
   const nearRpc = createConfiguredNearRpcClient({ chainId: near.chainId, rpcUrl: near.rpcUrl })
   return new ConfidentialFundingCoordinator({
     network: DEFAULT_NETWORK,
-    api: createBackgroundConfidentialFundingApi(near.rpcUrl, __RHEA_SWAP_ACCESS_TOKEN__),
+    api: createBackgroundConfidentialFundingApi(near.rpcUrl),
     queryNearIntentsOrderStatus,
+    ...(runtime
+      ? {
+          quoteZcashShieldDeposit: (deposit: Parameters<typeof quoteShieldZcashDeposit>[0]) =>
+            quoteShieldZcashDeposit(deposit, runtime.wallet)
+        }
+      : {}),
     store,
     getActiveGenerationId: async () => (await storage.getActivePointer())?.generationId ?? null,
     signer: new ConfidentialFundingSigner(

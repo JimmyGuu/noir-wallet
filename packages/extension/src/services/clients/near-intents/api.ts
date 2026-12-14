@@ -60,9 +60,19 @@ export function postQuote<Result>(
   endpoint: string,
   body: unknown,
   request: (url: string, init: RequestInit) => Promise<Result>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessToken?: string
 ): Promise<Result> {
-  return request(`${endpoint}/quote`, jsonRequestInit({ method: 'POST', signal }, body))
+  const token = accessToken?.trim()
+  if (accessToken !== undefined && !token) throw new Error('RHEA Swap is unavailable')
+  return request(
+    `${endpoint}/quote`,
+    jsonRequestInit(
+      { method: 'POST', signal, redirect: 'error' },
+      body,
+      token ? { Authentication: `Bearer ${token}` } : undefined
+    )
+  )
 }
 
 export function challengeStatus(

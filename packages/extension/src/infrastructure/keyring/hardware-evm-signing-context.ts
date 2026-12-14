@@ -56,11 +56,13 @@ export class HardwareEvmSigningContextResolver {
     if (domains[0].source.vendor === 'keystone') return this.keystone.resolve(chainAccount)
     if (domains[0].source.vendor !== 'ledger') throw new Error('Unsupported EVM hardware Wallet')
     if (!(await this.options.credentials.hasUnlockSession())) throw new Error('Wallet is locked')
+    const readPassword = this.options.credentials.getProvisioningPassword
+    if (readPassword === undefined) throw new Error('Wallet is locked')
     const credential = await readActiveHardwareCredential(
       this.options.credentialRepository,
       snapshot,
       chainAccount.scope.keyDomainId,
-      await this.options.credentials.getProvisioningPassword()
+      await readPassword()
     )
     if (
       credential.vendor !== 'ledger' ||

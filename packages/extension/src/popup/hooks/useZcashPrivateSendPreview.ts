@@ -11,6 +11,7 @@ export function useZcashPrivateSendPreview({
   enabled,
   scopeKey,
   sender,
+  fundingSource,
   recipient,
   amount,
   available,
@@ -21,6 +22,9 @@ export function useZcashPrivateSendPreview({
   readonly enabled: boolean
   readonly scopeKey: string
   readonly sender: string
+  readonly fundingSource: Parameters<
+    typeof buildZcashPublicPrivateSendPreviewRequest
+  >[0]['fundingSource']
   readonly recipient: string
   readonly amount: string
   readonly available: string
@@ -41,7 +45,16 @@ export function useZcashPrivateSendPreview({
     recipient &&
     safeBig(amount || '0').gt(0) &&
     safeBig(amount || '0').lte(available)
-      ? JSON.stringify([scopeKey, sender, recipient, amount, feeTier, slippage, quoteMode])
+      ? JSON.stringify([
+          scopeKey,
+          fundingSource,
+          sender,
+          recipient,
+          amount,
+          feeTier,
+          slippage,
+          quoteMode
+        ])
       : null
   const currentKey = useRef(key)
   currentKey.current = key
@@ -61,7 +74,7 @@ export function useZcashPrivateSendPreview({
             rheaSwapClient.listTokens({ direction: 'from', tokenListChainIds: [900010] }),
             rheaSwapClient.listTokens({ direction: 'cross-chain-to', tokenListChainIds: [900010] })
           ])
-          if (cancelled) return
+          if (cancelled || currentKey.current !== key) return
           const request = buildZcashPublicPrivateSendPreviewRequest({
             sourceTokens: source.tokens,
             destinationTokens: destination.tokens,
@@ -69,10 +82,18 @@ export function useZcashPrivateSendPreview({
             slippage,
             quoteMode,
             sender,
+            fundingSource,
             recipient
           })
           if (!request) throw new Error('Confidential route unavailable')
-          const quote = await rheaSwapClient.quote(request.request, 'public-private-send')
+          if (fundingSource !== 'transparent' && fundingSource !== 'shielded') {
+            throw new Error('Confidential route unavailable')
+          }
+          const quote = await rheaSwapClient.quote(
+            request.request,
+            'public-private-send',
+            fundingSource
+          )
           if (cancelled || currentKey.current !== key) {
             void rheaSwapClient.discard(quote.quoteHandle).catch(() => {})
             return
@@ -110,5 +131,11 @@ export function useZcashPrivateSendPreview({
   }, [key, retryCount])
 
   const error = failure?.key === key ? failure.message : null
-  return { preview, error, ready, key, retry: () => setRetryCount(value => value + 1) }
+  return {
+    preview: ready ? preview : null,
+    error,
+    ready,
+    key,
+    retry: () => setRetryCount(value => value + 1)
+  }
 }

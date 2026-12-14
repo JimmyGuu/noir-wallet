@@ -6,7 +6,15 @@ import { createSolanaClient } from './solana'
 import { createSubmissionClient } from './submission'
 import type { RuntimeMessenger } from './transport'
 
-export { RheaSwapClientError, getRheaSwapErrorMessage, getRheaSwapQuoteFailure } from './errors'
+export {
+  RheaSwapClientError,
+  getRheaSwapErrorMessage,
+  getRheaSwapQuoteFailure,
+  getSwapPrepareRequoteMessage,
+  getSwapSubmissionErrorMessage,
+  isRetryableSwapRead,
+  retrySwapRead
+} from './errors'
 export { getRheaSwapProviderPresentation, isInternalSwapProvider } from './presentation'
 export type { RuntimeMessenger } from './transport'
 

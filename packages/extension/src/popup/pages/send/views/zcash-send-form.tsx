@@ -6,7 +6,10 @@ import { ChainSelector, type ChainSelectorOption } from '@/popup/components/comm
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
 import { SendFormActions } from '@/popup/components/transaction/SendInputCards'
 import { SendFormSlot } from '@/popup/components/transaction/SendFormLayout'
-import { TransactionModeDropdown } from '@/popup/components/transaction/TransactionModeDropdown'
+import {
+  sendModeLabels,
+  TransactionModeDropdown
+} from '@/popup/components/transaction/TransactionModeDropdown'
 import {
   ZcashTransferReview,
   ZcashTransferRoute,
@@ -49,14 +52,7 @@ export function ZcashSendForm({
     !transfer.amountError &&
     !memoError &&
     !transfer.balanceError
-  const globalNotice =
-    transfer.balanceError ??
-    (showRouteNotices
-      ? (route.error ??
-        (!route.maximumError && !route.feeError && !transfer.sync.progress
-          ? transfer.sync.error
-          : null))
-      : null)
+  const globalNotice = transfer.balanceError ?? (showRouteNotices ? route.error : null)
   if (!active) return null
 
   const selectRecipient = async () => {
@@ -89,6 +85,7 @@ export function ZcashSendForm({
             transfer.available ? (
               <TransactionModeDropdown
                 action="Send"
+                labels={sendModeLabels}
                 value={funding.source === 'shielded' ? 'shield' : 'public'}
                 options={(['public', 'shield'] as const).filter(mode =>
                   funding.options.some(

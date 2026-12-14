@@ -1,7 +1,7 @@
 import type { NearIntentsToken } from '@/services/clients/near-intents/types'
 import type { ChainDefinition } from '@/core/chains/registry'
 import type { SavedSwapTokenSelection } from '@/store/swap-store'
-import { getEnabledSwapChains, getSwapCatalogDisplaySeeds } from './catalog-loading'
+import { getSwapCatalogDisplaySeeds, getSwapDisplayChains } from './catalog-loading'
 import { EVM_USDC_PROTOCOL_ASSET_BY_CHAIN_ID } from '@/config/intents-asset-ids'
 import { getEvmNetworkConfigs } from '@/config/networks'
 import { resolveRheaSwapCanonicalAssetId } from '@/services/swap/providers/rhea'
@@ -35,6 +35,19 @@ export function getDefaultSwapSourceAssetId(
 export interface ResolvedSwapTokenSelection<T extends NearIntentsToken = NearIntentsToken> {
   readonly tokenIn: T | null
   readonly tokenOut: T | null
+}
+
+export function resolveSwapApprovalTokenPair<Token extends NearIntentsToken>(input: {
+  readonly sourceAssetId: string
+  readonly destinationAssetId: string
+  readonly sourceTokens: readonly Token[]
+  readonly destinationTokens: readonly Token[]
+}): { tokenIn: Token; tokenOut: Token } | null {
+  const { sourceAssetId, destinationAssetId, sourceTokens, destinationTokens } = input
+  if (!sourceAssetId || sourceAssetId === destinationAssetId) return null
+  const tokenIn = sourceTokens.find(token => token.assetId === sourceAssetId)
+  const tokenOut = destinationTokens.find(token => token.assetId === destinationAssetId)
+  return tokenIn && tokenOut ? { tokenIn, tokenOut } : null
 }
 
 export function matchesSwapTokenSearch(token: NearIntentsToken, search: string): boolean {
@@ -167,7 +180,7 @@ export function resolveSharedSwapPair(
   saved: SavedSwapTokenSelection | undefined,
   enabledChains: readonly ChainDefinition[] | undefined
 ): SavedSwapTokenSelection {
-  const enabled = getEnabledSwapChains(enabledChains)
+  const enabled = getSwapDisplayChains(enabledChains)
   const seeds = getSwapCatalogDisplaySeeds(enabled.map(chain => chain.tokenListChainId))
   const defaultPair = resolveSwapTokenSelection({
     tokens: seeds,
@@ -337,7 +350,7 @@ export function resolveSwapTokenSelection<T extends NearIntentsToken>(input: {
   readonly savedWalletDestination?: T | null
   readonly enabledChains?: readonly ChainDefinition[]
 }): ResolvedSwapTokenSelection<T> | null {
-  const enabledBlockchains = getEnabledSwapChains(input.enabledChains).map(
+  const enabledBlockchains = getSwapDisplayChains(input.enabledChains).map(
     chain => chain.blockchain
   )
   const walletSourceTokens = input.walletSourceTokens.filter(token =>

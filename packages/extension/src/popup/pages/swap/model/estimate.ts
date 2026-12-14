@@ -37,14 +37,6 @@ export function getSwapAmountValues(input: SwapAmountValuesInput) {
   }
 }
 
-export function calculateSwapPriceImpact(input: SwapAmountValuesInput): number | undefined {
-  const inputValue = safeBig(input.amountIn || '0').times(input.tokenInPrice || 0)
-  const outputValue = safeBig(input.amountOut || '0').times(input.tokenOutPrice || 0)
-  if (inputValue.lte(0) || outputValue.lte(0)) return undefined
-  const impact = new Big(1).minus(outputValue.div(inputValue)).times(100)
-  return impact.gt(0) ? impact.toNumber() : 0
-}
-
 export function estimateSwapOutputFromPrices({
   amountIn,
   tokenInPrice,
@@ -72,4 +64,12 @@ export function estimateSwapOutputFromPrices({
   } catch {
     return ''
   }
+}
+
+export function calculateSwapPriceImpact(input: SwapAmountValuesInput): number | undefined {
+  const inputValue = safeBig(input.amountIn || '0').times(input.tokenInPrice || 0)
+  const outputValue = safeBig(input.amountOut || '0').times(input.tokenOutPrice || 0)
+  if (inputValue.lte(0) || outputValue.lte(0)) return undefined
+  const impact = new Big(1).minus(outputValue.div(inputValue)).times(100)
+  return impact.gt(0) ? impact.toNumber() : 0
 }

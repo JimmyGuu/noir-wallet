@@ -48,6 +48,13 @@ export function nearIntentsTokenKey(scope: NearIntentsTokenScope): string {
   ])
 }
 
+export class OneClickAuthorizationRequired extends Error {
+  constructor(message = 'Near Intents order authorization is required') {
+    super(message)
+    this.name = 'OneClickAuthorizationRequired'
+  }
+}
+
 export class NearIntentsStatusClient {
   private readonly auth = new Map<string, DedupPromise<string | null>>()
   private readonly backoff = new Map<string, { until: number; interval: number }>()
@@ -109,15 +116,22 @@ export class NearIntentsStatusClient {
   async query(
     scope: NearIntentsTokenScope,
     order: NearIntentsOrder,
-    signal?: AbortSignal
+    input:
+      | AbortSignal
+      | { readonly signal?: AbortSignal; readonly requireAuthorization?: boolean } = {}
   ): Promise<unknown | null> {
+    const request = input instanceof AbortSignal ? { signal: input } : input
+    const { signal, requireAuthorization } = request
     signal?.throwIfAborted()
     if ((this.backoff.get(scope.endpoint)?.until ?? 0) > this.now()) return null
     try {
       for (const attempt of [0, 1]) {
         const token = await this.getToken(scope)
         signal?.throwIfAborted()
-        if (!token) return null
+        if (!token) {
+          if (requireAuthorization) throw new OneClickAuthorizationRequired()
+          return null
+        }
         try {
           const status = await this.api.query(scope.endpoint, token, order, signal)
           this.backoff.delete(scope.endpoint)

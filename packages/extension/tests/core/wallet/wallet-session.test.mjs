@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import ts from 'typescript'
+import { retainedWalletSwitchRoute } from '../../../src/core/wallet/retained-wallet-switch-route'
 
 const storage = {
   async get() {
@@ -442,6 +443,11 @@ for (const vendor of ['keystone', 'ledger']) {
     let epoch = 'unlock-1'
     let completeInspection = async () => {}
     let restored = 0
+    const hardwareAccount = {
+      id: 'hardware-account',
+      derivationIndex: 0,
+      addresses: { transparent: '', shielded: '' }
+    }
     try {
       useWalletStore.setState({
         currentWalletId: 'hardware-wallet',
@@ -451,7 +457,7 @@ for (const vendor of ['keystone', 'ledger']) {
             id: 'hardware-wallet',
             keySource: vendor,
             createdAt: 1,
-            accounts: [{ id: 'hardware-account', derivationIndex: 0 }]
+            accounts: [hardwareAccount]
           }
         ]
       })
@@ -471,6 +477,12 @@ for (const vendor of ['keystone', 'ledger']) {
       assert.equal(runtime.isLocked(), true)
       assert.equal(
         await runtime.restoreFromCredentialSession('hardware-wallet', 'hardware-account'),
+        false
+      )
+      assert.equal(restored, 0)
+      hardwareAccount.addresses = { transparent: 't1-fixture', shielded: 'u1-fixture' }
+      assert.equal(
+        await runtime.restoreFromCredentialSession('hardware-wallet', 'hardware-account'),
         true
       )
       assert.equal(runtime.isLocked(), false)
@@ -486,15 +498,18 @@ for (const vendor of ['keystone', 'ledger']) {
       )
       assert.equal(runtime.isLocked(), true)
 
-      completeInspection = async () => {
-        runtime.beginLock()
+      for (const interrupt of [
+        () => runtime.beginLock(),
+        () => useWalletStore.setState({ currentWalletId: null, currentAccountId: null })
+      ]) {
+        completeInspection = interrupt
+        assert.equal(
+          await runtime.restoreFromCredentialSession('hardware-wallet', 'hardware-account'),
+          false
+        )
+        assert.equal(runtime.getSessionPassword(), null)
+        assert.equal(restored, 1)
       }
-      assert.equal(
-        await runtime.restoreFromCredentialSession('hardware-wallet', 'hardware-account'),
-        false
-      )
-      assert.equal(runtime.getSessionPassword(), null)
-      assert.equal(restored, 1)
 
       runtime.inspectWalletCredential = async () => ({ status: 'missing' })
       await assert.rejects(
@@ -524,10 +539,10 @@ function readWalletFactory(filename, name) {
   return declaration.getText(source).replace(/^export /, '')
 }
 
-test('a switch cannot report success or schedule sync after reselecting its account', async () => {
+test('a switch stops sync before it can report success', async () => {
   const factories = [
     readWalletFactory('network/zcash/zcash-account-operations.ts', 'createZcashAccountOperations'),
-    readWalletFactory('accounts/account-switch.ts', 'createAccountSwitchHandlers')
+    readWalletFactory('account/account-switch.ts', 'createAccountSwitchHandlers')
   ]
   const compiled = ts.transpileModule(factories.join('\n'), {
     compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 }
@@ -536,7 +551,8 @@ test('a switch cannot report success or schedule sync after reselecting its acco
     currentNetwork: 'mainnet',
     currentWalletId: 'wallet',
     currentAccountId: 'account',
-    getWallet: () => ({ id: 'wallet' })
+    getWallet: () => ({ id: 'wallet', accounts: [{ id: 'account' }] }),
+    getAccount: () => undefined
   }
   let markRestoring
   const restoring = new Promise(resolve => {
@@ -558,24 +574,30 @@ test('a switch cannot report success or schedule sync after reselecting its acco
       }
     },
     syncScheduler: {
-      abortSync() {},
-      waitForWalletSyncIdle: async () => true,
-      onAccountSwitched: walletId => effects.push(walletId)
+      abortSync: walletId => effects.push(['abort', walletId ?? 'active']),
+      waitForWalletSyncIdle: async () => false,
+      waitForActiveSyncIdle: async () => false,
+      onAccountSwitched: walletId => effects.push(['switched', walletId])
     },
     credentialSession: { hasUnlockSession: async () => true },
     backgroundZcashWalletRuntime: {
       initialize: async () => {},
+      canSwitchDuringSync: () => false,
       getNetwork: () => 'mainnet',
-      getSessionPassword: () => true,
-      ensureWalletCoreAccount: async () => {
-        markRestoring()
-        await restored
-      }
+      isLocked: () => false
     },
     switchActiveAccountPersistently: async () => ({ status: 'selected' }),
     pendingRequestsManager: { cancelExceptContext() {} },
     buildAccountKey: (...parts) => parts.join(':'),
-    handleAccountSwitched: () => effects.push('notification')
+    handleAccountSwitched: async () => {
+      markRestoring()
+      await restored
+    },
+    walletStorageRepository: {
+      getActivePointer: async () => null,
+      getSnapshot: async () => null
+    },
+    retainedWalletSwitchRoute
   }
   const switchAccount = new Function(
     ...Object.keys(dependencies),
@@ -592,19 +614,11 @@ test('a switch cannot report success or schedule sync after reselecting its acco
     `
   )(...Object.values(dependencies))
 
-  const select = accountId => {
-    const previous = active
-    active = { ...active, currentAccountId: accountId }
-    onAccountChanged(active, previous)
-  }
-
-  const switched = assert.rejects(switchAccount('wallet', 'account'), /switch was superseded/i)
-  await restoring
-  select('other-account')
-  select('account')
-  finishRestore()
-  await switched
-  assert.deepEqual(effects, [])
+  await assert.rejects(
+    switchAccount('wallet', 'account'),
+    /Wallet sync did not stop before account switch/
+  )
+  assert.deepEqual(effects, [['abort', 'wallet']])
 })
 
 function lockHarness({

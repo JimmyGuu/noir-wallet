@@ -11,10 +11,10 @@ import {
   hasExternalShieldDepositFunding,
   shouldAutoRefreshExternalShieldDeposit
 } from '@/core/transactions/confidential-funding/confidential-external-deposit'
+import { NO_SWAP_ROUTE_NOTICE } from '@/services/clients/crosschain/error'
 import {
   getSwapQuoteFailureMessage,
-  getSwapQuoteNotice,
-  SWAP_QUOTE_DISPLAY_ERROR
+  getSwapQuoteNotice
 } from '@/services/swap/providers/rhea/quote-errors'
 import type { Network } from '@/types'
 import { formatSortAddress, formatShieldSymbol } from '@/lib/format'
@@ -32,6 +32,7 @@ import { TransactionNotice } from '@/popup/components/transaction/TransactionNot
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import { SHIELD_PROVIDERS } from '@/popup/pages/shield/model/provider-presentation'
+import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
 import { ShieldProviderLogo } from './shield-providers'
 import { TokenIcon } from '@/popup/components/tokens/TokenIcon'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/popup/components/ui/dialog'
@@ -600,13 +601,13 @@ export function ShieldReceiveAddress({
               {refundAccount && (
                 <span className="flex items-center justify-end gap-2">
                   <span className="truncate">{refundAccount.accountDisplayName}</span>
-                  <span className="shrink-0 text-xs text-muted">
-                    {refundIsPrivate
-                      ? 'Incognito'
-                      : refundNetwork?.chain.family === 'zcash'
-                        ? 'Transparent'
-                        : 'Public'}
-                  </span>
+                  {!refundIsPrivate && refundNetwork?.chain.family === 'zcash' ? (
+                    <ZcashFundingBadge address={currentRecord.refundAddress} />
+                  ) : (
+                    <span className="shrink-0 text-xs text-muted">
+                      {refundIsPrivate ? 'Incognito' : 'Public'}
+                    </span>
+                  )}
                 </span>
               )}
               <span
@@ -808,7 +809,7 @@ export function ShieldReceiveAddress({
             {error ? (
               <TransactionNotice
                 message={error}
-                tone={error === getSwapQuoteNotice(SWAP_QUOTE_DISPLAY_ERROR) ? 'muted' : 'warning'}
+                tone={error === getSwapQuoteNotice(NO_SWAP_ROUTE_NOTICE) ? 'muted' : 'warning'}
                 onRetry={() => void createAddress()}
                 retrying={busy}
               />
@@ -837,7 +838,7 @@ export function ShieldReceiveAddress({
         <TransactionNotice
           message={error}
           className="mt-2"
-          tone={error === getSwapQuoteNotice(SWAP_QUOTE_DISPLAY_ERROR) ? 'muted' : 'error'}
+          tone={error === getSwapQuoteNotice(NO_SWAP_ROUTE_NOTICE) ? 'muted' : 'error'}
         />
       )}
       <Dialog open={open} onOpenChange={setOpen}>

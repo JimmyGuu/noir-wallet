@@ -36,7 +36,8 @@ export function getQuickShieldAssets({
   catalog,
   prices,
   enabledFlags,
-  nearMessageKey
+  nearMessageKey,
+  bonsaiEnabled = false
 }: {
   readonly model: PortfolioReadModel
   readonly account: AccountNetworksView
@@ -45,6 +46,7 @@ export function getQuickShieldAssets({
   readonly prices: AssetPriceReadModel | null
   readonly enabledFlags: readonly ChainFeatureFlagValue[]
   readonly nearMessageKey?: NearMessageKeyFacts | null
+  readonly bonsaiEnabled?: boolean
 }): QuickShieldAsset[] {
   const { walletSource } = account
   return selectQuickShieldAssets({
@@ -52,6 +54,7 @@ export function getQuickShieldAssets({
     catalog,
     prices,
     enabledFlags,
+    includeBonsai: bonsaiEnabled,
     ctx: {
       network,
       account,

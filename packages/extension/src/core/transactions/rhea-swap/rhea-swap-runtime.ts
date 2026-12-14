@@ -7,7 +7,6 @@ import { parseTransactionGraph } from '@/core/transactions/domain'
 import { parseChainId } from '@/core/chains/registry'
 import {
   RHEA_SWAP_EXECUTION_KINDS,
-  RHEA_SWAP_ORDER_STATUSES,
   type RheaSwapAssetRef as AssetRef,
   type RheaSwapChainRef as ChainRef,
   readRheaSwapRouterName,
@@ -22,7 +21,6 @@ import {
   type RheaSwapSolanaTransactionReview,
   type RheaSwapNearTransactionBatchReview,
   type RheaSwapSignedOrderResult,
-  type RheaSwapOrderStatusView,
   type RheaSwapQuoteView,
   type RheaSwapReviewView,
   type RheaSwapSubmissionView,
@@ -63,7 +61,7 @@ function readRawAmount(value: unknown, label: string): string {
 
 function parseEvmCall(value: unknown, label: string): RheaSwapEvmCallView {
   if (!isRecord(value)) throw new Error(`${label} must be an object`)
-  assertKeys(value, ['chainId', 'to', 'data', 'value', 'from'], ['gasLimit'], label)
+  assertKeys(value, ['chainId', 'to', 'data', 'value', 'from'], [], label)
   if (
     !Number.isSafeInteger(value.chainId) ||
     (value.chainId as number) <= 0 ||
@@ -82,10 +80,7 @@ function parseEvmCall(value: unknown, label: string): RheaSwapEvmCallView {
     to: value.to,
     data: value.data,
     value: readRawAmount(value.value, `${label}.value`),
-    from: value.from,
-    ...(value.gasLimit === undefined
-      ? {}
-      : { gasLimit: readRawAmount(value.gasLimit, `${label}.gasLimit`) })
+    from: value.from
   })
 }
 
@@ -110,7 +105,7 @@ export function parseRheaSwapEvmTransactionPlan(value: unknown): RheaSwapEvmTran
   assertKeys(
     value,
     ['quoteHandle', 'executionId', 'transaction', 'approval'],
-    [],
+    ['walletGasLimit'],
     'RHEA Swap EVM plan'
   )
   const transaction = parseEvmCall(value.transaction, 'RHEA Swap EVM transaction')
@@ -119,7 +114,10 @@ export function parseRheaSwapEvmTransactionPlan(value: unknown): RheaSwapEvmTran
     quoteHandle: readString(value.quoteHandle, 'RHEA Swap quote handle', 160),
     executionId: readString(value.executionId, 'RHEA Swap execution ID', 160),
     transaction,
-    approval
+    approval,
+    ...(value.walletGasLimit === undefined
+      ? {}
+      : { walletGasLimit: readRawAmount(value.walletGasLimit, 'RHEA Swap wallet gas limit') })
   })
 }
 
@@ -641,34 +639,5 @@ export function parseRheaSwapSubmissionView(value: unknown): RheaSwapSubmissionV
         ? null
         : readString(value.statusChainId, 'RHEA Swap status chain ID', 32),
     reportStatus: value.reportStatus
-  })
-}
-
-export function parseRheaSwapOrderStatusView(value: unknown): RheaSwapOrderStatusView {
-  if (!isRecord(value)) throw new Error('RHEA Swap order status must be an object')
-  assertKeys(
-    value,
-    ['quoteHandle', 'orderId', 'router', 'status', 'destinationHash'],
-    [],
-    'RHEA Swap order status'
-  )
-  if (
-    typeof value.status !== 'string' ||
-    !RHEA_SWAP_ORDER_STATUSES.includes(value.status as (typeof RHEA_SWAP_ORDER_STATUSES)[number]) ||
-    (value.destinationHash !== null &&
-      (typeof value.destinationHash !== 'string' ||
-        !/^0x[0-9a-fA-F]{64}$/.test(value.destinationHash)))
-  ) {
-    throw new Error('RHEA Swap order status is invalid')
-  }
-  return Object.freeze({
-    quoteHandle: readString(value.quoteHandle, 'RHEA Swap quote handle', 160),
-    orderId: value.orderId === null ? null : readString(value.orderId, 'RHEA Swap order ID', 256),
-    router: readString(value.router, 'RHEA Swap order router', 128),
-    status: value.status as RheaSwapOrderStatusView['status'],
-    destinationHash:
-      value.destinationHash === null
-        ? null
-        : readString(value.destinationHash, 'RHEA Swap destination transaction hash', 66)
   })
 }

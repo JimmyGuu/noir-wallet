@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ZEC_ZCASH_ASSET } from '@/services/clients/near-intents/assets'
 import { zecToZats } from '@/services/clients/near-intents/native-zec-swap'
+import { getSwapQuoteFailureMessage } from '@/services/swap/providers/rhea/quote-errors'
 import { getZcashChainId } from '@/core/chains/registry'
 import { safeBig } from '@/lib/big'
 import {
@@ -61,13 +62,11 @@ export function useZcashBalanceTransferQuote({
   const reviewStatus = describe(reviewScope, reviewedQuote?.quoteId ?? null)
   const reviewReady = Boolean(reviewedQuote && isAccepted(reviewScope, reviewedQuote.quoteId))
   const loading = Boolean(key && !ready && !error)
-  const retry = () => {
-    if (!confirmationInFlight.current) setRetryCount(value => value + 1)
-  }
+  const retry = () => setRetryCount(value => value + 1)
   useQuoteReviewTimer({
     active: Boolean(quote?.key === key && !confirmationInFlight.current),
     expiresAt: quote?.review.expiresAt ?? null,
-    refresh: !reviewing || reviewReady ? retry : undefined,
+    refresh: !reviewing || reviewReady ? () => !confirmationInFlight.current && retry() : undefined,
     autoRefreshMs: Number.POSITIVE_INFINITY
   })
   useEffect(() => {
@@ -97,6 +96,7 @@ export function useZcashBalanceTransferQuote({
       } catch {
         return
       }
+      if (fundingSource !== 'transparent' && fundingSource !== 'shielded') return
       void prepareNativeZecNearIntentsSwap({
         network,
         walletId,
@@ -135,7 +135,7 @@ export function useZcashBalanceTransferQuote({
           setQuote({ key, review })
         })
         .catch(cause => {
-          if (!cancelled) setError(cause instanceof Error ? cause.message : 'Quote unavailable')
+          if (!cancelled) setError(getSwapQuoteFailureMessage(cause))
         })
     }, 800)
     return () => {

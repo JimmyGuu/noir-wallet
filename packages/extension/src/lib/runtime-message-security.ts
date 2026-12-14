@@ -25,9 +25,15 @@ import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
 import { isZcashOperationAnalyticsContext } from './analytics/operations'
 import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
+import { isBonsaiNativeZecIntentsSwap } from '@/core/transactions/native-zec-intents-swap'
 import { parseSelectedNetworkFamilies } from '@/core/wallet/account-network-selection'
 import { parseEvmFeeSelection } from '@/infrastructure/chains/evm/evm-fee-tier'
 import { isBalanceChannel } from '@/store/balance/updates'
+import {
+  hasTransparentIncludingUnifiedEncoding,
+  isFundingSource,
+  isSupportedTransferFundingSource
+} from '@/core/zcash/address'
 
 export interface RuntimeMessageSenderLike {
   readonly id?: string
@@ -214,6 +220,7 @@ const isNativeZecNearIntentsSwapRequest: RuntimeFieldValidator = value => {
     ...(value.recipientType === undefined ? [] : ['recipientType']),
     ...(value.userAction === undefined ? [] : ['userAction']),
     ...(value.fundingSource === undefined ? [] : ['fundingSource']),
+    ...(value.fundingSource === 'bonsai' ? ['sourceAddress'] : []),
     ...(value.requestId === undefined ? [] : ['requestId'])
   ]
   if (!hasExactRuntimeKeys(value, fields) || !isRuntimeRecord(value.destination)) return false
@@ -237,7 +244,12 @@ const isNativeZecNearIntentsSwapRequest: RuntimeFieldValidator = value => {
     ) &&
     (value.recipientType === 'CONFIDENTIAL_INTENTS'
       ? destination.recipient === undefined &&
-        (value.fundingSource === 'transparent' || value.fundingSource === 'shielded')
+        (isSupportedTransferFundingSource(value.fundingSource) ||
+          (value.fundingSource === 'bonsai' &&
+            value.userAction === 'swap' &&
+            typeof value.sourceAddress === 'string' &&
+            value.sourceAddress === value.refundAddress &&
+            hasTransparentIncludingUnifiedEncoding(value.sourceAddress, value.network)))
       : (value.recipientType === undefined || value.recipientType === 'DESTINATION_CHAIN') &&
         (value.fundingSource === undefined || value.fundingSource === 'shielded') &&
         typeof destination.recipient === 'string' &&
@@ -363,6 +375,8 @@ const isCanonicalHardwarePcztBase64: RuntimeFieldValidator = value =>
   value.length % 4 === 0 &&
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
 const isMnemonicWordCount: RuntimeFieldValidator = value => value === 12 || value === 24
+const isNearImportAccountSelection: RuntimeFieldValidator = value =>
+  value === 'implicit' || value === 'named' || value === 'bound-implicit'
 const isSoftwareWalletProvisioningMode: RuntimeFieldValidator = value =>
   value === 'create' || value === 'import'
 const isMnemonicPhrase: RuntimeFieldValidator = value =>
@@ -390,8 +404,6 @@ const isBirthdayHeight: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isPositiveBirthdayHeight: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
-const isFundingSource: RuntimeFieldValidator = value =>
-  value === 'shielded' || value === 'transparent'
 const isPositiveSafeInteger: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const isAccountReadyTimeout: RuntimeFieldValidator = value =>
@@ -428,6 +440,17 @@ const isDiagnosticLogDraft: RuntimeFieldValidator = value =>
   Number.isSafeInteger(value.sequence) &&
   (value.sequence as number) >= 0
 
+const isNu8PaymentReview = (value: unknown): value is Record<string, unknown> =>
+  isRuntimeRecord(value) &&
+  hasExactRuntimeKeys(value, ['intent', 'sourceAddress', 'feeZats', 'quoteId', 'max']) &&
+  (value.intent === 'payment' || value.intent === 'migration') &&
+  isShortString(value.sourceAddress) &&
+  typeof value.feeZats === 'string' &&
+  /^[1-9]\d{0,19}$/.test(value.feeZats) &&
+  typeof value.quoteId === 'string' &&
+  /^[a-z0-9-]{1,128}$/i.test(value.quoteId) &&
+  isBoolean(value.max)
+
 const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = Object.freeze({
   'account/assets/updated||': {
     required: {
@@ -455,7 +478,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   },
   'platform/log|worker|': {
     required: { level: isLogLevel, message: isShortString },
-    optional: { walletId: isShortString }
+    optional: { walletId: isShortString, rpcUrl: isShortString }
   },
   'platform/log|forward|': { required: { payload: isForwardWalletLogPayload } },
   'platform/diagnostic-log|append|': {
@@ -705,7 +728,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
         value === 'private-cross-chain-withdraw' ||
         value === 'public-private-move' ||
         value === 'public-private-send',
-      zcashFundingSource: (value: unknown) => value === 'transparent' || value === 'shielded'
+      zcashFundingSource: isFundingSource
     }
   },
   'swap/quote|best|': {
@@ -977,6 +1000,23 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   'network/named-account|abandon|near': {
     required: { walletId: isShortString, accountId: isShortString }
   },
+  'network/near-import|discover|near': {
+    required: { walletId: isShortString, accountId: isShortString, wordCount: isMnemonicWordCount }
+  },
+  'network/near-import|discover-phrase|near': {
+    required: { mnemonic: isMnemonicPhrase, wordCount: isMnemonicWordCount }
+  },
+  'network/near-import|commit|near': {
+    required: {
+      walletId: isShortString,
+      accountId: isShortString,
+      wordCount: isMnemonicWordCount,
+      selection: isNearImportAccountSelection,
+      nearAccountId: isShortString,
+      mlDsaFullAccess: isBoolean
+    }
+  },
+  'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE||': { required: { nearAccountId: isShortString } },
   'network/access-key|list|near': {
     required: { walletId: isShortString, accountId: isShortString }
   },
@@ -1191,7 +1231,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
       to: isShortString,
       amount: isShortString,
       memo: value => typeof value === 'string' && value.length <= 4_096,
-      fundingSource: isFundingSource,
+      fundingSource: isSupportedTransferFundingSource,
       maxTransfer: value => typeof value === 'boolean',
       marginalFeeZats: isFiniteNumber,
       feeQuoteId: isShortString
@@ -1218,13 +1258,40 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
     required: { walletId: isShortString, accountId: isShortString }
   },
   'activity/record|add|': {
-    required: { accountKey: isShortString, transaction: isRecord }
+    required: {
+      accountKey: isShortString,
+      transaction: value =>
+        isRuntimeRecord(value) &&
+        (value.nu8 === undefined ||
+          (isNu8PaymentReview(value.nu8) &&
+            (value.type === 'send'
+              ? value.quoteBinding === undefined
+              : value.type === 'swap' &&
+                isFundingSource(value.fromType) &&
+                value.nu8.intent === 'payment' &&
+                value.nu8.max === false &&
+                isRuntimeRecord(value.quoteBinding) &&
+                (value.quoteBinding.provider === 'rhea-cross-chain-dex' ||
+                  (isBonsaiNativeZecIntentsSwap(value.quoteBinding) &&
+                    value.fromType === 'bonsai' &&
+                    value.quoteBinding.sourceAddress === value.nu8.sourceAddress &&
+                    value.from === value.nu8.sourceAddress))) &&
+            value.status === 'pending' &&
+            value.txHash === '' &&
+            !('backgroundSendStarted' in value) &&
+            !('submissionUnknown' in value)))
+    }
   },
   'activity/record|update|': {
     required: {
       accountKey: isShortString,
       transactionId: isShortString,
-      updates: isRecord
+      updates: value =>
+        isRuntimeRecord(value) &&
+        !('fee' in value) &&
+        !('nu8' in value) &&
+        !('backgroundSendStarted' in value) &&
+        !('submissionUnknown' in value)
     }
   },
   'activity/record|mark-notified|': {
@@ -1392,6 +1459,10 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     'network/named-account|create|near': ['extension-page'],
     'network/named-account|status|near': ['extension-page'],
     'network/named-account|abandon|near': ['extension-page'],
+    'network/near-import|discover|near': ['extension-page'],
+    'network/near-import|discover-phrase|near': ['extension-page'],
+    'network/near-import|commit|near': ['extension-page'],
+    'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE||': ['extension-page'],
     'network/access-key|list|near': ['extension-page'],
     'network/access-key|draft-create|near': ['extension-page'],
     'network/access-key|draft-discard|near': ['extension-page'],
@@ -1822,6 +1893,7 @@ export function parseDAppRuntimeRequestMessage(value: unknown): DAppRuntimeReque
 
 export function parseWorkerRpcRuntimeMessage(value: unknown): WorkerRpcRuntimeMessage {
   const parsed = parseWorkerRpcMessage(value, 'platform/worker/rpc')
+  if ('nu8' in parsed.payload) throw new Error('NU8 payment RPC is Background-only')
   return { ...parsed, type: 'platform/worker/rpc' }
 }
 

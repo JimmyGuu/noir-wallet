@@ -1,6 +1,9 @@
 import { PageHeader } from '@/popup/components/common/PageHeader'
 import { SwapSettingsButton } from '@/popup/components/swap/SwapSettings'
-import { TransactionModeDropdown } from '@/popup/components/transaction/TransactionModeDropdown'
+import {
+  sendModeLabels,
+  TransactionModeDropdown
+} from '@/popup/components/transaction/TransactionModeDropdown'
 import type { ShieldProvider } from '@/popup/services/asset-domains'
 
 export function SendPageHeader({
@@ -23,6 +26,7 @@ export function SendPageHeader({
       title={
         <TransactionModeDropdown
           action="Send"
+          labels={sendModeLabels}
           value={shieldActive ? 'shield' : 'public'}
           options={shieldProviders.length > 0 ? ['public', 'shield'] : ['public']}
           onChange={onSwitchMode}

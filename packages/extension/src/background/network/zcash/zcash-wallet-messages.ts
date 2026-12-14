@@ -40,7 +40,7 @@ export function createZcashWalletHandlers({
       debugRequestId ? traceDebugStage(debugRequestId, stage, operation) : operation()
     measure('background-account-transition', () =>
       withSelectedZcashAccountOperation(activeWalletId, async (walletId, accountId) => {
-        await measure('background-prepare-wallet-core', () =>
+        const core = await measure('background-prepare-wallet-core', () =>
           prepareWalletCoreForTx(walletId, accountId)
         )
         if (message.action === 'estimate-shield-fee' && message.chain === 'zcash') {
@@ -53,7 +53,9 @@ export function createZcashWalletHandlers({
         }
         if (message.action === 'estimate-max' && message.chain === 'zcash') {
           return measure('background-estimate-maximum', () =>
-            backgroundZcashWalletRuntime.estimateMaxTransfer(
+            backgroundZcashWalletRuntime.estimateMaxTransferFor(
+              walletId,
+              accountId,
               message.to,
               message.memo,
               message.marginalFeeZats,
@@ -64,7 +66,7 @@ export function createZcashWalletHandlers({
           )
         }
         return measure('background-estimate-fee', () =>
-          backgroundZcashWalletRuntime.estimateTransferFee(
+          core.estimateTransferFee(
             message.to,
             message.amount,
             message.memo,

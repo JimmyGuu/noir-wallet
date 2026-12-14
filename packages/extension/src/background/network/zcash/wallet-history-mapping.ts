@@ -24,10 +24,6 @@ function mapWasmKind(kind: string): TransactionType {
   return 'receive'
 }
 
-export function isWalletCreatedWasmEntry(entry: WasmTransactionEntry): boolean {
-  return entry.kind === 'send' || entry.kind === 'shield'
-}
-
 export function wasmEntryToTransaction(
   entry: WasmTransactionEntry,
   account: AccountData,
@@ -38,14 +34,10 @@ export function wasmEntryToTransaction(
   const txHash = wasmTxidToHex(entry.txid)
   const transparentReceive = Number(entry.transparent_received_zatoshis ?? 0) > 0
   const type: TransactionType = transparentReceive ? 'receive' : mapWasmKind(entry.kind)
-  const receiveTrust =
-    transparentReceive && isWalletCreatedWasmEntry(entry) ? 'trusted' : 'untrusted'
   const confirmationState = resolveMinedTransactionStatus(
     entry.status,
     entry.mined_height,
     chainTip,
-    type,
-    receiveTrust,
     scannedHeight
   )
   const fromType: AddressType = transparentReceive ? 'transparent' : 'shielded'

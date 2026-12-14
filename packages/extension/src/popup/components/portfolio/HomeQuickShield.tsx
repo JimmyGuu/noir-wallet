@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { formatFiatAmount } from '@/lib/number-format'
 import { cn } from '@/lib/utils'
 import { useWalletStore } from '@/store/wallet-store'
+import { useBonsaiEnabled } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSwapTokenCatalog } from '@/popup/hooks/useSwapTokenCatalog'
 import { isPortfolioModelForScope } from '@/core/portfolio/recovery'
 import {
@@ -45,6 +46,7 @@ export function useHomeQuickShield({
   balancesHidden = false
 }: HomeQuickShieldProps) {
   const network = useWalletStore(state => state.currentNetwork)
+  const bonsaiEnabled = useBonsaiEnabled(network)
   const scopeKey = JSON.stringify([network, walletId, accountId, domain, active])
   const [draft, setDraft] = useState<{ scopeKey: string; selection: QuickShieldSelection | null }>({
     scopeKey,
@@ -76,13 +78,14 @@ export function useHomeQuickShield({
             model,
             account,
             network,
+            bonsaiEnabled,
             prices,
             catalog: catalog ?? [],
             enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__,
             nearMessageKey
           })
         : [],
-    [account, accountId, catalog, model, nearMessageKey, network, prices, walletId]
+    [account, accountId, bonsaiEnabled, catalog, model, nearMessageKey, network, prices, walletId]
   )
   const byId = useMemo(
     () => new Map<string, QuickShieldAsset>(assets.map(row => [row.asset.asset.id, row])),

@@ -60,20 +60,34 @@ export function renderSwapApprovalProgress({
                 ? 'failed'
                 : 'confirmed'
         }}
-        beforeSubmission={{
-          error: 'message' in managed ? managed.message : null,
-          continueDisabled: isPreparingReview || !liveQuoteRequest || walletSourcesLoading,
-          onContinue:
-            managed.status === 'review-required'
-              ? () => {
+        beforeSubmission={
+          managed.status === 'review-required'
+            ? {
+                kind: 'review-required',
+                error: managed.message,
+                continueDisabled: isPreparingReview || !liveQuoteRequest || walletSourcesLoading,
+                onContinue: () => {
                   setBackgroundCombinedProgress(null)
                   setCombinedApprovalNetwork(null)
                   setApprovalReviewScope(walletSourcesScope)
                   resetQuoteReview()
                   void refreshExpiredReview()
                 }
-              : undefined
-        }}
+              }
+            : managed.status === 'approval-failed'
+              ? {
+                  kind: 'approval-failed',
+                  error: managed.message,
+                  onEdit: () => {
+                    setBackgroundCombinedProgress(null)
+                    setCombinedApprovalNetwork(null)
+                    setApprovalReviewScope(walletSourcesScope)
+                    resetQuoteReview()
+                    void refreshExpiredReview()
+                  }
+                }
+              : { kind: 'submitting' }
+        }
         onClose={backgroundApprovalPending ? goBack : handleReturnToInput}
         onViewActivity={() =>
           navigate(
@@ -122,7 +136,6 @@ export function renderSwapApprovalPending({
         error={approvalError}
         loading={isPreparingReview}
         disabled={isPreparingReview || !liveQuoteRequest || walletSourcesLoading}
-        continuingAutomatically={Boolean(combinedSwapConsent.current) && !approvalError}
         awaitingHardwareSignature={submittedApproval.signer !== undefined}
         onContinue={() => {
           combinedSwapConsent.current = null

@@ -40,7 +40,6 @@ export function useSwapPair(__input: SwapSessionBindings) {
     selectionSwapChains,
     accountNetworksError,
     sourceMode,
-    cachedAssetPrices,
     syncState,
     syncReadStatus
   } = __input
@@ -182,7 +181,7 @@ export function useSwapPair(__input: SwapSessionBindings) {
               : defaultSwapChainId
     },
     currentNetwork,
-    cachedAssetPrices
+    true
   )
   const sharedSourceMatches =
     !activeSharedPair?.tokenInId ||

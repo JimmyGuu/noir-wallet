@@ -1,5 +1,6 @@
 import type { NearIntentsOrder } from '@/services/clients/near-intents/types'
-import type { PrivateQuotePurpose } from './model'
+import type { RheaAccessTokens } from '@/services/clients/near-intents/constants'
+import { rheaFeePurpose, type RheaSwapQuoteScope } from './model'
 import {
   fetchCrossChainToTokens,
   fetchFromTokens,
@@ -38,12 +39,10 @@ interface PublicConfidentialStatusScope {
   readonly accountId: string
 }
 
-export interface PublicConfidentialBuildScope extends PublicConfidentialStatusScope {
-  readonly purpose?: PrivateQuotePurpose
-}
+export type PublicConfidentialBuildScope = RheaSwapQuoteScope
 
 interface RheaSwapClientConfig {
-  apiKey?: string
+  accessTokens: RheaAccessTokens
   timeoutMs?: number
   now?: () => number
   fetch?: typeof fetch
@@ -85,13 +84,14 @@ function readString(value: unknown): string | null {
 }
 
 export class RheaSwapCatalogClient {
+  private readonly accessTokens: RheaAccessTokens
   private readonly requestOptions: CrosschainRequestOptions
   private readonly now: () => number
   private readonly publicConfidentialTransfer: RheaSwapClientConfig['publicConfidentialTransfer']
 
   constructor(config: RheaSwapClientConfig) {
+    this.accessTokens = config.accessTokens
     this.requestOptions = {
-      apiKey: config.apiKey,
       timeoutMs: config.timeoutMs,
       fetch: config.fetch,
       retry: config.retry
@@ -100,8 +100,16 @@ export class RheaSwapCatalogClient {
     this.publicConfidentialTransfer = config.publicConfidentialTransfer
   }
 
-  private transport(signal?: AbortSignal): CrosschainRequestOptions {
-    return { ...this.requestOptions, signal }
+  private transport(
+    signal?: AbortSignal,
+    scope?: PublicConfidentialBuildScope
+  ): CrosschainRequestOptions {
+    const purpose = rheaFeePurpose(scope?.purpose)
+    const apiKey = purpose === 'swap' ? this.accessTokens.swap : this.accessTokens.send
+    if (!apiKey) {
+      throw new Error(purpose === 'swap' ? 'RHEA Swap is unavailable' : 'RHEA Send is unavailable')
+    }
+    return { ...this.requestOptions, apiKey, signal }
   }
 
   async quote(
@@ -115,7 +123,10 @@ export class RheaSwapCatalogClient {
             options.signal,
             options.scope
           )
-        : await postSwapQuote(serializeQuoteRequest(request), this.transport(options.signal))
+        : await postSwapQuote(
+            serializeQuoteRequest(request),
+            this.transport(options.signal, options.scope)
+          )
     return normalizeQuote(request, raw, this.now())
   }
 
@@ -145,7 +156,7 @@ export class RheaSwapCatalogClient {
             input.signal,
             input.scope
           )
-        : await postSwapBuild(request, this.transport(input.signal))
+        : await postSwapBuild(request, this.transport(input.signal, input.scope))
     const choice = input.scope
       ? await loadConfidentialViewerChoice({
           walletId: input.scope.walletId,
@@ -171,9 +182,9 @@ export class RheaSwapCatalogClient {
 
   async submitOrderRaw(
     request: { router: string; quoteId: string; signature: string; signingScheme?: string },
-    options: ApiRequestOptions = {}
+    options: ApiRequestOptions & { scope?: PublicConfidentialBuildScope } = {}
   ): Promise<SwapOrderSubmitDataRaw> {
-    const raw = await postSwapOrder(request, this.transport(options.signal))
+    const raw = await postSwapOrder(request, this.transport(options.signal, options.scope))
     if (!isRecord(raw) || !readString(raw.router) || !readString(raw.orderId)) {
       throw new RheaSwapHttpError(
         'INVALID_API_RESPONSE',
@@ -186,10 +197,10 @@ export class RheaSwapCatalogClient {
 
   async reportRaw(
     body: SwapReportRequestRaw,
-    options: ApiRequestOptions = {}
+    options: ApiRequestOptions & { scope?: PublicConfidentialBuildScope } = {}
   ): Promise<{ id?: number | string; from_hash?: string }> {
     const { confidentiality: _legacyConfidentiality, ...report } = body
-    const raw = await postSwapReport(report, this.transport(options.signal))
+    const raw = await postSwapReport(report, this.transport(options.signal, options.scope))
     if (
       !isRecord(raw) ||
       (raw.id !== undefined && typeof raw.id !== 'number' && typeof raw.id !== 'string') ||

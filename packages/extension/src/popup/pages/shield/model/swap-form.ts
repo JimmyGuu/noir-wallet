@@ -1,6 +1,7 @@
 import { findAssetPrice, type AssetPriceReadModel } from '@/core/prices'
 import { getZcashChainId } from '@/core/chains/registry'
-import type { Network } from '@/types'
+import type { FundingSource, Network } from '@/types'
+import type { FundingSourceOption } from '@/core/wallet/funding-source'
 import { ZEC_ZCASH_ASSET } from '@/services/clients/near-intents/assets'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { parseZcashAddress } from '@/core/address-book/address-book'
@@ -8,6 +9,7 @@ import {
   nearDirectCatalogToken,
   nearDirectQuoteAsset
 } from '@/core/chains/near/near-incognito-move'
+import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import type { ConfidentialFundingReview } from '@/core/transactions/confidential-funding'
 import Big from '@/lib/big'
 import { resolveChainIconAlias } from '@/lib/chain-icon'
@@ -19,6 +21,7 @@ import {
 } from '@/lib/number-format'
 import type { PrepareConfidentialFundingRequest } from '../client/confidential-funding-client'
 import { sortTokenPickerRows } from '@/popup/services/token-selector-visibility'
+import type { NativeZecSwapRow } from './swap-zec-sources'
 import {
   buildExternalShieldWithdrawRequest,
   getZcashTokenPickerChain,
@@ -29,8 +32,7 @@ import {
   type ShieldTokenPickerItem
 } from './transfer'
 
-export const nativeZecDestinationKey = (source: 'transparent' | 'shielded') =>
-  `native-zec-destination:${source}`
+export const nativeZecDestinationKey = (source: FundingSource) => `native-zec-destination:${source}`
 
 type ShieldCatalogMatch = {
   readonly assetId: string
@@ -106,56 +108,68 @@ export function canMoveShieldSwapZecToUnifiedAddress(
   }
 }
 
+function isShieldSwapNativeZecRecipient(
+  address: string,
+  network: Network,
+  fundingSource?: FundingSource
+): boolean {
+  if (fundingSource === 'bonsai') return hasTransparentIncludingUnifiedEncoding(address, network)
+  try {
+    const { scheme } = parseZcashAddress(address, network)
+    return (
+      (fundingSource !== 'shielded' && scheme.startsWith('zcash-transparent-')) ||
+      (fundingSource !== 'transparent' && scheme === 'zcash-full-unified')
+    )
+  } catch {
+    return false
+  }
+}
+
 export function buildShieldDestinationPickerRows({
   options,
   prices,
   balances,
   network,
   source = null,
-  nativeZecDestinations = []
+  nativeZecDestinations = [],
+  nativeZecSourceRows = []
 }: Readonly<{
   options: readonly ShieldFundingAsset[]
   prices: AssetPriceReadModel | null
   balances: readonly Readonly<{ tokenId: string; available: string }>[] | null
   network: Network
   source?: ShieldFundingAsset | null
-  nativeZecDestinations?: readonly Readonly<{
-    fundingSource: 'transparent' | 'shielded'
-    address: string
-    availableRaw: string | null
-  }>[]
+  nativeZecDestinations?: readonly FundingSourceOption[]
+  nativeZecSourceRows?: readonly NativeZecSwapRow[]
 }>): (ShieldTokenPickerItem &
-  (
-    | { kind: 'native-zec'; fundingSource: 'transparent' | 'shielded' }
-    | { kind: 'confidential' }
-  ))[] {
+  ({ kind: 'native-zec'; fundingSource: FundingSource } | { kind: 'confidential' }))[] {
   const nativePrice = findAssetPrice(prices, `${getZcashChainId(network)}/slip44:133`)?.priceUsd
   const excludedProtocolAssetId = source?.managed.protocolAssetId
   return [
     ...nativeZecDestinations
-      .filter(
-        ({ fundingSource, address }) =>
-          excludedProtocolAssetId !== ZEC_ZCASH_ASSET ||
-          (fundingSource === 'shielded' &&
-            canMoveShieldSwapZecToUnifiedAddress(source, address, network))
-      )
-      .map(({ address, availableRaw, fundingSource }) => ({
-        ...getZcashTokenPickerChain(network),
-        kind: 'native-zec' as const,
-        fundingSource,
-        key: nativeZecDestinationKey(fundingSource),
-        assetId: 'zec',
-        searchTerms: [address],
-        symbol: 'ZEC',
-        name: 'Zcash',
-        nativeIconChain: 'zcash',
-        zcashFundingSource: fundingSource,
-        decimals: ZEC_DECIMALS,
-        availableRaw: availableRaw ?? undefined,
-        displayBalance: availableRaw === null ? '—' : undefined,
-        priceUsd: nativePrice,
-        ariaLabel: `ZEC ${fundingSource} on Zcash`
-      })),
+      .filter(({ type, address }) => isShieldSwapNativeZecRecipient(address, network, type))
+      .map(({ address, type }) => {
+        const availableRaw = nativeZecSourceRows.find(
+          row => row.zcashFundingSource === type && row.option.address === address
+        )?.availableRaw
+        return {
+          ...getZcashTokenPickerChain(network),
+          kind: 'native-zec' as const,
+          fundingSource: type,
+          key: nativeZecDestinationKey(type),
+          assetId: 'zec',
+          searchTerms: [address],
+          symbol: 'ZEC',
+          name: 'Zcash',
+          nativeIconChain: 'zcash',
+          zcashFundingSource: type,
+          decimals: ZEC_DECIMALS,
+          availableRaw,
+          displayBalance: availableRaw === undefined ? '—' : undefined,
+          priceUsd: nativePrice,
+          ariaLabel: `ZEC ${type} on Zcash`
+        }
+      }),
     ...options
       .filter(asset => asset.managed.protocolAssetId !== excludedProtocolAssetId)
       .map(asset => {
@@ -249,7 +263,7 @@ export function buildShieldSwapRequest(
     balances: readonly Readonly<{ tokenId: string; available: string }>[] | null
     slippageBps: number
     nativeZecRecipient?: string
-    nativeZecFundingSource?: 'transparent' | 'shielded'
+    nativeZecFundingSource?: FundingSource
   }>,
   preview = false
 ): PrepareConfidentialFundingRequest {
@@ -287,15 +301,11 @@ export function buildShieldSwapRequest(
       purpose: 'same-asset-zec-swap' as const
     })
   }
-  if (nativeZecSwap) {
-    try {
-      const parsed = parseZcashAddress(nativeZecRecipient, input.network)
-      if (!parsed.scheme.startsWith('zcash-transparent-') && parsed.scheme !== 'zcash-full-unified')
-        throw new Error('Invalid recipient')
-    } catch {
-      throw new Error('Shield swap recipient is invalid')
-    }
-  }
+  if (
+    nativeZecSwap &&
+    !isShieldSwapNativeZecRecipient(nativeZecRecipient, input.network, input.nativeZecFundingSource)
+  )
+    throw new Error('Shield swap recipient is invalid')
   const source = Object.freeze({
     chainId: input.from.managed.chainId,
     chainName: input.from.managed.blockchain,

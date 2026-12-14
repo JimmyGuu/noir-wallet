@@ -21,11 +21,16 @@ import {
 import {
   addCustomZeroIndexerNode,
   getZeroIndexerBroadcastOptions,
+  getZeroIndexerNodeStatus,
   removeCustomZeroIndexerNode,
   selectZeroIndexerNode
 } from '../../../../src/background/network/zcash/privacy-broadcast/zero-indexer-node-settings'
-import { SerialTaskQueue, TimeoutError } from '../../../../src/lib/async-utils'
+import {
+  SerialTaskQueue,
+  TimeoutError
+} from '../../../../src/lib/async-utils'
 import { createChromeStorageAdapter } from '../../../../src/lib/chrome-storage-adapter'
+import { ZERO_INDEXER_REGISTRY_CACHE_KEY } from '../../../../src/infrastructure/chains/zero-indexer-preferences'
 import {
   isTrustedRuntimeMessageSender,
   parseTrustedExtensionRuntimeMessage
@@ -161,7 +166,14 @@ function lightwalletdResponse(chain) {
 test('automatic broadcast uses managed nodes and fixed custom node stays on its network', async () => {
   const originalChrome = globalThis.chrome
   const originalFetch = globalThis.fetch
-  const stored = new Map()
+  const [noirNode, legacyNode] = DEFAULT_ZERO_INDEXER_REGISTRY.networks.mainnet
+  const managedUrls = [noirNode.url, legacyNode.url]
+  const oldRegistry = {
+    ...DEFAULT_ZERO_INDEXER_REGISTRY,
+    updatedAt: '2026-10-11T00:00:00.000Z',
+    networks: { ...DEFAULT_ZERO_INDEXER_REGISTRY.networks, mainnet: [legacyNode] }
+  }
+  const stored = new Map([[ZERO_INDEXER_REGISTRY_CACHE_KEY, oldRegistry]])
   globalThis.chrome = {
     storage: {
       local: {
@@ -174,15 +186,35 @@ test('automatic broadcast uses managed nodes and fixed custom node stays on its 
       }
     }
   }
-  globalThis.fetch = async input =>
-    String(input).includes('/v1/zero-indexer-endpoints')
-      ? Response.json(DEFAULT_ZERO_INDEXER_REGISTRY)
-      : lightwalletdResponse('main')
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/v1/zero-indexer-endpoints') return Response.json(oldRegistry)
+    if (url.origin === noirNode.url && url.pathname.endsWith('/GetTransaction')) {
+      assert.deepEqual(
+        new Uint8Array(init.body),
+        Uint8Array.of(0, 0, 0, 0, 34, 26, 32, ...new Uint8Array(32))
+      )
+      return new Response(null, {
+        headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '5' }
+      })
+    }
+    if (url.origin === legacyNode.url) {
+      return new Response(null, {
+        headers: { 'content-type': 'application/grpc-web+proto', 'grpc-status': '12' }
+      })
+    }
+    if (url.hostname === 'private.example.com' && url.pathname.endsWith('/GetLightdInfo')) {
+      return lightwalletdResponse('main')
+    }
+    throw new Error(`Unexpected ZeroIndexer request to ${url}`)
+  }
   try {
+    assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, managedUrls)
+    const refreshed = await getZeroIndexerNodeStatus(true)
+    assert.equal(refreshed.probes[noirNode.id].status, 'ok')
+    assert.equal(refreshed.probes[legacyNode.id].status, 'unreachable')
+    assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, managedUrls)
     const custom = await addCustomZeroIndexerNode('Private', 'https://private.example.com')
-    assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, [
-      DEFAULT_ZERO_INDEXER_REGISTRY.networks.mainnet[0].url
-    ])
     const selected = await selectZeroIndexerNode(custom.customEndpoints[0].id)
     assert.equal(selected.mode, 'fixed')
     assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, [
@@ -193,9 +225,7 @@ test('automatic broadcast uses managed nodes and fixed custom node stays on its 
     ])
     assert.equal(await getZeroIndexerBroadcastOptions('mainnet', false), null)
     await removeCustomZeroIndexerNode(custom.customEndpoints[0].id)
-    assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, [
-      DEFAULT_ZERO_INDEXER_REGISTRY.networks.mainnet[0].url
-    ])
+    assert.deepEqual((await getZeroIndexerBroadcastOptions('mainnet', true)).urls, managedUrls)
   } finally {
     globalThis.chrome = originalChrome
     globalThis.fetch = originalFetch

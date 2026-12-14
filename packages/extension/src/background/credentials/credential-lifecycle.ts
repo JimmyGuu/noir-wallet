@@ -334,6 +334,14 @@ export class CredentialLifecycleCoordinator {
     credentialRepository: this.credentialRepository,
     storageRepository: this.storageRepository,
     readNearIdentityPin: scope => this.nearIdentityPins.read({ network: 'mainnet', ...scope }),
+    listNearIdentityPins: async () => {
+      const pins = await this.nearIdentityPins.list()
+      return pins.map(pin => ({
+        walletId: pin.walletId,
+        accountId: pin.accountId,
+        address: pin.address
+      }))
+    },
     onNearIdentityChanged: change => this.publishNearIdentityChange(change),
     discoverNearAccountCandidates: input => {
       const config = getNearNetworkConfig(input.network)
@@ -933,14 +941,21 @@ export class CredentialLifecycleCoordinator {
     password: string
   ): Promise<ActiveCredentialSessionInventory> {
     const { snapshot, softwareRecords } = await this.loadActiveCredentialState()
-    const softwareCredentials = await this.readSoftwareCredentialInventory(
-      softwareRecords,
-      password
-    )
+    const inventory = await this.readSoftwareCredentialInventory(softwareRecords, password)
+    const softwareCredentials = inventory.map(credential => {
+      if (!credential.zcashEnvelope || !snapshot) return credential
+      const accountIndexes = snapshot.accounts
+        .filter(account => account.keyDomainId === credential.keyDomainId)
+        .map(account => account.accountIndex)
+      return { ...credential, zcashAccounts: { network: DEFAULT_NETWORK, accountIndexes } }
+    })
     const hardwareCredentialCount = snapshot
       ? await verifyActiveHardwareCredentialInventory(this.credentialRepository, snapshot, password)
       : 0
-    return Object.freeze({ softwareCredentials, hardwareCredentialCount })
+    return Object.freeze({
+      softwareCredentials: Object.freeze(softwareCredentials),
+      hardwareCredentialCount
+    })
   }
 
   async getActiveSoftwareCredentialInventory(

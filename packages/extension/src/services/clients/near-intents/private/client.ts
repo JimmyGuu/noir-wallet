@@ -24,19 +24,23 @@ import type {
 
 export { ConfidentialFundingApiError } from './api'
 export { CONFIDENTIAL_QUOTED_FEE_UNREPRESENTABLE_ERROR } from './constants'
-import { ONE_CLICK_API_URL, RHEA_SWAP_API_BASE } from '../constants'
+import { ONE_CLICK_API_URL, RHEA_SWAP_API_BASE, type RheaAccessTokens } from '../constants'
 export { readConfidentialQuoteAppFees, confidentialQuoteAppFeeUnrepresentable } from './quote'
 export { parseConfidentialNearIntentsStatus } from './status'
 
 export class ConfidentialFundingApi {
+  private readonly accessTokens: RheaAccessTokens
+
   constructor(
     private readonly nearRpcUrl: string,
-    private readonly rheaAccessToken: string,
+    access: string | RheaAccessTokens,
     private readonly historyRequestOrigin: string | undefined = globalThis.location?.origin,
     private readonly loadClusterAppFees: (
       read: () => Promise<readonly IntentsAppFee[]>
     ) => Promise<readonly IntentsAppFee[]> = read => read()
-  ) {}
+  ) {
+    this.accessTokens = typeof access === 'string' ? { send: access, swap: access } : access
+  }
 
   private context(): ConfidentialFundingContext {
     return {
@@ -45,7 +49,8 @@ export class ConfidentialFundingApi {
         rheaSwapApiUrl: RHEA_SWAP_API_BASE
       },
       nearRpcUrl: this.nearRpcUrl,
-      rheaAccessToken: this.rheaAccessToken,
+      rheaAccessToken: this.accessTokens.swap,
+      sendAccessToken: this.accessTokens.send,
       historyRequestOrigin: this.historyRequestOrigin,
       loadClusterAppFees: this.loadClusterAppFees
     }

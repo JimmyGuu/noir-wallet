@@ -49,8 +49,7 @@ export function NativeZcashMoveForm({
     transfer.balanceError ??
     route.maximumError ??
     route.error ??
-    route.feeError ??
-    (!sync.progress ? sync.error : null)
+    route.feeError
   if (!transfer.available) {
     return (
       <div className="flex flex-1 items-center justify-center px-5">

@@ -28,5 +28,6 @@ export interface QuoteResult {
       depositMemo?: string
       deadline: string
     }
+    appFeeBps?: number
   }
 }

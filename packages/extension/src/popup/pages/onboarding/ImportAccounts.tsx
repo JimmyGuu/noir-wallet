@@ -11,10 +11,8 @@ import { DEFAULT_ACCOUNT_NAME } from '@/core/wallet/account-name'
 import { ImportZcashHistorySheet } from '@/popup/components/onboarding/ImportZcashHistorySheet'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
-import {
-  NEAR_IMPORT_DISCOVERY_PATH,
-  nearImportDisplayedAddress
-} from '@/core/chains/near/mnemonic-import'
+import { nearMnemonicImportOpensAccountPage } from '@/core/chains/near/mnemonic-import'
+import { NEAR_NAMED_ACCOUNT_PATH } from '@/core/chains/near/mnemonic-create'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import type { SoftwareWalletAddressPreview } from '@/background/credentials/software-wallet-provisioning'
 import { Checkbox } from '../../components/ui/checkbox'
@@ -29,6 +27,8 @@ export function ImportAccounts() {
     accountName,
     selectedNetworkFamilies,
     setSelectedNetworkFamilies,
+    setNearAccountKind,
+    setNearImportIntent,
     nearImportPreview,
     setNearImportPreview,
     addImportedWallet,
@@ -115,15 +115,22 @@ export function ImportAccounts() {
   const handleContinue = async () => {
     if (selected.length === 0 || !nearPreviewReady || addressesLoading) return
     setSelectedNetworkFamilies(selected)
-    if (nearChecked) {
-      navigate(NEAR_IMPORT_DISCOVERY_PATH)
-      return
-    }
+    if (nearChecked) setNearAccountKind('named')
+    const intent = nearChecked ? ({ type: 'pending' } as const) : null
+    setNearImportIntent(intent)
+    const opensNearPage = nearMnemonicImportOpensAccountPage({
+      nearSelected: nearChecked,
+      intent
+    })
     if (selected.includes('zcash')) {
       setHistoryOpen(true)
       return
     }
     if (flowMode === 'addWallet') {
+      if (opensNearPage) {
+        navigate(NEAR_NAMED_ACCOUNT_PATH)
+        return
+      }
       const path = await addImportedWallet()
       if (path) replace(path)
       return
@@ -210,14 +217,6 @@ function firstAddressByFamily(
 ): Partial<Record<AccountNetworkFamily, string>> {
   const previews: Partial<Record<AccountNetworkFamily, string>> = {}
   for (const preview of addresses) {
-    if (preview.family === 'near') {
-      const shown = nearImportDisplayedAddress({
-        candidates: preview.nearCandidates ?? [],
-        implicitAddress: preview.address
-      })
-      if (shown) previews.near = shown
-      continue
-    }
     if (previews[preview.family] === undefined) previews[preview.family] = preview.address
   }
   return previews

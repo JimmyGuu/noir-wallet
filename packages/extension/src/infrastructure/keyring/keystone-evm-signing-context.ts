@@ -127,7 +127,9 @@ export class KeystoneEvmSigningContextResolver {
   ): Promise<KeystoneHardwareCredential> {
     const cached = this.hardwareCredentials.get(keyDomainId)
     if (cached?.generationId === generationId) return cached.credential
-    const password = await this.options.credentials.getProvisioningPassword()
+    const readPassword = this.options.credentials.getProvisioningPassword
+    if (readPassword === undefined) throw new Error('Wallet is locked')
+    const password = await readPassword()
     const credential = await readActiveHardwareCredential(
       this.options.credentialRepository,
       snapshot,

@@ -126,6 +126,29 @@ describe('NEAR access key RPC', () => {
     assert.equal(state.calls[0].params.request_type, 'view_access_key_list')
   })
 
+  it('returns null when view_access_key says the ed25519 account does not exist', async () => {
+    const state = harness(
+      body =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            error: {
+              name: 'HANDLER_ERROR',
+              cause: { name: 'UNKNOWN_ACCOUNT', info: {} },
+              code: -32000,
+              message: 'Server error',
+              data: 'account does not exist while viewing'
+            }
+          })
+        )
+    )
+    assert.equal(await state.client.getAccessKey('alice.near', ed25519Key), null)
+    assert.equal(state.calls.length, 1)
+    assert.equal(state.calls[0].params.request_type, 'view_access_key')
+    assert.equal(state.calls[0].params.public_key, ed25519Key)
+  })
+
   it('keeps an ed25519 view_access_key query on the ed25519 key', async () => {
     const state = harness(body =>
       jsonResult(body, {

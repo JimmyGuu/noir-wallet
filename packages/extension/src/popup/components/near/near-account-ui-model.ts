@@ -1,4 +1,5 @@
 import { isNearNamedAccountId } from '@/core/chains/near/account-name'
+import { implicitNearImportBlocked } from '@/core/chains/near/mnemonic-import'
 import { formatSortAddress } from '@/lib/format'
 import { formatBaseUnitDecimalAmount, formatDecimalAmount } from '@/lib/number-format'
 
@@ -98,8 +99,20 @@ export interface NearDiscoveryRowView {
   readonly primaryLabelKey: 'nearImplicitAccount' | null
   readonly secondaryText: string | null
   readonly disabled: boolean
+  readonly hintKey: 'nearPrivateKeyRemoved' | null
   readonly keyLabelKeys: readonly NearKeyLabelKey[]
   readonly balance: NearDiscoveryBalanceView
+}
+
+/** A private-key account that exists without full access cannot be imported. A missing account stays selectable. */
+export function privateKeyNearAccountBlocked(input: {
+  readonly fullAccess: boolean
+  readonly balanceYocto: string | null
+  readonly alreadyImported: boolean
+}): boolean {
+  return (
+    input.alreadyImported === false && input.balanceYocto !== null && input.fullAccess === false
+  )
 }
 
 export function isNearAccountNamePrefix(prefix: string): boolean {
@@ -169,20 +182,43 @@ export function defaultNearDiscoverySelection(
     readonly accountId: string
     readonly kind: NearAccountKind
     readonly alreadyImported: boolean
+    readonly fullAccess?: boolean
+    readonly balanceYocto?: string | null
   }[]
 ): readonly string[] {
-  const named = accounts.find(account => account.kind === 'named' && !account.alreadyImported)
+  const named = accounts.find(
+    account => account.kind === 'named' && discoverySelectionOpen(account)
+  )
   if (named) return [named.accountId]
-  const implicit = accounts.find(account => account.kind === 'implicit' && !account.alreadyImported)
+  const implicit = accounts.find(
+    account => account.kind === 'implicit' && discoverySelectionOpen(account)
+  )
   return implicit ? [implicit.accountId] : []
 }
 
 export function nextNearDiscoverySelection(
   mode: NearDiscoveryMode,
   selectedAccountIds: readonly string[],
-  account: { readonly accountId: string; readonly alreadyImported: boolean }
+  account: {
+    readonly accountId: string
+    readonly alreadyImported: boolean
+    readonly fullAccess?: boolean
+    readonly balanceYocto?: string | null
+  },
+  options?: { readonly selectImported?: boolean }
 ): readonly string[] {
-  if (account.alreadyImported) return selectedAccountIds
+  const importedChoice = options?.selectImported === true && account.alreadyImported
+  if (!importedChoice && !discoverySelectionOpen(account)) return selectedAccountIds
+  if (
+    importedChoice &&
+    privateKeyNearAccountBlocked({
+      fullAccess: account.fullAccess === true,
+      balanceYocto: account.balanceYocto ?? null,
+      alreadyImported: false
+    })
+  ) {
+    return selectedAccountIds
+  }
   if (mode === 'single') {
     return selectedAccountIds.length === 1 && selectedAccountIds[0] === account.accountId
       ? selectedAccountIds
@@ -201,19 +237,39 @@ export function nearDiscoveryAccountSubtitle(accountId: string): string {
 }
 
 export function nearDiscoveryRowView(account: NearDiscoveryAccount): NearDiscoveryRowView {
-  // fullAccess stays on the record for the parent. This row does not display it.
   const named = account.kind === 'named'
+  const keyRemoved = privateKeyNearAccountBlocked({
+    fullAccess: account.fullAccess,
+    balanceYocto: account.balanceYocto,
+    alreadyImported: account.alreadyImported
+  })
   return {
     title: account.accountId,
     primaryText: named ? account.accountId : null,
     primaryLabelKey: named ? null : 'nearImplicitAccount',
     secondaryText: named ? null : formatSortAddress(account.accountId),
-    disabled: account.alreadyImported,
+    disabled: account.alreadyImported || keyRemoved,
+    hintKey: keyRemoved ? 'nearPrivateKeyRemoved' : null,
     keyLabelKeys: SCHEME_ORDER.filter(scheme => account.keySchemes.includes(scheme)).map(
       scheme => KEY_LABEL_KEY[scheme]
     ),
     balance: discoveryBalance(account)
   }
+}
+
+function discoverySelectionOpen(account: {
+  readonly alreadyImported: boolean
+  readonly fullAccess?: boolean
+  readonly balanceYocto?: string | null
+}): boolean {
+  return (
+    !account.alreadyImported &&
+    !privateKeyNearAccountBlocked({
+      fullAccess: account.fullAccess === true,
+      balanceYocto: account.balanceYocto ?? null,
+      alreadyImported: account.alreadyImported
+    })
+  )
 }
 
 function discoveryBalance(account: NearDiscoveryAccount): NearDiscoveryBalanceView {
@@ -231,4 +287,205 @@ function formatNearDiscoveryBalance(balanceYocto: string | null): string {
     maximumFractionDigits: NEAR_BALANCE_FRACTION_DIGITS
   })
   return `${display} NEAR`
+}
+
+export type NearImportPageSelection =
+  | { readonly type: 'create-named' }
+  | { readonly type: 'named'; readonly accountId: string }
+  | { readonly type: 'bound-implicit'; readonly accountId: string }
+  | { readonly type: 'implicit' }
+
+export type NearImportPageAction = 'create-named' | 'start-implicit' | 'adopt'
+
+export interface NearImportPageAccount {
+  readonly accountId: string
+  readonly balanceYocto: string | null
+  readonly alreadyImported: boolean
+  readonly balanceState: NearDiscoveryBalanceState
+}
+
+export interface NearImportPageInput {
+  readonly network: 'mainnet' | 'testnet'
+  readonly implicitAddress: string
+  readonly implicitExists: boolean
+  readonly implicitBalanceYocto: string | null
+  readonly implicitBalanceState: NearDiscoveryBalanceState
+  readonly implicitAlreadyImported: boolean
+  readonly implicitEd25519FullAccess: boolean | null
+  readonly namedAccounts: readonly NearImportPageAccount[]
+  readonly boundImplicitAccounts: readonly NearImportPageAccount[]
+  readonly truncated: boolean
+}
+
+export interface NearImportPageRowView {
+  readonly selection: NearImportPageSelection
+  readonly labelKey: 'nearAccountKindNamed' | 'nearAccountKindImplicit' | null
+  readonly accountId: string | null
+  readonly balance: NearDiscoveryBalanceView | null
+  readonly disabled: boolean
+  readonly hintKey: 'nearPhraseKeyRemoved' | null
+}
+
+export interface NearImportPageView {
+  readonly showCreateNamed: boolean
+  readonly showPrivateKeyImportWarning: boolean
+  readonly rows: readonly NearImportPageRowView[]
+  readonly defaultSelection: NearImportPageSelection | null
+  readonly truncated: boolean
+}
+
+export function nearImportPageView(input: NearImportPageInput): NearImportPageView {
+  const named = input.namedAccounts.filter(account => account.accountId !== input.implicitAddress)
+  const boundImplicit = input.boundImplicitAccounts.filter(
+    account => account.accountId !== input.implicitAddress
+  )
+  const showCreateNamed =
+    named.length === 0 && boundImplicit.length === 0 && input.network === 'mainnet'
+  const rows: NearImportPageRowView[] = []
+  if (showCreateNamed) {
+    rows.push({
+      selection: { type: 'create-named' },
+      labelKey: 'nearAccountKindNamed',
+      accountId: null,
+      balance: null,
+      disabled: false,
+      hintKey: null
+    })
+  }
+  for (const account of named) {
+    rows.push(importAccountRow(account, { type: 'named', accountId: account.accountId }, null))
+  }
+  for (const account of boundImplicit) {
+    rows.push(
+      importAccountRow(
+        account,
+        { type: 'bound-implicit', accountId: account.accountId },
+        'nearAccountKindImplicit'
+      )
+    )
+  }
+  const phraseKeyRemoved =
+    !input.implicitAlreadyImported &&
+    implicitNearImportBlocked({
+      exists: input.implicitExists,
+      ed25519FullAccess: input.implicitEd25519FullAccess === true
+    })
+  rows.push({
+    selection: { type: 'implicit' },
+    labelKey: 'nearAccountKindImplicit',
+    accountId: input.implicitAddress,
+    balance: discoveryBalance({
+      accountId: input.implicitAddress,
+      kind: 'implicit',
+      balanceYocto: input.implicitBalanceYocto,
+      keySchemes: [],
+      fullAccess: false,
+      alreadyImported: input.implicitAlreadyImported,
+      balanceState: input.implicitBalanceState
+    }),
+    disabled: input.implicitAlreadyImported || phraseKeyRemoved,
+    hintKey: phraseKeyRemoved ? 'nearPhraseKeyRemoved' : null
+  })
+  return {
+    showCreateNamed,
+    showPrivateKeyImportWarning: named.length + boundImplicit.length > 1,
+    rows,
+    defaultSelection: defaultImportPageSelection(rows),
+    truncated: input.truncated
+  }
+}
+
+function importAccountRow(
+  account: NearImportPageAccount,
+  selection: NearImportPageSelection,
+  labelKey: NearImportPageRowView['labelKey']
+): NearImportPageRowView {
+  return {
+    selection,
+    labelKey,
+    accountId: account.accountId,
+    balance: discoveryBalance({
+      accountId: account.accountId,
+      kind: selection.type === 'bound-implicit' ? 'implicit' : 'named',
+      balanceYocto: account.balanceYocto,
+      keySchemes: [],
+      fullAccess: false,
+      alreadyImported: account.alreadyImported,
+      balanceState: account.balanceState
+    }),
+    disabled: account.alreadyImported,
+    hintKey: null
+  }
+}
+
+export function nearImportPageAction(input: {
+  readonly selection: NearImportPageSelection
+  readonly implicitExists: boolean
+  readonly implicitBalanceReady: boolean
+}): NearImportPageAction | null {
+  if (input.selection.type === 'create-named') return 'create-named'
+  if (input.selection.type === 'named' || input.selection.type === 'bound-implicit') return 'adopt'
+  if (!input.implicitBalanceReady) return null
+  return input.implicitExists ? 'adopt' : 'start-implicit'
+}
+
+export interface PrivateKeyNearImportChoice {
+  readonly accountId: string
+  readonly kind: 'named' | 'implicit'
+  readonly alreadyImported: boolean
+  readonly existingWalletId?: string
+  readonly existingAccountId?: string
+}
+
+export type PrivateKeyNearImportResolution =
+  | { readonly type: 'import'; readonly accountIds: readonly string[] }
+  | { readonly type: 'adopt'; readonly walletId: string; readonly accountId: string }
+  | { readonly type: 'empty' }
+
+export function resolvePrivateKeyNearImport(
+  accounts: readonly PrivateKeyNearImportChoice[]
+): PrivateKeyNearImportResolution {
+  const fresh = accounts.filter(account => account.alreadyImported === false)
+  if (fresh.length > 0) {
+    return { type: 'import', accountIds: fresh.map(account => account.accountId) }
+  }
+  const adoptable = accounts.filter(
+    (
+      account
+    ): account is PrivateKeyNearImportChoice & {
+      readonly existingWalletId: string
+      readonly existingAccountId: string
+    } =>
+      account.alreadyImported &&
+      typeof account.existingWalletId === 'string' &&
+      account.existingWalletId.length > 0 &&
+      typeof account.existingAccountId === 'string' &&
+      account.existingAccountId.length > 0
+  )
+  const chosen = adoptable.find(account => account.kind === 'named') ?? adoptable[0]
+  if (!chosen) return { type: 'empty' }
+  return {
+    type: 'adopt',
+    walletId: chosen.existingWalletId,
+    accountId: chosen.existingAccountId
+  }
+}
+
+export function nearImportPageButtonKey(
+  action: NearImportPageAction
+): 'nearCreateAccount' | 'continue' {
+  return action === 'adopt' ? 'continue' : 'nearCreateAccount'
+}
+
+function defaultImportPageSelection(
+  rows: readonly NearImportPageRowView[]
+): NearImportPageSelection | null {
+  const createNamed = rows.find(row => row.selection.type === 'create-named' && !row.disabled)
+  if (createNamed) return createNamed.selection
+  const named = rows.find(row => row.selection.type === 'named' && !row.disabled)
+  if (named) return named.selection
+  const boundImplicit = rows.find(row => row.selection.type === 'bound-implicit' && !row.disabled)
+  if (boundImplicit) return boundImplicit.selection
+  const implicit = rows.find(row => row.selection.type === 'implicit' && !row.disabled)
+  return implicit?.selection ?? null
 }

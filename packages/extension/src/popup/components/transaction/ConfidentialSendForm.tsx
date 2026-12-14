@@ -33,7 +33,7 @@ import {
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
-import { resolveTransferMaximum } from '@/popup/services/transfer-maximum'
+import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
 import { sortSendNetworks } from '@/popup/services/send-asset-order'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
 import {
@@ -50,7 +50,11 @@ import {
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
 import { needsShieldHardwareTab } from '@/popup/pages/shield/client/hardware-tab'
 import { buildShieldActionPath } from '@/popup/pages/shield/model/action-selection'
-import { getSwapQuoteNotice } from '@/services/swap/providers/rhea/quote-errors'
+import { NO_SWAP_ROUTE_NOTICE } from '@/services/clients/crosschain/error'
+import {
+  getSwapQuoteFailureMessage,
+  getSwapQuoteNotice
+} from '@/services/swap/providers/rhea/quote-errors'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/popup/components/ui/dialog'
 import {
   confidentialFundingClient,
@@ -442,6 +446,21 @@ export function ConfidentialSendForm({
   const availableRaw = shieldFundingAvailableRaw(source, displayBalances)
   const connectShieldRequired =
     hardware && (needsHardwareAuthorization || error === CONFIDENTIAL_SESSION_REQUIRED_ERROR)
+  const maximum = useMaximumSelection({
+    scope: JSON.stringify([scopeKey, entryKey, selectedSourceAssetId]),
+    reserve: source
+      ? {
+          availableRaw: spendableBalances ? availableRaw : null,
+          decimals: source.asset.metadata.decimals,
+          payFeeFromAsset: false
+        }
+      : undefined,
+    amount,
+    onAmountChange: amount => {
+      keepSelectedSource()
+      setAmount(amount)
+    }
+  })
   const displayedAsset = source?.asset ?? initialAsset
   const amountState =
     source && displayBalances
@@ -659,7 +678,7 @@ export function ConfidentialSendForm({
     } catch (cause) {
       if (scopeStillCurrent() && latestDraftKey.current === submittedDraftKey) {
         quoteReview.reset()
-        setError(cause instanceof Error ? cause.message : `${actionLabel} quote unavailable`)
+        setError(getSwapQuoteFailureMessage(cause))
       }
     } finally {
       if (mounted.current && latestScope.current === scopeKey && latestEntry.current === entryKey)
@@ -774,7 +793,7 @@ export function ConfidentialSendForm({
           quoteReview.reset()
           retryPreview()
         }
-        setError(cause instanceof Error ? cause.message : `${actionLabel} quote unavailable`)
+        setError(getSwapQuoteFailureMessage(cause))
       }
     } finally {
       if (mounted.current && latestScope.current === scopeKey && latestEntry.current === entryKey) {
@@ -812,8 +831,7 @@ export function ConfidentialSendForm({
       quoteReview.reset()
       setUncertain(false)
     } catch (cause) {
-      if (scopeStillCurrent())
-        setError(cause instanceof Error ? cause.message : 'Unable to cancel review')
+      if (scopeStillCurrent()) setError(classifyError(cause).userMessage)
     } finally {
       if (mounted.current && latestScope.current === scopeKey && latestEntry.current === entryKey)
         setBusy(false)
@@ -859,7 +877,7 @@ export function ConfidentialSendForm({
         if (!scopeStillCurrent()) return
         if (state === 'prepared') {
           setUncertain(false)
-          setError(cause instanceof Error ? cause.message : `${actionLabel} could not start`)
+          setError(classifyError(cause).userMessage)
         } else if (state === 'pending') {
           setUncertain(true)
           setError(`${actionLabel} status is pending. Check status before trying again.`)
@@ -1077,7 +1095,7 @@ export function ConfidentialSendForm({
             error || (needsNewQuote && !refreshingReview) ? (
               <TransactionNotice
                 className="mt-3"
-                message={error ? classifyError(error).userMessage : 'Quote expired.'}
+                message={error || 'Quote expired.'}
                 tone={error ? 'error' : 'muted'}
               />
             ) : undefined
@@ -1136,13 +1154,16 @@ export function ConfidentialSendForm({
   } else if (!recipientError && !amountState?.error) {
     if (error && !connectShieldRequired) {
       globalNotice = {
-        message: classifyError(error).userMessage
+        message: error,
+        tone: error === NO_SWAP_ROUTE_NOTICE ? 'muted' : 'error',
+        onRetry: error === NO_SWAP_ROUTE_NOTICE ? undefined : () => void loadBalances(false),
+        retrying: connecting
       }
     } else if (!previewLoading && previewError) {
       globalNotice = {
-        message: previewNotice ?? classifyError(previewError).userMessage,
+        message: previewNotice ?? getSwapQuoteFailureMessage(previewError),
         tone: previewNotice ? 'muted' : 'warning',
-        onRetry: retryPreview
+        onRetry: previewNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryPreview
       }
     }
   }
@@ -1213,23 +1234,14 @@ export function ConfidentialSendForm({
             loading: !displayBalances && loadingBalances
           },
           maximum: {
-            disabled: busy || !spendableBalances || !source || availableRaw === '0',
+            disabled: busy || maximum.selectableAmount === null,
             title:
               !source || !displayBalances
                 ? 'Shield balance unavailable'
                 : availableRaw === '0'
                   ? 'No Shield balance to send'
                   : 'Use maximum balance',
-            onClick: () => {
-              if (!source) return
-              keepSelectedSource()
-              const maximumRaw = resolveTransferMaximum({
-                mode: 'reserve',
-                availableRaw,
-                payFeeFromAsset: false
-              })
-              setAmount(formatBaseUnitDecimalAmount(maximumRaw, source.asset.metadata.decimals))
-            }
+            onClick: maximum.selectMaximum
           }
         }}
         globalNotice={globalNotice}

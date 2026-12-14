@@ -1,4 +1,7 @@
-import type { PortfolioFiatSummary } from '@/core/portfolio/portfolio-fiat'
+import {
+  getPortfolioAssetUsdValue,
+  type PortfolioFiatSummary
+} from '@/core/portfolio/portfolio-fiat'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import type { AssetPriceReadModel } from '@/core/prices'
 import { buildAccountKey } from '@/core/wallet/account-scope'
@@ -9,7 +12,29 @@ import {
   chainIncludedInDomainProjection,
   readyChainCountsAsDomainBalance
 } from '@/core/portfolio/domain-balance-policy'
-import { getAssetDomainRaw, summarizeAssetDomainsUsd, type AssetDomain } from './asset-domains'
+import {
+  getAssetDomainRaw,
+  publicZecRows,
+  summarizeAssetDomainsUsd,
+  type AssetDomain
+} from './asset-domains'
+
+export function getHomePublicZecValues(
+  portfolio: PortfolioReadModel | null,
+  prices: AssetPriceReadModel | null
+) {
+  const zec = portfolio?.chains
+    .find(chain => chain.chain.family === 'zcash')
+    ?.assets.find(asset => asset.asset.kind === 'native')
+  const rows = zec && publicZecRows(zec)
+  if (!rows) return null
+
+  return rows.map(({ source, asset }) => ({
+    source,
+    value: getPortfolioAssetUsdValue(asset, prices),
+    muted: source === 'transparent'
+  }))
+}
 
 export type HomePortfolioTotalStatus = 'loading' | 'ready' | 'partial' | 'unavailable'
 

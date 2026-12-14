@@ -15,9 +15,9 @@ export function getCombinedSwapFeeLimit(
   availableWei: string
 ): CombinedSwapFeeLimit | null {
   if (transaction.value !== '0') return null
-  const gasLimit = BigInt(transaction.gasLimit ?? '0') || UNESTIMATED_SWAP_GAS_CEILING
+  const gasLimit = UNESTIMATED_SWAP_GAS_CEILING
   const maxFeePerGasWei = BigInt(approval.maxFeePerGasWei ?? approval.gasPriceWei ?? '0')
-  if (gasLimit === 0n || maxFeePerGasWei === 0n) return null
+  if (maxFeePerGasWei === 0n) return null
   const approvalFeeWei = BigInt(approval.maximumFeeWei)
   const swapFeeWei = gasLimit * maxFeePerGasWei
   if (approvalFeeWei + swapFeeWei > BigInt(availableWei)) return null

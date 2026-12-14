@@ -137,40 +137,41 @@ export function SwapNormalPicker({
     onSelect({ key: normalSwapTokenKey(token), assetId: token.assetId })
   }
   return (
-    <TokenPicker
-      rows={rows.rows}
-      defaultRows={rows.defaultRows}
-      networks={networks.networks}
-      unavailableNetworks={networks.unavailable}
-      selectedKey={selectedKey}
-      balancesHidden={balancesHidden}
-      loading={!ready || catalog.loading}
-      emptyMessage={emptyMessage}
-      onFilterChange={catalog.onFilterChange}
-      onSelect={row => {
-        const token = catalog.tokens.find(item => normalSwapTokenKey(item) === row.key)
-        if (token) choose(token)
-      }}
-      discovery={
-        walletId && accountId
-          ? {
-              scopeKey: `${network}:${walletId}:${accountId}`,
-              onAdded: (result: InspectedTokenAddress) => catalog.addDiscoveredToken(result, choose)
-            }
-          : undefined
-      }
-      status={
-        catalog.error ? (
-          <button
-            type="button"
-            onClick={catalog.retry}
-            className="mt-2 flex items-center gap-1 text-xs text-primary"
-          >
-            <Icon icon="lucide:refresh-cw" width={14} height={14} /> Retry token search
-          </button>
-        ) : undefined
-      }
-    />
+    <>
+      {catalog.error ? (
+        <button
+          type="button"
+          onClick={catalog.retry}
+          className="mt-2 flex items-center gap-1 text-xs text-primary"
+        >
+          <Icon icon="lucide:refresh-cw" width={14} height={14} /> Retry token search
+        </button>
+      ) : null}
+      <TokenPicker
+        rows={rows.rows}
+        defaultRows={rows.defaultRows}
+        networks={networks.networks}
+        unavailableNetworks={networks.unavailable}
+        selectedKey={selectedKey}
+        balancesHidden={balancesHidden}
+        loading={!ready || catalog.loading}
+        emptyMessage={emptyMessage}
+        onFilterChange={catalog.onFilterChange}
+        onSelect={row => {
+          const token = catalog.tokens.find(item => normalSwapTokenKey(item) === row.key)
+          if (token) choose(token)
+        }}
+        discovery={
+          walletId && accountId
+            ? {
+                scopeKey: `${network}:${walletId}:${accountId}`,
+                onAdded: (result: InspectedTokenAddress) =>
+                  catalog.addDiscoveredToken(result, choose)
+              }
+            : undefined
+        }
+      />
+    </>
   )
 }
 

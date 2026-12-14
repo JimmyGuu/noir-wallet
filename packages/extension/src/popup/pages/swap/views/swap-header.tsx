@@ -1,5 +1,9 @@
 import { getFundingSourceOptions } from '@/core/wallet/funding-source'
-import { TransactionModeDropdown } from '@/popup/components/transaction/TransactionModeDropdown'
+import {
+  sendModeLabels,
+  swapModeLabels,
+  TransactionModeDropdown
+} from '@/popup/components/transaction/TransactionModeDropdown'
 import { Icon } from '@iconify/react'
 import { PageHeader } from '../../../components/common/PageHeader'
 import { SwapSettingsButton } from '../../../components/swap/SwapSettings'
@@ -108,6 +112,7 @@ export function SwapHeader({
         inputHeader.variant === 'cross-chain-send' ? (
           <TransactionModeDropdown
             action="Send"
+            labels={sendModeLabels}
             value={crossChainSendMode}
             options={
               crossChainSendMode === 'public' && crossChainSendShieldAvailable
@@ -122,6 +127,7 @@ export function SwapHeader({
         ) : inputHeader.variant === 'ordinary-swap' ? (
           <TransactionModeDropdown
             action="Swap"
+            labels={swapModeLabels}
             value={committedBalanceDomain}
             options={availableBalanceDomains}
             onChange={handleBalanceDomainChange}

@@ -82,34 +82,75 @@ export function isNearIntentsConfidentialRoute(
 const NEAR_IMPLICIT_ACCOUNT = /^[0-9a-f]{64}$/
 const PUBLIC_EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
+export const INCOGNITO_VIEWER_UNAUTHORIZED = 'The Incognito address cannot authorize this transfer.'
+export const NEAR_ML_DSA_VIEWER_UNAVAILABLE =
+  'This NEAR account uses ML-DSA-65 and has no EVM address. Set an Ed25519 key as primary to use this feature.'
+
 export interface ConfidentialNearIntentsViewerChoice {
   readonly blocked: boolean
   readonly nearAccountId: string | null
   readonly evmViewer?: NearIntentsViewer | null
 }
 
+function blockedNearChoice(
+  viewer: NearIntentsViewer | null,
+  choice?: ConfidentialNearIntentsViewerChoice | null
+): {
+  readonly viewer: NearIntentsViewer
+  readonly choice: ConfidentialNearIntentsViewerChoice
+} | null {
+  if (!viewer || !choice?.blocked || viewer.chainFamily !== 'near') return null
+  return { viewer, choice }
+}
+
+function isPrivacyExecutionViewer(
+  viewer: NearIntentsViewer,
+  choice: ConfidentialNearIntentsViewerChoice
+): boolean {
+  return (
+    NEAR_IMPLICIT_ACCOUNT.test(viewer.walletAddress) &&
+    viewer.walletAddress !== choice.nearAccountId
+  )
+}
+
+function publicEvmViewer(choice: ConfidentialNearIntentsViewerChoice): NearIntentsViewer | null {
+  const evm = choice.evmViewer
+  if (
+    evm?.chainFamily !== 'evm' ||
+    evm.signingMode === 'private' ||
+    !PUBLIC_EVM_ADDRESS.test(evm.walletAddress)
+  ) {
+    return null
+  }
+  return Object.freeze({
+    chainFamily: 'evm',
+    walletAddress: evm.walletAddress.toLowerCase(),
+    signingMode: 'public'
+  })
+}
+
 /**
- * A blocked named NEAR viewer moves to the public EVM account.
- * A blocked implicit account does not stay. A privacy execution account is not a substitute.
+ * A blocked public NEAR viewer, named or implicit, moves to the public EVM account.
+ * A privacy execution account is not a substitute.
  */
 export function chooseConfidentialNearIntentsViewer(
   viewer: NearIntentsViewer | null,
   choice?: ConfidentialNearIntentsViewerChoice | null
 ): NearIntentsViewer | null {
-  if (!viewer || !choice?.blocked || viewer.chainFamily !== 'near') return viewer
-  if (NEAR_IMPLICIT_ACCOUNT.test(viewer.walletAddress)) return null
-  const evm = choice.evmViewer
-  if (
-    evm?.chainFamily === 'evm' &&
-    evm.signingMode !== 'private' &&
-    PUBLIC_EVM_ADDRESS.test(evm.walletAddress)
-  ) {
-    return Object.freeze({
-      chainFamily: 'evm',
-      walletAddress: evm.walletAddress.toLowerCase(),
-      signingMode: 'public'
-    })
-  }
+  const blocked = blockedNearChoice(viewer, choice)
+  if (!blocked) return viewer
+  if (isPrivacyExecutionViewer(blocked.viewer, blocked.choice)) return null
+  return publicEvmViewer(blocked.choice)
+}
+
+export function confidentialNearIntentsViewerError(
+  viewer: NearIntentsViewer | null,
+  choice?: ConfidentialNearIntentsViewerChoice | null
+): string | null {
+  const blocked = blockedNearChoice(viewer, choice)
+  if (!blocked) return null
+  if (isPrivacyExecutionViewer(blocked.viewer, blocked.choice)) return INCOGNITO_VIEWER_UNAUTHORIZED
+  if (!publicEvmViewer(blocked.choice)) return NEAR_ML_DSA_VIEWER_UNAVAILABLE
   return null
 }
 
@@ -200,10 +241,6 @@ export interface EvmTx {
   value: string
   chainId: number
   from?: string
-  gasLimit?: string
-  gasPrice?: string
-  maxFeePerGas?: string
-  maxPriorityFeePerGas?: string
 }
 
 export interface EvmApproval {
@@ -507,17 +544,13 @@ function readEvmTx(input: unknown, chain: ChainRef): EvmTx {
   ) {
     throw new Error('Invalid RHEA Swap EVM transaction')
   }
-  const tx: EvmTx = {
+  return {
     to,
     data: raw.data,
     value: readQuantity(raw.value),
     chainId: readEvmChain(raw.chainId, chain),
     ...(from ? { from } : {})
   }
-  for (const field of ['gasLimit', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const) {
-    if (raw[field] != null && raw[field] !== '') tx[field] = readQuantity(raw[field])
-  }
-  return tx
 }
 
 function readEvmExecution(raw: SwapBuildDataRaw, chain: ChainRef): SwapExecution {

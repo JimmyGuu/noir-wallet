@@ -304,7 +304,6 @@ export function SwapPageShell({
             walletDestinationTarget?.kind === 'evm' ? walletDestinationTarget.address : undefined
           }
           privateAddress={session.destinationPrivateExecutionAddress}
-          purpose="destination"
         />
       )}
       <ShieldSwapPickers {...sources} />

@@ -1,4 +1,4 @@
-import '../services/install-build-defines.ts'
+import '../services/install-build-defines'
 import { after, test } from 'node:test'
 import { expect } from '@playwright/test'
 import {
@@ -22,8 +22,16 @@ const {
   readNativeZecNearIntentsStatusViewer,
   readNativeZecNearIntentsSwapStatus
 } = await import('../../../src/services/swap/providers/near-intents/native-zec-swap')
-const { ConfidentialFundingApi } =
-  await import('../../../src/services/clients/near-intents/private/client')
+const { ConfidentialFundingApi } = await import(
+  '../../../src/services/clients/near-intents/private/client'
+)
+const { BackgroundZcashWalletRuntime } = await import(
+  '../../../src/background/network/zcash/zcash-wallet-runtime'
+)
+const bonsaiReceiver =
+  'tu1kjkuag4ft2928khupdxpmscdsvvq8jdjghrk7kt0du23sqs07qczda959annknsjuts075wrxhj60wvt7y2mr7sx'
+const otherBonsaiReceiver =
+  'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
 after(() => {
   delete globalThis.chrome
   delete globalThis.location
@@ -349,6 +357,60 @@ test('native ZEC conversion preserves exact zats', () => {
   expect(() => zecToZats('1.000000001')).toThrow()
 })
 
+test('Confidential swap authorizes the reviewed Bonsai payment for the worker', async t => {
+  const runtime = new BackgroundZcashWalletRuntime()
+  const sourceAddress = bonsaiReceiver
+  const depositAddress = `t1${'B'.repeat(33)}`
+  const recipient = `0x${'1'.repeat(40)}`
+  const review = {
+    intent: 'payment',
+    sourceAddress,
+    feeZats: '10000',
+    quoteId: 'a'.repeat(64),
+    max: false
+  }
+  t.mock.method(runtime, 'resolveNu8PaymentSource', async (_walletId, _accountId, payment) => {
+    expect(payment).toMatchObject({ fundingSource: 'bonsai', sourceAddress, to: depositAddress })
+    return 2
+  })
+  const input = {
+    walletId: 'wallet-one',
+    accountId: 'account-one',
+    txType: 'swap',
+    send: { to: depositAddress, amount: '1', fundingSource: 'bonsai' },
+    review,
+    record: {
+      network: 'mainnet',
+      type: 'swap',
+      to: recipient,
+      from: sourceAddress,
+      fromType: 'bonsai',
+      depositAddress,
+      amount: '1',
+      fee: '0.0001',
+      nu8: review,
+      quoteBinding: {
+        provider: 'near-intents',
+        quoteHandle: 'native-quote',
+        userAction: 'swap',
+        recipientType: 'CONFIDENTIAL_INTENTS',
+        fundingSource: 'bonsai',
+        sourceAddress,
+        refundTo: sourceAddress,
+        isCrossChain: true,
+        depositAddress,
+        recipient
+      }
+    }
+  }
+  await expect(runtime.authorizeNu8Payment(input)).resolves.toMatchObject({
+    execution: { kind: 'bonsai', receiverIndex: 2, sourceAddress, quoteId: review.quoteId }
+  })
+  await expect(runtime.authorizeNu8Payment({ ...input, marginalFeeZats: 5000 })).rejects.toThrow(
+    'Invalid Bonsai payment fee review'
+  )
+})
+
 test('native ZEC Confidential destination binds the internal ZEC asset and active account', async () => {
   const chainId = 'bip122:00040fe8ec8471911baa1db1266ea15d'
   const assetId = `${chainId}/slip44:133`
@@ -364,6 +426,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     assetId: 'near:mainnet/slip44:397',
     protocolAssetId: 'nep141:wrap.near'
   }
+  const bonsaiDepositAddress = `t1${'G'.repeat(33)}`
   const shieldedViewer = {
     chainFamily: 'zcash',
     walletAddress: `t1${'D'.repeat(33)}`,
@@ -378,6 +441,8 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
   let switchDuringIdentityResolution = false
   let identityResolutionCount = 0
   let hardwareViewer
+  let bonsaiEnabled = true
+  let bonsaiDepositMemo = true
   let catalogUnavailable = false
   let clockOffsetMs = 0
   const originalNow = Date.now
@@ -414,11 +479,15 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     if (url === `${ONE_CLICK_API_URL}/quote`) {
       const quoteRequest = JSON.parse(init.body)
       quoteRequests.push(quoteRequest)
+      const bonsaiRefund = quoteRequest.refundTo === bonsaiReceiver
       return Response.json({
         code: 0,
         data: {
           correlationId: 'quote-one',
-          quoteRequest,
+          quoteRequest: {
+            ...quoteRequest,
+            ...(quoteRequest.appFees ? { appFees: quoteRequest.appFees } : {})
+          },
           quote: {
             amountIn: quoteRequest.amount,
             amountOut: quoteRequest.amount,
@@ -426,15 +495,18 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
             ...(!quoteRequest.dry && {
               depositAddress:
                 quoteRequest.destinationAsset === nearDestination.protocolAssetId
-                  ? `t1${(quoteRequest.userChainFamily === 'near' ? 'G' : 'H').repeat(33)}`
-                  : quoteRequest.refundTo === shieldedRefundAddress
-                    ? shieldedDepositAddress
-                    : quoteRequest.amount === '200000000'
-                      ? ledgerShieldedDepositAddress
-                      : quoteRequest.amount === '300000000'
-                        ? ledgerTransparentDepositAddress
-                        : depositAddress,
-              ...(!hardwareViewer && { depositMemo: ' ref+id ' })
+                  ? `t1${(quoteRequest.userChainFamily === 'near' ? 'J' : 'H').repeat(33)}`
+                  : bonsaiRefund
+                    ? bonsaiDepositAddress
+                    : quoteRequest.refundTo === shieldedRefundAddress
+                      ? shieldedDepositAddress
+                      : quoteRequest.amount === '200000000'
+                        ? ledgerShieldedDepositAddress
+                        : quoteRequest.amount === '300000000'
+                          ? ledgerTransparentDepositAddress
+                          : depositAddress,
+              ...(!hardwareViewer &&
+                (!bonsaiRefund || bonsaiDepositMemo) && { depositMemo: ' ref+id ' })
             }),
             deadline: quoteRequest.deadline
           }
@@ -464,7 +536,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     ])
   }
   try {
-    const coordinator = new NativeZecNearIntentsSwapCoordinator({
+    const options = {
       network: 'mainnet',
       assets: {
         get: id => {
@@ -476,7 +548,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
       assetMappings: [{ assetId, protocolAssetId }],
       isUnlocked: async () => true,
       resolveNearIntentsViewer: async (_scope, address, refundSource) =>
-        refundSource === 'shielded'
+        refundSource === 'shielded' || refundSource === 'bonsai'
           ? shieldedViewer
           : { chainFamily: 'zcash', walletAddress: address, signingMode: 'transparent' },
       getActiveAccount: () => ({
@@ -484,7 +556,9 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
         walletId: 'wallet-one',
         accountId: activeAccountId,
         refundAddresses: [refundAddress],
-        shieldedRefundAddressHistory: [shieldedRefundAddress]
+        shieldedRefundAddressHistory: [shieldedRefundAddress],
+        ownsBonsaiReceiver: address =>
+          bonsaiEnabled && [bonsaiReceiver, otherBonsaiReceiver].includes(address)
       }),
       resolveConfidentialIdentity: async () => {
         identityResolutionCount += 1
@@ -505,7 +579,8 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
           recipientType: 'CONFIDENTIAL_INTENTS',
           dry: false
         })
-    })
+    }
+    const coordinator = new NativeZecNearIntentsSwapCoordinator(options)
     const request = {
       network: 'mainnet',
       walletId: 'wallet-one',
@@ -553,6 +628,17 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
       quoteBinding: review.quoteBinding,
       appFeeBps: 2
     })
+    expect(await coordinator.prepare(request)).toMatchObject({
+      quoteId: review.quoteId,
+      depositAddress: review.depositAddress
+    })
+    switchDuringIdentityResolution = true
+    identityResolutionCount = 1
+    await expect(coordinator.prepare(request)).rejects.toThrow(
+      'Native ZEC Intents Swap account changed'
+    )
+    activeAccountId = 'account-one'
+    switchDuringIdentityResolution = false
     await expect(coordinator.prepare({ ...request, userAction: undefined })).rejects.toThrow(
       'request ID was reused with different details'
     )
@@ -576,7 +662,6 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     )
     expect(transparentQuote).toMatchObject({
       referral: 'noir_swap',
-      appFees: [{ recipient: 'noir_swap.near', fee: 2 }],
       user: refundAddress,
       userChainFamily: 'zcash'
     })
@@ -584,7 +669,6 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
       quoteRequests.find(quote => !quote.dry && quote.refundTo === shieldedRefundAddress)
     ).toMatchObject({
       referral: 'noir_swap',
-      appFees: [{ recipient: 'noir_swap.near', fee: 2 }],
       refundType: 'ORIGIN_CHAIN',
       refundTo: shieldedRefundAddress,
       user: shieldedViewer.walletAddress,
@@ -598,6 +682,74 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
         viewer: shieldedViewer
       }
     })
+    const bonsaiRequest = {
+      ...request,
+      fundingSource: 'bonsai',
+      sourceAddress: bonsaiReceiver,
+      refundAddress: bonsaiReceiver,
+      requestId: 'bonsai-zec-confidential-swap'
+    }
+    await expect(coordinator.prepare(bonsaiRequest)).rejects.toThrow(
+      'Bonsai deposit is unsupported'
+    )
+    bonsaiDepositMemo = false
+    await expect(coordinator.prepare({ ...bonsaiRequest, refundAddress })).rejects.toThrow(
+      'route is invalid'
+    )
+    hardwareViewer = { chainFamily: 'evm', walletAddress: recipient, signingMode: 'public' }
+    await expect(coordinator.prepare(bonsaiRequest)).rejects.toThrow('require a software wallet')
+    hardwareViewer = undefined
+    const bonsaiReview = await coordinator.prepare(bonsaiRequest)
+    expect(quoteRequests.at(-1)).toMatchObject({
+      refundType: 'ORIGIN_CHAIN',
+      refundTo: bonsaiReceiver,
+      user: shieldedViewer.walletAddress,
+      userChainFamily: 'zcash'
+    })
+    expect(bonsaiReview.quoteBinding).toMatchObject({
+      sourceAddress: bonsaiReceiver,
+      refundTo: bonsaiReceiver,
+      oneClickOrder: { depositAddress: bonsaiDepositAddress, viewer: shieldedViewer }
+    })
+    await expect(
+      coordinator.prepare({
+        ...bonsaiRequest,
+        sourceAddress: otherBonsaiReceiver,
+        refundAddress: otherBonsaiReceiver
+      })
+    ).rejects.toThrow('request ID was reused with different details')
+    const restored = new NativeZecNearIntentsSwapCoordinator(options)
+    const { quoteBinding } = await restored.get(bonsaiReview.quoteId)
+    const bonsaiSpend = {
+      walletId: request.walletId,
+      accountId: request.accountId,
+      transactionId: 'bonsai-transaction',
+      binding: quoteBinding,
+      to: bonsaiDepositAddress,
+      amount: '1',
+      fundingSource: 'bonsai',
+      sourceAddress: bonsaiReceiver
+    }
+    await expect(
+      restored.claimSpend({ ...bonsaiSpend, sourceAddress: otherBonsaiReceiver })
+    ).rejects.toThrow('quote changed or was already submitted')
+    bonsaiEnabled = false
+    await expect(restored.claimSpend(bonsaiSpend)).rejects.toThrow('Bonsai source is unavailable')
+    bonsaiEnabled = true
+    expect(await restored.claimSpend(bonsaiSpend)).toBe(bonsaiReview.expiresAt)
+    bonsaiEnabled = false
+    expect(readNativeZecIntentsStatusViewer(quoteBinding, 'mainnet')).toEqual(shieldedViewer)
+    expect(() =>
+      readNativeZecIntentsStatusViewer(
+        { ...quoteBinding, refundTo: otherBonsaiReceiver },
+        'mainnet'
+      )
+    ).toThrow('Native ZEC 1Click order binding is invalid')
+    expect((await restored.get(bonsaiReview.quoteId)).quoteBinding).toEqual(quoteBinding)
+    await markNativeZecIntentsSwapTerminal(quoteBinding, bonsaiSpend.transactionId, 'REFUNDED')
+    expect(values.get(`native_zec_intents_swap:${bonsaiReview.quoteId}`).terminalStatus).toBe(
+      'REFUNDED'
+    )
     expect(await coordinator.cancel(review.quoteId)).toBe(true)
     clockOffsetMs = 61_000
     catalogUnavailable = true
@@ -605,8 +757,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
     await coordinator.prepare({ ...request, userAction: undefined })
     expect(quoteRequests.at(-1)).toMatchObject({
       dry: false,
-      referral: 'noir_receive',
-      appFees: [{ recipient: 'noir_swap.near', fee: 2 }]
+      referral: 'noir_receive'
     })
     const priorReview = await coordinator.prepare({ ...request, userAction: undefined })
     expect(await coordinator.cancel(priorReview.quoteId)).toBe(true)

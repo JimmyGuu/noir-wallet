@@ -22,7 +22,7 @@ type DerivationStorageRepository = Pick<StorageV2ReadRepository, 'getActivePoint
 
 export interface HardwareCredentialSessionProvider {
   readonly hasUnlockSession: () => Promise<boolean>
-  readonly getProvisioningPassword: () => Promise<string>
+  readonly getProvisioningPassword?: () => Promise<string>
 }
 
 export interface BitcoinAddressDerivationRouterOptions {
@@ -240,7 +240,9 @@ export class BitcoinAddressDerivationRouter implements BitcoinAddressDerivationP
   ): Promise<StoredHardwareCredential> {
     const cached = this.hardwareCredentials.get(keyDomainId)
     if (cached?.generationId === context.generationId) return cached.credential
-    const password = await this.options.credentials.getProvisioningPassword()
+    const readPassword = this.options.credentials.getProvisioningPassword
+    if (readPassword === undefined) throw new Error('Wallet is locked')
+    const password = await readPassword()
     const credential = await readActiveHardwareCredential(
       this.options.credentialRepository,
       context.snapshot,

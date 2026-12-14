@@ -156,22 +156,24 @@ export function ShieldReceivePicker({
   ) : null
 
   return (
-    <TokenPicker
-      rows={ready ? rows : []}
-      networks={networks}
-      selectedKey={selectedKey}
-      loading={!ready || catalog.loading}
-      status={status}
-      emptyMessage="No tokens found"
-      onSelect={asset => {
-        const token = byId.get(asset.key)
-        if (!token) return
-        onSelect({
-          key: token.id,
-          assetId: token.routes[0]?.assetId ?? token.id,
-          chainIds: token.routes.map(route => route.chain.id)
-        })
-      }}
-    />
+    <>
+      {status}
+      <TokenPicker
+        rows={ready ? rows : []}
+        networks={networks}
+        selectedKey={selectedKey}
+        loading={!ready || catalog.loading}
+        emptyMessage="No tokens found"
+        onSelect={asset => {
+          const token = byId.get(asset.key)
+          if (!token) return
+          onSelect({
+            key: token.id,
+            assetId: token.routes[0]?.assetId ?? token.id,
+            chainIds: token.routes.map(route => route.chain.id)
+          })
+        }}
+      />
+    </>
   )
 }

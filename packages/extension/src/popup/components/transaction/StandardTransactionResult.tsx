@@ -10,7 +10,9 @@ import { useAddressBookStore } from '@/store/address-book-store'
 import type { TransactionStep } from '@/popup/hooks/useTransaction'
 import { getStandardTransactionResultCopy } from '@/lib/transaction-status-copy'
 import { TransactionNotice } from './TransactionNotice'
-import { ActivityTransactionBody, type ActivityTransactionView } from './ActivityTransactionBody'
+import { TransactionReferenceValue } from './TransactionReferenceValue'
+import { ActivityTransactionBody } from './ActivityTransactionBody'
+import type { ActivityTransactionView } from '@/popup/services/activity-transaction-model'
 
 export interface StandardTransactionResultProps {
   activityView?: ActivityTransactionView | null
@@ -113,7 +115,8 @@ export function StandardTransactionResult({
       {step === 'failed' && (description || error || failureAction?.retry) && (
         <TransactionNotice
           message={description || error || title}
-          tone="error"
+          tone="muted"
+          role="alert"
           onRetry={failureAction?.retry ? failureAction.onClick : undefined}
           retryLabel={failureAction?.label}
         />
@@ -178,18 +181,10 @@ export function StandardTransactionResult({
 
             {showTxHash && txHash && (
               <TransactionResultDetailRow label="Transaction Hash">
-                <a
-                  href={formatChainTransactionExplorerUrl(
-                    getZcashChainId(DEFAULT_NETWORK),
-                    txHash,
-                    DEFAULT_NETWORK
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono text-primary cursor-pointer hover:underline"
-                >
-                  {formatSortAddress(txHash)}
-                </a>
+                <TransactionReferenceValue
+                  hash={txHash}
+                  url={formatChainTransactionExplorerUrl(zcashChainId, txHash, DEFAULT_NETWORK)}
+                />
               </TransactionResultDetailRow>
             )}
           </div>

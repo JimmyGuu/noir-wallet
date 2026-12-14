@@ -108,7 +108,7 @@ export function createCrossChainMonitorRuntime(deps: {
             .restoreStuckWithdrawals([accountScope])
             .then(() => zcashTxMonitor.recheckNow())
         : zcashTxMonitor.recheckNow(),
-      Promise.all(deps.signedRecoveries.map(job => job.recover())).then(
+      Promise.all(deps.signedRecoveries.map(recover => recover())).then(
         () => deps.rhea?.recheckNow() ?? false
       )
     ]).then(results => {

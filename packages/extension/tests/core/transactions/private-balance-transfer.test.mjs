@@ -1,6 +1,12 @@
 import { resolveManagedNearIntentsAssets } from '../../../src/services/clients/near-intents/assets/index.ts'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
+import {
+  buildPublicPrivateSendPath,
+  buildZcashPublicPrivateSendPreviewRequest,
+  parsePublicPrivateSendDraft,
+  parsePublicPrivateSwapRoute
+} from '../../../src/popup/services/public-private-send-preview.ts'
 
 import {
   buildCrossChainPrivateWithdrawReviewPath,
@@ -490,6 +496,253 @@ test('offers an unfunded registered USDC destination without trusting matching t
       eligibleChainIds
     })
   ).toEqual([base, bnb])
+})
+
+function nearMoveChain(status = 'available') {
+  return {
+    chain: {
+      id: 'near:mainnet',
+      family: 'near',
+      capabilities: { transaction: { status } }
+    }
+  }
+}
+
+function privateChainView(chainId, family) {
+  return {
+    chain: {
+      id: chainId,
+      family,
+      capabilities: { transaction: { status: 'available' } }
+    },
+    status: 'ready',
+    assets: [],
+    errorCodes: []
+  }
+}
+
+function portfolioRow(chain, asset) {
+  return {
+    chain,
+    asset: {
+      asset,
+      metadata: { symbol: asset.symbol, decimals: asset.decimals },
+      balance: { totalRaw: '0', mainRaw: '0', privateRaw: '0' }
+    }
+  }
+}
+
+test('lists Incognito destinations from the asset group for NEAR and EVM', () => {
+  const nearChain = nearMoveChain()
+  const usdt = portfolioRow(nearChain, {
+    id: 'near:mainnet/nep141:usdt.tether-token.near',
+    chainId: 'near:mainnet',
+    namespace: 'nep141',
+    reference: 'usdt.tether-token.near',
+    kind: 'token',
+    symbol: 'USDT',
+    decimals: 6
+  })
+  const near = portfolioRow(nearChain, {
+    id: 'near:mainnet/slip44:397',
+    chainId: 'near:mainnet',
+    namespace: 'slip44',
+    reference: '397',
+    kind: 'native',
+    symbol: 'NEAR',
+    decimals: 24
+  })
+  const wrapped = portfolioRow(nearChain, {
+    id: 'near:mainnet/nep141:wrap.near',
+    chainId: 'near:mainnet',
+    namespace: 'nep141',
+    reference: 'wrap.near',
+    kind: 'token',
+    symbol: 'wNEAR',
+    decimals: 24
+  })
+  const lookalike = portfolioRow(nearChain, {
+    id: 'near:mainnet/nep141:not-near.near',
+    chainId: 'near:mainnet',
+    namespace: 'nep141',
+    reference: 'not-near.near',
+    kind: 'token',
+    symbol: 'NEAR',
+    decimals: 24
+  })
+  const bnbNear = portfolioRow(nativeDepositAsset('eip155:56').chain, {
+    id: 'eip155:56/erc20:0x1111111111111111111111111111111111111111',
+    chainId: 'eip155:56',
+    namespace: 'erc20',
+    reference: '0x1111111111111111111111111111111111111111',
+    kind: 'token',
+    symbol: 'NEAR',
+    decimals: 18
+  })
+  const chains = [
+    privateChainView('eip155:1', 'evm'),
+    privateChainView('eip155:56', 'evm'),
+    privateChainView('eip155:8453', 'evm'),
+    privateChainView('eip155:11155111', 'evm')
+  ]
+  const ids = choices => choices.map(item => item.asset.asset.id)
+  expect(
+    ids(
+      listPrivateTransferDestinationAssets({
+        source: usdt,
+        assets: [usdt],
+        eligibleChainIds: ['near:mainnet', 'eip155:1', 'eip155:8453', 'eip155:11155111'],
+        chains
+      })
+    )
+  ).toEqual([
+    usdt.asset.asset.id,
+    'eip155:1/erc20:0xdac17f958d2ee523a2206206994597c13d831ec7',
+    'eip155:8453/erc20:0xfde4c96c8593536e31f229ea8f37b2ada2699bb2'
+  ])
+  expect(
+    ids(
+      listPrivateTransferDestinationAssets({
+        source: near,
+        assets: [near, bnbNear],
+        eligibleChainIds: ['near:mainnet', 'eip155:56', 'eip155:1'],
+        chains
+      })
+    )
+  ).toEqual([near.asset.asset.id, 'eip155:56/erc20:0x1fa4a73a3f0133f0025378af00236f3abdee5d63'])
+  expect(
+    ids(
+      listPrivateTransferDestinationAssets({
+        source: wrapped,
+        assets: [wrapped],
+        eligibleChainIds: ['near:mainnet', 'eip155:56'],
+        chains
+      })
+    )
+  ).toEqual([
+    wrapped.asset.asset.id,
+    'eip155:56/erc20:0x1fa4a73a3f0133f0025378af00236f3abdee5d63'
+  ])
+  expect(
+    ids(
+      listPrivateTransferDestinationAssets({
+        source: lookalike,
+        assets: [lookalike, bnbNear],
+        eligibleChainIds: ['near:mainnet', 'eip155:56'],
+        chains
+      })
+    )
+  ).toEqual([lookalike.asset.asset.id])
+  expect(
+    ids(
+      listPrivateTransferDestinationAssets({
+        source: near,
+        assets: [near],
+        eligibleChainIds: ['near:mainnet'],
+        chains
+      })
+    )
+  ).toEqual([near.asset.asset.id])
+})
+
+test('keeps a cross-chain Incognito deposit on the existing review route', () => {
+  const nearUsdt = 'near:mainnet/nep141:usdt.tether-token.near'
+  const ethereumUsdt = 'eip155:1/erc20:0xdac17f958d2ee523a2206206994597c13d831ec7'
+  const nearNative = 'near:mainnet/slip44:397'
+  const deposit = (sourceAssetId, destinationAssetId) =>
+    Object.fromEntries(
+      new URL(
+        buildPrivateDepositReviewPath({
+          sourceAssetId,
+          destinationAssetId,
+          amount: '1.5',
+          maximum: false
+        }),
+        'https://wallet.test'
+      ).searchParams
+    )
+  expect(deposit(nearUsdt, ethereumUsdt)).toEqual({
+    source: nearUsdt,
+    destinationAsset: ethereumUsdt,
+    destinationChain: '1',
+    privateDestination: '1',
+    balanceTransfer: '1',
+    amount: '1.5',
+    review: '1'
+  })
+  expect(deposit(ethereumUsdt, nearUsdt)).toEqual({
+    source: ethereumUsdt,
+    destinationAsset: nearUsdt,
+    destinationChain: 'near',
+    privateDestination: '1',
+    balanceTransfer: '1',
+    amount: '1.5',
+    review: '1'
+  })
+  expect(deposit(nearNative, nearUsdt)).toMatchObject({
+    source: nearNative,
+    destinationAsset: nearUsdt,
+    destinationChain: 'near'
+  })
+})
+
+test('resolves a NEAR Incognito Withdraw to the destination public address', () => {
+  const nearAssetId = 'near:mainnet/slip44:397'
+  const bnbNearAssetId = 'eip155:56/erc20:0x1fa4a73a3f0133f0025378af00236f3abdee5d63'
+  const publicNear = 'alice.near'
+  const pea = 'ab'.repeat(32)
+  const publicEvm = `0x${'3'.repeat(40)}`
+  const account = {
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    accountIndex: 0,
+    walletSource: { kind: 'software' },
+    networks: [
+      {
+        chain: { id: 'near:mainnet', family: 'near' },
+        privateExecutionAddress: pea,
+        addresses: [{ value: publicNear, preferredForReceive: true }]
+      },
+      {
+        chain: { id: 'eip155:56', family: 'evm' },
+        privateExecutionAddress: `0x${'2'.repeat(40)}`,
+        addresses: [{ value: publicEvm, preferredForReceive: true }]
+      }
+    ]
+  }
+  const nearToBnb = new URL(
+    buildCrossChainPrivateWithdrawReviewPath({
+      walletId: account.walletId,
+      accountId: account.accountId,
+      sourceAssetId: nearAssetId,
+      destinationAssetId: bnbNearAssetId,
+      amount: '1',
+      maximum: false
+    }),
+    'https://wallet.test'
+  ).searchParams
+  expect(resolveCrossChainPrivateWithdrawRoute(nearToBnb, account, true)).toEqual({
+    destinationApiChainId: '56',
+    destinationAssetId: bnbNearAssetId,
+    recipient: publicEvm
+  })
+  const bnbToNear = new URLSearchParams(nearToBnb)
+  bnbToNear.set('source', bnbNearAssetId)
+  bnbToNear.set('destination', nearAssetId)
+  expect(resolveCrossChainPrivateWithdrawRoute(bnbToNear, account, true)).toEqual({
+    destinationApiChainId: 'near',
+    destinationAssetId: nearAssetId,
+    recipient: publicNear
+  })
+  const missingPea = {
+    ...account,
+    networks: account.networks.map(network =>
+      network.chain.id === 'near:mainnet'
+        ? { ...network, privateExecutionAddress: undefined }
+        : network
+    )
+  }
+  expect(resolveCrossChainPrivateWithdrawRoute(nearToBnb, missingPea, true)).toBeNull()
 })
 
 test('resolves a cross-chain Withdraw draft to the destination chain Public address of its account', () => {
@@ -2038,4 +2291,141 @@ test('builds a direct NEAR USDT Shield request and keeps wNEAR on cluster', () =
   } finally {
     globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
   }
+})
+const zcashSendScope = {
+  walletId: 'wallet-1',
+  accountId: 'account-1',
+  network: 'mainnet',
+  assetId: 'nep141:zec.omft.near'
+}
+const zcashSendRecipient = `t1${'B'.repeat(33)}`
+const selectedReceiver = 'selected-quantum-safe-receiver'
+
+function confidentialSendReturnDraft(route, assetId) {
+  const draft = new URLSearchParams(route)
+  draft.delete('source')
+  draft.set('assetId', assetId)
+  draft.delete('publicPrivacySend')
+  draft.set('sendPrivately', '1')
+  return draft
+}
+
+test('binds Zcash Confidential Send to transparent funding and the original account', () => {
+  const scope = zcashSendScope
+  const recipient = zcashSendRecipient
+  const route = new URL(
+    buildPublicPrivateSendPath({ ...scope, recipient, amount: '0.00199', maximum: true }),
+    'https://wallet.invalid'
+  )
+  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toMatchObject({
+    recipient,
+    amount: '0.00199',
+    maximum: false,
+    fundingSource: 'transparent'
+  })
+  expect(
+    parsePublicPrivateSwapRoute(route.searchParams, { ...scope, accountId: 'other' })
+  ).toBeNull()
+  route.searchParams.set('fundingSource', 'shielded')
+  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toBeNull()
+  route.searchParams.set('fundingSource', 'transparent')
+  route.searchParams.set('recipient', `tm${'B'.repeat(33)}`)
+  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toBeNull()
+  const tex = 'tex16dn6q2he97g552dq5e8ll8p6cnecatcnh8jxqp'
+  const texRoute = new URL(
+    buildPublicPrivateSendPath({ ...scope, recipient: tex.toUpperCase(), amount: '0.1' }),
+    'https://wallet.invalid'
+  )
+  expect(parsePublicPrivateSwapRoute(texRoute.searchParams, scope)?.recipient).toBe(tex)
+  expect(() =>
+    buildPublicPrivateSendPath({ ...scope, recipient: `u1${'q'.repeat(80)}`, amount: '0.1' })
+  ).toThrow()
+})
+
+test('preserves EVM Confidential Send Max and rejects an invalid return mode', () => {
+  const scope = { ...zcashSendScope, assetId: 'eip155:1/slip44:60' }
+  const recipient = '0x2222222222222222222222222222222222222222'
+  const route = new URL(
+    buildPublicPrivateSendPath({ ...scope, recipient, amount: '1.25', maximum: true }),
+    'https://wallet.invalid'
+  )
+  expect(route.pathname).toBe('/swap')
+  expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toMatchObject({
+    recipient,
+    amount: '1.25',
+    maximum: true
+  })
+  const draft = confidentialSendReturnDraft(route.searchParams, scope.assetId)
+  expect(parsePublicPrivateSendDraft(draft, scope)?.recipient).toBe(recipient)
+  draft.set('sourceMode', 'private')
+  expect(parsePublicPrivateSendDraft(draft, scope)).toBeNull()
+  expect(() => buildPublicPrivateSendPath({ ...scope, recipient, amount: '0' })).toThrow(
+    /Invalid/
+  )
+})
+
+test('keeps the selected Quantum-Safe receiver across Confidential Send and return', () => {
+  const scope = zcashSendScope
+  const intent = {
+    recipient: zcashSendRecipient,
+    amount: '0.00199',
+    fundingSource: 'bonsai',
+    sourceAddress: selectedReceiver
+  }
+  const route = new URL(
+    buildPublicPrivateSendPath({ ...scope, ...intent, maximum: true }),
+    'https://wallet.invalid'
+  ).searchParams
+  expect(parsePublicPrivateSwapRoute(route, scope)).toMatchObject({ ...intent, maximum: false })
+
+  const draft = confidentialSendReturnDraft(route, scope.assetId)
+  draft.set('from', 'bonsai')
+  expect(parsePublicPrivateSendDraft(draft, scope)).toMatchObject(intent)
+  expect(parsePublicPrivateSendDraft(draft, { ...scope, accountId: 'other' })).toBeNull()
+  draft.set('from', 'transparent')
+  expect(parsePublicPrivateSendDraft(draft, scope)).toBeNull()
+  draft.set('from', 'bonsai')
+  draft.delete('fundingSource')
+  expect(parsePublicPrivateSendDraft(draft, scope)).toBeNull()
+  draft.set('fundingSource', 'bonsai')
+  draft.delete('sourceAddress')
+  expect(parsePublicPrivateSendDraft(draft, scope)).toBeNull()
+  route.append('sourceAddress', 'other-quantum-safe-receiver')
+  expect(parsePublicPrivateSwapRoute(route, scope)).toBeNull()
+  expect(() =>
+    buildPublicPrivateSendPath({ ...scope, ...intent, network: 'testnet' })
+  ).toThrow('Invalid')
+})
+
+test('binds a Quantum-Safe preview to the selected receiver as its refund source', () => {
+  const token = {
+    assetId: zcashSendScope.assetId,
+    blockchain: 'zec',
+    rheaChainId: 'zcash',
+    rheaAddress: zcashSendScope.assetId,
+    decimals: 8,
+    symbol: 'ZEC',
+    isNative: true
+  }
+  const input = {
+    sourceTokens: [token],
+    destinationTokens: [token],
+    fundingSource: 'bonsai',
+    sender: selectedReceiver,
+    recipient: zcashSendRecipient,
+    amount: '0.00199',
+    slippage: 1,
+    quoteMode: 'best-price'
+  }
+  const preview = buildZcashPublicPrivateSendPreviewRequest(input)
+  const otherReceiver = buildZcashPublicPrivateSendPreviewRequest({
+    ...input,
+    sender: 'other-quantum-safe-receiver'
+  })
+  expect(preview.request).toMatchObject({
+    sender: input.sender,
+    recipient: input.recipient,
+    confidentiality: 'basic'
+  })
+  expect(otherReceiver.scopeKey).not.toBe(preview.scopeKey)
 })

@@ -5,7 +5,7 @@ import {
   getRheaSwapProgressStatus,
   getBoundZcashSwapProgress,
   mergeSwapProgressStatus
-} from '../../../src/lib/swap-progress'
+} from '../../../src/core/transactions/swap-progress'
 import {
   getOnchainResultAction,
   getOnchainResultExitOutcome
@@ -130,7 +130,6 @@ test('binds a Zcash Swap activity before broadcast and ignores callbacks for a d
   )
   assert.equal(useTransactionResultStore.getState().data, null)
 })
-
 test('keeps Zcash retry input separate from Done and clears it for another result', () => {
   const store = useTransactionResultStore.getState()
   const result = { type: 'zcash', operation: 'send', step: 'failed', amount: '1' }

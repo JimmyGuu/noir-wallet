@@ -1,6 +1,7 @@
 import { request } from '@/lib/runtime-request'
 import { parseAccountId } from '@/core/accounts/domain'
 import { deleteNearAccessKeysForAccount } from '@/core/chains/near/access-keys'
+import { createExtensionNearIdentityPinStore } from '@/background/network/near/near-identity-pin'
 import {
   deleteNearAttachedKeySlots,
   indexedDbNearAttachedKeySlotStore
@@ -71,6 +72,7 @@ import {
 import { ChromeEvmDAppPrivateTransferStore } from '@/background/dapp/evm/evm-dapp-private-transfer'
 import { clearActivityNotifications } from '@/background/activity/activity-notifications'
 import { WalletMetadataCoordinator } from '@/infrastructure/keyring/wallet-metadata-coordinator'
+import { isAccountProjected } from '@/core/wallet/account-network-selection'
 import { pendingRequestsManager } from '../dapp/approvals/pending-requests'
 import {
   getDetectedEvmAssetCatalogStorageKey,
@@ -190,7 +192,15 @@ export class WalletCleanupCoordinator {
     if (!snapshot.accounts.some(account => account.keyDomainId === walletId)) {
       throw new Error('Wallet has no Accounts')
     }
-    if (!snapshot.accounts.some(account => account.keyDomainId !== walletId)) {
+    const state = useWalletStore.getState()
+    if (
+      !snapshot.accounts.some(account => {
+        if (account.keyDomainId === walletId) return false
+        const wallet = state.getWallet(account.keyDomainId)
+        const retained = wallet?.accounts.find(item => item.id === account.id)
+        return !wallet || !retained || isAccountProjected(wallet, retained)
+      })
+    ) {
       throw new Error('Cannot remove the last wallet. Use Reset Wallet instead.')
     }
   }
@@ -673,9 +683,9 @@ export class WalletCleanupCoordinator {
     preference: 'isPinned' | 'isHidden',
     value: boolean
   ): Promise<void> {
-    return this.enqueue(async () => {
+    return this.enqueueMetadataMutation(async () => {
       if (!(await credentialSession.hasUnlockSession())) throw new Error('Wallet is locked')
-      await this.hydrateStores()
+      await rehydrateWalletStore()
       const account = useWalletStore.getState().getAccount(walletId, accountId)
       if (!account) throw new Error('Account not found')
       const previousValue = account[preference]
@@ -824,6 +834,11 @@ export class WalletCleanupCoordinator {
       clearSwapApprovalContinuationsForAccount(walletId, accountId),
       new ChromeEvmDAppPrivateTransferStore().clearForAccount(walletId, accountId),
       deleteNearAccessKeysForAccount(walletId, accountId),
+      createExtensionNearIdentityPinStore().delete({
+        network: 'mainnet',
+        walletId,
+        accountId
+      }),
       deleteNearAttachedKeySlots(indexedDbNearAttachedKeySlotStore, { walletId, accountId })
     ])
   }

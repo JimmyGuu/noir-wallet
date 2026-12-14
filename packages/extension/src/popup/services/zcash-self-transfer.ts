@@ -1,6 +1,7 @@
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { getZcashChainId } from '@/core/chains/registry'
 import type { AccountNetworksView } from '@/core/accounts/account-networks-view'
+import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import type { AccountAddresses, FundingSource, Network } from '@/types/wallet'
 
 export function getConfidentialZcashTransferRecipients(
@@ -30,21 +31,25 @@ export function getConfidentialZcashTransferRecipients(
 export function resolveZcashSelfTransfer(
   addresses: AccountAddresses | null | undefined,
   source: FundingSource,
-  network: Network
+  network: Network,
+  receiverAddress?: string
 ): Readonly<{ source: FundingSource; fromAddress: string; toAddress: string }> | null {
   if (!addresses) return null
-  const fromAddress = addresses[source]
-  const toAddress = addresses[source === 'transparent' ? 'shielded' : 'transparent']
+  const fromAddress =
+    source === 'bonsai' ? (receiverAddress ?? addresses.bonsai) : addresses[source]
+  const toAddress = source === 'shielded' ? addresses.transparent : addresses.shielded
   if (!fromAddress || !toAddress || fromAddress === toAddress) return null
   try {
-    const from = parseZcashAddress(fromAddress, network)
     const to = parseZcashAddress(toAddress, network)
-    const fromTransparent = from.scheme.startsWith('zcash-transparent-')
-    const toTransparent = to.scheme.startsWith('zcash-transparent-')
-    if (fromTransparent !== (source === 'transparent') || toTransparent === fromTransparent) {
+    if (to.scheme.startsWith('zcash-transparent-') !== (source === 'shielded')) return null
+    if (source === 'bonsai') {
+      if (!hasTransparentIncludingUnifiedEncoding(fromAddress, network)) return null
+    } else if (
+      parseZcashAddress(fromAddress, network).scheme.startsWith('zcash-transparent-') !==
+      (source === 'transparent')
+    )
       return null
-    }
-    return Object.freeze({ source, fromAddress: from.address, toAddress: to.address })
+    return Object.freeze({ source, fromAddress, toAddress: to.address })
   } catch {
     return null
   }

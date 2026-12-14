@@ -837,9 +837,7 @@ export function useDepositWithdrawSelection(
   const maximumRaw =
     selected && maximumBalanceRaw != null
       ? resolveTransferMaximum({
-          mode: 'reserve',
           family: selected.chain.chain.family,
-          chainId: selected.chain.chain.id,
           availableRaw: maximumBalanceRaw,
           decimals: selected.asset.metadata.decimals,
           priceUsd: findAssetPrice(assetPrices, selected.asset.asset.id)?.priceUsd,

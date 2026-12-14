@@ -5,6 +5,8 @@ import type { AssetDefinitionInput } from '@/core/chains/registry'
 import type { NearIntentsToken } from '@/services/clients/near-intents/types'
 import { isAccountNetworkEnabled } from '@/core/wallet/account-network-selection'
 import { mergeShieldedReceiveAddressHistory } from '@/core/wallet/shielded-address-history'
+import { getBonsaiReceiveAddress } from '@/core/zcash/account-addresses'
+import { isBonsaiEnabled } from '@/infrastructure/chains/rpc-endpoints'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { useWalletStore } from '@/store/wallet-store'
 import type { BalanceStore } from '@/store/balance/background'
@@ -67,6 +69,11 @@ export function createBackgroundShieldFundingRuntime(deps: {
         const zcashAccount =
           account && isAccountNetworkEnabled(account, network, 'zcash') ? account : undefined
         const addresses = zcashAccount?.addresses
+        const wallet = walletId ? state.getWallet(walletId) : undefined
+        const bonsaiReceiveAddress =
+          walletId && zcashAccount && accountId && isBonsaiEnabled(network)
+            ? getBonsaiReceiveAddress(wallet, accountId, network)
+            : undefined
         const history = mergeShieldedReceiveAddressHistory(
           zcashAccount?.networkShieldedReceiveAddressHistory?.[network]
         )
@@ -79,6 +86,12 @@ export function createBackgroundShieldFundingRuntime(deps: {
             addresses?.shielded,
             addresses?.fullUnified
           ].filter((address): address is string => Boolean(address)),
+          bonsaiReceiveAddress,
+          ownsBonsaiReceiver: (address: string) =>
+            Boolean(bonsaiReceiveAddress) &&
+            !!walletId &&
+            !!accountId &&
+            deps.runtime.wallet.zcash.ownsBonsaiReceiver({ walletId, accountId, address }),
           shieldedRefundAddressHistory: history.flatMap(({ shielded, fullUnified }) => [
             shielded,
             fullUnified

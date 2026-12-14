@@ -6,7 +6,12 @@ import {
   nearIntentsTokenKey
 } from '../../../src/services/swap/providers/near-intents/status/client'
 import { queryNearIntentsOrderStatus } from '../../../src/services/swap/providers/near-intents/status/index'
-import { nearIntentsSigningAccount } from '../../../src/services/swap/providers/near-intents/status/signing'
+import {
+  bindNearIntentsSigningRuntime,
+  nearIntentsSigningAccount,
+  resolveNearIntentsSigner,
+  resolveZcashNearIntentsViewer
+} from '../../../src/services/swap/providers/near-intents/status/signing'
 import {
   NearIntentsUnsupportedWalletError,
   parseNearIntentsChallenge
@@ -31,6 +36,85 @@ const challenge = {
   expiresAt: new Date(now + 60_000).toISOString(),
   signingInput: { message }
 }
+
+test('ready Zcash 1Click authorization leaves sync running and rejects a changed transparent signer', async t => {
+  const previousLocation = globalThis.location
+  const previousChrome = globalThis.chrome
+  const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  t.after(() => {
+    globalThis.location = previousLocation
+    globalThis.chrome = previousChrome
+    if (previousLocks) Object.defineProperty(navigator, 'locks', previousLocks)
+    else delete navigator.locks
+  })
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { request: async (_name, operation) => operation() }
+  })
+  const walletAddress = 't1Ku2KLyndDPsR32jwnrTMd3yvi9tfFP8ML'
+  const addresses = { transparent: walletAddress, transparentAddressIndex: 0 }
+  const account = { id: scope.accountId, derivationIndex: 0, addresses }
+  const wallets = [{ id: scope.walletId, accounts: [account] }]
+  const state = { currentNetwork: scope.network, wallets }
+  globalThis.location = new URL('chrome-extension://test/background.html')
+  globalThis.chrome = {
+    storage: {
+      local: { get: async () => ({ wallet_state: { state } }) },
+      session: {},
+      onChanged: { addListener() {} }
+    },
+    runtime: {}
+  }
+  const core = {
+    getAddresses: async () => ({ transparent: addresses.transparent }),
+    signMessage: t.mock.fn(async (input, _accountIndex, addressIndex) => {
+      assert.equal(input, message)
+      assert.equal(addressIndex, undefined)
+      return { address: walletAddress, signature: 'synthetic-zcash-signature' }
+    })
+  }
+  const pauses = []
+  bindNearIntentsSigningRuntime({
+    credentials: {
+      getCredentialBinding: async walletId => {
+        assert.equal(walletId, scope.walletId)
+        return { kind: 'credential' }
+      }
+    },
+    wallet: {
+      sync: {
+        notIdleError: class SwapSyncNotIdle extends Error {},
+        withTxSyncPause: async (walletId, operation) => {
+          assert.equal(walletId, scope.walletId)
+          pauses.push(walletId)
+          return operation()
+        }
+      },
+      zcash: {
+        getWalletCore: async (walletId, accountId) => {
+          assert.equal(walletId, scope.walletId)
+          assert.equal(accountId, scope.accountId)
+          return core
+        }
+      }
+    }
+  })
+
+  const viewer = await resolveZcashNearIntentsViewer(scope, walletAddress, 'shielded')
+  assert.deepEqual(viewer, { chainFamily: 'zcash', walletAddress, signingMode: 'derived' })
+  const sign = await resolveNearIntentsSigner({ ...scope, viewer })
+  const proofInput = { message, expiresAt: Date.now() + 60_000 }
+  assert.deepEqual(await sign(proofInput), { signature: 'synthetic-zcash-signature' })
+  assert.equal(pauses.length, 2)
+
+  addresses.transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+  const signTransparent = await resolveNearIntentsSigner({
+    ...scope,
+    viewer: { ...viewer, signingMode: 'transparent' }
+  })
+  assert.equal(signTransparent, null)
+  assert.equal(core.signMessage.mock.callCount(), 1)
+})
 
 function fixture() {
   const saved = new Map()
@@ -136,10 +220,10 @@ test('Near Intents replaces a rejected token once without re-signing for missing
   assert.deepEqual(await client.query(scope, order), { status: 'SUCCESS' })
   assert.equal(harness.signatures(), 2)
   harness.fail(404)
-  assert.equal(await client.query(scope, order), null)
+  assert.equal(await client.query(scope, order, { requireAuthorization: true }), null)
   for (const failure of [503, 'timeout']) {
     harness.fail(failure)
-    assert.equal(await client.query(scope, order), null)
+    assert.equal(await client.query(scope, order, { requireAuthorization: true }), null)
     const requests = harness.requests()
     assert.equal(await client.query(scope, order), null)
     assert.equal(harness.requests(), requests)
@@ -171,6 +255,7 @@ test('Near Intents polls with explicit device authorization without invoking the
   )
   assert.deepEqual(await harness.client(true).query(scope, order), { status: 'SUCCESS' })
   harness.reject('token-0')
+  await assert.rejects(client.query(scope, order, { requireAuthorization: true }), /authorization/)
   assert.equal(await client.query(scope, order), null)
   assert.deepEqual(signedChallenges, [message])
 })

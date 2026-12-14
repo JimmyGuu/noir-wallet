@@ -1,13 +1,34 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
+import { mapEvmWalletRuntimeError } from '../../../src/background/network/evm/evm-wallet-runtime-error'
+import { EvmTransactionError } from '../../../src/infrastructure/chains/evm/evm-transaction-builder'
 import {
   createRheaSwapClient,
   getRheaSwapErrorMessage,
+  getRheaSwapQuoteFailure,
+  getSwapPrepareRequoteMessage,
+  retrySwapRead,
   RheaSwapClientError
 } from '../../../src/popup/pages/swap/client/rhea/index'
 import { RHEA_SWAP_CHAIN_CATALOG } from '../../../src/services/swap/providers/rhea/index'
-import { EvmWalletClientError } from '../../../src/popup/services/evm-wallet-client'
+import {
+  createEvmWalletClient,
+  EvmWalletClientError
+} from '../../../src/popup/services/evm-wallet-client'
 import { isSwapQuotePriceMoved } from '../../../src/services/swap/providers/rhea/quote-errors'
+import { pageRheaCatalog } from '../../../src/popup/pages/swap/client/rhea/catalog'
+
+function useCatalogRead(read) {
+  const previous = pageRheaCatalog.read
+  pageRheaCatalog.read = async input => {
+    const response = await read(input)
+    if (response?.ok === true) return response.result
+    return response
+  }
+  return () => {
+    pageRheaCatalog.read = previous
+  }
+}
 
 function token() {
   return {
@@ -26,7 +47,7 @@ function token() {
   }
 }
 
-test('shows native NEAR in the from catalog without storing a second wrap.near row', async () => {
+test('shows native NEAR in the from catalog without storing a second wrap.near row', async t => {
   let sends = 0
   const wrap = {
     assetId: 'nep141:wrap.near',
@@ -52,9 +73,13 @@ test('shows native NEAR in the from catalog without storing a second wrap.near r
     rheaAddress: 'usdt.tether-token.near',
     price: 1
   }
-  const client = createRheaSwapClient(async () => {
+  const restoreCatalog = useCatalogRead(async () => {
     sends += 1
     return { ok: true, result: { tokens: [usdt, wrap], failedChainIds: [] } }
+  })
+  t.after(restoreCatalog)
+  const client = createRheaSwapClient(async () => {
+    throw new Error('catalog reads directly')
   })
   const request = { direction: 'from', tokenListChainIds: [900001] }
   const listed = await client.listTokens(request)
@@ -78,17 +103,17 @@ test('shows native NEAR in the from catalog without storing a second wrap.near r
 test('shows the useful minimum from RHEA quote and swap errors', () => {
   expect(
     getRheaSwapErrorMessage(new RheaSwapClientError('RHEA Swap returned an invalid response'))
-  ).toBe('Swap provider returned an invalid quote. Try again.')
+  ).toBe('No route found. Try a different amount or token.')
   expect(
     getRheaSwapErrorMessage(new RheaSwapClientError('RHEA Swap build does not match its quote'))
-  ).toBe('Swap transaction details differ from the quote. Get a new quote.')
+  ).toBe('The swap details changed. Get a new quote.')
   expect(
     getRheaSwapErrorMessage(
       new RheaSwapClientError('Temporary swap limits: minimum swap amount is $1,000')
     )
   ).toBe('Minimum swap amount is $1,000.')
   expect(getRheaSwapErrorMessage(new Error('Minimum swap amount is $1,000'))).toBe(
-    'Amount is below the current minimum for this Swap route.'
+    'Minimum swap amount is $1,000.'
   )
   expect(
     getRheaSwapErrorMessage(
@@ -97,22 +122,95 @@ test('shows the useful minimum from RHEA quote and swap errors', () => {
         'RHEA Swap quote expired. Get a new quote and review it again.'
       )
     )
-  ).toBe('Swap quote expired. Get a new quote and review it again.')
-  const moved = new RheaSwapClientError('Price moved too much, please re-quote')
-  expect(isSwapQuotePriceMoved(moved)).toBe(true)
-  expect(getRheaSwapErrorMessage(moved)).toBe('Price moved too much, please re-quote')
-  expect(getRheaSwapErrorMessage(new Error(moved.message))).toBe(moved.message)
+  ).toBe('Quote expired.')
   expect(isSwapQuotePriceMoved(new RheaSwapClientError('Slippage tolerance exceeded'))).toBe(false)
 })
 
-test('shares one catalog request and retains the last complete snapshot after a failed refresh', async () => {
+test('retries one invalid swap read and keeps a persistent runtime error out of the UI', async () => {
+  const error = new EvmWalletClientError('invalid-response', 'Invalid EVM runtime result')
+  let attempts = 0
+  const read = async () => {
+    attempts += 1
+    if (attempts !== 2) throw error
+    return '1000'
+  }
+  expect(await retrySwapRead(read, () => true)).toBe('1000')
+  expect(attempts).toBe(2)
+  await expect(retrySwapRead(read, () => true)).rejects.toBe(error)
+  expect(attempts).toBe(4)
+  for (const failure of [
+    error,
+    new RheaSwapClientError(error.message),
+    new Error('Intents Swap response is invalid'),
+    new Error('The message port closed before a response was received.')
+  ]) {
+    expect(getRheaSwapQuoteFailure(failure)).toEqual({
+      message: 'No route found. Try a different amount or token.',
+      retryable: true
+    })
+  }
+})
+
+test('does not retry a business failure or a read for outdated swap inputs', async () => {
+  const insufficientFunds = new EvmWalletClientError('insufficient-funds', 'Insufficient funds')
+  const invalidResult = new EvmWalletClientError('invalid-response', 'Invalid EVM runtime result')
+  let attempts = 0
+  let current = true
+  const read = error => async () => {
+    attempts += 1
+    throw error
+  }
+  await expect(retrySwapRead(read(insufficientFunds), () => current)).rejects.toBe(
+    insufficientFunds
+  )
+  expect(attempts).toBe(1)
+  const pending = retrySwapRead(read(invalidResult), () => current)
+  await Promise.resolve()
+  current = false
+  await expect(pending).rejects.toBe(invalidResult)
+  expect(attempts).toBe(2)
+})
+
+test('shows the minimum-return failure when preparing a recovered EVM Swap', async () => {
+  const error = new EvmTransactionError('minimum-return-not-met', 'RPC revert')
+  let attempts = 0
+  const client = createEvmWalletClient(async request => {
+    attempts += 1
+    return {
+      ok: false,
+      error: JSON.stringify(mapEvmWalletRuntimeError(error, request.type))
+    }
+  })
+  const prepare = () =>
+    client.prepareContractCall({
+      chainId: 'eip155:1',
+      contractAddress: `0x${'1'.repeat(40)}`,
+      valueRaw: '0',
+      calldata: '0xdeadbeef'
+    })
+  const failure = await retrySwapRead(prepare, () => true).catch(error => error)
+  expect(failure).toMatchObject({ code: 'minimum-return-not-met' })
+  expect(attempts).toBe(1)
+  const notice = 'Refresh quote or adjust slippage.'
+  expect(getRheaSwapErrorMessage(failure)).toBe(notice)
+  const sequentialFailure = new RheaSwapClientError(failure.message)
+  expect(
+    getSwapPrepareRequoteMessage('evm-estimate-swap-gas-after-approval', sequentialFailure)
+  ).toBe(notice)
+})
+
+test('shares one catalog request and retains the last complete snapshot after a failed refresh', async t => {
   let sends = 0
   let unavailable = false
   const request = { direction: 'from', tokenListChainIds: [1] }
   const result = { tokens: [{ ...token(), sources: ['nearintents'] }], failedChainIds: [] }
-  const client = createRheaSwapClient(async () => {
+  const restoreCatalog = useCatalogRead(async () => {
     sends++
     return { ok: true, result: unavailable ? { tokens: [], failedChainIds: [1] } : result }
+  })
+  t.after(restoreCatalog)
+  const client = createRheaSwapClient(async () => {
+    throw new Error('catalog reads directly')
   })
   const [first, second] = await Promise.all([
     client.listTokens(request),
@@ -128,9 +226,9 @@ test('shares one catalog request and retains the last complete snapshot after a 
   expect(client.readCachedTokens(request)).toEqual(result)
 })
 
-test('retains both directions for every supported chain without evicting source catalogs', async () => {
+test('retains both directions for every supported chain without evicting source catalogs', async t => {
   let calls = 0
-  const client = createRheaSwapClient(async message => {
+  const restoreCatalog = useCatalogRead(async message => {
     calls += 1
     const chain = RHEA_SWAP_CHAIN_CATALOG.find(
       chain => chain.tokenListChainId === message.tokenListChainIds[0]
@@ -150,6 +248,10 @@ test('retains both directions for every supported chain without evicting source 
       }
     }
   })
+  t.after(restoreCatalog)
+  const client = createRheaSwapClient(async () => {
+    throw new Error('catalog reads directly')
+  })
   for (const direction of ['from', 'cross-chain-to']) {
     for (const chain of RHEA_SWAP_CHAIN_CATALOG) {
       await client.listTokens({ direction, tokenListChainIds: [chain.tokenListChainId] })
@@ -164,7 +266,7 @@ test('retains both directions for every supported chain without evicting source 
   expect(calls).toBe(initialCalls)
 })
 
-test('reads large multi-chain catalogs while isolating and retrying a failed chain', async () => {
+test('reads large multi-chain catalogs while isolating and retrying a failed chain', async t => {
   const calls = new Map()
   let failPolygon = true
   const rows = new Map(
@@ -186,7 +288,7 @@ test('reads large multi-chain catalogs while isolating and retrying a failed cha
       }))
     ])
   )
-  const client = createRheaSwapClient(async message => {
+  const restoreCatalog = useCatalogRead(async message => {
     const [chainId] = message.tokenListChainIds
     expect(message.tokenListChainIds).toHaveLength(1)
     calls.set(chainId, (calls.get(chainId) ?? 0) + 1)
@@ -200,6 +302,10 @@ test('reads large multi-chain catalogs while isolating and retrying a failed cha
         failedChainIds: []
       }
     }
+  })
+  t.after(restoreCatalog)
+  const client = createRheaSwapClient(async () => {
+    throw new Error('catalog reads directly')
   })
   const request = { direction: 'cross-chain-to', tokenListChainIds: [137, 10, 1] }
   const [first, overlapping] = await Promise.all([

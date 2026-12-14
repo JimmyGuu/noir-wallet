@@ -1,9 +1,18 @@
 import type { RheaSwapQuoteView } from '@/services/swap/providers/rhea'
+import { isRheaSwapQuoteFresh } from '@/services/swap/providers/rhea/quote-validity'
 import type {
   ConfidentialFundingPreview,
   ConfidentialFundingReview
 } from '@/core/transactions/confidential-funding'
 import type { NativeZecNearIntentsSwapReview } from '@/services/clients/near-intents/native-zec-swap'
+
+export function isCurrentRheaSwapQuote(
+  quote: RheaSwapQuoteView | null,
+  quoteKey: string | null | undefined,
+  requestKey: string
+): boolean {
+  return quote !== null && quoteKey === requestKey && isRheaSwapQuoteFresh(quote)
+}
 
 export interface QuoteTerms {
   readonly sourceAmount?: string

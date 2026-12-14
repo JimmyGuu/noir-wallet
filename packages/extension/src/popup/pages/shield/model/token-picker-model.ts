@@ -517,25 +517,11 @@ function swapDestinationRows(
     ? (sources.find(asset => asset.asset.asset.id === excludedAssetId) ?? null)
     : null
   const recipients = getConfidentialZcashTransferRecipients(snapshot.account, snapshot.network)
-  const nativeOptions = buildShieldSwapZecSourceOptions({
-    network: snapshot.network,
-    sources,
-    balances,
-    portfolio: snapshot.portfolio,
-    enabledFlags: snapshot.enabledFlags,
-    zcashAccountEnabled: accountHasZcash(snapshot.account),
-    keySource: snapshot.keySource
-  })
   const nativeZecDestinations = accountHasZcash(snapshot.account)
-    ? (['transparent', 'shielded'] as const).flatMap(fundingSource => {
-        const address = recipients.find(item => item.privacy === fundingSource)?.address
+    ? (['transparent', 'shielded'] as const).flatMap(type => {
+        const address = recipients.find(item => item.privacy === type)?.address
         if (!address) return []
-        const availableRaw =
-          fundingSource === 'transparent'
-            ? (zecAmount(snapshot, 'transparent').availableRaw ?? null)
-            : (nativeOptions.find(option => option.kind === 'native-shielded')?.availableRaw ??
-              null)
-        return [{ fundingSource, address, availableRaw }]
+        return [{ type, address, ...getFundingBalance(snapshot.zcashBalance, type) }]
       })
     : []
   return buildShieldDestinationPickerRows({

@@ -1,5 +1,12 @@
-import { getRheaSwapMinimumAmountMessage } from '@/services/clients/crosschain/error'
+import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '@/core/nym/failure-message'
+import { CONFIDENTIAL_SESSION_REQUIRED_ERROR } from '@/core/transactions/confidential-funding/confidential-funding-model'
+import {
+  getRheaSwapMinimumAmountMessage,
+  NO_SWAP_ROUTE_NOTICE
+} from '@/services/clients/crosschain/error'
+import { classifyError, isWalletLockedError, type ErrorBalanceSymbols } from '@/lib/errors'
 
+export { NO_SWAP_ROUTE_NOTICE }
 export const SWAP_QUOTE_DISPLAY_ERROR = 'no route'
 const UNSUPPORTED_SWAP_DESTINATION =
   'This destination is unavailable for this swap. Choose another asset.'
@@ -7,10 +14,11 @@ const UNSUPPORTED_SWAP_DESTINATION =
 export function getSwapQuoteNotice(message: string | null | undefined): string | null {
   if (!message) return null
   if (message === SWAP_QUOTE_DISPLAY_ERROR) return 'No route'
+  if (message === NO_SWAP_ROUTE_NOTICE || message === 'Quote expired.') return message
+  if (message === UNSUPPORTED_SWAP_DESTINATION) return message
   if (message === 'Quote expired. Try again.' || message === 'Shield quote expired. Try again.') {
     return 'Quote expired.'
   }
-  if (message === UNSUPPORTED_SWAP_DESTINATION) return message
   return getRheaSwapMinimumAmountMessage(message)
 }
 
@@ -77,17 +85,36 @@ function hasSwapTimeoutReason(value: unknown, depth = 0): boolean {
   )
 }
 
-export function getSwapQuoteFailureMessage(error: unknown): string | null {
-  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : null
-  if (message === null) return null
+export function isSwapRouteUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return (
+    /\b(?:confidential_route_unavailable|route_unavailable|route_not_found|no_route|no (?:confidential |supported |swap )?route|route not found|no liquidity|quote response does not contain a valid best route|quoting for this pair is not available|unsupported destination token|destinationToken.*not supported)\b/i.test(
+      readSwapErrorReason(message)
+    ) && !hasSwapTimeoutReason(message)
+  )
+}
+
+export function getSwapQuoteFailureMessage(error: unknown, symbols?: ErrorBalanceSymbols): string {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   const minimum = getRheaSwapMinimumAmountMessage(message)
   if (minimum) return minimum
   const reason = readSwapErrorReason(message)
-  if (isSwapQuotePriceMoved(error)) {
-    return reason
+  if (
+    message === NYM_BROADCAST_UNAVAILABLE_MESSAGE ||
+    reason === NYM_BROADCAST_UNAVAILABLE_MESSAGE
+  ) {
+    return NYM_BROADCAST_UNAVAILABLE_MESSAGE
+  }
+  if (message === CONFIDENTIAL_SESSION_REQUIRED_ERROR) return message
+  if (isSwapQuotePriceMoved(error)) return 'The price changed. Get a new quote.'
+  if (/\bquote (?:has )?expired\b/i.test(message) || /\bquote (?:has )?expired\b/i.test(reason)) {
+    return 'Quote expired.'
+  }
+  if (message === 'Gas limit is below the estimated gas required') {
+    return 'Increase the gas limit in network fee settings.'
   }
   if (/unsupported destination token|destinationtoken.*not supported/i.test(reason)) {
-    return UNSUPPORTED_SWAP_DESTINATION
+    return 'This destination is unavailable for this swap. Choose another asset.'
   }
   if (/\b(?:crossChainTimeoutMs|sameChainTimeoutMs|quoteWaitingTimeMs)\b/i.test(reason)) {
     return 'Quote unavailable. Please try again.'
@@ -100,5 +127,8 @@ export function getSwapQuoteFailureMessage(error: unknown): string | null {
   ) {
     return SWAP_QUOTE_DISPLAY_ERROR
   }
-  return null
+  const classified = classifyError(error, symbols)
+  return classified.balanceAsset || isWalletLockedError(error)
+    ? classified.userMessage
+    : NO_SWAP_ROUTE_NOTICE
 }

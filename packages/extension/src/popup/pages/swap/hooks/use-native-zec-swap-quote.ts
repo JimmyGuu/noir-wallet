@@ -1,17 +1,14 @@
 import { useEffect } from 'react'
-import { classifyError } from '@/lib/errors'
-import { logger } from '@/lib/logger'
-import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import {
   cancelNativeZecNearIntentsSwap,
   prepareNativeZecNearIntentsSwap,
   type NativeZecNearIntentsSwapReview
 } from '@/popup/pages/swap/client/native-zec-swap-client'
+import { getRheaSwapQuoteFailure, retrySwapRead } from '@/popup/pages/swap/client/rhea'
 import {
-  getSwapQuoteFailureMessage,
-  isSwapQuoteTimeout,
-  SWAP_QUOTE_DISPLAY_ERROR
-} from '@/services/swap/providers/rhea/quote-errors'
+  getNativeZecSwapQuoteRefreshAt,
+  resolveNativeZecSwapQuoteOutput
+} from '@/popup/pages/swap/model/native-zec-quote'
 import {
   publishSwapPageFields,
   readSwapPageRefs,
@@ -22,7 +19,6 @@ import {
 import { cancelPublicNativeQuote } from './use-rhea-swap-quote'
 
 const QUOTE_DEBOUNCE_MS = 800
-const QUOTE_EXPIRY_BUFFER_MS = 5_000
 
 export function useNativeZecSwapQuote({
   setAmountOut,
@@ -73,48 +69,35 @@ export function useNativeZecSwapQuote({
     setIsQuoting(true)
     let disposed = false
     let preparedQuoteId: string | null = null
+    const isCurrent = () => !disposed && sequence === quoteRequestSequence.current
     const timer = window.setTimeout(() => {
-      void prepareNativeZecNearIntentsSwap(request.input)
+      const input = { ...request.input, requestId: request.input.requestId ?? crypto.randomUUID() }
+      void retrySwapRead(() => prepareNativeZecNearIntentsSwap(input), isCurrent)
         .then(review => {
           preparedQuoteId = review.quoteId
-          if (disposed || sequence !== quoteRequestSequence.current) {
+          if (!isCurrent()) {
             void cancelNativeZecNearIntentsSwap(review.quoteId).catch(() => {})
             return
           }
-          if (
-            outputDecimals === undefined ||
-            review.destination.assetId !== request.input.destination.assetId ||
-            review.destination.protocolAssetId !== request.input.destination.protocolAssetId ||
-            review.quoteBinding.recipientType !== request.input.recipientType ||
-            review.quoteBinding.fundingSource !== request.input.fundingSource
-          ) {
+          const output = resolveNativeZecSwapQuoteOutput(review, input, outputDecimals)
+          if (!output) {
             void cancelNativeZecNearIntentsSwap(review.quoteId).catch(() => {})
             setQuoteError('Swap quote changed. Try again.')
             setQuoteRetryable(true)
             return
           }
           setNativeNearIntentsQuote({ key: request.key, review })
-          setAmountOut(formatBaseUnitDecimalAmount(review.expectedOutputRaw, outputDecimals))
-          setDepositAddress(review.depositAddress)
+          setAmountOut(output.amountOut)
+          setDepositAddress(output.depositAddress)
         })
         .catch(error => {
-          if (disposed || sequence !== quoteRequestSequence.current) return
-          const projected = getSwapQuoteFailureMessage(error)
-          setQuoteError(
-            isSwapQuoteTimeout(error) || projected === SWAP_QUOTE_DISPLAY_ERROR
-              ? SWAP_QUOTE_DISPLAY_ERROR
-              : (projected ?? classifyError(error).userMessage)
-          )
-          setQuoteRetryable(true)
-          logger.warn(
-            '[Swap] Intents quote failed',
-            effectiveWalletId ?? undefined,
-            effectiveAccountId ?? undefined,
-            error
-          )
+          if (!isCurrent()) return
+          const failure = getRheaSwapQuoteFailure(error)
+          setQuoteError(failure.message)
+          setQuoteRetryable(failure.retryable)
         })
         .finally(() => {
-          if (!disposed && sequence === quoteRequestSequence.current) setIsQuoting(false)
+          if (isCurrent()) setIsQuoting(false)
         })
     }, QUOTE_DEBOUNCE_MS)
     return () => {
@@ -140,7 +123,7 @@ export function useNativeZecSwapQuote({
     requestKey &&
     nativeNearIntentsQuote &&
     nativeNearIntentsQuote.key === requestKey &&
-    nativeNearIntentsQuote.review.expiresAt > Date.now() + QUOTE_EXPIRY_BUFFER_MS
+    getNativeZecSwapQuoteRefreshAt(nativeNearIntentsQuote.review) > Date.now()
   )
   useEffect(() => {
     if (
@@ -151,7 +134,7 @@ export function useNativeZecSwapQuote({
       !onExpire
     )
       return
-    const remaining = nativeNearIntentsQuote.review.expiresAt - Date.now() - QUOTE_EXPIRY_BUFFER_MS
+    const remaining = getNativeZecSwapQuoteRefreshAt(nativeNearIntentsQuote.review) - Date.now()
     const timer = window.setTimeout(onExpire, Math.max(0, remaining))
     return () => window.clearTimeout(timer)
   }, [expiryActive, nativeNearIntentsQuote, requestKey, pauseExpiry, onExpire])

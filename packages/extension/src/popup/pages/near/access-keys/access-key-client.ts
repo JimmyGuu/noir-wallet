@@ -77,6 +77,7 @@ export interface ParsedNearAccessKeyList {
 
 export interface ParsedNearAccessKeyDraft {
   readonly draftId: string
+  readonly publicKey: string
   readonly words: readonly string[]
   readonly confirmIndexes: readonly [number, number]
 }
@@ -710,8 +711,8 @@ function parseWalletPhrase(value: unknown): ParsedNearAccessKeyDraft | null {
   if (!isRecord(value)) return null
   const words = parseWords(value.words)
   const confirmIndexes = parseConfirmIndexes(value.confirmIndexes)
-  if (!words || !confirmIndexes) return null
-  return { draftId: 'wallet-seed', words, confirmIndexes }
+  if (!words || !confirmIndexes || !isPublicKey(value.publicKey)) return null
+  return { draftId: 'wallet-seed', publicKey: value.publicKey, words, confirmIndexes }
 }
 
 function parsePhrase(value: unknown): { readonly words: readonly string[] } | null {
@@ -724,8 +725,8 @@ function parseDraft(value: unknown): ParsedNearAccessKeyDraft | null {
   if (!isRecord(value) || !isId(value.draftId)) return null
   const words = parseWords(value.words)
   const confirmIndexes = parseConfirmIndexes(value.confirmIndexes)
-  if (!words || !confirmIndexes) return null
-  return { draftId: value.draftId, words, confirmIndexes }
+  if (!words || !confirmIndexes || !isPublicKey(value.publicKey)) return null
+  return { draftId: value.draftId, publicKey: value.publicKey, words, confirmIndexes }
 }
 
 function parseDiscard(value: unknown): { readonly discarded: true } | null {

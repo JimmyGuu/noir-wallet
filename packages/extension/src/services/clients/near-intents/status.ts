@@ -214,6 +214,10 @@ export function parseSwapStatusResponse(value: unknown, outputDecimals?: number)
     details?.destinationChainTxHashes,
     'destination transaction hashes'
   )
+  const refundChainTxHashes = readStatusTransactionHashes(
+    details?.refundChainTxHashes,
+    'refund transaction hashes'
+  )
   const amountOutFormatted =
     readOptionalStatusAmount(details?.amountOutFormatted) ??
     (outputDecimals !== undefined && details?.amountOut != null && details.amountOut !== ''
@@ -242,12 +246,14 @@ export function parseSwapStatusResponse(value: unknown, outputDecimals?: number)
   const swapDetails =
     amountOutFormatted === undefined &&
     originChainTxHashes === undefined &&
-    destinationChainTxHashes === undefined
+    destinationChainTxHashes === undefined &&
+    refundChainTxHashes === undefined
       ? undefined
       : Object.freeze({
           ...(amountOutFormatted === undefined ? {} : { amountOutFormatted }),
           ...(originChainTxHashes === undefined ? {} : { originChainTxHashes }),
-          ...(destinationChainTxHashes === undefined ? {} : { destinationChainTxHashes })
+          ...(destinationChainTxHashes === undefined ? {} : { destinationChainTxHashes }),
+          ...(refundChainTxHashes === undefined ? {} : { refundChainTxHashes })
         })
   return Object.freeze({
     status: rawStatus as SwapStatusType,

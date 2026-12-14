@@ -430,6 +430,11 @@ export const onboardingMessages = {
     '계정을 32개보다 많이 찾았습니다. 앞의 32개만 표시합니다.',
     '找到超過 32 個帳戶，只顯示前 32 個。'
   ],
+  nearMnemonicPrivateKeyImportWarning: [
+    'This recovery phrase imports one NEAR account. To import more than one account, use private key import.',
+    '이 복구 구문은 NEAR 계정을 하나만 가져옵니다. 둘 이상을 가져오려면 개인 키 가져오기를 사용하세요.',
+    '此助記詞只能匯入一個 NEAR 帳戶。若要一次匯入多個帳戶，請使用私鑰匯入。'
+  ],
   nearDiscoveryEmptyMlDsa: [
     'No NEAR account uses this key.',
     '이 키를 쓰는 NEAR 계정이 없습니다.',
@@ -483,9 +488,19 @@ export const onboardingMessages = {
     '正在檢查名稱是否可用'
   ],
   nearBalanceUnavailable: ['Balance unavailable', '잔액을 사용할 수 없습니다', '餘額無法載入'],
+  nearPhraseKeyRemoved: [
+    "This recovery phrase's key was removed from this account and cannot be imported.",
+    '이 복구 구문의 키가 이 계정에서 제거되어 가져올 수 없습니다.',
+    '此助記詞的金鑰已從該帳戶移除，無法匯入。'
+  ],
+  nearPrivateKeyRemoved: [
+    'This private key was removed from this account and cannot be imported.',
+    '이 개인 키가 이 계정에서 제거되어 가져올 수 없습니다.',
+    '此私鑰已從該帳戶移除，無法匯入。'
+  ],
   nearKeyUnsupported: [
-    'Set an Ed25519 key as primary to use this feature',
-    '이 기능을 사용하려면 Ed25519 키를 기본 키로 설정하세요',
-    '請將 Ed25519 金鑰設為主要金鑰，才能使用此功能'
+    'Set an Ed25519 key as primary to use Shield',
+    'Shield를 사용하려면 Ed25519 키를 기본 키로 설정하세요',
+    '請將 Ed25519 金鑰設為主要金鑰，才能使用 Shield'
   ]
 } as const satisfies MessageCatalog

@@ -8,6 +8,7 @@ import { privacyRoutes } from './handlers/privacy'
 import { transferRoutes } from './handlers/transfer'
 import { accessKeyRoutes } from './handlers/access-key'
 import { namedAccountRoutes } from './handlers/named-account'
+import { nearImportRoutes } from './handlers/near-import'
 
 export const networkRuntimeRoutes = [
   ...listRoutes,
@@ -19,5 +20,6 @@ export const networkRuntimeRoutes = [
   ...privacyRoutes,
   ...transferRoutes,
   ...accessKeyRoutes,
-  ...namedAccountRoutes
+  ...namedAccountRoutes,
+  ...nearImportRoutes
 ] as const

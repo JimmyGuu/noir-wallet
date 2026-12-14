@@ -38,6 +38,7 @@ export interface ZcashWalletRuntimePort {
     shielded: string
   ): Promise<AccountAddresses>
   estimateShieldFee(marginalFeeZats?: number, feeQuoteId?: string): Promise<QuotedFeeEstimate>
+  ownsBonsaiReceiver(input: { walletId: string; accountId: string; address: string }): boolean
 }
 
 export interface ZcashDepositMonitor {

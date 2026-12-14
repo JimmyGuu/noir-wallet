@@ -44,6 +44,7 @@ export function SwapReviewResume({ actions }: SwapPageSources) {
           quoteRefreshing
           isLoading={!message}
           feeUnavailable
+          onRetryFee={retryPreparation}
           onRefreshQuote={retryPreparation}
           onConfirm={() => {}}
           onCancel={handleReturnToInput}

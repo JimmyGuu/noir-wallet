@@ -7,7 +7,7 @@ import { getZcashChainId } from '@/core/chains/registry'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import { credentialSession } from '../../wallet/session/credential-session'
-import { validateVotingDecisions } from '@/lib/voting'
+import { parseBallotDecisions, validateVotingDecisions } from '@/lib/voting'
 import { withTxSyncPause } from './sync-scheduler'
 import type { MessageHandlers } from '../../message-dispatch'
 import type { BackgroundMultichainRuntime } from '../shared/multichain-runtime'
@@ -35,8 +35,7 @@ export function createZcashVotingHandlers({
         'roundProposals',
         'submitDelegation',
         'submitBallot',
-        'resumeRound',
-        'clearRound'
+        'resumeRound'
       ])
       const readActions = new Set(['discoverRounds', 'roundStatus', 'roundProposals'])
       const roundActions = new Set([...actions].filter(value => value !== 'discoverRounds'))
@@ -101,37 +100,39 @@ export function createZcashVotingHandlers({
             : null
           const execute = async () => {
             const core = readyReadCore ?? (await prepareWalletCoreForTx(walletId, accountId))
+            const roundId = message.roundId as string
             switch (action) {
               case 'discoverRounds':
-                return core.discoverVotingRounds()
+                return core.voting('voting.discoverRounds', {})
               case 'checkEligibility':
-                return core.checkVotingEligibility(message.roundId as string)
+                return core.voting('voting.checkEligibility', { roundId })
               case 'roundStatus':
-                return core.getVotingRoundStatus(message.roundId as string)
+                return core.voting('voting.roundStatus', { roundId })
               case 'prepareRound':
-                return core.prepareVotingRound(message.roundId as string)
+                return core.voting('voting.prepareRound', { roundId })
               case 'roundProposals':
-                return core.getVotingRoundProposals(message.roundId as string)
+                return core.voting('voting.roundProposals', { roundId })
               case 'submitDelegation': {
                 const binding = await credentialSession.getCredentialBinding(walletId)
-                return core.submitVotingDelegation(message.roundId as string, {
+                return core.voting('voting.submitDelegation', {
+                  roundId,
                   credentialGenerationId: binding.credentialGenerationId,
                   globalUnlockEpoch: binding.globalUnlockEpoch
                 })
               }
-              case 'submitBallot':
-                return core
-                  .getVotingRoundProposals(message.roundId as string)
-                  .then(proposals =>
-                    core.submitVotingBallot(
-                      message.roundId as string,
-                      validateVotingDecisions(proposals, message.decisions)
-                    )
-                  )
+              case 'submitBallot': {
+                const decisions = parseBallotDecisions(message.decisions)
+                if (!decisions) throw new Error('Invalid Zcash voting request')
+                validateVotingDecisions(
+                  await core.voting('voting.roundProposals', { roundId }),
+                  decisions
+                )
+                return core.voting('voting.submitBallot', { roundId, decisions })
+              }
               case 'resumeRound':
-                return core.resumeVotingRound(message.roundId as string)
-              case 'clearRound':
-                return core.clearVotingRound(message.roundId as string)
+                return core.voting('voting.resumeRound', { roundId })
+              default:
+                throw new Error('Invalid Zcash voting request')
             }
           }
           if (readyReadCore) {

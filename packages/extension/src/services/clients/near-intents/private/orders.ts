@@ -6,7 +6,7 @@ import {
   requestJson,
   requiredString,
   swapUrl,
-  requireSwapToken
+  requireRheaToken
 } from './api'
 import type { ConfidentialFundingContext, ConfidentialPrivateOrder } from './types'
 
@@ -133,7 +133,7 @@ export async function submitWithdraws(
       method: 'POST',
       json: { ...request, signer_chain_family: signerChainFamily }
     },
-    requireSwapToken(context)
+    requireRheaToken(context, request.mode === 'SWAP' ? 'swap' : 'send')
   )
   if (!isRecord(value)) throw new Error('Submitted private order response is invalid')
   return Object.freeze({ orderId: requiredString(value, 'order_id', 'Private order ID') })

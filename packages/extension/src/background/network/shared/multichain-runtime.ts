@@ -51,10 +51,8 @@ import { createBackgroundActivityCoordinator } from '../../activity/activity'
 import { discoverZcashTransparentReceipts } from '../zcash/zcash-receive-confirmations'
 import type { ChainAccount } from '@/core/accounts/domain'
 import { getZcashChainId, type AssetDefinitionInput } from '@/core/chains/registry'
-import type {
-  DetectedEvmAssetCoordinator,
-  UserEvmAssetCoordinator
-} from '@/infrastructure/chains/evm'
+import type { UserEvmAssetCoordinator } from '@/infrastructure/chains/evm'
+import type { DetectedEvmAssetCoordinator } from '@/services/tokens/detected-evm-asset-coordinator'
 import type { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import {
   createBackgroundEvmTransferRuntime,
@@ -140,6 +138,7 @@ interface MultichainRuntimeDependencies extends ShieldRuntimeDependencies {
   chainEndpointSettingsCoordinator: ChainEndpointSettingsCoordinator
   notifyEvmSiteChainChanged: (origin: string, previousChainId: string) => Promise<void>
   isRestartRequired: () => boolean
+  refreshSwapCatalog: () => Promise<void>
   protocolCatalog: {
     readonly assets: readonly AssetDefinitionInput[]
     readonly tokens: readonly NearIntentsToken[]
@@ -290,7 +289,8 @@ export class BackgroundMultichainRuntime {
     const userAssets = await createBackgroundUserEvmAssetRuntime(
       catalog,
       customEvmNetworks,
-      priceStore
+      priceStore,
+      () => this.deps.refreshSwapCatalog()
     )
     this.userEvmAssetCoordinator = userAssets.coordinator
     this.detectedEvmAssetCoordinator = userAssets.detectedCoordinator

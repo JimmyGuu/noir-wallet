@@ -237,7 +237,7 @@ async function requestQuoteWithFees(
       context.config.oneClickApiUrl,
       { ...request, ...(appFees.length > 0 ? { appFees } : {}) },
       requestJson,
-      options
+      { ...options, accessToken: options.accessToken ?? requireSwapToken(context) }
     ),
     options.viewer
   )
@@ -254,7 +254,8 @@ async function quoteProviderFees(
   const quote = parseQuote(
     await requestNearIntentsQuote(context.config.oneClickApiUrl, baseline, requestJson, {
       viewer: null,
-      signal
+      signal,
+      accessToken: requireSwapToken(context)
     })
   )
   const fees = readConfidentialQuoteAppFees(quote)
@@ -438,7 +439,8 @@ export async function quoteFlexibleDeposit(
   try {
     const quoted = parseQuote(
       await requestNearIntentsQuote(context.config.oneClickApiUrl, request, requestJson, {
-        viewer: null
+        viewer: null,
+        accessToken: requireSwapToken(context)
       })
     )
     assertFlexibleExternalDepositQuoteBinding(quoted, binding, Date.now(), true)
@@ -513,7 +515,8 @@ export async function quoteExactOutput(
   })
   const { fees: providerFees } = await quoteProviderFees(context, request)
   const value = await requestNearIntentsQuote(context.config.oneClickApiUrl, request, requestJson, {
-    viewer: input.viewer
+    viewer: input.viewer,
+    accessToken: requireSwapToken(context)
   })
   const quoted = parseQuote(value, input.viewer)
   const rawQuote = isRecord(value) && isRecord(value.quote) ? value.quote : null

@@ -19,6 +19,7 @@ import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
 import type { Network } from '@/types'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
+import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import { formatBaseUnitAmount } from '@/lib/number-format'
 import { formatShieldSymbol } from '@/lib/format'
 import { evmWalletClient } from '@/popup/services/evm-wallet-client'
@@ -210,7 +211,8 @@ function isSameNearAccount(recipient: string, destination: string): boolean {
 function matchesExternalRecipient(
   recipient: unknown,
   destination: unknown,
-  network: unknown
+  network: unknown,
+  purpose: unknown
 ): boolean {
   if (typeof recipient !== 'string' || typeof destination !== 'string') return false
   if (/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
@@ -219,6 +221,8 @@ function matchesExternalRecipient(
   // A NEAR account id is not a Zcash address. Check it before the Zcash parser.
   if (isSameNearAccount(recipient, destination)) return true
   if (network !== 'mainnet' && network !== 'testnet') return false
+  if (purpose === 'native-zec-swap' && hasTransparentIncludingUnifiedEncoding(recipient, network))
+    return recipient === destination
   try {
     return parseZcashAddress(recipient, network).address === destination
   } catch {
@@ -271,7 +275,8 @@ function parseReview(value: unknown): ConfidentialFundingReview {
         !matchesExternalRecipient(
           review.externalRecipient,
           review.destinationAddress,
-          review.network
+          review.network,
+          review.purpose
         ))) ||
     (review.purpose !== undefined &&
       (!CONFIDENTIAL_FUNDING_PURPOSES.includes(review.purpose) ||
@@ -346,7 +351,8 @@ function parsePlan(value: unknown): ConfidentialFundingPlan {
         !matchesExternalRecipient(
           plan.externalRecipient,
           plan.destination.address,
-          plan.network
+          plan.network,
+          plan.purpose
         ))) ||
     (plan.purpose !== undefined &&
       (!CONFIDENTIAL_FUNDING_PURPOSES.includes(plan.purpose) ||

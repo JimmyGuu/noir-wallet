@@ -29,6 +29,7 @@ interface ManagedCatalogSnapshot {
   readonly userAssets: readonly UserEvmAssetRecord[]
   readonly detectedAssets: readonly DetectedEvmAssetRecord[]
   readonly protocolAssetIds: ReadonlySet<string>
+  readonly enabledAssetIds: ReadonlySet<string>
   readonly catalogAssets: readonly IntentsManagedAsset[]
   readonly nearTokens: readonly ManagedNearToken[]
   readonly hiddenAssetIds: ReadonlySet<string>
@@ -77,6 +78,9 @@ export function useManagedTokenCatalog(scope: ManagedCatalogScope): Readonly<{
           protocolAssetIds: new Set(
             assets.status === 'fulfilled' && assets.value ? assets.value.protocolAssetIds : []
           ),
+          enabledAssetIds: new Set(
+            assets.status === 'fulfilled' && assets.value ? assets.value.enabledAssetIds : []
+          ),
           catalogAssets: resolveManagedNearIntentsCatalog(cachedTokens),
           nearTokens: buildManagedNearTokens(
             scope.network,
@@ -118,6 +122,7 @@ export function useManagedTokenCatalog(scope: ManagedCatalogScope): Readonly<{
       detectedAssets: current.detectedAssets,
       catalogAssets: current.catalogAssets,
       protocolAssetIds: current.protocolAssetIds,
+      enabledAssetIds: current.enabledAssetIds,
       nearTokens: current.nearTokens
     })
   }, [current, scope.network, settings])

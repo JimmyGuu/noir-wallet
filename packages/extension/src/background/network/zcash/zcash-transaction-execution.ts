@@ -22,8 +22,10 @@ import {
   type ZcashAnalyticsOperation,
   type ZcashOperationAnalyticsContext
 } from '@/lib/analytics/operations'
+import { ZEC_DECIMALS } from '@/config/wallet'
 import { TimeoutError } from '@/lib/async-utils'
 import { loadTransactions } from '@/lib/indexed-db'
+import { parseDisplayUnitAmount } from '@/lib/number-format'
 import { logger } from '@/lib/logger'
 import { TRANSACTION_PENDING_MESSAGE } from '@/lib/transaction-status-copy'
 import { useWalletStore } from '@/store/wallet-store'
@@ -219,12 +221,18 @@ export async function handleBackgroundZcashTx(
             depositAddress: nativeIntentsQuote.depositAddress
           })
         }
+        const approvedFeeZats =
+          pendingRecord.fee && parseDisplayUnitAmount(pendingRecord.fee, ZEC_DECIMALS)
+        if (!approvedFeeZats || approvedFeeZats === '0') {
+          throw new Error('Approved network fee is unavailable. Review the transaction again.')
+        }
         const transferResult = await walletCore.sendTransaction(
           { ...sendParams!, marginalFeeZats, feeQuoteId },
+          approvedFeeZats,
           submissionDeadline,
           approvedAccountIndex,
           transactionContext,
-          ordinaryTransparentSend ? {} : undefined
+          ordinaryTransparentSend
         )
         const successfulTransfer = requireSuccessfulTransfer(transferResult)
         txid = successfulTransfer.txHash

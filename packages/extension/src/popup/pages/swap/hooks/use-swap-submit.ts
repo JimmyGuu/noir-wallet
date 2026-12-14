@@ -29,7 +29,36 @@ import { readSwapInput, readSwapPageRefs, setSwapPageState } from '../swap-page-
 export function useSwapSubmit(exclusive: Record<string, any>) {
   const { navigate } = useNavigate()
   const { sendTransaction } = useTransaction()
-  const { setResult, updateSwapOriginTransaction } = useTransactionResultStore()
+  const { setResult } = useTransactionResultStore()
+  const updateSwapOriginTransaction = useCallback(
+    (
+      chain: string,
+      txHash: string | undefined,
+      transaction?: { readonly accountKey: string; readonly transactionId: string },
+      quoteHandle?: string
+    ) => {
+      const current = useTransactionResultStore.getState()
+      const data = current.data
+      if (!data || data.type !== 'swap') return
+      if (quoteHandle && data.rheaQuoteHandle !== quoteHandle) return
+      setResult(
+        {
+          ...data,
+          originChain: chain,
+          ...(txHash ? { originTxHash: txHash } : {}),
+          ...(transaction
+            ? {
+                zcashAccountKey: transaction.accountKey,
+                zcashTransactionId: transaction.transactionId
+              }
+            : {})
+        },
+        current.returnPath,
+        current.retry ?? undefined
+      )
+    },
+    [setResult]
+  )
   const input = readSwapInput(exclusive)
   const {
     acceptQuoteReview,

@@ -29,3 +29,10 @@ export const NOIR_MOVE_REFERRAL = 'noir_move'
 export const NOIR_PUBLIC_CONFIDENTIAL_TRANSFER_APP_FEES: readonly IntentsAppFee[] = [
   { recipient: NOIR_APP_FEE_RECIPIENT, fee: 2 }
 ]
+
+export type RheaFeePurpose = 'send' | 'swap'
+export type RheaAccessTokens = Readonly<Record<RheaFeePurpose, string>>
+
+export function getRheaAccessTokens(): RheaAccessTokens {
+  return { send: __RHEA_SEND_ACCESS_TOKEN__, swap: __RHEA_SWAP_ACCESS_TOKEN__ }
+}

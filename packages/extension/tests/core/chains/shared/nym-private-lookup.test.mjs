@@ -5,6 +5,10 @@ import { test } from 'node:test'
 globalThis.__NYM_PRIVATE_BROADCAST__ = true
 // Read when a quote is requested; empty selects the default Near Intents proxy.
 globalThis.__CONFIDENTIAL_ONE_CLICK_API_URL__ = ''
+Object.defineProperty(globalThis, '__RHEA_SWAP_ACCESS_TOKEN__', {
+  value: 'test-rhea-access-token',
+  configurable: true
+})
 
 const { lookupTransaction, getAddressTxids, getVerboseTransaction, getBlockCount, zcashNodeRpc } =
   await import('../../../../src/lib/zcash-node-rpc')
@@ -36,7 +40,7 @@ const ZEC_QUOTE = {
   recipient: 'recipient.near',
   viewer: null
 }
-const QUOTE_URL = 'https://api.rhea.finance/proxy/1click/v0/quote'
+const QUOTE_URL = 'https://api.rhea.finance/proxy/1click/quote'
 /**
  * Puts the wallet's fetch router in front of a direct fetch that records its calls, as an
  * extension context installs it.
@@ -116,7 +120,7 @@ test('transaction status lookups use the Nym relay and never the direct fetch', 
     return reply(200, { result: { txid: TXID, confirmations: 3 } })
   })
 
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'confirmed', confirmations: 3 })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'confirmed', confirmations: 3 })
   assert.equal(relayed.length, 1)
   assert.equal(relayed[0].url, NODE)
   assert.equal(relayed[0].method, 'POST')
@@ -130,10 +134,10 @@ test('a Nym failure reports a transient lookup error without a direct fallback',
   setNymPrivateFetchRelay(async () => {
     throw new Error('Private broadcast network unavailable')
   })
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'error' })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'error' })
 
   setNymPrivateFetchRelay(async () => reply(502, { error: 'bad gateway' }))
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'error' })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'error' })
   assert.deepEqual(directCalls, [])
 })
 
@@ -143,10 +147,10 @@ test('node answers keep their meaning through the relay', async t => {
   setNymPrivateFetchRelay(async () =>
     reply(200, { error: { code: -5, message: 'No information available about transaction' } })
   )
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'notfound' })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'notfound' })
 
   setNymPrivateFetchRelay(async () => reply(200, { result: { txid: TXID } }))
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'mempool' })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'mempool' })
 })
 
 test('with Nym routing turned off status lookups use the direct path', async t => {
@@ -155,7 +159,7 @@ test('with Nym routing turned off status lookups use the direct path', async t =
   setNymPrivateFetchRelay(async () => {
     throw new Error('relay must not be used')
   })
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'confirmed', confirmations: 1 })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'confirmed', confirmations: 1 })
   assert.deepEqual(directCalls, [NODE])
 })
 
@@ -167,7 +171,7 @@ test('an unreadable Nym preference reports a transient lookup error without any 
     relayed += 1
     return reply(200, { result: { txid: TXID, confirmations: 3 } })
   })
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'error' })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'error' })
   assert.deepEqual(directCalls, [])
   assert.equal(relayed, 0)
 })
@@ -181,7 +185,7 @@ test('the chain tip read that follows a status lookup uses the Nym relay and nev
     return reply(200, { result: 2_500_000 })
   })
 
-  assert.equal(await getBlockCount(NODE), 2_500_000)
+  assert.equal(await getBlockCount({ nodeRpcUrl: NODE }), 2_500_000)
   assert.equal(relayed.length, 1)
   assert.equal(relayed[0].url, NODE)
   assert.equal(JSON.parse(relayed[0].bodyText).method, 'getblockcount')
@@ -195,7 +199,7 @@ test('a Nym failure leaves the chain tip unknown without a direct fallback', asy
     throw new Error('Private broadcast network unavailable')
   })
 
-  assert.equal(await getBlockCount(NODE), null)
+  assert.equal(await getBlockCount({ nodeRpcUrl: NODE }), null)
   assert.deepEqual(directCalls, [])
 })
 
@@ -208,7 +212,7 @@ test('an unreadable Nym preference leaves the chain tip unknown without any requ
     return reply(200, { result: 2_500_000 })
   })
 
-  assert.equal(await getBlockCount(NODE), null)
+  assert.equal(await getBlockCount({ nodeRpcUrl: NODE }), null)
   assert.deepEqual(directCalls, [])
   assert.equal(relayed, 0)
 })
@@ -220,7 +224,7 @@ test('with Nym routing turned off the chain tip read uses the direct path', asyn
     throw new Error('relay must not be used')
   })
 
-  assert.equal(await getBlockCount(NODE), 2_400_000)
+  assert.equal(await getBlockCount({ nodeRpcUrl: NODE }), 2_400_000)
   assert.deepEqual(directCalls, [NODE])
 })
 
@@ -327,7 +331,10 @@ test('a swap quote goes through the Nym relay only, whatever asset it spends', a
     return reply(200, { message: 'No route' })
   })
 
-  assert.deepEqual(await fetchQuote(ZEC_QUOTE), { quoteStatus: 'error', message: 'No route' })
+  assert.deepEqual(await fetchQuote(ZEC_QUOTE), {
+    quoteStatus: 'error',
+    message: 'No route found. Try a different amount or token.'
+  })
   await fetchQuote({
     ...ZEC_QUOTE,
     originAsset: 'nep141:wrap.near',
@@ -408,9 +415,9 @@ for (const [directGroup, historyRoute, statusRoute] of [
     })
     const routes = () => ({ direct: directCalls.length, relay: relayCalls })
 
-    await lookupTransaction(NODE, TXID, undefined, 'transparentHistory')
+    await lookupTransaction({ nodeRpcUrl: NODE }, TXID, undefined, 'transparentHistory')
     assert.deepEqual(routes(), { direct: 0, relay: 0, [historyRoute]: 1 })
-    await lookupTransaction(NODE, TXID)
+    await lookupTransaction({ nodeRpcUrl: NODE }, TXID)
     assert.deepEqual(routes(), { direct: 1, relay: 1 })
   })
 }
@@ -480,7 +487,7 @@ test('a node call the user sends directly is logged once, naming the switch that
   ])
 
   // A call that was never about a transaction leaves the log alone.
-  await getBlockCount(NODE)
+  await getBlockCount({ nodeRpcUrl: NODE })
   await zcashNodeRpc(NODE, 'getblockchaininfo')
   assert.equal(directCalls.length, 3)
   assert.equal(lines.length, 2)

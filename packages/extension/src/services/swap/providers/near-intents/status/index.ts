@@ -28,17 +28,18 @@ export async function authorizeNearIntentsOrderOwner(
 type NearIntentsStatusQuery = NearIntentsAccount & {
   readonly order: NearIntentsOrder
   readonly signal?: AbortSignal
+  readonly requireAuthorization?: boolean
 }
 
 export async function queryNearIntentsOrderStatus(
   input: NearIntentsStatusQuery
 ): Promise<unknown | null> {
-  const { network, walletId, accountId, order, signal } = input
+  const { network, walletId, accountId, order, signal, requireAuthorization } = input
   if (network !== 'mainnet' || !order.viewer || !(await hasNearIntentsWalletAccount(input)))
     return null
   return client.query(
     { network, walletId, accountId, endpoint: ONE_CLICK_API_URL, viewer: order.viewer },
     order,
-    signal
+    { signal, requireAuthorization }
   )
 }

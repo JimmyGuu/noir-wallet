@@ -261,7 +261,10 @@ export function ShieldSwapFormView({
             selectDestination({
               kind: selection.kind,
               key: selection.key,
-              fundingSource: selection.fundingSource
+              fundingSource:
+                selection.fundingSource === 'transparent' || selection.fundingSource === 'shielded'
+                  ? selection.fundingSource
+                  : undefined
             })
             return
           }

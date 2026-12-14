@@ -1,4 +1,5 @@
-import '../services/install-build-defines.ts'
+import '../services/install-build-defines'
+import { getRheaAccessTokens } from '../../../src/services/clients/near-intents/constants'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import {
@@ -64,7 +65,7 @@ test('NEAR Shield quotes lowercase a confidential EVM recipient and omit order c
     return new Response(JSON.stringify(quoteBody(request)), { status: 200 })
   }
   try {
-    const api = new ConfidentialFundingApi('https://near.example.test', 'test-token')
+new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
     await api.quote({
       referral: 'noir_receive',
       originAsset: 'nep141:wrap.near',
@@ -165,7 +166,7 @@ test('a NEAR Shield quote with a memo is rejected before use', async () => {
     )
   }
   try {
-    const api = new ConfidentialFundingApi('https://near.example.test', 'test-token')
+new ConfidentialFundingApi('https://near.example.test', getRheaAccessTokens())
     await expect(
       api.quote({
         referral: 'noir_receive',

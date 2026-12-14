@@ -1,9 +1,17 @@
 import { ZEC_DECIMALS, WALLET_CONFIG } from '@/config/wallet'
+import {
+  assertShieldZcashDepositDeadline,
+  bindShieldZcashDepositFee,
+  shieldZcashDepositPaymentBinding,
+  type ExternalShieldDeposit,
+  type ReviewedShieldZcashDeposit
+} from '@/core/transactions/confidential-funding/confidential-external-deposit'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { prepareTransparentSpend } from '@/core/wallet/transparent-spend-preflight'
 import {
   isTransactionSubmissionUnknown,
-  requireSuccessfulTransfer
+  requireSuccessfulTransfer,
+  ZcashFeeQuoteExpiredError
 } from '@/core/zcash/transfer-result'
 import { marginalFeeForTier } from '@/core/zcash/fee-policy'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
@@ -15,6 +23,107 @@ import { computeExpiryHeight } from '@/core/zcash/expiry-height'
 import type { WalletRuntimePorts } from '@/ports/runtime/wallet-runtime'
 import { TimeoutError, withTimeout } from '@/lib/async-utils'
 
+async function requireTransparentPayer(input: {
+  readonly network: ExternalShieldDeposit['network']
+  readonly keyDomainId: string
+  readonly accountId: string
+  readonly refundAddress: string
+  readonly wallet: WalletRuntimePorts
+}): Promise<number> {
+  await rehydrateWalletStore()
+  const walletState = useWalletStore.getState()
+  if (
+    walletState.currentNetwork !== input.network ||
+    input.wallet.zcash.getNetwork() !== input.network ||
+    walletState.currentWalletId !== input.keyDomainId ||
+    walletState.currentAccountId !== input.accountId
+  ) {
+    throw new Error('Active Wallet Account changed')
+  }
+  const wallet = walletState.getWallet(input.keyDomainId)
+  const account = walletState.getAccount(input.keyDomainId, input.accountId)
+  if (!wallet || !account) throw new Error('Wallet account no longer available')
+  if (isZcashHardwareKeySource(wallet.keySource)) {
+    throw new Error('Transparent ZEC funding is not available for this hardware wallet.')
+  }
+  const fromAddress = account.addresses.transparent
+  if (!fromAddress || fromAddress !== input.refundAddress) {
+    throw new Error('Shield quote refund address is invalid.')
+  }
+  return account.derivationIndex
+}
+
+export async function quoteShieldZcashDeposit(
+  input: ExternalShieldDeposit,
+  wallet: WalletRuntimePorts
+): Promise<ReviewedShieldZcashDeposit> {
+  const amount = formatBaseUnitDecimalAmount(input.amountRaw, ZEC_DECIMALS)
+  const accountIndex = await requireTransparentPayer({
+    network: input.network,
+    keyDomainId: input.keyDomainId,
+    accountId: input.accountId,
+    refundAddress: input.refundAddress,
+    wallet
+  })
+  let txPaused = false
+  try {
+    wallet.sync.pauseForTx()
+    txPaused = true
+    const syncIdle = await wallet.sync.waitForWalletSyncIdle(
+      input.keyDomainId,
+      WALLET_CONFIG.SYNC.MAX_BLOCKING_WAIT_MS
+    )
+    if (!syncIdle) throw new Error('Wallet is syncing. Please try again after sync completes.')
+    assertShieldZcashDepositDeadline(input.expiresAt)
+    const walletCore = await wallet.zcash.getWalletCore(input.keyDomainId, input.accountId)
+    await prepareTransparentSpend(walletCore, amount, accountIndex)
+    const quotePaymentFee = async () => {
+      assertShieldZcashDepositDeadline(input.expiresAt)
+      const feeQuote = await walletCore.getFeeQuote()
+      const marginalFeeZats = marginalFeeForTier('standard', feeQuote.standardMarginalFeeZats)
+      const estimate = await walletCore.estimateTransferFee(
+        input.depositAddress,
+        amount,
+        undefined,
+        marginalFeeZats,
+        'transparent',
+        undefined,
+        feeQuote.id
+      )
+      const fee = bindShieldZcashDepositFee({
+        expiresAt: input.expiresAt,
+        feeQuote,
+        estimate,
+        marginalFeeZats
+      })
+      if (
+        (await requireTransparentPayer({
+          network: input.network,
+          keyDomainId: input.keyDomainId,
+          accountId: input.accountId,
+          refundAddress: input.refundAddress,
+          wallet
+        })) !== accountIndex
+      ) {
+        throw new Error('Active Wallet Account changed')
+      }
+      assertShieldZcashDepositDeadline(fee.submissionDeadline)
+      return fee
+    }
+    const fee = await quotePaymentFee().catch(error => {
+      if (!(error instanceof ZcashFeeQuoteExpiredError)) throw error
+      return quotePaymentFee()
+    })
+    return Object.freeze({
+      ...shieldZcashDepositPaymentBinding(input),
+      accountIndex,
+      ...fee
+    })
+  } finally {
+    if (txPaused) wallet.sync.resumeAfterTx()
+  }
+}
+
 export async function broadcastShieldZcashDeposit(input: {
   readonly walletId: string
   readonly accountId: string
@@ -24,56 +133,38 @@ export async function broadcastShieldZcashDeposit(input: {
   readonly verifyAuthorization: () => Promise<void>
   readonly wallet: WalletRuntimePorts
 }): Promise<{ txHash: string }> {
-  await rehydrateWalletStore()
+  const accountIndex = await requireTransparentPayer({
+    network: input.wallet.zcash.getNetwork(),
+    keyDomainId: input.walletId,
+    accountId: input.accountId,
+    refundAddress: input.refundAddress,
+    wallet: input.wallet
+  })
   const walletState = useWalletStore.getState()
-  if (
-    walletState.currentNetwork !== input.wallet.zcash.getNetwork() ||
-    walletState.currentWalletId !== input.walletId ||
-    walletState.currentAccountId !== input.accountId
-  ) {
-    throw new Error('Active Wallet Account changed')
-  }
-  const wallet = walletState.getWallet(input.walletId)
-  const account = walletState.getAccount(input.walletId, input.accountId)
-  if (!wallet || !account) throw new Error('Wallet account no longer available')
-  if (isZcashHardwareKeySource(wallet.keySource)) {
-    throw new Error('Transparent ZEC funding is not available for this hardware wallet.')
-  }
-  const fromAddress = account.addresses.transparent
-  if (!fromAddress || fromAddress !== input.refundAddress) {
-    throw new Error('Shield quote refund address is invalid.')
-  }
   const amount = formatBaseUnitDecimalAmount(input.amountRaw, ZEC_DECIMALS)
   const accountKey = buildAccountKey(walletState.currentNetwork, input.walletId, input.accountId)
   const recorded = await loadTransactions(accountKey)
-  const alreadyBroadcast = recorded.find(
+  const previousPayments = recorded.filter(
     tx =>
       tx.type === 'send' &&
       tx.fromType === 'transparent' &&
       tx.to === input.depositAddress &&
-      tx.amount === amount &&
-      typeof tx.txHash === 'string' &&
-      /^[0-9a-fA-F]{64}$/.test(tx.txHash) &&
-      tx.status !== 'failed'
+      tx.depositAddress === input.depositAddress &&
+      tx.from === input.refundAddress &&
+      tx.amount === amount
+  )
+  const alreadyBroadcast = previousPayments.find(
+    tx => /^[0-9a-fA-F]{64}$/.test(tx.txHash) && tx.status !== 'failed'
   )
   if (alreadyBroadcast?.txHash) return { txHash: alreadyBroadcast.txHash }
-  if (
-    recorded.some(
-      tx =>
-        tx.type === 'send' &&
-        tx.fromType === 'transparent' &&
-        tx.to === input.depositAddress &&
-        tx.amount === amount &&
-        tx.status === 'pending' &&
-        !tx.txHash
-    )
-  ) {
+  if (previousPayments.some(tx => tx.status !== 'failed' || tx.txHash)) {
     throw new Error('ZEC deposit payment is already being submitted')
   }
 
   let txPaused = false
   let transactionId: string | undefined
   let broadcastHash: string | undefined
+  let unknownSubmission: Error | undefined
   try {
     input.wallet.sync.pauseForTx()
     txPaused = true
@@ -83,7 +174,7 @@ export async function broadcastShieldZcashDeposit(input: {
     )
     if (!syncIdle) throw new Error('Wallet is syncing. Please try again after sync completes.')
     const walletCore = await input.wallet.zcash.getWalletCore(input.walletId, input.accountId)
-    await prepareTransparentSpend(walletCore, amount, account.derivationIndex)
+    await prepareTransparentSpend(walletCore, amount, accountIndex)
     const feeQuote = await walletCore.getFeeQuote()
     const marginalFeeZats = marginalFeeForTier('standard', feeQuote.standardMarginalFeeZats)
     const feeEstimate = await walletCore.estimateTransferFee(
@@ -96,6 +187,9 @@ export async function broadcastShieldZcashDeposit(input: {
       feeQuote.id
     )
     const fee = formatBaseUnitDecimalAmount(feeEstimate.feeZats, ZEC_DECIMALS)
+    const fromAddress = useWalletStore.getState().getAccount(input.walletId, input.accountId)
+      ?.addresses.transparent
+    if (!fromAddress) throw new Error('Shield quote refund address is invalid.')
     const tx = await input.wallet.transactions.addTransaction({
       accountKey,
       transaction: {
@@ -126,12 +220,14 @@ export async function broadcastShieldZcashDeposit(input: {
           marginalFeeZats,
           feeQuoteId: feeQuote.id
         },
+        feeEstimate.feeZats,
         undefined,
-        account.derivationIndex
+        accountIndex
       )
     } catch (error) {
       if (!isTransactionSubmissionUnknown(error)) throw error
       broadcastHash = error.txId
+      unknownSubmission = error
       transferResult = null
     }
     if (!broadcastHash) {
@@ -164,8 +260,10 @@ export async function broadcastShieldZcashDeposit(input: {
       console.error('[ShieldZcashDeposit] catchUpAfterOnChainTx failed:', error)
       input.wallet.zcash.requestSync()
     })
+    if (unknownSubmission) throw unknownSubmission
     return { txHash: broadcastHash }
   } catch (error) {
+    if (isTransactionSubmissionUnknown(error)) throw error
     if (broadcastHash) return { txHash: broadcastHash }
     if (transactionId && !(error instanceof TimeoutError)) {
       await input.wallet.transactions

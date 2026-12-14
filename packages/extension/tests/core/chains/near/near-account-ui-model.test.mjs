@@ -9,9 +9,13 @@ import {
   nearDiscoveryAccountSubtitle,
   nearDiscoveryEmptyView,
   nearDiscoveryRowView,
+  nearImportPageAction,
+  nearImportPageButtonKey,
+  nearImportPageView,
   nearNamedAccountErrorView,
   nearNamedAccountSubmitState,
   nextNearDiscoverySelection,
+  resolvePrivateKeyNearImport,
   shouldOfferNearAccountKind
 } from '../../../../src/popup/components/near/near-account-ui-model'
 
@@ -302,11 +306,10 @@ test('discovery rows show the account, key labels, and balance without using ful
 
   const imported = nearDiscoveryRowView(account({ alreadyImported: true, balanceState: 'loading' }))
   assert.equal(imported.disabled, true)
+  assert.equal(imported.hintKey, null)
   assert.deepEqual(imported.balance, { status: 'added' })
-  assert.deepEqual(
-    nearDiscoveryRowView(account()),
-    nearDiscoveryRowView(account({ fullAccess: false }))
-  )
+  assert.equal(nearDiscoveryRowView(account()).disabled, false)
+  assert.equal(nearDiscoveryRowView(account()).hintKey, null)
 })
 
 test('discovery subtitles keep short ids and truncate long ids', () => {
@@ -338,6 +341,89 @@ test('named discovery rows are selected before an implicit account', () => {
   assert.deepEqual(defaultNearDiscoverySelection([]), [])
 })
 
+test('a removed private key stays listed and cannot be selected', () => {
+  const removed = nearDiscoveryRowView(account({ fullAccess: false, balanceYocto: ONE_NEAR }))
+  assert.equal(removed.disabled, true)
+  assert.equal(removed.hintKey, 'nearPrivateKeyRemoved')
+  assert.deepEqual(removed.balance, { status: 'amount', text: '1 NEAR' })
+
+  const zero = nearDiscoveryRowView(account({ fullAccess: false, balanceYocto: '0' }))
+  assert.equal(zero.disabled, true)
+  assert.equal(zero.hintKey, 'nearPrivateKeyRemoved')
+  assert.deepEqual(zero.balance, { status: 'amount', text: '0 NEAR' })
+
+  const live = nearDiscoveryRowView(account({ fullAccess: true, balanceYocto: ONE_NEAR }))
+  assert.equal(live.disabled, false)
+  assert.equal(live.hintKey, null)
+
+  const missing = nearDiscoveryRowView(account({ fullAccess: false, balanceYocto: null }))
+  assert.equal(missing.disabled, false)
+  assert.equal(missing.hintKey, null)
+  assert.deepEqual(missing.balance, { status: 'amount', text: '—' })
+
+  const imported = nearDiscoveryRowView(
+    account({ alreadyImported: true, fullAccess: false, balanceYocto: ONE_NEAR })
+  )
+  assert.equal(imported.disabled, true)
+  assert.equal(imported.hintKey, null)
+  assert.deepEqual(imported.balance, { status: 'added' })
+
+  const removedAccount = {
+    accountId: 'alice.near',
+    kind: 'named',
+    alreadyImported: false,
+    fullAccess: false,
+    balanceYocto: '0'
+  }
+  const openAccount = {
+    accountId: 'b'.repeat(64),
+    kind: 'implicit',
+    alreadyImported: false,
+    fullAccess: true,
+    balanceYocto: null
+  }
+  assert.deepEqual(defaultNearDiscoverySelection([removedAccount, openAccount]), ['b'.repeat(64)])
+  assert.deepEqual(nextNearDiscoverySelection('single', [], removedAccount), [])
+  assert.deepEqual(nextNearDiscoverySelection('single', [], openAccount), ['b'.repeat(64)])
+  assert.deepEqual(nextNearDiscoverySelection('multi', ['bob.near'], removedAccount), ['bob.near'])
+})
+
+test('an already imported private-key account can be chosen so the import adopts it', () => {
+  const imported = { accountId: 'alice.near', alreadyImported: true }
+  assert.deepEqual(nextNearDiscoverySelection('multi', [], imported, { selectImported: true }), [
+    'alice.near'
+  ])
+  assert.deepEqual(
+    resolvePrivateKeyNearImport([
+      {
+        accountId: 'alice.near',
+        kind: 'named',
+        alreadyImported: true,
+        existingWalletId: 'wallet:mnemonic:1',
+        existingAccountId: 'account-1'
+      },
+      {
+        accountId: 'b'.repeat(64),
+        kind: 'implicit',
+        alreadyImported: false
+      }
+    ]),
+    { type: 'import', accountIds: ['b'.repeat(64)] }
+  )
+  assert.deepEqual(
+    resolvePrivateKeyNearImport([
+      {
+        accountId: 'alice.near',
+        kind: 'named',
+        alreadyImported: true,
+        existingWalletId: 'wallet:mnemonic:1',
+        existingAccountId: 'account-1'
+      }
+    ]),
+    { type: 'adopt', walletId: 'wallet:mnemonic:1', accountId: 'account-1' }
+  )
+})
+
 test('imported discovery rows cannot be selected', () => {
   const imported = { accountId: 'alice.near', alreadyImported: true }
   const open = { accountId: 'bob.near', alreadyImported: false }
@@ -356,6 +442,382 @@ test('imported discovery rows cannot be selected', () => {
   )
 })
 
+test('an imported mnemonic chooses a name, an existing account, or its implicit address on one page', () => {
+  const blank = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(blank.showCreateNamed, true)
+  assert.deepEqual(blank.defaultSelection, { type: 'create-named' })
+  assert.equal(blank.rows[0]?.labelKey, 'nearAccountKindNamed')
+  assert.equal(blank.rows[1]?.selection.type, 'implicit')
+  assert.deepEqual(blank.rows[1]?.balance, { status: 'amount', text: '0 NEAR' })
+  assert.equal(
+    nearImportPageButtonKey(
+      nearImportPageAction({
+        selection: { type: 'create-named' },
+        implicitExists: false,
+        implicitBalanceReady: true
+      })
+    ),
+    'nearCreateAccount'
+  )
+  assert.equal(
+    nearImportPageButtonKey(
+      nearImportPageAction({
+        selection: { type: 'implicit' },
+        implicitExists: false,
+        implicitBalanceReady: true
+      })
+    ),
+    'nearCreateAccount'
+  )
+
+  const implicitOnly = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(implicitOnly.showCreateNamed, true)
+  assert.deepEqual(implicitOnly.defaultSelection, { type: 'create-named' })
+  assert.equal(implicitOnly.rows[1]?.balance?.status, 'amount')
+  assert.match(implicitOnly.rows[1]?.balance?.text ?? '', /NEAR$/)
+  assert.equal(
+    nearImportPageButtonKey(
+      nearImportPageAction({
+        selection: { type: 'implicit' },
+        implicitExists: true,
+        implicitBalanceReady: true
+      })
+    ),
+    'continue'
+  )
+
+  const namedOnly = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [
+      {
+        accountId: 'alice.near',
+        balanceYocto: ONE_NEAR,
+        alreadyImported: false,
+        balanceState: 'ready'
+      }
+    ],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(namedOnly.showCreateNamed, false)
+  assert.deepEqual(namedOnly.defaultSelection, { type: 'named', accountId: 'alice.near' })
+  assert.deepEqual(
+    namedOnly.rows.map(row => row.accountId),
+    ['alice.near', IMPLICIT_ID]
+  )
+  assert.equal(
+    nearImportPageButtonKey(
+      nearImportPageAction({
+        selection: { type: 'named', accountId: 'alice.near' },
+        implicitExists: false,
+        implicitBalanceReady: true
+      })
+    ),
+    'continue'
+  )
+
+  const many = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [
+      {
+        accountId: 'alice.near',
+        balanceYocto: ONE_NEAR,
+        alreadyImported: true,
+        balanceState: 'ready'
+      },
+      {
+        accountId: 'bob.near',
+        balanceYocto: ONE_AND_A_HALF_NEAR,
+        alreadyImported: false,
+        balanceState: 'ready'
+      },
+      {
+        accountId: 'carol.near',
+        balanceYocto: '0',
+        alreadyImported: false,
+        balanceState: 'ready'
+      }
+    ],
+    boundImplicitAccounts: [],
+    truncated: true
+  })
+  assert.equal(many.showCreateNamed, false)
+  assert.equal(many.truncated, true)
+  assert.deepEqual(many.defaultSelection, { type: 'named', accountId: 'bob.near' })
+  assert.equal(many.rows[0]?.disabled, true)
+  assert.deepEqual(many.rows[0]?.balance, { status: 'added' })
+  assert.deepEqual(
+    many.rows.map(row => row.accountId),
+    ['alice.near', 'bob.near', 'carol.near', IMPLICIT_ID]
+  )
+
+  const noneSelectable = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: true,
+    implicitEd25519FullAccess: false,
+    namedAccounts: [
+      {
+        accountId: 'alice.near',
+        balanceYocto: ONE_NEAR,
+        alreadyImported: true,
+        balanceState: 'ready'
+      }
+    ],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(noneSelectable.showCreateNamed, false)
+  assert.equal(noneSelectable.defaultSelection, null)
+  assert.equal(
+    noneSelectable.rows.every(row => row.disabled),
+    true
+  )
+
+  const failedBalance = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: null,
+    implicitBalanceState: 'error',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [
+      {
+        accountId: 'alice.near',
+        balanceYocto: null,
+        alreadyImported: false,
+        balanceState: 'error'
+      }
+    ],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(failedBalance.rows[0]?.balance?.status, 'error')
+  assert.equal(failedBalance.rows[1]?.balance?.status, 'error')
+  assert.equal(
+    nearImportPageAction({
+      selection: { type: 'implicit' },
+      implicitExists: false,
+      implicitBalanceReady: false
+    }),
+    null
+  )
+
+  const testnet = nearImportPageView({
+    network: 'testnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(testnet.showCreateNamed, false)
+  assert.deepEqual(testnet.defaultSelection, { type: 'implicit' })
+  assert.equal(testnet.rows.length, 1)
+  assert.equal(testnet.rows[0]?.disabled, false)
+  assert.equal(testnet.rows[0]?.hintKey, null)
+})
+
+test('a removed recovery-phrase key stays listed, disabled, and keeps its balance', () => {
+  const blocked = nearImportPageView({
+    network: 'testnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: false,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(blocked.rows.length, 1)
+  assert.equal(blocked.rows[0]?.disabled, true)
+  assert.equal(blocked.rows[0]?.hintKey, 'nearPhraseKeyRemoved')
+  assert.deepEqual(blocked.rows[0]?.balance, { status: 'amount', text: '1 NEAR' })
+  assert.equal(blocked.defaultSelection, null)
+
+  const live = nearImportPageView({
+    network: 'testnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(live.rows[0]?.disabled, false)
+  assert.equal(live.rows[0]?.hintKey, null)
+  assert.deepEqual(live.defaultSelection, { type: 'implicit' })
+
+  const missing = nearImportPageView({
+    network: 'testnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: null,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(missing.rows[0]?.disabled, false)
+  assert.equal(missing.rows[0]?.hintKey, null)
+  assert.deepEqual(missing.defaultSelection, { type: 'implicit' })
+
+  const imported = nearImportPageView({
+    network: 'testnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: true,
+    implicitEd25519FullAccess: false,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false
+  })
+  assert.equal(imported.rows[0]?.disabled, true)
+  assert.equal(imported.rows[0]?.hintKey, null)
+  assert.deepEqual(imported.rows[0]?.balance, { status: 'added' })
+})
+
+test('mnemonic import lists named, bound implicit, and index 0 accounts on one page', () => {
+  const boundId = 'ab'.repeat(32)
+  const importedBoundId = 'cd'.repeat(32)
+  const account = (accountId, alreadyImported, balanceYocto = ONE_NEAR) => ({
+    accountId,
+    balanceYocto,
+    alreadyImported,
+    balanceState: 'ready'
+  })
+  const page = overrides =>
+    nearImportPageView({
+      network: 'mainnet',
+      implicitAddress: IMPLICIT_ID,
+      implicitExists: true,
+      implicitBalanceYocto: ONE_NEAR,
+      implicitBalanceState: 'ready',
+      implicitAlreadyImported: false,
+      implicitEd25519FullAccess: true,
+      namedAccounts: [],
+      boundImplicitAccounts: [],
+      truncated: false,
+      ...overrides
+    })
+
+  const listed = page({
+    namedAccounts: [account('alice.near', true), account('bob.near', false, ONE_AND_A_HALF_NEAR)],
+    boundImplicitAccounts: [account(boundId, false), account(importedBoundId, true, '0')]
+  })
+  assert.equal(listed.showCreateNamed, false)
+  assert.equal(listed.showPrivateKeyImportWarning, true)
+  assert.deepEqual(
+    listed.rows.map(row => row.selection),
+    [
+      { type: 'named', accountId: 'alice.near' },
+      { type: 'named', accountId: 'bob.near' },
+      { type: 'bound-implicit', accountId: boundId },
+      { type: 'bound-implicit', accountId: importedBoundId },
+      { type: 'implicit' }
+    ]
+  )
+  assert.equal(listed.rows[0]?.disabled, true)
+  assert.equal(listed.rows[1]?.disabled, false)
+  assert.equal(listed.rows[2]?.disabled, false)
+  assert.equal(listed.rows[2]?.labelKey, 'nearAccountKindImplicit')
+  assert.equal(listed.rows[2]?.accountId, boundId)
+  assert.equal(listed.rows[3]?.disabled, true)
+  assert.equal(listed.rows[4]?.labelKey, 'nearAccountKindImplicit')
+  assert.equal(listed.rows[4]?.accountId, IMPLICIT_ID)
+  assert.deepEqual(listed.defaultSelection, { type: 'named', accountId: 'bob.near' })
+
+  const boundOnly = page({
+    boundImplicitAccounts: [account(importedBoundId, true), account(boundId, false, '0')]
+  })
+  assert.equal(boundOnly.showCreateNamed, false)
+  assert.equal(boundOnly.showPrivateKeyImportWarning, true)
+  assert.deepEqual(boundOnly.defaultSelection, { type: 'bound-implicit', accountId: boundId })
+  assert.equal(boundOnly.rows[0]?.disabled, true)
+  assert.equal(boundOnly.rows[1]?.disabled, false)
+
+  const oneBound = page({
+    network: 'testnet',
+    boundImplicitAccounts: [account(boundId, false)]
+  })
+  assert.equal(oneBound.showCreateNamed, false)
+  assert.equal(oneBound.showPrivateKeyImportWarning, false)
+  assert.deepEqual(oneBound.defaultSelection, { type: 'bound-implicit', accountId: boundId })
+  assert.deepEqual(
+    oneBound.rows.map(row => row.selection.type),
+    ['bound-implicit', 'implicit']
+  )
+
+  const oneNamed = page({
+    namedAccounts: [account('alice.near', false)]
+  })
+  assert.equal(oneNamed.showPrivateKeyImportWarning, false)
+  assert.deepEqual(oneNamed.defaultSelection, { type: 'named', accountId: 'alice.near' })
+
+  const none = page({})
+  assert.equal(none.showCreateNamed, true)
+  assert.equal(none.showPrivateKeyImportWarning, false)
+  assert.deepEqual(none.defaultSelection, { type: 'create-named' })
+
+  const namedAndBound = page({
+    namedAccounts: [account('alice.near', false)],
+    boundImplicitAccounts: [account(boundId, false)]
+  })
+  assert.equal(namedAndBound.showPrivateKeyImportWarning, true)
+  assert.equal(namedAndBound.showCreateNamed, false)
+})
+
 test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', () => {
   assert.deepEqual([...WALLET_LOCALES], ['en', 'ko', 'zh-TW'])
   const english = {
@@ -368,6 +830,8 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
     nearKeyEd25519: 'Ed25519',
     nearKeyMlDsa65: 'ML-DSA-65',
     nearDiscoveryTruncated: 'More than 32 accounts were found. Showing the first 32.',
+    nearMnemonicPrivateKeyImportWarning:
+      'This recovery phrase imports one NEAR account. To import more than one account, use private key import.',
     nearDiscoveryEmptyMlDsa: 'No NEAR account uses this key.',
     nearDiscoveryEmptyEd25519: 'No named NEAR account was found.',
     nearCreateNamedAccount: 'Create Named account',
@@ -386,8 +850,26 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
     nearUseImplicitInstead: 'Use an implicit account instead',
     nearCheckingAvailability: 'Checking availability',
     nearBalanceUnavailable: 'Balance unavailable',
-    nearKeyUnsupported: 'Set an Ed25519 key as primary to use this feature'
+    nearPhraseKeyRemoved:
+      "This recovery phrase's key was removed from this account and cannot be imported.",
+    nearPrivateKeyRemoved: 'This private key was removed from this account and cannot be imported.',
+    nearKeyUnsupported: 'Set an Ed25519 key as primary to use Shield'
   }
+  assert.deepEqual(onboardingMessages.nearPhraseKeyRemoved, [
+    "This recovery phrase's key was removed from this account and cannot be imported.",
+    '이 복구 구문의 키가 이 계정에서 제거되어 가져올 수 없습니다.',
+    '此助記詞的金鑰已從該帳戶移除，無法匯入。'
+  ])
+  assert.deepEqual(onboardingMessages.nearPrivateKeyRemoved, [
+    'This private key was removed from this account and cannot be imported.',
+    '이 개인 키가 이 계정에서 제거되어 가져올 수 없습니다.',
+    '此私鑰已從該帳戶移除，無法匯入。'
+  ])
+  assert.deepEqual(onboardingMessages.nearMnemonicPrivateKeyImportWarning, [
+    'This recovery phrase imports one NEAR account. To import more than one account, use private key import.',
+    '이 복구 구문은 NEAR 계정을 하나만 가져옵니다. 둘 이상을 가져오려면 개인 키 가져오기를 사용하세요.',
+    '此助記詞只能匯入一個 NEAR 帳戶。若要一次匯入多個帳戶，請使用私鑰匯入。'
+  ])
   const sameInEveryLocale = new Set(['nearKeyEd25519', 'nearKeyMlDsa65'])
   for (const [key, text] of Object.entries(english)) {
     const catalog = onboardingMessages[key]

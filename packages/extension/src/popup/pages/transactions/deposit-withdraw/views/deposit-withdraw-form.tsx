@@ -165,7 +165,6 @@ export function DepositWithdrawForm({
         label="From"
         accountName={accountName}
         domain={shieldedZecReceive ? 'shield' : receiveSource === 'private' ? 'private' : 'public'}
-        transparent={receiveZec && !shieldedZecReceive}
         address={
           receiveZec
             ? ((shieldedZecReceive ? zcashReceiveAddress : zcashPublicAddress) ?? '')
@@ -216,7 +215,6 @@ export function DepositWithdrawForm({
         label="From"
         accountName={accountName}
         domain={from}
-        transparent={from === 'public'}
         address={
           fixedZcashSelfTransfer?.fromAddress ??
           (from === 'public' ? (zcashPublicAddress ?? '') : '')
@@ -229,7 +227,6 @@ export function DepositWithdrawForm({
         label="To"
         accountName={accountName}
         domain={to}
-        transparent={to === 'public'}
         address={
           fixedProvider === 'near-confidential' ? '' : (fixedZcashSelfTransfer?.toAddress ?? '')
         }

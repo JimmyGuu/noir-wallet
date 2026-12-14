@@ -4,6 +4,7 @@ import type { RheaSwapToken } from '@/services/swap/providers/rhea'
 import { formatChainName, formatInsufficientBalance, formatSymbol } from '@/lib/format'
 import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
+import { NO_SWAP_ROUTE_NOTICE } from '@/services/clients/crosschain/error'
 import { getSwapQuoteNotice } from '@/services/swap/providers/rhea/quote-errors'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { RouteProviderLabel } from './RouteProviderLabel'
@@ -157,7 +158,7 @@ export function CrossChainSendFormView({
               ? {
                   message: quoteNotice ?? quoteError,
                   tone: quoteNotice ? 'muted' : onRetryQuote ? 'warning' : 'error',
-                  onRetry: onRetryQuote
+                  onRetry: quoteNotice === NO_SWAP_ROUTE_NOTICE ? undefined : onRetryQuote
                 }
               : null
         }
