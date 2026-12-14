@@ -14,7 +14,7 @@ import type { BackgroundMultichainRuntime } from '@/background/network/shared/mu
 import { transactionRecorder } from '@/background/activity/transaction-recorder'
 import { mapEvmWalletRuntimeError } from '@/background/network/evm/evm-wallet-runtime-error'
 import { loadActiveNearTransferContext } from '@/background/network/near/near-transfer'
-import { loadActiveSolanaTransferContext } from '@/background/network/solana/solana-transfer'
+import { loadActiveSolanaTransferContext } from '@/infrastructure/chains/solana'
 import { zcashTxMonitor } from '@/background/network/zcash/zcash-tx-monitor'
 import { accountContextTransition } from '@/background/account/account-context-transition'
 import { credentialSession } from '@/background/wallet/session/credential-session'

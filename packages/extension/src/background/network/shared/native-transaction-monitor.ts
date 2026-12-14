@@ -1,25 +1,17 @@
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
-import {
-  resolveNearRuntimeNetworkConfig,
-  resolveSolanaRuntimeNetworkConfig
-} from '@/core/chains/solana-near-runtime-config'
+import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import { CHAIN_MODULES } from '@/infrastructure/chains'
 import { createChainModuleHost } from './chain-module-host'
+import { createChainHostPorts } from './chain-host-ports'
 import { createConfiguredNearRpcClient, NearTransactionMonitor } from '@/infrastructure/chains/near'
-import {
-  createConfiguredSolanaRpcClient,
-  SolanaTransactionMonitor
-} from '@/infrastructure/chains/solana'
 import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import {
-  NEAR_TRANSACTION_MONITOR_ALARM,
-  SOLANA_TRANSACTION_MONITOR_ALARM
-} from '@/core/transactions/monitor-alarms'
-import type { NativeTransferRecoveryResult } from '@/background/network/shared/native-transfer-controller'
+import { NEAR_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
+import type { ChainSolanaTransferController } from '@/core/chains/module'
+import type { NativeTransferRecoveryResult } from '@/core/chains/native-transfer-controller'
 import { loadTransactionMonitorScopes } from './transaction-monitor-scopes'
 const POLL_DELAY_MINUTES = 0.5
 
@@ -39,17 +31,7 @@ function createMonitorAdapter(family: 'near' | 'solana', endpointSettings?: unkn
     }
   }
 
-  const { chainId, rpcUrl } = resolveSolanaRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
-  return {
-    chainId,
-    alarm: SOLANA_TRANSACTION_MONITOR_ALARM,
-    label: 'Solana',
-    monitor: new SolanaTransactionMonitor({
-      repository,
-      chainId,
-      rpc: createConfiguredSolanaRpcClient({ chainId, rpcUrl })
-    })
-  }
+  throw new Error('Solana transaction monitor is unavailable')
 }
 
 export function createBackgroundNativeTransactionMonitor(
@@ -59,7 +41,12 @@ export function createBackgroundNativeTransactionMonitor(
 ) {
   const moduleMonitor = createChainModuleHost({
     modules: CHAIN_MODULES,
-    enabledFlags: readEnabledChainFeatureFlags()
+    enabledFlags: readEnabledChainFeatureFlags(),
+    ports: createChainHostPorts({
+      readSolanaTransferController: () =>
+        family === 'solana' ? (controller as ChainSolanaTransferController) : null,
+      readChainEndpointSettings: () => endpointSettings
+    })
   }).monitorFor(family)
   if (moduleMonitor) {
     return {

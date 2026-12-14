@@ -17,16 +17,12 @@ import {
 } from '@/core/transactions/domain'
 import {
   createConfiguredSolanaRpcClient,
-  parseSolanaPublicKey
-} from '@/infrastructure/chains/solana'
-import {
   parseBase58Bytes,
-  parseCanonicalBase64
-} from '@/infrastructure/chains/solana/solana-rpc-codecs'
-import type {
-  SolanaBroadcastRpc,
-  SolanaReadRpc
-} from '@/infrastructure/chains/solana/solana-rpc-types'
+  parseCanonicalBase64,
+  parseSolanaPublicKey,
+  type SolanaBroadcastRpc,
+  type SolanaReadRpc
+} from '@/infrastructure/chains/solana'
 import type { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
 import {
   IndexedDbStorageV2Repository,

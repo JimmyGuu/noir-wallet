@@ -3,7 +3,7 @@ import type {
   SolanaTransactionReviewContext,
   SolanaTransactionSigningPreparePayload
 } from '@/core/keyring/ports'
-import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
+import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana'
 import { parseSigningSummary } from '@/core/keyring/domain/signing-summary-validation'
 import type {
   SolanaInstructionInterpretation,

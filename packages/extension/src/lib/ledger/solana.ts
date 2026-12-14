@@ -15,9 +15,9 @@ import type {
 } from '@/core/keyring/protocol/ledger-signing'
 import {
   encodeSolanaBase58,
-  parseBase58Bytes
-} from '@/infrastructure/chains/solana/solana-rpc-codecs'
-import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
+  parseBase58Bytes,
+  parseSolanaTransactionEnvelope
+} from '@/infrastructure/chains/solana'
 import {
   getLedgerDeviceName,
   runLedgerAction,

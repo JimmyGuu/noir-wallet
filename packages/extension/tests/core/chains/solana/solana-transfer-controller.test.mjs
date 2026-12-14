@@ -2,7 +2,7 @@ import '../../services/install-extension-test-globals.mjs'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundSolanaTransferController } from '../../../../src/background/network/solana/solana-transfer-controller'
+import { BackgroundSolanaTransferController } from '../../../../src/infrastructure/chains/solana/index.ts'
 import { accountContextTransition } from '../../../../src/background/account/account-context-transition'
 
 const chainId = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
@@ -73,7 +73,8 @@ function setup(context = activeContext) {
     results,
     controller: new BackgroundSolanaTransferController({
       orchestrator,
-      loadActiveContext: async () => context
+      loadActiveContext: async () => context,
+      runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
     })
   }
 }
@@ -179,7 +180,8 @@ test('serializes automatic signed recovery with account network changes', async 
         return { attempted: 1, broadcast: 1, pending: 0, errors: 0 }
       }
     },
-    loadActiveContext: async () => activeContext
+    loadActiveContext: async () => activeContext,
+    runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
   })
   const recovery = controller.recoverSignedTransfers()
   try {

@@ -5,8 +5,10 @@ import {
   type SigningReviewIssue,
   type SolanaTransactionSummary
 } from '@/core/keyring/domain'
-import { parseCanonicalBase64 } from '@/infrastructure/chains/solana/solana-rpc-codecs'
-import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
+import {
+  parseCanonicalBase64,
+  parseSolanaTransactionEnvelope
+} from '@/infrastructure/chains/solana'
 import { canonicalContent } from './signing-adapter-common'
 import type { SolanaTransactionReviewContext } from '@/core/keyring/ports'
 import { interpretSolanaInstruction } from './signing-adapter-solana'

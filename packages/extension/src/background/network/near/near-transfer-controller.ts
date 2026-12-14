@@ -14,7 +14,7 @@ import {
   type ActiveNativeTransferContext,
   type BackgroundNativeTransferReview,
   type NativeTransferControllerOptions
-} from '../shared/native-transfer-controller'
+} from '@/core/chains/native-transfer-controller'
 import { accountContextTransition } from '../../account/account-context-transition'
 
 export interface ActiveNearTransferContext extends ActiveNativeTransferContext {

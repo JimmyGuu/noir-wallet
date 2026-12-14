@@ -1,5 +1,6 @@
 import { createSolanaWalletRuntimeError, type SolanaWalletRuntimeError } from '@/core/chains/solana'
-import { SolanaRpcError, SolanaTransferError } from '@/infrastructure/chains/solana'
+import { SolanaRpcError } from '../solana-rpc-types'
+import { SolanaTransferError } from '../solana-transfer-preparer'
 
 export function mapSolanaWalletRuntimeError(error: unknown): SolanaWalletRuntimeError {
   if (error instanceof SolanaTransferError) {

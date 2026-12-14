@@ -52,7 +52,8 @@ function setup(context = activeContext) {
     calls,
     controller: new BackgroundNearTransferController({
       orchestrator,
-      loadActiveContext: async () => context
+      loadActiveContext: async () => context,
+      runActiveOperation: operation => operation()
     })
   }
 }

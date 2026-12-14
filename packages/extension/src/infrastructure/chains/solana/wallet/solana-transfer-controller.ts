@@ -1,15 +1,17 @@
-import {
-  parseSolanaPublicKey,
-  type PreparedSolanaTransferApproval,
-  type SolanaTransferOrchestrator
-} from '@/infrastructure/chains/solana'
+import type {
+  ActiveNativeTransferContext,
+  BackgroundNativeTransferReview,
+  NativeTransferControllerOptions
+} from '@/core/chains/native-transfer-controller'
 import {
   BackgroundNativeTransferController,
-  projectNativeTransferReview,
-  type ActiveNativeTransferContext,
-  type BackgroundNativeTransferReview,
-  type NativeTransferControllerOptions
-} from '../shared/native-transfer-controller'
+  projectNativeTransferReview
+} from '@/core/chains/native-transfer-controller'
+import { parseSolanaPublicKey } from '../solana-rpc-codecs'
+import type {
+  PreparedSolanaTransferApproval,
+  SolanaTransferOrchestrator
+} from '../solana-transfer-orchestrator'
 
 export type ActiveSolanaTransferContext = ActiveNativeTransferContext
 export type BackgroundSolanaTransferReview = BackgroundNativeTransferReview

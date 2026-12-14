@@ -10,7 +10,6 @@ import {
   type TransactionGraph,
   type TransactionId
 } from '@/core/transactions/domain'
-import { accountContextTransition } from '../../account/account-context-transition'
 
 export interface ActiveNativeTransferContext {
   readonly chainAccount: ChainAccount
@@ -71,6 +70,7 @@ export interface NativeTransferControllerOptions<Context, PrepareInput, Prepared
     clearPendingTransfers(): Promise<number>
   }
   readonly loadActiveContext: () => Promise<Context | null>
+  readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
 }
 
 interface NativeTransferAdapter<Context, PrepareInput, Prepared, Review> {
@@ -122,7 +122,7 @@ export class BackgroundNativeTransferController<
       nearIntentsBindingValue === undefined
         ? undefined
         : parseNearIntentsTransactionBinding(nearIntentsBindingValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       if (!intent.assetId.startsWith(`${context.chainAccount.scope.chainId}/`)) {
         throw new Error(`${this.label} transfer asset does not match the active network`)
@@ -195,7 +195,7 @@ export class BackgroundNativeTransferController<
   }
 
   recoverSignedTransfers(): Promise<NativeTransferRecoveryResult> {
-    return accountContextTransition.runActiveOperation(() =>
+    return this.options.runActiveOperation(() =>
       this.options.orchestrator.resumePendingBroadcasts()
     )
   }
@@ -206,7 +206,7 @@ export class BackgroundNativeTransferController<
     authorize?: (context: Context) => Promise<void>
   ): Promise<Result> {
     const transactionId = parseTransactionId(transactionIdValue)
-    return accountContextTransition.runActiveOperation(async () => {
+    return this.options.runActiveOperation(async () => {
       const context = await this.requireActiveContext()
       if (authorize) await authorize(context)
       return operation({ scope: context.chainAccount.scope, transactionId })

@@ -72,7 +72,10 @@ import { createBackgroundEvmDAppHandler } from '../../dapp/evm/evm-dapp'
 import { EvmDAppOriginRuntime } from '../../dapp/evm/evm-dapp-origin-runtime'
 import { Eip1193ProviderError } from '@/core/dapp/eip1193'
 import { createBackgroundBitcoinDAppHandler } from '../../dapp/bitcoin/bitcoin-dapp'
-import { createBackgroundSolanaDAppHandler } from '../../dapp/solana/solana-dapp'
+import {
+  createBackgroundSolanaDAppHandler,
+  createBackgroundSolanaTransferController
+} from '@/infrastructure/chains/solana'
 import { createBackgroundNearDAppHandler } from '../../dapp/near/near-dapp'
 import { BackgroundMultichainSessionDAppHandler } from '../../dapp/connections/multichain-session-dapp-handler'
 import { readFirstPartyDAppSessionSnapshot } from '../../dapp/connections/first-party-dapp-session'
@@ -93,7 +96,7 @@ import {
 } from './chain-endpoint-settings'
 import type { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { dappManager } from '@/core/dapp/dapp-manager'
-import { createBackgroundSolanaTransferController } from '../solana/solana-transfer'
+import { createChainHostPorts } from './chain-host-ports'
 import { createBackgroundNativeTransactionMonitor } from './native-transaction-monitor'
 import { createBackgroundNearTransferController } from '../near/near-transfer'
 import type { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chrome-token-visibility'
@@ -470,7 +473,11 @@ export class BackgroundMultichainRuntime {
         ? createBackgroundBitcoinTransferController()
         : null
     this.solanaTransferController = solanaOperationsEnabled
-      ? createBackgroundSolanaTransferController(this.deps.protocolCatalog.assets, settings)
+      ? createBackgroundSolanaTransferController(
+          this.deps.protocolCatalog.assets,
+          settings,
+          createChainHostPorts()
+        )
       : null
     this.rheaSwapSolanaCoordinator =
       solanaOperationsEnabled && this.deps.rheaSwapService
@@ -534,7 +541,7 @@ export class BackgroundMultichainRuntime {
       bitcoinRpcUrl
     )
     this.solanaDAppHandler = solanaOperationsEnabled
-      ? createBackgroundSolanaDAppHandler(settings)
+      ? createBackgroundSolanaDAppHandler(settings, createChainHostPorts())
       : null
     this.nearDAppHandler = nearOperationsEnabled ? createBackgroundNearDAppHandler(settings) : null
     const solanaScope = solanaOperationsEnabled

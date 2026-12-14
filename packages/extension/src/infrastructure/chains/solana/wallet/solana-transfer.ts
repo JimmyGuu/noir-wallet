@@ -1,33 +1,27 @@
 import { resolveKeyDomain } from '@/core/accounts/application'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { resolveSolanaRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
-import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import type { ChainHostPorts } from '@/core/chains/module'
 import {
   createAssetRegistry,
   createInitialProductChainRegistry,
   getBundledInitialProductAssetDefinitions,
   type AssetDefinitionInput
 } from '@/core/chains/registry'
-import {
-  ChromeSessionSolanaPendingTransferStore,
-  createConfiguredSolanaRpcClient,
-  SolanaTransferOrchestrator
-} from '@/infrastructure/chains/solana'
-import { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
+import { resolveSolanaRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
+import type { KeyDomainSource } from '@/core/keyring/domain'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import type { TransactionAccountScope } from '@/core/transactions/domain'
+import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
+import { createConfiguredSolanaRpcClient } from '../solana-configured-rpc-client'
+import { ChromeSessionSolanaPendingTransferStore } from '../solana-pending-transfer-store'
+import { SolanaTransferOrchestrator } from '../solana-transfer-orchestrator'
 import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { isStoredAccountNetworkEnabledForSource } from '@/lib/wallet-metadata-storage'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
-import { credentialSession } from '@/background/wallet/session/credential-session'
-import { solanaLedgerSigningBridge } from '@/background/hardware/ledger-signing-bridge'
-import { SOLANA_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
-import { reportBackgroundSendBroadcast } from '@/background/platform/analytics/send-broadcast'
-import {
-  isSelectedTransferScope,
-  requireSelectedTransferNetwork
-} from '../../account/transfer-account-network-selection'
 import {
   BackgroundSolanaTransferController,
   type ActiveSolanaTransferContext
@@ -37,6 +31,68 @@ type SolanaTransferStorageRepository = Pick<
   StorageV2ReadRepository,
   'getActivePointer' | 'getSnapshot'
 >
+
+interface TransferAccountContext {
+  readonly chainAccount: {
+    readonly scope: {
+      readonly keyDomainId: string
+      readonly accountId: string
+      readonly chainId: string
+    }
+  }
+  readonly keyDomainSource: KeyDomainSource
+}
+
+async function requireSelectedTransferNetwork<Context extends TransferAccountContext>(
+  context: Context | null,
+  family: AccountNetworkFamily
+): Promise<Context | null> {
+  if (!context) return null
+  const { keyDomainId, accountId } = context.chainAccount.scope
+  if (
+    !(await isStoredAccountNetworkEnabledForSource(
+      context.keyDomainSource,
+      keyDomainId,
+      accountId,
+      DEFAULT_NETWORK,
+      family,
+      context.chainAccount.scope.chainId
+    ))
+  ) {
+    throw new Error('The active Account has not enabled this network')
+  }
+  return context
+}
+
+async function isSelectedTransferScope(
+  repository: SolanaTransferStorageRepository,
+  scope: TransactionAccountScope,
+  family: AccountNetworkFamily
+): Promise<boolean> {
+  const pointer = await repository.getActivePointer()
+  if (!pointer) return false
+  const snapshot = await repository.getSnapshot(pointer.generationId)
+  if (!snapshot) return false
+  if (
+    snapshot.manifest.status !== 'verified' ||
+    snapshot.manifest.generationId !== pointer.generationId ||
+    snapshot.manifest.sourceFingerprint !== pointer.sourceFingerprint
+  ) {
+    throw new Error('Active Storage V2 generation does not match its pointer')
+  }
+  const account = snapshot.accounts.find(
+    item => item.keyDomainId === scope.keyDomainId && item.id === scope.accountId
+  )
+  if (!account) return false
+  const source = resolveKeyDomain(snapshot.keyDomains, scope.keyDomainId).source
+  return isStoredAccountNetworkEnabledForSource(
+    source,
+    scope.keyDomainId,
+    scope.accountId,
+    DEFAULT_NETWORK,
+    family
+  )
+}
 
 export async function loadActiveSolanaTransferContext(
   repository: SolanaTransferStorageRepository,
@@ -69,7 +125,8 @@ export async function loadActiveSolanaTransferContext(
 
 export function createBackgroundSolanaTransferController(
   protocolAssets: readonly AssetDefinitionInput[] = [],
-  endpointSettings?: ChainEndpointSettings
+  endpointSettings: ChainEndpointSettings | undefined,
+  ports: ChainHostPorts
 ): BackgroundSolanaTransferController {
   const network = resolveSolanaRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
   const storageRepository = new IndexedDbStorageV2Repository()
@@ -81,19 +138,15 @@ export function createBackgroundSolanaTransferController(
   const orchestrator = new SolanaTransferOrchestrator({
     repository: new IndexedDbTransactionRepository(),
     pendingStore: new ChromeSessionSolanaPendingTransferStore(),
-    signer: new SolanaMultichainSigningClient({
-      credentials: credentialSession,
-      ledger: solanaLedgerSigningBridge
-    }),
+    signer: ports.createSolanaSigner(),
     rpc: createConfiguredSolanaRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl }),
     assets,
     canBroadcastSigned: scope => isSelectedTransferScope(storageRepository, scope, 'solana'),
-    onPendingBroadcast: () =>
-      chrome.alarms.create(SOLANA_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 }),
+    onPendingBroadcast: () => ports.scheduleSolanaMonitorAlarm({ delayInMinutes: 0.1 }),
     onMonitoringRequired: (graph, recovered) => {
       if (recovered || graph.root.intent?.protocol?.provider === 'rhea-cross-chain-dex')
-        reportBackgroundSendBroadcast(graph)
-      return chrome.alarms.create(SOLANA_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 })
+        ports.reportSendBroadcast(graph)
+      return ports.scheduleSolanaMonitorAlarm({ delayInMinutes: 0.1 })
     }
   })
   return new BackgroundSolanaTransferController({
@@ -102,13 +155,7 @@ export function createBackgroundSolanaTransferController(
       requireSelectedTransferNetwork(
         await loadActiveSolanaTransferContext(storageRepository, network.chainId),
         'solana'
-      )
+      ),
+    runActiveOperation: operation => ports.runActiveOperation(operation)
   })
 }
-
-export { BackgroundSolanaTransferController } from './solana-transfer-controller'
-export type {
-  ActiveSolanaTransferContext,
-  BackgroundSolanaTransferControllerOptions,
-  BackgroundSolanaTransferReview
-} from './solana-transfer-controller'

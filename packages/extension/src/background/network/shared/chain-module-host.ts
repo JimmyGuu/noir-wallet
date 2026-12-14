@@ -63,13 +63,33 @@ export type ChainModuleDispatch =
   | { readonly handled: false }
   | { readonly handled: true; readonly result: unknown }
 
+function unavailableChainHostPorts(): ChainHostPorts {
+  const unavailable = (): never => {
+    throw new Error('Chain host ports are unavailable')
+  }
+  return {
+    readSolanaTransferController: unavailable,
+    readSolanaDappHandler: unavailable,
+    readChainEndpointSettings: unavailable,
+    trackEvent: unavailable,
+    hasUnlockSession: unavailable,
+    runActiveOperation: unavailable,
+    requestExternalApproval: unavailable,
+    createSolanaSigner: unavailable,
+    createSolanaNativeDapp: unavailable,
+    scheduleSolanaMonitorAlarm: unavailable,
+    clearSolanaMonitorAlarm: unavailable,
+    reportSendBroadcast: unavailable
+  }
+}
+
 export function createChainModuleHost(input: {
   readonly modules?: Readonly<Record<string, ChainModuleHostModule>>
   readonly enabledFlags: readonly string[]
   readonly ports?: ChainHostPorts
 }): ChainModuleHost {
   const enabled = new Set(input.enabledFlags)
-  const ports = input.ports ?? {}
+  const ports = input.ports ?? unavailableChainHostPorts()
   const source: Readonly<Record<string, ChainModuleHostModule>> = input.modules ?? CHAIN_MODULES
   const modules = Object.values(source).filter(module => enabled.has(module.featureFlag))
   const walletHandlers = new Map<string, ChainWalletHandler>()

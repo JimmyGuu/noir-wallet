@@ -1,3 +1,4 @@
+import { accountContextTransition } from '@/background/account/account-context-transition'
 import { resolveKeyDomain } from '@/core/accounts/application'
 import { readStoredNearImplicitAddress, resolveNearTransferSigner } from '@/core/chains/near'
 import { parseAccountIndex } from '@/core/accounts/domain/account'
@@ -144,7 +145,8 @@ export function createBackgroundNearTransferController(
       requireSelectedTransferNetwork(
         await loadActiveNearTransferContext(storageRepository, network.chainId),
         'near'
-      )
+      ),
+    runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
   })
 }
 

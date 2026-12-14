@@ -1,13 +1,132 @@
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
+import type { ChainId } from '@/core/chains/domain'
 import type { ChainFamily } from '@/core/chains/registry/capabilities'
+import type { ActiveNativeTransferContext } from '@/core/chains/native-transfer-controller'
 import type { PortfolioSourceSnapshot } from '@/core/portfolio'
+import type {
+  DAppSessionAccountProposal,
+  DAppSessionAccountSelection
+} from '@/core/dapp/dapp-session-accounts'
+import type {
+  NativeTransferDAppRuntimeMethod,
+  SolanaDAppRuntimeMethod
+} from '@/core/dapp/native-transfer-provider'
+import type { KeyDomainId } from '@/core/keyring/domain'
+import type { PreparedSigningCommand, SigningCommandId, SigningResult } from '@/core/keyring/ports'
+import type { TransactionGraph } from '@/core/transactions/domain'
+import type { AnalyticsEventName } from '@/lib/analytics/constants'
+import type { TrackOptions } from '@/lib/analytics/types'
+import type { StorageV2ReadRepository } from '@/ports/repositories'
 
 export type ChainModuleFamily = Exclude<ChainFamily, 'tron'>
 
 export type ChainDappNamespace = 'bitcoin' | 'evm' | 'near' | 'solana'
 
+export interface ChainSolanaTransferController {
+  prepare(intent: unknown, nearIntentsBinding?: unknown): Promise<unknown>
+  getPendingApproval(transactionId: string): Promise<unknown>
+  approve(transactionId: string, payloadFingerprint: string): Promise<unknown>
+  reject(transactionId: string): Promise<unknown>
+  resumeBroadcast(transactionId: string): Promise<unknown>
+  recoverSignedTransfers(): Promise<{
+    readonly attempted: number
+    readonly broadcast: number
+    readonly pending: number
+    readonly errors: number
+  }>
+}
+
+export interface ChainSolanaDappHandler {
+  request(
+    request: {
+      readonly method: SolanaDAppRuntimeMethod
+      readonly params?: readonly unknown[]
+    },
+    origin: string,
+    tab: {
+      readonly title?: string
+      readonly favIconUrl?: string
+      readonly pageUrl?: string
+    }
+  ): Promise<unknown>
+}
+
+export interface ChainSolanaSigner {
+  prepare(
+    keyDomainId: KeyDomainId,
+    payload:
+      | {
+          readonly kind: 'solana-transaction'
+          readonly chainId: ChainId
+          readonly accountIndex: number
+          readonly transaction: string
+        }
+      | {
+          readonly kind: 'solana-message'
+          readonly chainId: ChainId
+          readonly accountIndex: number
+          readonly message: Uint8Array
+        },
+    signal?: AbortSignal
+  ): Promise<PreparedSigningCommand>
+  confirm(
+    keyDomainId: KeyDomainId,
+    commandId: SigningCommandId,
+    signal?: AbortSignal,
+    origin?: string
+  ): Promise<SigningResult>
+  cancel(keyDomainId: KeyDomainId, commandId: SigningCommandId, signal?: AbortSignal): Promise<void>
+}
+
+export interface ChainSolanaNativeDapp {
+  request(
+    request: {
+      readonly method: NativeTransferDAppRuntimeMethod
+      readonly params?: readonly unknown[]
+    },
+    origin: string,
+    tab: {
+      readonly title?: string
+      readonly favIconUrl?: string
+      readonly pageUrl?: string
+    }
+  ): Promise<unknown>
+  notifyAccountsChanged(origin?: string): Promise<void>
+  prepareSessionAccountSelection(origin: string): Promise<DAppSessionAccountProposal>
+  resolveSessionAccountSelection(
+    proposal: DAppSessionAccountProposal,
+    selectedIds: readonly string[]
+  ): Promise<DAppSessionAccountSelection>
+  getSessionAccounts(origin: string): Promise<readonly string[]>
+}
+
+export interface ChainSolanaNativeDappInput {
+  readonly chainId: string
+  readonly chainName: string
+  readonly repository: Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
+  readonly loadActiveContext: () => Promise<ActiveNativeTransferContext | null>
+}
+
 export interface ChainHostPorts {
-  readonly [name: string]: unknown
+  readSolanaTransferController(): ChainSolanaTransferController | null
+  readSolanaDappHandler(): ChainSolanaDappHandler | null
+  readChainEndpointSettings(): unknown
+  trackEvent(name: AnalyticsEventName, options?: TrackOptions): void
+  hasUnlockSession(): Promise<boolean>
+  runActiveOperation<T>(operation: () => Promise<T>): Promise<T>
+  requestExternalApproval(
+    origin: string,
+    action: string,
+    data?: unknown
+  ): Promise<{ readonly approved: boolean; readonly requestId: string }>
+  createSolanaSigner(rpc?: unknown): ChainSolanaSigner
+  createSolanaNativeDapp(input: ChainSolanaNativeDappInput): ChainSolanaNativeDapp
+  scheduleSolanaMonitorAlarm(options: {
+    readonly delayInMinutes?: number
+    readonly when?: number
+  }): Promise<void>
+  clearSolanaMonitorAlarm(): Promise<void>
+  reportSendBroadcast(graph: TransactionGraph): void
 }
 
 export interface ChainWalletRouteSpec {
