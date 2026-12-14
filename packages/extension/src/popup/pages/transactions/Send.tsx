@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { MARKET_ASSETS } from '@/config/asset-market-assets'
 import { Icon } from '@iconify/react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -164,6 +165,7 @@ function AssetSelection({
   onSelect: (asset: SendAsset) => void
   onRetry: (chainId?: string) => Promise<void>
 }) {
+  const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const zcashFundingLabels = useZcashFundingLabels()
   const deferredQuery = useDeferredValue(query)
@@ -198,7 +200,7 @@ function AssetSelection({
     return (
       <div className="flex h-full min-h-0 flex-col pt-2">
         {loadingAdditional ? (
-          <ListSkeleton label="Loading tokens" className="py-2" />
+          <ListSkeleton label={t('send.loadingTokens')} className="py-2" />
         ) : (
           <TransactionNotice
             message="Unable to load tokens."
@@ -244,7 +246,7 @@ function AssetSelection({
                 chainId: selectedNetwork.startsWith('eip155:') ? selectedNetwork : null,
                 onAdded: async () => {
                   await onRetry()
-                  return 'Added to wallet'
+                  return t('send.addedToWallet')
                 }
               }
             : undefined
@@ -257,7 +259,10 @@ function AssetSelection({
               key: row.key,
               symbol: 'ZEC',
               symbolSuffix: <ZcashFundingBadge source={row.source} />,
-              ariaLabel: `Send ${zcashFundingLabels[row.source]} ZEC on ${networkName}`,
+              ariaLabel: t('send.sendZec', {
+                source: zcashFundingLabels[row.source],
+                network: networkName
+              }),
               subtitle: networkName,
               icon: (
                 <TokenIcon
@@ -287,10 +292,13 @@ function AssetSelection({
             symbol: metadata.symbol,
             symbolSuffix: customToken ? (
               <span className="shrink-0 rounded bg-white/8 px-1.5 py-0.5 text-[9px] text-muted">
-                Custom
+                {t('send.customToken')}
               </span>
             ) : undefined,
-            ariaLabel: `Send ${metadata.symbol}${customToken ? ' custom Token' : ''} on ${networkName}`,
+            ariaLabel: t(customToken ? 'send.sendCustomAsset' : 'send.sendAsset', {
+              symbol: metadata.symbol,
+              network: networkName
+            }),
             subtitle: `${networkName}${customToken ? ` · ${formatSortAddress(asset.reference)}` : ''}`,
             icon: (
               <TokenIcon
@@ -320,14 +328,14 @@ function AssetSelection({
           if (row.kind === 'zcash') onSelectZcash(row.source)
           else onSelect(row.entry)
         }}
-        emptyMessage="No assets found"
+        emptyMessage={t('send.noAssets')}
         loading={loadingAdditional}
         afterRows={
           <>
             {loadingAdditional && (
               <div
                 role="status"
-                aria-label="Loading additional networks"
+                aria-label={t('send.loadNetworks')}
                 className="flex animate-pulse items-center gap-3 py-3"
               >
                 <div className="size-10 rounded-full bg-card" />
@@ -379,13 +387,14 @@ function ZcashSendForm({
   const transfer = useZcashTransfer({ ...options, active })
   const zcashFundingLabels = useZcashFundingLabels()
   const { funding, recipient, memoField, route, action } = transfer
+  const { t } = useTranslation()
   const [destinationPickerOpen, setDestinationPickerOpen] = useState(false)
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
   const closeAssetPicker = () => setAssetPickerOpen(false)
   const receivers = funding.receivers ?? []
   const receiverControl = receivers.length > 1 && (
     <label className="mt-3 flex min-w-0 items-center gap-2 text-xs text-wallet-field-label">
-      <span className="shrink-0">Send from</span>
+      <span className="shrink-0">{t('send.sendFrom')}</span>
       <select
         className="h-9 min-w-0 flex-1 truncate rounded-lg border border-white/10 bg-wallet-surface px-2 text-foreground"
         value={funding.selectedReceiver}
@@ -421,7 +430,7 @@ function ZcashSendForm({
 
   const selectRecipient = async () => {
     await openModal<string>({
-      title: 'Select Recipient',
+      title: t('send.selectRecipient'),
       showCloseButton: true,
       scroll: 'body',
       fixedHeight: true,
@@ -456,7 +465,7 @@ function ZcashSendForm({
                 disabled={funding.disabled}
               />
             ) : (
-              'Send'
+              t('common.send')
             )
           }
           showBack
@@ -475,7 +484,7 @@ function ZcashSendForm({
               id: 'zcash-send-recipient',
               value: recipient.address,
               onChange: recipient.setRecipient,
-              placeholder: 'Recipient address',
+              placeholder: t('send.recipientAddress'),
               invalid: Boolean(recipient.fundingError || recipientError),
               onSelectRecipient: selectRecipient,
               network: {
@@ -501,7 +510,7 @@ function ZcashSendForm({
                   {recipient.znsInput && recipient.zns.loading && (
                     <div
                       role="status"
-                      aria-label="Resolving name"
+                      aria-label={t('send.resolvingName')}
                       className="mt-1.5 px-1 text-muted"
                     >
                       <Icon
@@ -524,7 +533,7 @@ function ZcashSendForm({
             },
             amount: {
               testId: 'zcash-amount-card',
-              ariaLabel: 'ZEC amount',
+              ariaLabel: t('send.assetAmount', { symbol: 'ZEC' }),
               ...transfer.amountField,
               notice: transfer.amountError
                 ? { message: transfer.amountError, tone: 'warning' }
@@ -551,7 +560,10 @@ function ZcashSendForm({
               onSelectAsset:
                 renderAssets || receiverControl ? () => setAssetPickerOpen(true) : undefined,
               disabled: funding.disabled,
-              ariaLabel: `Select send asset, ${zcashFundingLabels[funding.source]} ZEC on ${transfer.networkName}`
+              ariaLabel: t('send.selectZecSource', {
+                source: zcashFundingLabels[funding.source],
+                network: transfer.networkName
+              })
             },
             balance: { value: transfer.balance },
             maximum: transfer.maximum
@@ -560,7 +572,15 @@ function ZcashSendForm({
           footer={
             <>
               <ZcashTransferSyncStatus progress={transfer.sync.progress} />
-              <SendFormActions {...action} privacy={transfer.privacy} />
+              <SendFormActions
+                {...action}
+                privacy={
+                  transfer.privacy && {
+                    ...transfer.privacy,
+                    label: t('send.sendPrivately')
+                  }
+                }
+              />
             </>
           }
         >
@@ -571,14 +591,14 @@ function ZcashSendForm({
         </SendFormSlot>
       ) : (
         <div className="flex-1 flex items-center justify-center px-5">
-          <p className="text-muted text-center">No account available</p>
+          <p className="text-muted text-center">{t('send.noAccount')}</p>
         </div>
       )}
       {assetPickerOpen && transfer.available && (
         <TokenSelectorDialog
           open
           onOpenChange={open => !open && closeAssetPicker()}
-          title={renderAssets ? 'Select Token' : 'Send from'}
+          title={renderAssets ? undefined : t('send.sendFrom')}
         >
           {renderAssets
             ? renderAssets(receiverControl, closeAssetPicker, funding.onSelect)
@@ -835,6 +855,7 @@ function SendAssetFlow() {
               : null
         }
   const shieldActive = currentSession.source === 'shield'
+  const { t } = useTranslation()
   const initialShieldPicker =
     shieldActive &&
     requestedSourceMode === 'shield' &&
@@ -1786,7 +1807,7 @@ function SendAssetFlow() {
       )}
       {!shieldActive && preparingRequestedAsset && (
         <div className="page-content !px-4 pt-4">
-          <ListSkeleton label="Loading asset" />
+          <ListSkeleton label={t('send.loadingAsset')} />
         </div>
       )}
     </>

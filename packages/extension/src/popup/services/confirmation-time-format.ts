@@ -1,3 +1,5 @@
+import { english, type Translator } from '@/i18n/translator'
+
 export function formatIntentsConfirmationTime(
   seconds: number | undefined,
   maximumMinutes = 5
@@ -10,7 +12,8 @@ export function formatIntentsConfirmationTime(
 }
 
 export function formatConfirmationTime(
-  estimate: { readonly minimumSeconds: number; readonly maximumSeconds: number } | null
+  estimate: { readonly minimumSeconds: number; readonly maximumSeconds: number } | null,
+  t: Translator = english
 ): string {
   if (!estimate) return '—'
   const { minimumSeconds, maximumSeconds } = estimate
@@ -21,9 +24,10 @@ export function formatConfirmationTime(
     maximumSeconds < minimumSeconds
   )
     return '—'
-  if (maximumSeconds < 1) return '<1 sec'
+  if (maximumSeconds < 1) return t('send.seconds', { value: '<1' })
   const divisor = maximumSeconds < 60 ? 1 : 60
   const minimum = Math.max(1, Math.ceil(minimumSeconds / divisor))
   const maximum = Math.max(minimum, Math.ceil(maximumSeconds / divisor))
-  return `~${minimum === maximum ? minimum : `${minimum}–${maximum}`} ${divisor === 1 ? 'sec' : 'min'}`
+  const value = minimum === maximum ? `~${minimum}` : `~${minimum}–${maximum}`
+  return t(divisor === 1 ? 'send.seconds' : 'send.minutes', { value })
 }

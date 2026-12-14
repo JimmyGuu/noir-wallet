@@ -6,9 +6,15 @@ interface CopyToastProps {
   show: boolean
   message?: string
   error?: boolean
+  errorMessage?: string
 }
 
-export function CopyToast({ show, message = 'Copied', error = true }: CopyToastProps) {
+export function CopyToast({
+  show,
+  message = 'Copied',
+  error = true,
+  errorMessage = 'Could not copy'
+}: CopyToastProps) {
   if (!show) return null
 
   return createPortal(
@@ -23,7 +29,7 @@ export function CopyToast({ show, message = 'Copied', error = true }: CopyToastP
           height={16}
           className={error ? 'text-destructive' : 'text-primary'}
         />
-        <span className="text-sm font-medium">{error ? 'Could not copy' : message}</span>
+        <span className="text-sm font-medium">{error ? errorMessage : message}</span>
       </div>
     </div>,
     document.body
