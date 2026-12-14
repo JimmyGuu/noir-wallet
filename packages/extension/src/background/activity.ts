@@ -241,14 +241,28 @@ function isNearRpcHistoryItem(item: ActivityItem): boolean {
   )
 }
 
-function retainedAfterNearRpcRefresh(
+function nearRpcTransactionHashes(item: ActivityItem): readonly string[] {
+  return item.segments.flatMap(segment => {
+    const hash = segment.evidence?.transactionHash
+    return segment.target.kind === 'onchain' && segment.target.chainId.startsWith('near:') && hash
+      ? [hash]
+      : []
+  })
+}
+
+export function retainedAfterNearRpcRefresh(
   items: readonly ActivityItem[],
-  refreshedMode: 'main' | 'private'
+  refreshedMode: 'main' | 'private',
+  freshItems: readonly ActivityItem[]
 ): readonly ActivityItem[] {
+  const freshHashes = new Set(freshItems.flatMap(nearRpcTransactionHashes))
   return items.filter(item => {
     if (!isNearRpcHistoryItem(item)) return true
     const isPrivate = item.accountMode === 'private'
-    return refreshedMode === 'private' ? !isPrivate : isPrivate
+    const inRefreshedMode = refreshedMode === 'private' ? isPrivate : !isPrivate
+    if (!inRefreshedMode) return true
+    if (freshItems.length === 0) return false
+    return !nearRpcTransactionHashes(item).some(hash => freshHashes.has(hash))
   })
 }
 
@@ -673,7 +687,7 @@ export function createBackgroundActivityCoordinator(
     try {
       const mainItems = await nearHistory.readAddressActivity({ scope, address })
       onHistoryRead?.(scope, nearNetwork.chainId, 'main')
-      let retained = retainedAfterNearRpcRefresh(fallbackItems, 'main')
+      let retained = retainedAfterNearRpcRefresh(fallbackItems, 'main', mainItems)
       let privateItems: readonly ActivityItem[] = []
       if (privateAddress) {
         try {
@@ -681,7 +695,7 @@ export function createBackgroundActivityCoordinator(
             await nearHistory.readAddressActivity({ scope, address: privateAddress })
           )
           onHistoryRead?.(scope, nearNetwork.chainId, 'private')
-          retained = retainedAfterNearRpcRefresh(retained, 'private')
+          retained = retainedAfterNearRpcRefresh(retained, 'private', privateItems)
         } catch (error) {
           logger.warn(
             `NEAR private activity refresh failed: ${error instanceof Error ? error.name : 'UnknownError'}`,
