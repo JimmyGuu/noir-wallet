@@ -804,6 +804,29 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
       })
     ).toMatchObject({ ok: false, error: { code: 'SIGNING_COMMAND_NOT_FOUND' } })
 
+    const provisioned = await popup.evaluate(input => chrome.runtime.sendMessage(input), {
+      type: 'PROVISION_PRIMARY_SOFTWARE_WALLET',
+      mode: 'import',
+      mnemonic: MNEMONIC,
+      password: PASSWORD,
+      accountName: 'Dual lock',
+      selectedNetworkFamilies: ['zcash'],
+      birthdayHeight: 3_000_000
+    })
+    expect(provisioned).toMatchObject({ success: true, walletId: expect.any(String) })
+    const zcashWalletId = provisioned.walletId
+    expect(
+      await executeZcashRpc<number[]>(popup, 'wallet.getAccountIds', {
+        walletId: zcashWalletId
+      })
+    ).toEqual({ result: [expect.any(Number)] })
+    expect(
+      await executeZcashRpc<boolean>(popup, 'wallet.persistDb', {
+        walletId: zcashWalletId,
+        key: `mainnet_${zcashWalletId}`
+      })
+    ).toEqual({ result: true })
+
     expectSuccess(await execute(popup, 'credential.unlock', { vault, password: PASSWORD }))
     const lockedSigning = expectSuccess(
       await execute<PreparedSigningValue>(popup, 'signing.prepare', {
@@ -813,36 +836,6 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         message
       })
     )
-
-    const zcashWalletId = `dual-lock-${crypto.randomUUID()}`
-    const zcashDbKey = `mainnet_${zcashWalletId}`
-    expect(
-      await executeZcashRpc<boolean | 'empty'>(popup, 'init', {
-        walletId: zcashWalletId,
-        network: 'mainnet',
-        lightwalletdUrl: 'https://zcash-wallet-grpc-self.deltarpc.com',
-        dbKey: zcashDbKey
-      })
-    ).toEqual({ result: expect.anything() })
-    expect(
-      await executeZcashRpc<number>(popup, 'wallet.createAccount', {
-        walletId: zcashWalletId,
-        seedPhrase: MNEMONIC,
-        accountIndex: 0,
-        birthdayHeight: 3_000_000
-      })
-    ).toEqual({ result: expect.any(Number) })
-    expect(
-      await executeZcashRpc<number[]>(popup, 'wallet.getAccountIds', {
-        walletId: zcashWalletId
-      })
-    ).toEqual({ result: [expect.any(Number)] })
-    expect(
-      await executeZcashRpc<boolean>(popup, 'wallet.persistDb', {
-        walletId: zcashWalletId,
-        key: zcashDbKey
-      })
-    ).toEqual({ result: true })
 
     await expect(
       popup.evaluate(() => chrome.runtime.sendMessage({ type: 'WALLET_LOCKED' }))
