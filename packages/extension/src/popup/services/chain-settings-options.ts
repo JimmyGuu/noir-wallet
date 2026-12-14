@@ -25,7 +25,7 @@ import {
   resolveBitcoinRpcEndpointOptions,
   resolveNearRpcEndpointOptions,
   resolveSolanaRpcEndpointOptions
-} from '@/infrastructure/chains/shared/managed-rpc-endpoints'
+} from '@/infrastructure/chains/shared'
 import { getBitcoinChainId, getZcashChainId } from '@/core/chains/registry'
 import type { RpcEndpointGroup } from '@/config/rpc-endpoints'
 

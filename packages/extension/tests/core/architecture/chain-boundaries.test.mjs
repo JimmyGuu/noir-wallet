@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 const ts = createRequire(import.meta.url)('typescript')
 const repoRoot = path.resolve(fileURLToPath(new URL('../../../../..', import.meta.url)))
 const srcRoot = path.join(repoRoot, 'packages/extension/src')
-const baselineDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'chain-boundary-baseline')
 const suffixes = ['', '.ts', '.tsx', '.js', '/index.ts', '/index.tsx', '/index.js']
 const families = ['bitcoin', 'evm', 'near', 'solana', 'zcash']
 const buckets = [...families, 'shared']
@@ -182,7 +181,7 @@ function classify(sourceAbs, specifier) {
   return null
 }
 
-export function collectBoundaryBaselines() {
+export function collectBoundaryViolations() {
   if (!existsSync(path.join(srcRoot, 'background/runtime/all-routes.ts'))) {
     throw new Error(`Repo root is not the extension workspace: ${repoRoot}`)
   }
@@ -200,31 +199,16 @@ export function collectBoundaryBaselines() {
   }
   return {
     scanned: files.length,
-    baselines: Object.fromEntries(buckets.map(name => [name, [...grouped[name]].sort()]))
+    violations: Object.fromEntries(buckets.map(name => [name, [...grouped[name]].sort()]))
   }
 }
 
-const collected = collectBoundaryBaselines()
+const collected = collectBoundaryViolations()
 
 for (const name of buckets) {
-  test(`chain boundary baseline ${name}`, () => {
+  test(`chain boundary ${name}`, () => {
     assert.ok(collected.scanned > 0, 'scanned no source files')
-    const baseline = JSON.parse(readFileSync(path.join(baselineDir, `${name}.json`), 'utf8'))
-    assert.ok(Array.isArray(baseline), `${name}.json must be an array of strings`)
-    assert.ok(
-      baseline.every(line => typeof line === 'string'),
-      `${name}.json must be an array of strings`
-    )
-    assert.deepEqual(baseline, [...baseline].sort(), `${name}.json entries must be sorted`)
-    assert.equal(new Set(baseline).size, baseline.length, `${name}.json has duplicate entries`)
-    const actual = collected.baselines[name]
-    const problems = []
-    for (const line of actual) {
-      if (!baseline.includes(line)) problems.push(`baseline is missing ${line}`)
-    }
-    for (const line of baseline) {
-      if (!actual.includes(line)) problems.push(`baseline entry is no longer a violation: ${line}`)
-    }
-    assert.deepEqual(actual, baseline, problems.join('\n'))
+    const actual = collected.violations[name]
+    assert.deepEqual(actual, [], actual.join('\n'))
   })
 }

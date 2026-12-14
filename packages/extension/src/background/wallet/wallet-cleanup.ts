@@ -27,10 +27,7 @@ import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
-import {
-  deleteHistoryCache,
-  deleteHistoryCacheByAccountScope
-} from '@/infrastructure/chains/evm/evm-activity-history-cache'
+import { deleteHistoryCache, deleteHistoryCacheByAccountScope } from '@/infrastructure/chains/evm'
 import { rehydrateAccountDataStore, useAccountDataStore } from '@/store/account-data-store'
 import { flushWalletStore, rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import {

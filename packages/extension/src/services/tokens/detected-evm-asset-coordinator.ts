@@ -3,14 +3,14 @@ import {
   createDetectedEvmAssetRecord,
   type DetectedEvmAssetRecord
 } from '@/core/chains/user-assets'
-import { readErc20Metadata } from '@/infrastructure/chains/evm/evm-erc20-metadata-reader'
-import type { EvmContractRpc } from '@/infrastructure/chains/evm/evm-rpc-client'
-import type { ChromeDetectedEvmAssetCatalogRepository } from '@/infrastructure/chains/evm/chrome-detected-evm-asset-catalog'
-import type {
-  DetectedEvmTokenCandidate,
-  EvmTokenDiscoverySource
-} from '@/infrastructure/chains/evm/evm-token-discovery-client'
-import type { EvmTokenDiscoverySchedule } from '@/infrastructure/chains/evm/evm-token-discovery-schedule'
+import {
+  readErc20Metadata,
+  type ChromeDetectedEvmAssetCatalogRepository,
+  type DetectedEvmTokenCandidate,
+  type EvmContractRpc,
+  type EvmTokenDiscoverySchedule,
+  type EvmTokenDiscoverySource
+} from '@/infrastructure/chains/evm'
 
 const METADATA_CONCURRENCY = 3
 

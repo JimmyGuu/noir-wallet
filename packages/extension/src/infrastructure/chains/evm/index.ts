@@ -305,3 +305,20 @@ export {
   type EvmTransactionLocation,
   type EvmTransactionRpc
 } from './evm-rpc-client'
+export { hasObservedEvmReceipt } from './evm-indexed-activity'
+export {
+  deleteHistoryCache,
+  deleteHistoryCacheByAccountScope,
+  listEvmHistoryCacheByScope
+} from './evm-activity-history-cache'
+export { BASE_ACROSS_CHAIN_ID, createBaseAcrossReceiptHistory } from './evm-base-across-receipts'
+export {
+  formatSpendingCap,
+  parseSpendingCapInput,
+  unlimitedSpendingCapRaw
+} from './erc20-approve-amount'
+export { decodeErc20CalldataRequest } from './evm-contract-call-classification'
+export { decodeEvmPermitReview } from './evm-permit-review'
+export { evmTypedDataJsonForDigest } from './evm-typed-data-copy'
+export { EvmTokenDiscoverySchedule } from './evm-token-discovery-schedule'
+export { resolvePreferredEvmPortfolioRpc } from './evm-portfolio-batch'

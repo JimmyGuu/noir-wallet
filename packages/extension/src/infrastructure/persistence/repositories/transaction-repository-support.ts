@@ -2,7 +2,7 @@ import { parseAccountId, type AccountId } from '@/core/accounts/domain'
 import type { ChainId } from '@/core/chains/domain'
 import { parseChainId } from '@/core/chains/registry'
 import { parseKeyDomainId, type KeyDomainId } from '@/core/keyring/domain'
-import { parsePreparedEvmTransfer } from '@/infrastructure/chains/evm/evm-transaction-builder'
+import { parsePreparedEvmTransfer } from '@/infrastructure/chains/evm'
 import {
   TRANSACTION_LIFECYCLE_STATUSES,
   applyTransactionSegmentEvent,

@@ -49,3 +49,23 @@ EVM adapters implement transaction, personal-message, and EIP-712 signing. Bitco
 Main-mode Swap uses the same Ledger transaction adapters and supports EVM ERC-20 approvals and Mainnet RHEA EIP-712 orders. An ERC-20 approval is recorded as a separate transaction; return to Swap for a fresh quote after it confirms. Persisted signed EVM orders can retry submission after a restart without signing again, including after quote expiry. See [NEAR Confidential Shield](operations/private-defi-development.md) for hardware EVM Shield workflows. Lending requires a software account.
 
 These implementation paths require physical-device acceptance before being described as delivered hardware support. USB/Bluetooth exports, four-chain Testnet transactions and dApp signatures, refusal/disconnection, and the Zcash PCZT regression have not been verified on a physical Ledger.
+
+## Fix or add a chain
+
+Fix one chain in `packages/extension/src/infrastructure/chains/{family}/` and `packages/extension/tests/core/chains/{family}/`. Import that chain from outside `packages/extension/src/infrastructure/chains/` through `@/infrastructure/chains/{family}`. Import shared chain helpers through `@/infrastructure/chains/shared`.
+
+Add a chain module by completing each step.
+
+1. Add `packages/extension/src/infrastructure/chains/{family}/` and register it on `CHAIN_MODULES` in `packages/extension/src/infrastructure/chains/index.ts`.
+2. Add `packages/extension/src/config/chains/{family}.ts` and register it on `CHAIN_CONFIGS` in `packages/extension/src/config/chains/index.ts`.
+3. Add the family name to `ChainFamily` in `packages/extension/src/core/chains/registry/capabilities.ts`.
+
+Keyring signing and derivation remain in the keyring Worker and the WASM package. Popup screens remain in the popup package.
+
+When that chain injects a provider, also complete each step below.
+
+1. Add `packages/extension/src/content-script/providers/{family}.ts` and register it on `INJECTED_CHAIN_PROVIDERS` in `packages/extension/src/content-script/providers/registry.ts`.
+2. Add `packages/extension/src/core/dapp/methods/{family}.ts` and register it on `DAPP_METHOD_TABLES` in `packages/extension/src/core/dapp/methods/registry.ts`.
+3. Add `packages/sdk/src/chains/{family}`.
+
+Approval screens remain in the existing approval flow.

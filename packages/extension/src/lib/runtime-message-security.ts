@@ -21,7 +21,7 @@ import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
 import { isBonsaiNativeZecIntentsSwap } from '@/core/transactions/native-zec-intents-swap'
 import { parseSelectedNetworkFamilies } from '@/core/wallet/account-network-selection'
-import { parseEvmFeeSelection } from '@/infrastructure/chains/evm/evm-fee-tier'
+import { parseEvmFeeSelection } from '@/infrastructure/chains/evm'
 import { isBalanceChannel } from '@/store/balance/updates'
 import {
   hasTransparentIncludingUnifiedEncoding,

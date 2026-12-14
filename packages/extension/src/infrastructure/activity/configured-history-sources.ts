@@ -16,14 +16,12 @@ import {
   createConfiguredBitcoinEsploraClient
 } from '../chains/bitcoin'
 import {
-  createEvmActivityHistoryBatchReader,
-  createEvmActivityHistoryReader,
-  createConfiguredEvmRpcClient
-} from '../chains/evm'
-import {
   BASE_ACROSS_CHAIN_ID,
-  createBaseAcrossReceiptHistory
-} from '../chains/evm/evm-base-across-receipts'
+  createBaseAcrossReceiptHistory,
+  createConfiguredEvmRpcClient,
+  createEvmActivityHistoryBatchReader,
+  createEvmActivityHistoryReader
+} from '../chains/evm'
 import { nearChainModule } from '../chains/near'
 import {
   createConfiguredSolanaRpcClient,

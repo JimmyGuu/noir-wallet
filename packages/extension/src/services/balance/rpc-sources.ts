@@ -11,8 +11,10 @@ import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
 } from '@/core/chains/solana-near-runtime-config'
-import { createConfiguredEvmRpcClient } from '@/infrastructure/chains/evm'
-import { resolvePreferredEvmPortfolioRpc } from '@/infrastructure/chains/evm/evm-portfolio-batch'
+import {
+  createConfiguredEvmRpcClient,
+  resolvePreferredEvmPortfolioRpc
+} from '@/infrastructure/chains/evm'
 import {
   createFastNearAccountTokenClient,
   createConfiguredNearRpcClient,

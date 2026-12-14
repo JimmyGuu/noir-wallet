@@ -6,7 +6,8 @@ import { supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { getEvmNetworkConfig, type EvmNetworkConfig } from '@/config/networks'
 import {
   createConfiguredEvmRpcClient,
-  loadActiveEvmPortfolioContext
+  loadActiveEvmPortfolioContext,
+  parseEvmAccountBinding
 } from '@/infrastructure/chains/evm'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
@@ -31,7 +32,6 @@ import {
   isDAppNetworkEnabled,
   listDAppChainAccounts
 } from '../shared/dapp-chain-account-catalog'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { PrivateExecutionUnavailableError } from '@/core/dapp/dapp-execution-mode'
 import { dappExecutionModeCoordinator } from '../../account/dapp-execution-mode'
 import { createChainHostPorts } from '../../network/shared/chain-host-ports'

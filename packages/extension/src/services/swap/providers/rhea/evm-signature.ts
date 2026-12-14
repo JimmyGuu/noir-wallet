@@ -14,9 +14,9 @@ import {
 } from '@/core/transactions/domain'
 import {
   loadActiveEvmPortfolioContext,
+  parseEvmAccountBinding,
   type ActiveEvmPortfolioContext
 } from '@/infrastructure/chains/evm'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import type { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { parseSigningCommandId, type SigningCommandId } from '@/core/keyring/ports'
 import type { LedgerEvmSigningRequest, LedgerEvmSigningResponse } from '@/lib/ledger/evm'

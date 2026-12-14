@@ -1,5 +1,5 @@
 import type { ChainAccount } from '@/core/accounts/domain'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
+import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
 import type { CredentialRepository, StorageV2ReadRepository } from '@/ports/repositories'
 import { readActiveHardwareCredential } from './active-hardware-credential-inventory'
 import {

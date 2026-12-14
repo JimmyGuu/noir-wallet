@@ -16,10 +16,10 @@ import {
   ChromeDetectedEvmAssetCatalogRepository,
   ChromeUserEvmAssetCatalogRepository,
   EvmTokenDiscoveryClient,
+  EvmTokenDiscoverySchedule,
   UserEvmAssetCoordinator,
   createConfiguredEvmRpcClient
 } from '@/infrastructure/chains/evm'
-import { EvmTokenDiscoverySchedule } from '@/infrastructure/chains/evm/evm-token-discovery-schedule'
 import { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chrome-token-visibility'
 import { getCachedBackgroundRheaSwapTokens } from '@/services/swap/dispatch'
 import { DetectedEvmAssetCoordinator } from '@/services/tokens/detected-evm-asset-coordinator'
