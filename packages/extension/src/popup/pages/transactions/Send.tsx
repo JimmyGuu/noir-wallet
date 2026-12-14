@@ -1815,6 +1815,11 @@ function SendAssetFlow() {
             <NetworkSendForm
               key={onchainFormKey}
               family={selection.chain.chain.family}
+              accountContext={{
+                scope: effectiveAccount,
+                catalog: accountCatalog,
+                loading: accountLoading
+              }}
               active={!shieldActive && !assetPickerOpen}
               selection={selection}
               initialRecipient={returnDraft?.recipient ?? publicPrivateDraft?.recipient}
