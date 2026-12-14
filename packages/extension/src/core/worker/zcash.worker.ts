@@ -904,6 +904,41 @@ self.addEventListener('message', async (event: MessageEvent<RPCRequest<RPCMethod
             : 'locked'
         break
       }
+      case 'credential.getBonsaiReceiveAddress': {
+        const input = payload as RPCSchema['credential.getBonsaiReceiveAddress']['request']
+        const walletId = requireSessionIdentifier(input.walletId, 'wallet ID', '')
+        const { accountId, accountIndex } = input
+        if (!Number.isInteger(accountId) || accountId < 0 || accountId > 0xffffffff) {
+          throw new Error('Invalid Bonsai account ID')
+        }
+        if (!isZcashAccountIndex(accountIndex)) throw new Error('Invalid Zcash account index')
+        result = await runForWallet(walletId, async () => {
+          const wallet = getWallet(walletId)
+          const credential = sessionCredentials.get(walletId)
+          if (!credential || (await wallet.get_account_hd_index(accountId)) !== accountIndex) {
+            return null
+          }
+          try {
+            const address = await wallet.bonsai_receive_address(
+              accountId,
+              credential.mnemonic,
+              '',
+              0
+            )
+            return sessionCredentials.get(walletId) === credential ? address : null
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              ['BonsaiInactive', 'BonsaiActivationUnknown', 'BonsaiPqUnavailable'].includes(
+                error.name
+              )
+            )
+              return null
+            throw error
+          }
+        })
+        break
+      }
       case 'credential.getBonsaiAccountPage': {
         const input = payload as RPCSchema['credential.getBonsaiAccountPage']['request']
         const walletId = requireSessionIdentifier(input.walletId, 'wallet ID', '')

@@ -311,6 +311,10 @@ export class ZcashWalletCore {
     return this.client.getBonsaiStatus()
   }
 
+  getBonsaiReceiveAddress(accountId: number, accountIndex: number) {
+    return this.client.getBonsaiReceiveAddress(accountId, accountIndex)
+  }
+
   getBonsaiAccountPage(
     accountId: number,
     startIndex: number,
