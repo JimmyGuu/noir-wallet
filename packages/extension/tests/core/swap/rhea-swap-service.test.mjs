@@ -124,14 +124,13 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
         userChainFamily: 'evm'
       })
     }
+    expect(body.appFees).toBeUndefined()
     const walletFee = { recipient: 'noir_swap.near', fee: expectedToken === 'swap-jwt' ? 20 : 2 }
-    if (referral === 'noir_swap') expect(body.appFees).toBeUndefined()
-    else if (body.appFees) expect(body.appFees).toEqual([walletFee])
-    else expect(body.dry).toBe(true)
     const echoedFees = feeChangedInBuild
       ? [{ recipient: 'noir_swap.near', fee: 4 }]
-      : (body.appFees ??
-        (referral === 'noir_swap' && expectedToken === 'swap-jwt' ? [walletFee] : []))
+      : referral === 'noir_swap' && expectedToken !== 'swap-jwt'
+        ? []
+        : [walletFee]
     return Response.json({
       correlationId: 'public-confidential-quote',
       quoteRequest: {
@@ -141,8 +140,8 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       },
       quote: {
         amountIn: body.amount,
-        amountOut: body.appFees ? '999800' : '1000000',
-        minAmountOut: body.appFees ? '994801' : '995000',
+        amountOut: echoedFees.length > 0 ? '999800' : '1000000',
+        minAmountOut: echoedFees.length > 0 ? '994801' : '995000',
         deadline: body.deadline,
         depositAddress: body.dry ? undefined : depositAddress
       }
@@ -377,15 +376,14 @@ test('quotes a NEAR public-private move through 1Click and pays the solver depos
     } else {
       expect(body).toMatchObject({ user: request.sender, userChainFamily: 'near' })
     }
-    if (body.appFees) expect(body.appFees).toEqual(fees)
-    else expect(body.dry).toBe(true)
-    const appFees = body.appFees ?? []
+    expect(body.appFees).toBeUndefined()
+    const appFees = fees
     return Response.json({
       correlationId: 'near-public-confidential-quote',
       quoteRequest: { ...body, appFees },
       quote: {
         amountIn: body.amount,
-        amountOut: body.appFees ? '999800' : '1000000',
+        amountOut: '999800',
         minAmountOut: '994801',
         deadline: body.deadline,
         depositAddress: body.dry ? undefined : depositAddress
@@ -538,7 +536,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
     })
     await service.prepare(quote.quoteHandle)
     const prepared = await service.readPreparedBuild(quote.quoteHandle)
-    expect(bodies.filter(body => body.dry)).toHaveLength(2)
+    expect(bodies.filter(body => body.dry)).toHaveLength(1)
     expect(bodies.filter(body => !body.dry)).toHaveLength(1)
     expect(prepared.deposit?.viewer).toEqual({
       chainFamily: 'evm',

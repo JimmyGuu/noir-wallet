@@ -84,7 +84,7 @@ test('NEAR Shield quotes lowercase a confidential EVM recipient and omit order c
       slippageBps: 50,
       dry: false
     })
-    expect(bodies).toHaveLength(2)
+    expect(bodies).toHaveLength(1)
     for (const body of bodies) {
       expect(body.recipient).toBe(lowercaseRecipient)
       expect(body.refundTo).toBe(lowercaseRecipient)

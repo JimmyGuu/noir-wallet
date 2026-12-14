@@ -469,6 +469,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
   globalThis.fetch = async (url, init) => {
     if (url === 'https://api.rhea.finance/proxy/1click/quote') {
       const quoteRequest = JSON.parse(init.body)
+      expect(quoteRequest).not.toHaveProperty('appFees')
       quoteRequests.push(quoteRequest)
       const bonsaiRefund = quoteRequest.refundTo === bonsaiReceiver
       return Response.json({
@@ -477,7 +478,7 @@ test('native ZEC Confidential destination binds the internal ZEC asset and activ
           correlationId: 'quote-one',
           quoteRequest: {
             ...quoteRequest,
-            ...(quoteRequest.appFees ? { appFees: quoteRequest.appFees } : {})
+            appFees: [{ recipient: 'noir_swap.near', fee: 2 }]
           },
           quote: {
             amountIn: quoteRequest.amount,
