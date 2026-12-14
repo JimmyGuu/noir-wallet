@@ -277,19 +277,21 @@ function AccountAddressPopover({
   const evmAddresses = evmExecutionAddresses(evm)
   const canToggleAddressMode =
     Boolean(evmAddresses.privateAddress) || hasNearIncognitoAddress(account.networks, keySource)
-  const addressMode = canToggleAddressMode ? (selectedAddressMode ?? defaultEvmMode) : 'public'
   const network = useWalletStore(state => state.currentNetwork)
   const incognitoSetup = useIncognitoSetup(
     network,
     account.walletId,
     account.accountId,
-    addressMode === 'private' && canToggleAddressMode
+    canToggleAddressMode
   )
+  const incognitoReady = incognitoSetup.status === 'complete'
+  const showModeTabs = canToggleAddressMode && incognitoReady
+  const addressMode = showModeTabs ? (selectedAddressMode ?? defaultEvmMode) : 'public'
   const otherAddresses = otherChainPreviews(
     account.networks,
     addressMode,
     keySource,
-    incognitoSetup.status === 'complete'
+    incognitoReady
   )
   const bonsai = useBonsaiAddress(account.walletId, account.accountId)
   const zcashFundingLabels = useZcashFundingLabels()
@@ -303,11 +305,7 @@ function AccountAddressPopover({
     (left, right) => Number(left.privacy === 'shielded') - Number(right.privacy === 'shielded')
   )
   const evmAddress =
-    addressMode === 'public'
-      ? evmAddresses.mainAddress
-      : incognitoSetup.status === 'complete'
-        ? evmAddresses.privateAddress
-        : undefined
+    addressMode === 'public' ? evmAddresses.mainAddress : evmAddresses.privateAddress
   const showEvmRow =
     evm.length > 0 && (addressMode === 'public' || Boolean(evmAddresses.privateAddress))
   const showOtherChainsHeader = evm.length > 0 || canToggleAddressMode
@@ -389,7 +387,7 @@ function AccountAddressPopover({
         <div className="pt-1">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-sm leading-[18px] text-wallet-secondary">Other chains</span>
-            {canToggleAddressMode && (
+            {showModeTabs ? (
               <div
                 role="group"
                 aria-label="Other chains address mode"
@@ -422,7 +420,29 @@ function AccountAddressPopover({
                   Incognito
                 </button>
               </div>
-            )}
+            ) : canToggleAddressMode && incognitoSetup.status !== 'unsupported' ? (
+              <div className="shrink-0">
+                {incognitoSetup.status === 'available' && (
+                  <IncognitoSetupButton
+                    complete={onRequestSetup ? undefined : incognitoSetup.complete}
+                    onRequestSetup={onRequestSetup}
+                    className="h-6 min-h-6 rounded-md px-2 text-xs text-muted"
+                  />
+                )}
+                {incognitoSetup.status === 'loading' && (
+                  <Skeleton className="h-6 w-[74px]" aria-label="Loading Incognito setup" />
+                )}
+                {incognitoSetup.status === 'error' && (
+                  <button
+                    type="button"
+                    className="text-xs text-primary"
+                    onClick={incognitoSetup.retry}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            ) : null}
           </div>
           {showEvmRow && (
             <div className="grid min-h-10 grid-cols-[26px_minmax(0,1fr)_auto_24px] items-center gap-x-2 gap-y-1 @max-[240px]:grid-cols-[26px_minmax(0,1fr)_24px]">
@@ -443,29 +463,6 @@ function AccountAddressPopover({
                 <span className="whitespace-nowrap font-mono text-xs leading-[18px] text-muted @max-[240px]:col-start-2 @max-[240px]:row-start-2">
                   {evmAddress ? formatSortAddress(evmAddress) : '—'}
                 </span>
-              )}
-              {addressMode === 'private' && incognitoSetup.status !== 'complete' && (
-                <div className="col-start-3 col-span-2 row-start-1 justify-self-end @max-[240px]:col-start-2 @max-[240px]:row-start-2">
-                  {incognitoSetup.status === 'available' && (
-                    <IncognitoSetupButton
-                      complete={onRequestSetup ? undefined : incognitoSetup.complete}
-                      onRequestSetup={onRequestSetup}
-                      className="px-2 text-xs"
-                    />
-                  )}
-                  {incognitoSetup.status === 'loading' && (
-                    <Skeleton className="h-7 w-20" aria-label="Loading Incognito setup" />
-                  )}
-                  {incognitoSetup.status === 'error' && (
-                    <button
-                      type="button"
-                      className="text-xs text-primary"
-                      onClick={incognitoSetup.retry}
-                    >
-                      Retry
-                    </button>
-                  )}
-                </div>
               )}
               {evmAddress && (
                 <button
@@ -525,29 +522,6 @@ function AccountAddressPopover({
             <span className="whitespace-nowrap font-mono text-xs leading-[18px] text-muted @max-[240px]:col-start-2 @max-[240px]:row-start-2">
               {formatSortAddress(row.value)}
             </span>
-          )}
-          {row.kind === 'setup' && (
-            <div className="shrink-0">
-              {incognitoSetup.status === 'available' && (
-                <IncognitoSetupButton
-                  complete={incognitoSetup.complete}
-                  onRequestSetup={onRequestSetup}
-                  className="px-2 text-xs"
-                />
-              )}
-              {incognitoSetup.status === 'loading' && (
-                <Skeleton className="h-7 w-20" aria-label="Loading Incognito setup" />
-              )}
-              {incognitoSetup.status === 'error' && (
-                <button
-                  type="button"
-                  className="text-xs text-primary"
-                  onClick={incognitoSetup.retry}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
           )}
           {row.kind === 'address' && (
             <button

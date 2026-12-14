@@ -675,7 +675,6 @@ function AccountAddressesList({
     !privateExecutionSupported && !requestedIncognito
       ? 'public'
       : (selectedMode ?? (requestedIncognito ? 'private' : defaultMode))
-  const { t } = useTranslation(portfolioMessages, receive && mode === 'public' ? undefined : 'en')
   const [evmExpanded, setEvmExpanded] = useState(false)
   const [networks, setNetworks] = useState<readonly AccountNetworkView[]>([])
   const [accountIdentity, setAccountIdentity] = useState<{ name: string } | null>(null)
@@ -763,6 +762,13 @@ function AccountAddressesList({
     hasPrivateAddresses || hasNearIncognito
   )
   const privateSetupCompleted = incognitoSetup.status === 'complete'
+  const addressMode = privateSetupCompleted ? mode : 'public'
+  const showIncognitoHeaderAction =
+    !privateSetupCompleted && (hasPrivateAddresses || hasNearIncognito)
+  const { t } = useTranslation(
+    portfolioMessages,
+    receive && addressMode === 'public' ? undefined : 'en'
+  )
   useEffect(() => {
     if (privateSetupCompleted) return
     setQrTarget(target => (target?.confidential ? null : target))
@@ -773,7 +779,7 @@ function AccountAddressesList({
     const query = networkQuery.trim().toLowerCase()
     return networks.filter(
       network =>
-        (mode === 'public' ||
+        (addressMode === 'public' ||
           network.chain.family === 'zcash' ||
           (network.chain.family === 'evm' && Boolean(network.privateExecutionAddress)) ||
           nearReceiveSelection(network, 'private', accountKeySource)?.status === 'address') &&
@@ -782,7 +788,7 @@ function AccountAddressesList({
             .toLowerCase()
             .includes(query))
     )
-  }, [accountKeySource, networkQuery, networks, mode])
+  }, [accountKeySource, addressMode, networkQuery, networks])
   const hasNearAccount = networks.some(network => network.chain.family === 'near')
   const canOpenIncognito = hasPrivateAddresses || hasNearIncognito || hasNearAccount
   const evmNetworks = filteredNetworks.filter(network => network.chain.family === 'evm')
@@ -790,14 +796,9 @@ function AccountAddressesList({
   const otherChainNetworks = otherNetworks.filter(network => network.chain.family !== 'zcash')
   const showOtherChains = evmNetworks.length > 0 || otherChainNetworks.length > 0
   const firstEvm = evmNetworks[0]
-  const privateEvmClosed = mode === 'private' && privateSetupCompleted !== true
   const evmAddress =
     firstEvm &&
-    (mode === 'private'
-      ? privateSetupCompleted === true
-        ? firstEvm.privateExecutionAddress
-        : undefined
-      : firstEvm.addresses[0]?.value)
+    (addressMode === 'private' ? firstEvm.privateExecutionAddress : firstEvm.addresses[0]?.value)
 
   const renderNetwork = (network: AccountNetworkView) => (
     <AddressNetworkGroup
@@ -805,10 +806,10 @@ function AccountAddressesList({
       network={network}
       bonsai={network.chain.family === 'zcash' ? bonsai : undefined}
       preferredReceiveScheme={network.chain.family === 'zcash' ? preferredReceiveScheme : undefined}
-      mode={mode}
+      mode={addressMode}
       keySource={accountKeySource}
       incognitoSetupCompleted={privateSetupCompleted}
-      translatePublicReceive={receive && mode === 'public'}
+      translatePublicReceive={receive && addressMode === 'public'}
       onCopy={(value, key) => void copyToClipboard(value, key)}
       isCopied={isCopied}
       onCopyPrivateExecution={address => setPrivateAddressAction({ address })}
@@ -864,7 +865,7 @@ function AccountAddressesList({
   const { t: qrCopy } = useTranslation(
     portfolioMessages,
     receive &&
-      mode === 'public' &&
+      addressMode === 'public' &&
       (qrTarget?.network.chain.family === 'evm' || qrIsTransparent) &&
       !qrTarget.confidential
       ? undefined
@@ -905,7 +906,7 @@ function AccountAddressesList({
           />
         ) : filteredNetworks.length === 0 && missingFamilies.length === 0 ? (
           <p role="status" className="py-10 text-center text-sm leading-5 text-muted">
-            {mode === 'private' && hasNearAccount
+            {addressMode === 'private' && hasNearAccount
               ? nearIncognitoReceiveUnavailableMessage(accountKeySource)
               : t('noMatchingNetworks')}
           </p>
@@ -918,67 +919,60 @@ function AccountAddressesList({
               <div className="mt-3 flex min-h-10 min-w-0 items-center justify-between gap-2 border-t border-border/40 pt-2">
                 <h2 className="min-w-0 text-sm text-wallet-secondary">{t('otherChains')}</h2>
                 <div className="flex shrink-0 items-center gap-1">
-                  <div
-                    role="group"
-                    aria-label={t('otherChainsAddressMode')}
-                    className="flex h-8 shrink-0 gap-0.5 rounded-md bg-card p-0.5"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={mode === 'public'}
-                      onClick={() => setMode('public')}
-                      className={cn(
-                        'wallet-interactive min-w-[55px] rounded px-1.5 text-xs font-medium hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2',
-                        mode === 'public' ? 'bg-foreground/15 text-foreground' : 'text-muted'
-                      )}
-                    >
-                      {t('public')}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={mode === 'private'}
-                      disabled={!canOpenIncognito}
-                      onClick={() => setMode('private')}
-                      className={cn(
-                        'wallet-interactive min-w-[55px] rounded px-1.5 text-xs font-medium enabled:hover:bg-white/10 enabled:active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-40',
-                        mode === 'private' ? 'bg-wallet-mode text-white' : 'text-muted'
-                      )}
-                    >
-                      Private
-                    </button>
-                  </div>
-                  {mode === 'private' && !privateEvmClosed && <PrivateAddressRisk />}
+                  {privateSetupCompleted ? (
+                    <>
+                      <div
+                        role="group"
+                        aria-label={t('otherChainsAddressMode')}
+                        className="flex h-8 shrink-0 gap-0.5 rounded-md bg-card p-0.5"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={addressMode === 'public'}
+                          onClick={() => setMode('public')}
+                          className={cn(
+                            'wallet-interactive min-w-[55px] rounded px-1.5 text-xs font-medium hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2',
+                            addressMode === 'public'
+                              ? 'bg-foreground/15 text-foreground'
+                              : 'text-muted'
+                          )}
+                        >
+                          {t('public')}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={addressMode === 'private'}
+                          disabled={!canOpenIncognito}
+                          onClick={() => setMode('private')}
+                          className={cn(
+                            'wallet-interactive min-w-[55px] whitespace-nowrap rounded px-1.5 text-xs font-medium enabled:hover:bg-white/10 enabled:active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-40',
+                            addressMode === 'private' ? 'bg-wallet-mode text-white' : 'text-muted'
+                          )}
+                        >
+                          Incognito
+                        </button>
+                      </div>
+                      {addressMode === 'private' && <PrivateAddressRisk />}
+                    </>
+                  ) : showIncognitoHeaderAction ? (
+                    incognitoSetup.status === 'error' ? (
+                      <Button type="button" variant="outline" onClick={incognitoSetup.retry}>
+                        Retry
+                      </Button>
+                    ) : incognitoSetup.status === 'loading' ? (
+                      <div role="status" aria-label="Loading Incognito setup">
+                        <Skeleton className="h-8 w-28" />
+                      </div>
+                    ) : (
+                      <IncognitoSetupButton complete={incognitoSetup.complete} />
+                    )
+                  ) : null}
                 </div>
               </div>
             )}
             {firstEvm && (
               <div className="mt-2">
-                {privateEvmClosed ? (
-                  <>
-                    <div className="flex min-h-[68px] items-center gap-[13px]">
-                      <img
-                        src={evmGroupIcon}
-                        alt=""
-                        aria-hidden="true"
-                        className="size-8 shrink-0"
-                      />
-                      <span className="min-w-0 flex-1 text-base font-medium">
-                        Ethereum &amp; EVM
-                      </span>
-                      {incognitoSetup.status === 'error' ? (
-                        <Button type="button" variant="outline" onClick={incognitoSetup.retry}>
-                          Retry
-                        </Button>
-                      ) : incognitoSetup.status === 'loading' ? (
-                        <div role="status" aria-label="Loading Incognito setup">
-                          <Skeleton className="h-8 w-14" />
-                        </div>
-                      ) : incognitoSetup.status === 'available' ? (
-                        <IncognitoSetupButton complete={incognitoSetup.complete} />
-                      ) : null}
-                    </div>
-                  </>
-                ) : evmExpanded ? (
+                {evmExpanded ? (
                   <button
                     type="button"
                     aria-expanded="true"
@@ -1029,10 +1023,10 @@ function AccountAddressesList({
                           title={t('copyAddress')}
                           aria-label={t('copyTypedAddress', {
                             network: 'EVM',
-                            type: mode === 'public' ? t('addressModePublic') : mode
+                            type: addressMode === 'public' ? t('addressModePublic') : 'Incognito'
                           })}
                           onClick={() =>
-                            mode === 'private'
+                            addressMode === 'private'
                               ? setPrivateAddressAction({ address: evmAddress })
                               : void copyToClipboard(evmAddress, 'evm-header')
                           }
@@ -1049,19 +1043,21 @@ function AccountAddressesList({
                           title={t('showQr')}
                           aria-label={t('showTypedAddressQr', {
                             network: 'EVM',
-                            type: mode === 'public' ? t('addressModePublic') : mode
+                            type: addressMode === 'public' ? t('addressModePublic') : 'Incognito'
                           })}
                           onClick={() => {
                             const target = firstEvm.addresses[0]
-                            if (!target) return
+                            if (!target || !evmAddress) return
                             const qr = {
                               network: firstEvm,
                               address:
-                                mode === 'private' ? { ...target, value: evmAddress } : target,
+                                addressMode === 'private'
+                                  ? { ...target, value: evmAddress }
+                                  : target,
                               displayName: 'Ethereum & EVM',
-                              confidential: mode === 'private'
+                              confidential: addressMode === 'private'
                             }
-                            if (mode === 'private')
+                            if (addressMode === 'private')
                               setPrivateAddressAction({ address: evmAddress, qrTarget: qr })
                             else setQrTarget(qr)
                           }}
@@ -1073,16 +1069,16 @@ function AccountAddressesList({
                     )}
                   </div>
                 )}
-                {!privateEvmClosed && evmExpanded && evmNetworks.map(renderNetwork)}
+                {evmExpanded && evmNetworks.map(renderNetwork)}
               </div>
             )}
-            {mode === 'private' && hasNearAccount && !hasNearIncognito && (
+            {addressMode === 'private' && hasNearAccount && !hasNearIncognito && (
               <p role="status" className="py-3 text-xs leading-4 text-muted">
                 {nearIncognitoReceiveUnavailableMessage(accountKeySource)}
               </p>
             )}
             {otherChainNetworks.map(network => {
-              if (mode === 'private' && network.chain.family === 'near') {
+              if (addressMode === 'private' && network.chain.family === 'near') {
                 const reveal = revealNearIncognitoAddress({
                   selection: nearReceiveSelection(network, 'private', accountKeySource),
                   setupCompleted: privateSetupCompleted
