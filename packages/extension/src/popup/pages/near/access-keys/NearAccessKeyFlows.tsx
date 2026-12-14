@@ -23,7 +23,6 @@ import {
   requestNearAccessKeyDraft,
   requestNearAccessKeyDraftDiscard,
   requestNearAccessKeyImport,
-  requestNearAccessKeyWalletPhrase,
   type NearAccessKeyCopyKey,
   type NearAccessKeySchemeName,
   type NearAccessKeyScope,
@@ -33,7 +32,7 @@ import { NEAR_ACCESS_KEY_SECRET_CLEAR_MS } from './access-key-screen'
 import { AccessKeyPhraseBackup, AccessKeyPhraseConfirm } from './access-key-phrase-panels'
 
 type Phrase = {
-  readonly draftId: string | null
+  readonly draftId: string
   readonly publicKey: string
   readonly words: readonly string[]
   readonly indexes: readonly [number, number]
@@ -180,29 +179,6 @@ export function NearAccessKeyAddBody({
     const option = options.find(item => item.scheme === step.scheme)
     if (!option) return
     setBusy(true)
-    if (option.source === 'wallet-seed') {
-      const preview = await requestNearAccessKeyWalletPhrase(scope)
-      if (!alive.current) return
-      setBusy(false)
-      if (!preview.ok) {
-        setStep({ ...step, errorKey: preview.messageKey })
-        return
-      }
-      setStep({
-        kind: 'backup',
-        option,
-        phrase: {
-          draftId: null,
-          publicKey: preview.value.publicKey,
-          words: preview.value.words,
-          indexes: preview.value.confirmIndexes
-        },
-        label: '',
-        revealed: false,
-        saved: false
-      })
-      return
-    }
     const created = await requestNearAccessKeyDraft({ scope, scheme: option.scheme })
     if (!alive.current) {
       if (created.ok)
@@ -248,25 +224,17 @@ export function NearAccessKeyAddBody({
     answers: readonly [string, string]
   ) => {
     setBusy(true)
-    if (current.phrase.draftId) draftIdRef.current = null
-    const started = current.phrase.draftId
-      ? await requestNearAccessKeyAdd({
-          scope,
-          password,
-          source: 'draft',
-          draftId: current.phrase.draftId,
-          answers: [answers[0].trim(), answers[1].trim()]
-        })
-      : await requestNearAccessKeyAdd({
-          scope,
-          password,
-          source: 'wallet-seed',
-          answers: [answers[0].trim(), answers[1].trim()],
-          confirmIndexes: current.phrase.indexes
-        })
+    draftIdRef.current = null
+    const started = await requestNearAccessKeyAdd({
+      scope,
+      password,
+      source: 'draft',
+      draftId: current.phrase.draftId,
+      answers: [answers[0].trim(), answers[1].trim()]
+    })
     if (!alive.current) return
     if (!started.ok) {
-      if (current.phrase.draftId) draftIdRef.current = current.phrase.draftId
+      draftIdRef.current = current.phrase.draftId
       setBusy(false)
       setStep({ ...current, errorKey: started.messageKey })
       return
@@ -281,7 +249,7 @@ export function NearAccessKeyAddBody({
     if (!alive.current) return
     setBusy(false)
     if (!polled.ok) {
-      if (current.phrase.draftId) draftIdRef.current = current.phrase.draftId
+      draftIdRef.current = current.phrase.draftId
       setStep({
         ...current,
         errorKey: polled.status === 'stopped' ? null : polled.messageKey

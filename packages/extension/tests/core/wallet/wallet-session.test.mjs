@@ -175,6 +175,8 @@ test('additional software wallet provision succeeds after selecting a native acc
       credentialSession: {
         hasUnlockSession: async () => true,
         getProvisioningPassword: async () => 'synthetic-password',
+        holdDescriptorRemoval() {},
+        releaseDescriptorRemoval() {},
         unlock: async () => ({ unlockedCredentials: [] }),
         bindZcashCredential: async () => true,
         lock: async () => {

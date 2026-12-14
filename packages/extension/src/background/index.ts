@@ -7906,7 +7906,14 @@ async function handleAddWalletAccount(
     )
     const password = backgroundZcashWalletRuntime.getSessionPassword()
     if (!password) throw new Error('Wallet provisioning requires an unlocked session')
-    const credentials = await credentialLifecycle.synchronizeRetainedV1(password)
+    const credentials = await (async () => {
+      credentialSession.holdDescriptorRemoval()
+      try {
+        return await credentialLifecycle.synchronizeRetainedV1(password)
+      } finally {
+        credentialSession.releaseDescriptorRemoval()
+      }
+    })()
     let nearNamedAccount = false
     try {
       const seedPhrase = await SecureStorage.loadWalletSeedPhrase(walletId, password)

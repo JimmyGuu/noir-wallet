@@ -806,26 +806,20 @@ describe('NEAR add key options', () => {
     accountIndex: 3,
     accountOnChain: true,
     balanceSufficient: true,
-    walletSeedOnChain: false,
-    walletSeedUsedByOtherAccount: false,
     hasOnChainEd25519FullAccess: false,
     hasLocalNotAddedEd25519: false
   }
-  const mlSeed = { scheme: 'ml-dsa-65', source: 'wallet-seed', accountIndex: 3 }
   const mlNew = { scheme: 'ml-dsa-65', source: 'new-mnemonic' }
-  const mlOther = {
-    scheme: 'ml-dsa-65',
-    source: 'new-mnemonic',
-    reason: 'wallet-seed-used-by-other-account'
-  }
   const edNew = { scheme: 'ed25519', source: 'new-mnemonic' }
+  const freshMnemonic = { available: true, options: [mlNew, edNew] }
 
-  it('returns one blocked reason in priority order, then the allowed sources', () => {
+  it('offers a new mnemonic for both schemes on every ready wallet', () => {
     const cases: ReadonlyArray<readonly [string, NearAddKeyOptionsInput, unknown]> = [
+      ['mnemonic-24', open, freshMnemonic],
       [
         'ledger',
         { ...open, walletKind: 'ledger', accountOnChain: false, balanceSufficient: false },
-        { available: true, options: [mlNew, edNew] }
+        freshMnemonic
       ],
       [
         'pea',
@@ -835,57 +829,19 @@ describe('NEAR add key options', () => {
       [
         'account-not-on-chain',
         { ...open, accountOnChain: false, balanceSufficient: false },
-        { available: true, options: [mlSeed, edNew] }
+        freshMnemonic
       ],
-      [
-        'insufficient-balance',
-        { ...open, balanceSufficient: false },
-        { available: true, options: [mlSeed, edNew] }
-      ],
-      ['wallet-seed and ed25519', open, { available: true, options: [mlSeed, edNew] }],
-      [
-        'wallet-seed index',
-        { ...open, accountIndex: 0, hasOnChainEd25519FullAccess: true },
-        {
-          available: true,
-          options: [{ scheme: 'ml-dsa-65', source: 'wallet-seed', accountIndex: 0 }, edNew]
-        }
-      ],
+      ['insufficient-balance', { ...open, balanceSufficient: false }, freshMnemonic],
       [
         'local not-added ed25519 still offers ed25519',
         { ...open, hasLocalNotAddedEd25519: true },
-        { available: true, options: [mlSeed, edNew] }
+        freshMnemonic
       ],
-      [
-        'seed already on chain',
-        { ...open, walletSeedOnChain: true },
-        { available: true, options: [mlNew, edNew] }
-      ],
-      [
-        'seed used by another account',
-        { ...open, walletSeedUsedByOtherAccount: true },
-        { available: true, options: [mlOther, edNew] }
-      ],
-      [
-        'seed on chain and used by another account',
-        {
-          ...open,
-          walletSeedOnChain: true,
-          walletSeedUsedByOtherAccount: true,
-          hasOnChainEd25519FullAccess: true,
-          hasLocalNotAddedEd25519: true
-        },
-        { available: true, options: [mlOther, edNew] }
-      ],
-      [
-        'mnemonic-12',
-        { ...open, walletKind: 'mnemonic-12', walletSeedUsedByOtherAccount: true },
-        { available: true, options: [mlNew, edNew] }
-      ],
+      ['mnemonic-12', { ...open, walletKind: 'mnemonic-12' }, freshMnemonic],
       [
         'private-key',
         { ...open, walletKind: 'private-key', hasLocalNotAddedEd25519: true },
-        { available: true, options: [mlNew, edNew] }
+        freshMnemonic
       ]
     ]
     for (const [name, input, expected] of cases) {

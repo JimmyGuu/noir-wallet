@@ -486,10 +486,17 @@ export async function addSoftwareWallet(
         ? knownWalletIds.has(created.walletId)
         : reimportedAccountId !== undefined
 
-    const credentials = await credentialLifecycle.synchronizeRetainedV1(password)
-
-    await backgroundZcashWalletRuntime.lock()
-    const descriptor = await credentialSession.unlock(password)
+    const { credentials, descriptor } = await (async () => {
+      credentialSession.holdDescriptorRemoval()
+      try {
+        const credentials = await credentialLifecycle.synchronizeRetainedV1(password)
+        await backgroundZcashWalletRuntime.lock()
+        const descriptor = await credentialSession.unlock(password)
+        return { credentials, descriptor }
+      } finally {
+        credentialSession.releaseDescriptorRemoval()
+      }
+    })()
     if (!descriptor) throw new Error('Credential provisioning produced an empty session')
 
     const unlocked = await backgroundZcashWalletRuntime.unlock(password, { skipFailCount: true })

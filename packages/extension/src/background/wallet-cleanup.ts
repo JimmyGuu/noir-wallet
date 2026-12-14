@@ -242,6 +242,22 @@ export class WalletCleanupCoordinator {
     }
   }
 
+  private async withHeldCredentialRotation(
+    password: string | null,
+    rotate: () => Promise<void>
+  ): Promise<void> {
+    if (!password) {
+      await rotate()
+      return
+    }
+    credentialSession.holdDescriptorRemoval()
+    try {
+      await rotate()
+    } finally {
+      credentialSession.releaseDescriptorRemoval()
+    }
+  }
+
   async resumePendingCleanup(): Promise<void> {
     const network = backgroundZcashWalletRuntime.getNetwork()
     const pendingWallets = await getPendingWalletCleanups()
@@ -380,17 +396,18 @@ export class WalletCleanupCoordinator {
           account.accountId,
           account.derivationIndex
         )
-        const credentialRemoval = await this.credentialRemoval.removeAccount(
-          walletId,
-          account.accountId,
-          backgroundZcashWalletRuntime.getSessionPassword(),
-          account.network
-        )
-        if (credentialRemoval.transactionId) {
-          await this.refreshCredentialSessionAfterWalletRemoval(
-            backgroundZcashWalletRuntime.getSessionPassword()
+        const sessionPassword = backgroundZcashWalletRuntime.getSessionPassword()
+        await this.withHeldCredentialRotation(sessionPassword, async () => {
+          const credentialRemoval = await this.credentialRemoval.removeAccount(
+            walletId,
+            account.accountId,
+            sessionPassword,
+            account.network
           )
-        }
+          if (credentialRemoval.transactionId) {
+            await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+          }
+        })
         await dappHandler.removeAccountReferences(walletId, account.accountId)
       }
       await finalizeLegacyAccountMetadataDeletion(walletId, accounts)
@@ -431,17 +448,18 @@ export class WalletCleanupCoordinator {
                   accountId,
                   derivationIndex
                 )
-                const credentialRemoval = await this.credentialRemoval.removeAccount(
-                  walletId,
-                  accountId,
-                  backgroundZcashWalletRuntime.getSessionPassword(),
-                  backgroundZcashWalletRuntime.getNetwork()
-                )
-                if (credentialRemoval.transactionId) {
-                  await this.refreshCredentialSessionAfterWalletRemoval(
-                    backgroundZcashWalletRuntime.getSessionPassword()
+                const sessionPassword = backgroundZcashWalletRuntime.getSessionPassword()
+                await this.withHeldCredentialRotation(sessionPassword, async () => {
+                  const credentialRemoval = await this.credentialRemoval.removeAccount(
+                    walletId,
+                    accountId,
+                    sessionPassword,
+                    backgroundZcashWalletRuntime.getNetwork()
                   )
-                }
+                  if (credentialRemoval.transactionId) {
+                    await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+                  }
+                })
                 await unblockWalletWrites(walletId)
                 await this.resumeAfterMutation(previous, true)
                 await completeAccountMetadataDeletion(
@@ -521,7 +539,10 @@ export class WalletCleanupCoordinator {
             walletId,
             wallet.accounts.map(item => item.id)
           )
-          await this.credentialRemoval.removeWallet(walletId)
+          await this.withHeldCredentialRotation(sessionPassword, async () => {
+            await this.credentialRemoval.removeWallet(walletId)
+            await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+          })
         } else {
           const removed = await backgroundZcashWalletRuntime.removeAccountAuthoritatively(
             walletId,
@@ -534,19 +555,18 @@ export class WalletCleanupCoordinator {
               account.derivationIndex
             )
           }
-          const credentialRemoval = await this.credentialRemoval.removeAccount(
-            walletId,
-            accountId,
-            sessionPassword,
-            backgroundZcashWalletRuntime.getNetwork()
-          )
-          if (credentialRemoval.transactionId) {
-            await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
-          }
+          await this.withHeldCredentialRotation(sessionPassword, async () => {
+            const credentialRemoval = await this.credentialRemoval.removeAccount(
+              walletId,
+              accountId,
+              sessionPassword,
+              backgroundZcashWalletRuntime.getNetwork()
+            )
+            if (credentialRemoval.transactionId) {
+              await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+            }
+          })
           await unblockWalletWrites(walletId)
-        }
-        if (removesWallet) {
-          await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
         }
         await this.resumeAfterMutation(previous, !removesWallet)
         if (removesWallet) await completeWalletMetadataDeletion(walletId)
@@ -602,8 +622,10 @@ export class WalletCleanupCoordinator {
           )
           await deleteStoredNearAccessKeyLabelsForWallet(walletId)
           await backgroundZcashWalletRuntime.removeWalletAuthoritatively(walletId)
-          await this.credentialRemoval.removeWallet(walletId)
-          await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+          await this.withHeldCredentialRotation(sessionPassword, async () => {
+            await this.credentialRemoval.removeWallet(walletId)
+            await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
+          })
           await this.resumeAfterMutation(previous, false)
           await completeWalletMetadataDeletion(walletId)
         }
@@ -892,8 +914,10 @@ export class WalletCleanupCoordinator {
           if (deletedAccountIds) {
             await backgroundZcashWalletRuntime.removeWalletAuthoritatively(walletId, accountIds)
           }
-          await this.credentialRemoval.removeWallet(walletId)
-          await this.refreshCredentialSessionAfterWalletRemoval(password)
+          await this.withHeldCredentialRotation(password, async () => {
+            await this.credentialRemoval.removeWallet(walletId)
+            await this.refreshCredentialSessionAfterWalletRemoval(password)
+          })
           await this.resumeAfterMutation(previous, false)
           await this.notifyAccountSwitched()
           if (cleanupIncomplete)

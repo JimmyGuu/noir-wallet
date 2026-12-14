@@ -11,23 +11,14 @@ export interface NearAddKeyOptionsInput {
   readonly accountIndex: number
   readonly accountOnChain: boolean
   readonly balanceSufficient: boolean
-  readonly walletSeedOnChain: boolean
-  readonly walletSeedUsedByOtherAccount: boolean
   readonly hasOnChainEd25519FullAccess: boolean
   readonly hasLocalNotAddedEd25519: boolean
 }
 
-export type NearAddKeyMlDsaOption =
-  | {
-      readonly scheme: 'ml-dsa-65'
-      readonly source: 'wallet-seed'
-      readonly accountIndex: number
-    }
-  | {
-      readonly scheme: 'ml-dsa-65'
-      readonly source: 'new-mnemonic'
-      readonly reason?: 'wallet-seed-used-by-other-account'
-    }
+export interface NearAddKeyMlDsaOption {
+  readonly scheme: 'ml-dsa-65'
+  readonly source: 'new-mnemonic'
+}
 
 export interface NearAddKeyEd25519Option {
   readonly scheme: 'ed25519'
@@ -54,39 +45,19 @@ type NearAddKeyReadyOptions =
 interface AddKeyFlags {
   readonly accountOnChain: boolean
   readonly balanceSufficient: boolean
-  readonly walletSeedOnChain: boolean
-  readonly walletSeedUsedByOtherAccount: boolean
   readonly hasOnChainEd25519FullAccess: boolean
   readonly hasLocalNotAddedEd25519: boolean
 }
 
 export function nearAddKeyOptions(input: NearAddKeyOptionsInput): NearAddKeyAvailability {
   const walletKind = readWalletKind(input.walletKind)
-  const accountIndex = readAccountIndex(input.accountIndex)
-  const flags = readFlags(input)
+  readAccountIndex(input.accountIndex)
+  readFlags(input)
   if (walletKind === 'pea') return blocked('pea')
-  return ready(mlDsaOption(walletKind, flags, accountIndex), ed25519Option())
+  return ready(mlDsaOption(), ed25519Option())
 }
 
-function mlDsaOption(
-  walletKind: NearAddKeyWalletKind,
-  flags: AddKeyFlags,
-  accountIndex: number
-): NearAddKeyMlDsaOption {
-  if (
-    walletKind === 'mnemonic-24' &&
-    !flags.walletSeedOnChain &&
-    !flags.walletSeedUsedByOtherAccount
-  ) {
-    return Object.freeze({ scheme: 'ml-dsa-65', source: 'wallet-seed', accountIndex })
-  }
-  if (walletKind === 'mnemonic-24' && flags.walletSeedUsedByOtherAccount) {
-    return Object.freeze({
-      scheme: 'ml-dsa-65',
-      source: 'new-mnemonic',
-      reason: 'wallet-seed-used-by-other-account'
-    })
-  }
+function mlDsaOption(): NearAddKeyMlDsaOption {
   return Object.freeze({ scheme: 'ml-dsa-65', source: 'new-mnemonic' })
 }
 
@@ -133,11 +104,6 @@ function readFlags(input: NearAddKeyOptionsInput): AddKeyFlags {
   return Object.freeze({
     accountOnChain: readFlag(input.accountOnChain, 'NEAR add key accountOnChain'),
     balanceSufficient: readFlag(input.balanceSufficient, 'NEAR add key balanceSufficient'),
-    walletSeedOnChain: readFlag(input.walletSeedOnChain, 'NEAR add key walletSeedOnChain'),
-    walletSeedUsedByOtherAccount: readFlag(
-      input.walletSeedUsedByOtherAccount,
-      'NEAR add key walletSeedUsedByOtherAccount'
-    ),
     hasOnChainEd25519FullAccess: readFlag(
       input.hasOnChainEd25519FullAccess,
       'NEAR add key hasOnChainEd25519FullAccess'

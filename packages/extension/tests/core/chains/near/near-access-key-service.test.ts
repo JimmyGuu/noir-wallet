@@ -46,6 +46,7 @@ const CLOCK = 1_700_000_000_000
 const PASSWORD = 'correct-password'
 const EXPORT_SECRET = `ed25519:${'3'.repeat(44)}`
 const WORDS = Array.from({ length: 24 }, (_, index) => `word${index}word`)
+const FRESH_WORDS = Array.from({ length: 24 }, (_, index) => `fresh${index}word`)
 const ED25519_KEY = `ed25519:${base58.encode(new Uint8Array(32).fill(7))}`
 const OTHER_ED25519_KEY = `ed25519:${base58.encode(new Uint8Array(32).fill(8))}`
 const CALL_ONLY_KEY = `ed25519:${base58.encode(new Uint8Array(32).fill(4))}`
@@ -227,9 +228,9 @@ function open(shared?: {
       return input.password === PASSWORD ? ('ok' as const) : ('incorrect-password' as const)
     },
     readSessionPassword: async () => PASSWORD,
-    createAttachedKey: async () => ({
-      words: WORDS.join(' '),
-      publicKey: ED25519_KEY,
+    createAttachedKey: async (input: { scheme: 'ed25519' | 'ml-dsa-65' }) => ({
+      words: (input.scheme === 'ml-dsa-65' ? FRESH_WORDS : WORDS).join(' '),
+      publicKey: input.scheme === 'ml-dsa-65' ? OTHER_ML_DSA_KEY : ED25519_KEY,
       vault: VAULT
     }),
     derivePublicKey: async () => crypto.derived,
@@ -338,6 +339,36 @@ async function savePrimary(
   await keys.setPrimary(record.walletId, record.accountId, record.chainId, record.publicKey)
 }
 
+function readAccountScope(keys: ReturnType<typeof createNearAccessKeyStore>) {
+  return keys.readScope({
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    chainId: CHAIN
+  })
+}
+
+function mlDsaRecord(
+  publicKey: string,
+  publicKeyHash: string,
+  addedAt?: number
+): NearAccessKeyRecord {
+  return {
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    chainId: CHAIN,
+    nearAccountId: ACCOUNT,
+    scheme: 'ml-dsa-65',
+    publicKey,
+    publicKeyHash,
+    signer: {
+      kind: 'attached-key',
+      attachmentId: `attached:${publicKeyHash}`,
+      origin: 'generated'
+    },
+    ...(addedAt === undefined ? {} : { addedAt })
+  }
+}
+
 describe('NEAR access-key background orchestration', () => {
   it('rejects every mutation that fails a background check', async () => {
     const harness = open()
@@ -434,7 +465,7 @@ describe('NEAR access-key background orchestration', () => {
           source: 'wallet-seed'
         })
       ),
-      'primary-unavailable'
+      'source-unavailable'
     )
     harness.state.account = account({ walletKind: 'mnemonic-12' })
     harness.crypto.derived = { publicKey: ML_DSA_KEY, publicKeyHash: ML_DSA_HASH }
@@ -742,7 +773,7 @@ describe('NEAR access-key background orchestration', () => {
     )
   })
 
-  it('checks the wallet phrase before adding the first ML-DSA key', async () => {
+  it('adds the first ML-DSA key from a new 24-word mnemonic', async () => {
     const harness = open()
     harness.chain.keys = [{ publicKey: ED25519_KEY, permission: 'full-access' }]
     assert.equal(
@@ -754,56 +785,51 @@ describe('NEAR access-key background orchestration', () => {
           source: 'wallet-seed'
         })
       ),
-      'invalid-message'
+      'source-unavailable'
     )
-    const preview = await harness.service.previewWalletPhrase({
-      walletId: 'wallet-1',
-      accountId: 'account-1'
-    })
-    assert.deepEqual(preview.words, WORDS)
-    assert.equal(preview.publicKey, ML_DSA_KEY)
     assert.equal(
       await code(
-        harness.service.add({
+        harness.service.previewWalletPhrase({
           walletId: 'wallet-1',
-          accountId: 'account-1',
-          password: PASSWORD,
-          source: 'wallet-seed',
-          answers: ['wrong', preview.words[preview.confirmIndexes[1]] ?? ''],
-          confirmIndexes: preview.confirmIndexes
+          accountId: 'account-1'
         })
       ),
-      'confirmation-mismatch'
+      'source-unavailable'
     )
+    const created = await harness.service.createDraft({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      scheme: 'ml-dsa-65'
+    })
+    assert.equal(created.publicKey, OTHER_ML_DSA_KEY)
+    assert.deepEqual(created.words, FRESH_WORDS)
     const added = await harness.service.add({
       walletId: 'wallet-1',
       accountId: 'account-1',
       password: PASSWORD,
-      source: 'wallet-seed',
-      answers: [
-        preview.words[preview.confirmIndexes[0]] ?? '',
-        preview.words[preview.confirmIndexes[1]] ?? ''
-      ],
-      confirmIndexes: preview.confirmIndexes
+      source: 'draft',
+      draftId: created.draftId,
+      answers: answers(created)
     })
     await harness.service.idle()
-    const scope = await harness.keys.readScope({
+    const status = await harness.service.opStatus({
       walletId: 'wallet-1',
       accountId: 'account-1',
-      chainId: CHAIN
+      opId: added.opId
     })
-    assert.deepEqual(scope.records.find(record => record.publicKey === ML_DSA_KEY)?.signer, {
-      kind: 'wallet-seed',
-      accountIndex: 0
-    })
+    assert.equal(status.status, 'confirmed')
+    const scope = await readAccountScope(harness.keys)
+    const record = scope.records.find(item => item.publicKey === OTHER_ML_DSA_KEY)
+    assert.equal(record?.signer.kind, 'attached-key')
+    assert.equal(record?.signer.kind === 'attached-key' ? record.signer.origin : null, 'generated')
     const phrase = await harness.service.exportPhrase({
       walletId: 'wallet-1',
       accountId: 'account-1',
-      publicKey: ML_DSA_KEY,
+      publicKey: OTHER_ML_DSA_KEY,
       password: PASSWORD
     })
-    assert.deepEqual(phrase.words, WORDS)
-    assert.equal(typeof added.opId, 'string')
+    assert.deepEqual(phrase.words, FRESH_WORDS)
+    assert.notDeepEqual(phrase.words, WORDS)
   })
 
   it('leaves the current primary unchanged when set-primary fails', async () => {
@@ -1471,6 +1497,155 @@ describe('NEAR access-key background orchestration', () => {
       chainId: CHAIN
     })
     assert.equal(scope.records.find(item => item.publicKey === CALL_ONLY_KEY)?.addedAt, CLOCK)
+  })
+
+  it('makes an imported full-access key primary when the account has none', async () => {
+    const harness = open()
+    const phrase = Array.from({ length: 12 }, () => 'abandon').join(' ')
+    harness.chain.keys = [{ publicKey: ED25519_KEY, permission: 'full-access' }]
+    harness.crypto.mnemonicKeys = [{ scheme: 'ed25519', publicKey: ED25519_KEY, vault: VAULT }]
+    const imported = await harness.service.importKey({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      privateKey: phrase,
+      password: PASSWORD
+    })
+    assert.equal(imported.publicKey, ED25519_KEY)
+    const scope = await readAccountScope(harness.keys)
+    assert.equal(scope.primaryPublicKey, ED25519_KEY)
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(listed.views.find(view => view.publicKey === ED25519_KEY)?.primary, true)
+  })
+
+  it('keeps the current primary when another full-access key is imported', async () => {
+    const harness = open()
+    await savePrimary(harness.keys, ed25519Record())
+    harness.chain.keys = [
+      { publicKey: ED25519_KEY, permission: 'full-access' },
+      { publicKey: ML_DSA_KEY, permission: 'full-access' }
+    ]
+    harness.crypto.mnemonicKeys = [
+      { scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY, publicKeyHash: ML_DSA_HASH, vault: VAULT }
+    ]
+    const imported = await harness.service.importKey({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      privateKey: Array.from({ length: 24 }, () => 'abandon').join(' '),
+      password: PASSWORD
+    })
+    assert.equal(imported.publicKey, ML_DSA_KEY)
+    const scope = await readAccountScope(harness.keys)
+    assert.equal(scope.primaryPublicKey, ED25519_KEY)
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(listed.views.find(view => view.publicKey === ED25519_KEY)?.primary, true)
+    assert.equal(listed.views.find(view => view.publicKey === ML_DSA_KEY)?.primary, false)
+    assert.equal((await readAccountScope(harness.keys)).primaryPublicKey, ED25519_KEY)
+  })
+
+  it('chooses the remaining on-chain key after reconcile drops the primary', async () => {
+    const harness = open()
+    await harness.keys.save({ ...ed25519Record(), addedAt: CLOCK })
+    await savePrimary(harness.keys, {
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      chainId: CHAIN,
+      nearAccountId: ACCOUNT,
+      scheme: 'ml-dsa-65',
+      publicKey: ML_DSA_KEY,
+      publicKeyHash: ML_DSA_HASH,
+      signer: { kind: 'wallet-seed', accountIndex: 0 }
+    })
+    harness.chain.keys = [{ publicKey: ED25519_KEY, permission: 'full-access' }]
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(
+      listed.views.some(view => view.publicKey === ML_DSA_KEY),
+      false
+    )
+    assert.equal(listed.views.find(view => view.publicKey === ED25519_KEY)?.primary, true)
+    assert.equal((await readAccountScope(harness.keys)).primaryPublicKey, ED25519_KEY)
+  })
+
+  it('leaves primary unset when the only local key cannot be chosen', async () => {
+    const notAdded = open()
+    await notAdded.keys.save(ed25519Record())
+    notAdded.chain.keys = [{ publicKey: ML_DSA_KEY, permission: 'full-access' }]
+    await notAdded.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal((await readAccountScope(notAdded.keys)).primaryPublicKey, null)
+
+    const functionCall = open()
+    await functionCall.keys.save({ ...ed25519Record({ publicKey: CALL_ONLY_KEY }), addedAt: CLOCK })
+    functionCall.chain.keys = [{ publicKey: CALL_ONLY_KEY, permission: 'function-call' }]
+    await functionCall.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal((await readAccountScope(functionCall.keys)).primaryPublicKey, null)
+
+    const hardware = open()
+    await hardware.keys.save({
+      ...ed25519Record({ publicKey: OTHER_ED25519_KEY }),
+      addedAt: CLOCK,
+      signer: { kind: 'hardware', vendor: 'ledger', derivationPath: "m/44'/397'/0'/0'/1'" }
+    })
+    hardware.chain.keys = [{ publicKey: OTHER_ED25519_KEY, permission: 'full-access' }]
+    await hardware.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal((await readAccountScope(hardware.keys)).primaryPublicKey, null)
+  })
+
+  it('chooses the ML-DSA key when the account has no primary', async () => {
+    const harness = open()
+    await harness.keys.save({ ...ed25519Record(), addedAt: CLOCK })
+    await harness.keys.save(mlDsaRecord(ML_DSA_KEY, ML_DSA_HASH, CLOCK + 50))
+    harness.chain.keys = [
+      { publicKey: ED25519_KEY, permission: 'full-access' },
+      { publicKey: ML_DSA_KEY, permission: 'full-access' }
+    ]
+    const listed = await harness.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(listed.views.find(view => view.publicKey === ML_DSA_KEY)?.primary, true)
+    assert.equal(listed.views.find(view => view.publicKey === ED25519_KEY)?.primary, false)
+    assert.equal((await readAccountScope(harness.keys)).primaryPublicKey, ML_DSA_KEY)
+  })
+
+  it('chooses the earlier added key, then the smaller public key', async () => {
+    const earlier = open()
+    await earlier.keys.save({ ...ed25519Record(), addedAt: CLOCK + 20 })
+    await earlier.keys.save({
+      ...ed25519Record({ publicKey: OTHER_ED25519_KEY }),
+      addedAt: CLOCK
+    })
+    earlier.chain.keys = [
+      { publicKey: ED25519_KEY, permission: 'full-access' },
+      { publicKey: OTHER_ED25519_KEY, permission: 'full-access' }
+    ]
+    await earlier.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal((await readAccountScope(earlier.keys)).primaryPublicKey, OTHER_ED25519_KEY)
+
+    const smaller = ED25519_KEY < OTHER_ED25519_KEY ? ED25519_KEY : OTHER_ED25519_KEY
+    const tied = open()
+    await tied.keys.save({ ...ed25519Record({ publicKey: ED25519_KEY }), addedAt: CLOCK })
+    await tied.keys.save({ ...ed25519Record({ publicKey: OTHER_ED25519_KEY }), addedAt: CLOCK })
+    tied.chain.keys = [
+      { publicKey: ED25519_KEY, permission: 'full-access' },
+      { publicKey: OTHER_ED25519_KEY, permission: 'full-access' }
+    ]
+    const tiedList = await tied.service.list({ walletId: 'wallet-1', accountId: 'account-1' })
+    assert.equal(tiedList.views.find(view => view.publicKey === smaller)?.primary, true)
+    assert.equal((await readAccountScope(tied.keys)).primaryPublicKey, smaller)
+
+    const missingAddedAt = ED25519_KEY < OTHER_ED25519_KEY ? ED25519_KEY : OTHER_ED25519_KEY
+    const presentAddedAt = missingAddedAt === ED25519_KEY ? OTHER_ED25519_KEY : ED25519_KEY
+    const imported = open()
+    await imported.keys.save(ed25519Record({ publicKey: missingAddedAt }))
+    imported.chain.keys = [
+      { publicKey: missingAddedAt, permission: 'full-access' },
+      { publicKey: presentAddedAt, permission: 'full-access' }
+    ]
+    imported.crypto.mnemonicKeys = [{ scheme: 'ed25519', publicKey: presentAddedAt, vault: VAULT }]
+    const saved = await imported.service.importKey({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      privateKey: Array.from({ length: 12 }, () => 'abandon').join(' '),
+      password: PASSWORD
+    })
+    assert.equal(saved.publicKey, presentAddedAt)
+    assert.equal((await readAccountScope(imported.keys)).primaryPublicKey, presentAddedAt)
   })
 })
 
