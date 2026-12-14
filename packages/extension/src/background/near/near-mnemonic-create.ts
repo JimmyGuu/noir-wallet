@@ -22,6 +22,10 @@ import { useWalletStore } from '@/store/wallet-store'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import type { KeySource } from '@/types/wallet'
 
+import {
+  orderNearAccessKeyPublicKeys,
+  rememberNearAccessKeyOrdinals
+} from '@/core/chains/near/access-keys/labels'
 import { credentialSession } from '../credential-session'
 import { applyAddedNearAccount } from './near-added-account-discovery'
 import { startImplicitNearAccountCreation } from './near-account-messages'
@@ -128,7 +132,7 @@ async function runNearMnemonicKeyEffect<T>(
       }
     })
     const pins = createExtensionNearIdentityPinStore()
-    return await apply({
+    const result = await apply({
       derive(scheme) {
         return scheme === 'ed25519'
           ? client.execute(
@@ -196,6 +200,27 @@ async function runNearMnemonicKeyEffect<T>(
         )
       }
     })
+    try {
+      const stored = await keys.readScope({
+        walletId,
+        accountId,
+        chainId: NEAR_MAINNET_CHAIN_ID
+      })
+      await rememberNearAccessKeyOrdinals(
+        { network: 'mainnet', walletId, accountId },
+        orderNearAccessKeyPublicKeys(
+          stored.records.map(record => ({
+            publicKey: record.publicKey,
+            primary: stored.primaryPublicKey === record.publicKey,
+            addedAt: record.addedAt ?? null,
+            onDevice: true
+          }))
+        )
+      )
+    } catch {
+      // The keys are already saved. The next access-key list assigns any missing ordinal.
+    }
+    return result
   } finally {
     await client.destroy()
   }

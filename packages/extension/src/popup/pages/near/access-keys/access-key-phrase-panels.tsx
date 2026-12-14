@@ -7,7 +7,7 @@ import { InlineError } from '@/popup/components/common/InlineError'
 import { Button } from '@/popup/components/ui/button'
 import { Checkbox } from '@/popup/components/ui/checkbox'
 import { useTranslation } from '@/i18n'
-import { NEAR_ACCESS_KEY_LABEL_MAX_LENGTH } from './access-key-labels'
+import { NEAR_ACCESS_KEY_LABEL_MAX_LENGTH } from '@/core/chains/near/access-keys/labels'
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

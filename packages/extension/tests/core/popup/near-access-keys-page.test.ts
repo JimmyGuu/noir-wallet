@@ -62,6 +62,7 @@ test('a Ledger access-key page can add a key but cannot reveal secrets', () => {
   const html = markup(
     createElement(NearAccessKeysScreen, {
       screen,
+      labels: { [ledgerKey]: 'Key #1' },
       onRevealPrivateKey: () => undefined,
       onRevealPhrase: () => undefined,
       onRevoke: () => undefined,
@@ -80,6 +81,68 @@ test('a Ledger access-key page can add a key but cannot reveal secrets', () => {
   assert.equal(html.includes('Private Key'), false)
   assert.equal(html.includes('Secret Phrase'), false)
   assert.equal(html.includes('Set as primary'), false)
+})
+
+test('a stored key number stays on its public key when another key becomes primary', () => {
+  const original = 'ed25519:originalkey'
+  const promoted = 'ed25519:promotedkey'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({ publicKey: original, primary: false, addedAt: null }),
+        view({
+          publicKey: promoted,
+          primary: true,
+          addedAt: 10,
+          revoke: { allowed: false, reason: 'primary' }
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  assert.equal(screen.fullAccess[0]?.publicKey, promoted)
+  const html = markup(
+    createElement(NearAccessKeysScreen, {
+      screen,
+      labels: { [original]: 'Key #1', [promoted]: 'Key #2' },
+      onRevealPrivateKey: () => undefined,
+      onRevealPhrase: () => undefined,
+      onRevoke: () => undefined,
+      onSetPrimary: () => undefined,
+      onImport: () => undefined,
+      onAdd: () => undefined
+    })
+  )
+  assert.ok(html.indexOf('Key #2') < html.indexOf(promoted))
+  assert.ok(html.indexOf(promoted) < html.indexOf('Key #1'))
+  assert.ok(html.indexOf('Key #1') < html.indexOf(original))
+})
+
+test('an access key card does not invent Key #n from its list position', () => {
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({ publicKey: 'ed25519:firstkey1', primary: true }),
+        view({ publicKey: 'ed25519:secondkey', primary: false, addedAt: 20 })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  const html = markup(
+    createElement(NearAccessKeysScreen, {
+      screen,
+      onRevealPrivateKey: () => undefined,
+      onRevealPhrase: () => undefined,
+      onRevoke: () => undefined,
+      onSetPrimary: () => undefined,
+      onImport: () => undefined,
+      onAdd: () => undefined
+    })
+  )
+  assert.equal(html.includes('Key #1'), false)
+  assert.equal(html.includes('Key #2'), false)
 })
 
 test('the unsupported-key hint links to access keys', () => {

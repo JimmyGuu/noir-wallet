@@ -4,6 +4,7 @@
  * The popup does not compare backup words. The background checks the answers.
  */
 import { readNearChainPublicKey } from '@/core/chains/near/access-keys'
+import { orderNearAccessKeyPublicKeys } from '@/core/chains/near/access-keys/labels'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import {
   isAccountChainEnabled,
@@ -301,17 +302,18 @@ function cardModel(
 function sortFullAccessKeys(
   cards: readonly NearAccessKeyCardModel[]
 ): readonly NearAccessKeyCardModel[] {
-  const primary = cards.filter(card => card.badge === 'primary')
-  const rest = cards.filter(card => card.badge !== 'primary')
-  const onDevice = rest
-    .filter(card => card.presence !== 'not-on-device')
-    .slice()
-    .sort(
-      (left, right) =>
-        (left.addedAt ?? Number.POSITIVE_INFINITY) - (right.addedAt ?? Number.POSITIVE_INFINITY)
-    )
-  const absent = rest.filter(card => card.presence === 'not-on-device')
-  return [...primary, ...onDevice, ...absent]
+  const byKey = new Map(cards.map(card => [card.publicKey, card]))
+  return orderNearAccessKeyPublicKeys(
+    cards.map(card => ({
+      publicKey: card.publicKey,
+      primary: card.badge === 'primary',
+      addedAt: card.addedAt,
+      onDevice: card.presence !== 'not-on-device'
+    }))
+  ).flatMap(publicKey => {
+    const card = byKey.get(publicKey)
+    return card ? [card] : []
+  })
 }
 
 function phraseAvailable(

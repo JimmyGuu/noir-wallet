@@ -25,6 +25,10 @@ import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { useWalletStore } from '@/store/wallet-store'
 import type { KeySource } from '@/types/wallet'
 
+import {
+  orderNearAccessKeyPublicKeys,
+  rememberNearAccessKeyOrdinals
+} from '@/core/chains/near/access-keys/labels'
 import { credentialSession } from '../credential-session'
 import { startImplicitNearAccountCreation } from './near-account-messages'
 import { createExtensionNearIdentityPinStore, createNearIdentityPin } from './near-identity-pin'
@@ -170,7 +174,24 @@ export async function withNearImportTools<T>(
         }),
       now: () => Date.now()
     }
-    return await run({ network, chainId, keys, effect })
+    const result = await run({ network, chainId, keys, effect })
+    try {
+      const stored = await keys.readScope({ walletId, accountId, chainId })
+      await rememberNearAccessKeyOrdinals(
+        { network, walletId, accountId },
+        orderNearAccessKeyPublicKeys(
+          stored.records.map(record => ({
+            publicKey: record.publicKey,
+            primary: stored.primaryPublicKey === record.publicKey,
+            addedAt: record.addedAt ?? null,
+            onDevice: true
+          }))
+        )
+      )
+    } catch {
+      // The keys are already saved. The next access-key list assigns any missing ordinal.
+    }
+    return result
   } finally {
     await client.destroy()
   }

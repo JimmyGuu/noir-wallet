@@ -14,7 +14,7 @@ import {
   AccessKeyPhraseBackup,
   AccessKeyPhraseConfirm
 } from '@/popup/pages/near/access-keys/access-key-phrase-panels'
-import { rememberCreatedAccessKeyLabel } from '@/popup/pages/near/access-keys/access-key-labels'
+import { rememberCreatedAccessKeyLabel } from '@/core/chains/near/access-keys/labels'
 import { nearAccessKeyMessageKey } from '@/popup/pages/near/access-keys/access-key-client'
 import { nearAccessKeyMessages } from '@/i18n/messages/near-access-key'
 import {

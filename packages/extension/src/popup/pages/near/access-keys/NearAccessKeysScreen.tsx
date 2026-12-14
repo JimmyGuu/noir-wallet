@@ -59,17 +59,12 @@ export function NearAccessKeysScreen({
         </div>
       ) : null}
       <section className="flex flex-col gap-3">
-        {screen.fullAccess.map((card, index) => {
-          const stored = labels?.[card.publicKey]
+        {screen.fullAccess.map(card => {
           return (
             <AccessKeyRow
               key={card.publicKey}
               card={card}
-              label={
-                stored && stored.length > 0
-                  ? stored
-                  : t('nearAccessKey.keyNumber', { n: index + 1 })
-              }
+              label={labels?.[card.publicKey] ?? ''}
               onEditLabel={onEditLabel ? () => onEditLabel(card.publicKey) : undefined}
               onRevealPrivateKey={() => onRevealPrivateKey(card.publicKey)}
               onRevealPhrase={() => onRevealPhrase(card.publicKey)}

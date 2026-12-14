@@ -49,8 +49,10 @@ import {
   readNearAccessKeyLabels,
   rememberCreatedAccessKeyLabel,
   saveNearAccessKeyLabel,
+  visibleNearAccessKeyLabel,
+  type NearAccessKeyLabelEntry,
   type NearAccessKeyLabelScope
-} from './access-key-labels'
+} from '@/core/chains/near/access-keys/labels'
 import { NearAccessKeysScreen } from './NearAccessKeysScreen'
 import { SecretReveal } from './SecretReveal'
 import { useNearAccessKeyRoute } from './use-near-access-key-route'
@@ -145,7 +147,9 @@ function NearAccessKeysLoaded({
     () => ({ network, walletId, accountId }),
     [network, walletId, accountId]
   )
-  const [customLabels, setCustomLabels] = useState<Readonly<Record<string, string>>>({})
+  const [labelEntries, setLabelEntries] = useState<
+    Readonly<Record<string, NearAccessKeyLabelEntry>>
+  >({})
   const [labelEdit, setLabelEdit] = useState<LabelEdit | null>(null)
   const [flowBack, setFlowBack] = useState<(() => void) | null>(null)
   const [addFrame, setAddFrame] = useState<'compact' | 'mnemonic'>('compact')
@@ -169,8 +173,11 @@ function NearAccessKeysLoaded({
       )
       return
     }
+    const labels = await readNearAccessKeyLabels(labelScope)
+    if (!mounted.current || id !== refreshId.current) return
+    setLabelEntries(labels)
     setLoad({ status: 'ready', list: result.value })
-  }, [scope.walletId, scope.accountId])
+  }, [labelScope, scope.walletId, scope.accountId])
 
   const refreshAfterBusy = useCallback(async () => {
     busy.current = false
@@ -218,7 +225,7 @@ function NearAccessKeysLoaded({
     const refreshLabels = () => {
       void readNearAccessKeyLabels(labelScope).then(
         next => {
-          if (alive) setCustomLabels(next)
+          if (alive) setLabelEntries(next)
         },
         () => undefined
       )
@@ -430,10 +437,10 @@ function NearAccessKeysLoaded({
       try {
         await rememberCreatedAccessKeyLabel(pending.label, async label => {
           const next = await saveNearAccessKeyLabel(labelScope, pending.publicKey, label)
-          if (mounted.current) setCustomLabels(next)
+          if (mounted.current) setLabelEntries(next)
         })
       } catch {
-        // The key is already on chain. A failed label write keeps the Key #n fallback.
+        // The key is already on chain. A failed custom-label write keeps the ordinal from the list.
       }
     })()
   }
@@ -527,13 +534,14 @@ function NearAccessKeysLoaded({
       {screen ? (
         <NearAccessKeysScreen
           screen={screen}
-          labels={customLabels}
+          labels={resolvedAccessKeyLabels(screen, labelEntries, t)}
           onEditLabel={publicKey => {
-            const index = screen.fullAccess.findIndex(card => card.publicKey === publicKey)
-            if (index < 0) return
+            if (!screen.fullAccess.some(card => card.publicKey === publicKey)) return
             setLabelEdit({
               publicKey,
-              draft: customLabels[publicKey] ?? t('nearAccessKey.keyNumber', { n: index + 1 }),
+              draft: visibleNearAccessKeyLabel(labelEntries[publicKey], ordinal =>
+                t('nearAccessKey.keyNumber', { n: ordinal })
+              ),
               busy: false,
               error: false
             })
@@ -610,7 +618,7 @@ function NearAccessKeysLoaded({
       />
       <KeyLabelSheet
         edit={labelEdit}
-        placeholder={labelPlaceholder(screen, labelEdit, t)}
+        placeholder={labelPlaceholder(labelEntries, labelEdit, t)}
         onDraft={draft =>
           setLabelEdit(current => (current ? { ...current, draft, error: false } : current))
         }
@@ -624,7 +632,7 @@ function NearAccessKeysLoaded({
           setLabelEdit({ ...saving, busy: true, error: false })
           void saveNearAccessKeyLabel(labelScope, saving.publicKey, saving.draft)
             .then(next => {
-              setCustomLabels(next)
+              setLabelEntries(next)
               setLabelEdit(current => (current?.publicKey === saving.publicKey ? null : current))
             })
             .catch(() => {
@@ -640,15 +648,29 @@ function NearAccessKeysLoaded({
   )
 }
 
+function resolvedAccessKeyLabels(
+  screen: ReturnType<typeof nearAccessKeysScreen>,
+  entries: Readonly<Record<string, NearAccessKeyLabelEntry>>,
+  t: Translator
+): Readonly<Record<string, string>> {
+  const labels: Record<string, string> = {}
+  for (const card of screen.fullAccess) {
+    const label = visibleNearAccessKeyLabel(entries[card.publicKey], ordinal =>
+      t('nearAccessKey.keyNumber', { n: ordinal })
+    )
+    if (label.length > 0) labels[card.publicKey] = label
+  }
+  return labels
+}
+
 function labelPlaceholder(
-  screen: ReturnType<typeof nearAccessKeysScreen> | null,
+  entries: Readonly<Record<string, NearAccessKeyLabelEntry>>,
   edit: LabelEdit | null,
   t: Translator
 ): string {
-  const index = edit
-    ? (screen?.fullAccess.findIndex(card => card.publicKey === edit.publicKey) ?? -1)
-    : -1
-  return t('nearAccessKey.keyNumber', { n: index >= 0 ? index + 1 : 1 })
+  const ordinal = edit ? entries[edit.publicKey]?.ordinal : undefined
+  if (ordinal === undefined) return ''
+  return t('nearAccessKey.keyNumber', { n: ordinal })
 }
 
 function KeyLabelSheet({

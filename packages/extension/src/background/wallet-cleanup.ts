@@ -1,5 +1,9 @@
 import { parseAccountId } from '@/core/accounts/domain'
 import { deleteNearAccessKeysForAccount } from '@/core/chains/near/access-keys'
+import {
+  deleteStoredNearAccessKeyLabelsForAccount,
+  deleteStoredNearAccessKeyLabelsForWallet
+} from '@/core/chains/near/access-keys/labels'
 import { createExtensionNearIdentityPinStore } from '@/background/near/near-identity-pin'
 import {
   deleteNearAttachedKeySlots,
@@ -596,6 +600,7 @@ export class WalletCleanupCoordinator {
           await Promise.all(
             wallet.accounts.map(account => this.removeMultichainAccountData(walletId, account.id))
           )
+          await deleteStoredNearAccessKeyLabelsForWallet(walletId)
           await backgroundZcashWalletRuntime.removeWalletAuthoritatively(walletId)
           await this.credentialRemoval.removeWallet(walletId)
           await this.refreshCredentialSessionAfterWalletRemoval(sessionPassword)
@@ -832,6 +837,7 @@ export class WalletCleanupCoordinator {
       clearSwapApprovalContinuationsForAccount(walletId, accountId),
       new ChromeEvmDAppPrivateTransferStore().clearForAccount(walletId, accountId),
       deleteNearAccessKeysForAccount(walletId, accountId),
+      deleteStoredNearAccessKeyLabelsForAccount(walletId, accountId),
       createExtensionNearIdentityPinStore().delete({
         network: 'mainnet',
         walletId,
@@ -879,7 +885,8 @@ export class WalletCleanupCoordinator {
             transactionMonitor.removeAccount(walletId),
             zcashTxMonitor.removeAccount(walletId),
             dappHandler.removeAccountReferences(walletId),
-            ...accountIds.map(accountId => this.removeMultichainAccountData(walletId, accountId))
+            ...accountIds.map(accountId => this.removeMultichainAccountData(walletId, accountId)),
+            deleteStoredNearAccessKeyLabelsForWallet(walletId)
           ])
           const cleanupIncomplete = cleanup.some(result => result.status === 'rejected')
           if (deletedAccountIds) {

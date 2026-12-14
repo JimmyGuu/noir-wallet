@@ -28,6 +28,10 @@ import {
   type NearResolvedSigner,
   type NearSecurityStatus
 } from '@/core/chains/near/access-keys'
+import {
+  orderNearAccessKeyPublicKeys,
+  rememberNearAccessKeyOrdinals
+} from '@/core/chains/near/access-keys/labels'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import { validateLedgerNearDerivationPath } from '@/core/wallet/ledger-derivation-path'
 import type { NearAccessKeyExecutionInput } from '@/infrastructure/chains/near/access-keys'
@@ -775,6 +779,19 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (chain.status === 'ready') await reconcile(account, chain.keys)
       const listed = await optionsFor(account, chain)
       const { views } = await viewsFor(account, chain.keys)
+      await rememberNearAccessKeyOrdinals(
+        { network: account.network, walletId: account.walletId, accountId: account.accountId },
+        orderNearAccessKeyPublicKeys(
+          views
+            .filter(view => view.permission === 'full-access')
+            .map(view => ({
+              publicKey: view.publicKey,
+              primary: view.primary,
+              addedAt: view.localRecord?.addedAt ?? null,
+              onDevice: view.presence !== 'not-on-device'
+            }))
+        )
+      ).catch(() => undefined)
       const slots = await deps.slots.listByKeyDomain(account.keyDomainId)
       const catalog = await deps.keys.readAll()
       void enqueue(scopeOf(account), async () => {

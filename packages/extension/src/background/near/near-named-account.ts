@@ -24,6 +24,10 @@ import {
   type NearAccountCreationKeyMaterial
 } from './near-account-creation-key'
 import { createNearIdentityPin, type NearIdentityPinStore } from './near-identity-pin'
+import {
+  orderNearAccessKeyPublicKeys,
+  rememberNearAccessKeyOrdinals
+} from '@/core/chains/near/access-keys/labels'
 import { revertNamedMnemonicKeys } from '@/core/chains/near/mnemonic-create'
 
 export const NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY = 'nearAccountCreationIntents.v1'
@@ -459,6 +463,17 @@ export function createNearAccountCreationController(
     }
     if (primaryPublicKey === null) return settle(quiet, { status: 'unavailable' })
     await deps.keys.setPrimary(intent.walletId, intent.accountId, 'near:mainnet', primaryPublicKey)
+    await rememberNearAccessKeyOrdinals(
+      { network: 'mainnet', walletId: intent.walletId, accountId: intent.accountId },
+      orderNearAccessKeyPublicKeys(
+        intent.keys.map(key => ({
+          publicKey: key.publicKey,
+          primary: key.publicKey === primaryPublicKey,
+          addedAt: null,
+          onDevice: true
+        }))
+      )
+    ).catch(() => undefined)
     await deps.pins.write(
       createNearIdentityPin({
         walletId: intent.walletId,
