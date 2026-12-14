@@ -16,10 +16,7 @@ import {
   SHIELD_DAPP_RUNTIME_METHODS,
   type ShieldDAppRuntimeMethod
 } from '@/core/dapp/shield-provider'
-import {
-  RHEA_SWAP_CHAIN_CATALOG,
-  parseRheaSwapQuoteRequest
-} from '@/core/transactions/rhea-swap/rhea-swap-model'
+import { parseRheaSwapQuoteRequest } from '@/core/transactions/rhea-swap/rhea-swap-model'
 import { isNymRouteGroup } from '@/core/nym/private-broadcast-protocol'
 import { isNymTunnelStatusTime } from '@/core/nym/tunnel-status'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
@@ -288,19 +285,6 @@ const isChainIdArray: RuntimeFieldValidator = value =>
   ) &&
   new Set(value).size === value.length
 const isPortfolioAction: RuntimeFieldValidator = value => value === 'read' || value === 'refresh'
-const rheaSwapTokenListChainIds = new Set(
-  RHEA_SWAP_CHAIN_CATALOG.map(chain => chain.tokenListChainId)
-)
-const isRheaSwapDirection: RuntimeFieldValidator = value =>
-  value === 'from' || value === 'cross-chain-to'
-const isRheaSwapTokenListChainIdArray: RuntimeFieldValidator = value =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.length <= RHEA_SWAP_CHAIN_CATALOG.length &&
-  value.every(
-    chainId => Number.isSafeInteger(chainId) && rheaSwapTokenListChainIds.has(chainId as number)
-  ) &&
-  new Set(value).size === value.length
 const isRheaSwapQuoteRequest: RuntimeFieldValidator = value => {
   try {
     parseRheaSwapQuoteRequest(value)
@@ -346,13 +330,6 @@ const isEvmFeeSelection: RuntimeFieldValidator = value => {
     return false
   }
 }
-const isAssetMarketHistoryRange: RuntimeFieldValidator = value =>
-  value === '1d' ||
-  value === '1w' ||
-  value === '1m' ||
-  value === '3m' ||
-  value === '1y' ||
-  value === 'all'
 const isNetworkMode: RuntimeFieldValidator = value => value === 'mainnet' || value === 'testnet'
 const isDAppExecutionMode: RuntimeFieldValidator = value => value === 'main' || value === 'private'
 const isDAppExecutionModeScope: RuntimeFieldValidator = value => {
@@ -715,27 +692,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   },
   'activity/read/bitcoin||': { optional: { action: isPortfolioAction } },
   'bitcoin/identity||': {},
-  'price/refresh||': {
-    required: { network: value => value === 'mainnet' || value === 'testnet' },
-    optional: {
-      assetId: isShortString,
-      swapTokenDecimals: value =>
-        typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255
-    }
-  },
-  'token/icon||': {
-    required: {
-      identity: value =>
-        typeof value === 'string' && /^eip155:[1-9][0-9]*\/erc20:0x[0-9a-f]{40}$/.test(value)
-    }
-  },
-  'swap/rhea-tokens||': {
-    required: {
-      direction: isRheaSwapDirection,
-      tokenListChainIds: isRheaSwapTokenListChainIdArray
-    },
-    optional: { refresh: isBoolean }
-  },
   'swap/quote|rhea|': {
     required: { request: isRheaSwapQuoteRequest },
     optional: {
@@ -836,13 +792,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   'shield/funding|extension|': {
     required: { provider: isShieldProvider, method: isShortString, params: isRecord }
   },
-  'assets/market/history||': {
-    required: {
-      assetId: isShortString,
-      range: isAssetMarketHistoryRange,
-      action: isPortfolioAction
-    }
-  },
   'receive/targets||': {
     required: { walletId: isShortString, accountId: isShortString }
   },
@@ -868,9 +817,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   'network/settings|select-chain|': { required: { chainId: isShortString } },
   'account/user||': {},
   'account/assets/managed||': {},
-  'account/assets/inspect||': {
-    required: { chainId: isShortString, contractAddress: isShortString }
-  },
   'account/assets/add||': { required: { candidate: isRecord } },
   'account/assets/enable-intents||': {
     required: { assets: isArray, show: isBoolean }
@@ -878,7 +824,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<Record<string, RuntimeMessageSchema>> = 
   'account/assets/remove||': { required: { assetId: isShortString } },
   'account/assets/hidden||': { required: { assetId: isShortString, hidden: isBoolean } },
   'swap/refresh-assets||': { optional: { force: isBoolean } },
-  'swap/tokens||': {},
   'account/assets||': {
     required: { action: isPortfolioAction },
     optional: {
@@ -1363,9 +1308,6 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     'activity/read||': ['extension-page'],
     'activity/read/bitcoin||': ['extension-page'],
     'bitcoin/identity||': ['extension-page'],
-    'price/refresh||': ['extension-page'],
-    'token/icon||': ['extension-page'],
-    'swap/rhea-tokens||': ['extension-page'],
     'swap/quote|rhea|': ['extension-page'],
     'swap/quote|best|': ['extension-page'],
     'swap/quote|select|': ['extension-page'],
@@ -1400,7 +1342,6 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     'shield/account|operation|': ['extension-page'],
     'shield/account|cancel|': ['extension-page'],
     'shield/funding|extension|': ['extension-page'],
-    'assets/market/history||': ['extension-page'],
     'receive/targets||': ['extension-page'],
     'network/list||': ['extension-page'],
     'account/bitcoin-balances||': ['extension-page'],
@@ -1412,13 +1353,11 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     'network/settings|select-chain|': ['extension-page'],
     'account/user||': ['extension-page'],
     'account/assets/managed||': ['extension-page'],
-    'account/assets/inspect||': ['extension-page'],
     'account/assets/add||': ['extension-page'],
     'account/assets/enable-intents||': ['extension-page'],
     'account/assets/remove||': ['extension-page'],
     'account/assets/hidden||': ['extension-page'],
     'swap/refresh-assets||': ['extension-page'],
-    'swap/tokens||': ['extension-page'],
     'account/assets||': ['extension-page'],
     'account||': ['extension-page'],
     'network/transfer|confirmation|evm': ['extension-page'],

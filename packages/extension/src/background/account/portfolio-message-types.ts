@@ -5,7 +5,6 @@ export const PORTFOLIO_MESSAGE_TYPES = [
   'account||',
   'account/user||',
   'account/assets/managed||',
-  'account/assets/inspect||',
   'account/assets/add||',
   'account/assets/enable-intents||',
   'account/assets/remove||',

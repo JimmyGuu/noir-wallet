@@ -12,7 +12,7 @@ export type { RuntimeMessenger } from './transport'
 
 export function createRheaSwapClient(send: RuntimeMessenger) {
   return Object.freeze({
-    ...createCatalogClient(send),
+    ...createCatalogClient(),
     ...createQuoteClient(send),
     ...createEvmClient(send),
     ...createSolanaClient(send),

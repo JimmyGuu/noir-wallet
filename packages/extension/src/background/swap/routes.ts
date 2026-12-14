@@ -1,6 +1,4 @@
 import { quoteRoutes } from './handlers/quote'
-import { tokensRoutes } from './handlers/tokens'
-import { rheaTokensRoutes } from './handlers/rhea-tokens'
 import { refreshAssetsRoutes } from './handlers/refresh-assets'
 import { evmRoutes } from './handlers/evm'
 import { signatureRoutes } from './handlers/signature'
@@ -14,8 +12,6 @@ import { approvalRoutes } from './handlers/approval'
 
 export const swapRuntimeRoutes = [
   ...quoteRoutes,
-  ...tokensRoutes,
-  ...rheaTokensRoutes,
   ...refreshAssetsRoutes,
   ...evmRoutes,
   ...signatureRoutes,

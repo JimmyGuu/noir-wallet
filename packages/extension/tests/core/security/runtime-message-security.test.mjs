@@ -961,27 +961,6 @@ test.describe('Runtime message security', () => {
         networkMode: 'preview'
       })
     ).toThrow(/schema/i)
-    expect(
-      parseTrustedExtensionRuntimeMessage({
-        type: 'assets/market/history',
-        assetId: 'eip155:1/slip44:60',
-        range: '1m',
-        action: 'refresh'
-      })
-    ).toEqual({
-      type: 'assets/market/history',
-      assetId: 'eip155:1/slip44:60',
-      range: '1m',
-      action: 'refresh'
-    })
-    expect(() =>
-      parseTrustedExtensionRuntimeMessage({
-        type: 'assets/market/history',
-        assetId: 'eip155:1/slip44:60',
-        range: '5y',
-        action: 'refresh'
-      })
-    ).toThrow(/schema/i)
     const bitcoinIntent = {
       recipient: 'bc1qexample',
       amount: { mode: 'max' }
@@ -2056,18 +2035,6 @@ test.describe('Runtime message security', () => {
   })
 
   test('accepts only bounded extension-page RHEA Swap requests', () => {
-    expect(
-      parseTrustedExtensionRuntimeMessage({
-        type: 'swap/rhea-tokens',
-        direction: 'from',
-        tokenListChainIds: [1, 900010]
-      })
-    ).toEqual({
-      type: 'swap/rhea-tokens',
-      direction: 'from',
-      tokenListChainIds: [1, 900010]
-    })
-
     const request = {
       fromChain: 'zcash',
       toChain: '1',
@@ -2227,13 +2194,6 @@ test.describe('Runtime message security', () => {
         feeTier: 'standard'
       })
     ).toMatchObject({ type: 'network/transfer', chain: 'evm', action: 'prepare-contract' })
-    expect(() =>
-      parseTrustedExtensionRuntimeMessage({
-        type: 'swap/rhea-tokens',
-        direction: 'from',
-        tokenListChainIds: [1, 1]
-      })
-    ).toThrow(/schema/i)
     expect(() =>
       parseTrustedExtensionRuntimeMessage({
         type: 'swap/quote', action: 'rhea',

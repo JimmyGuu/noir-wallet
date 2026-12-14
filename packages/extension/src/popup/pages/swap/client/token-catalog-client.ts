@@ -1,7 +1,6 @@
-import { request } from '@/lib/runtime-request'
-import { isRuntimeReply } from '@/background/runtime/response'
 import type { NearIntentsToken } from '@/services/clients/near-intents/types'
 import { parseSwapTokenCatalogResponse } from '@/services/clients/near-intents/token'
+import { fetchOneClickTokenCatalog } from '@/services/swap/catalog/one-click'
 import {
   ChromeSwapTokenCatalogCacheRepository,
   parseSwapTokenCatalogSnapshot
@@ -10,7 +9,7 @@ import { SWAP_TOKEN_CATALOG_CACHE_STORAGE_KEY } from '@/infrastructure/persisten
 import { getUserEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/chrome-user-evm-asset-catalog'
 import { getDetectedEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/chrome-detected-evm-asset-catalog'
 import { DedupPromise } from '@/lib/async-utils'
-import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { assertMainnetProtocolFeature, DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { nearProtocolAssetIdFromWalletAsset } from '@/core/chains/near/near-portfolio-assets'
 import { userEvmAssetsClient } from '../../../services/user-evm-assets-client'
 
@@ -160,18 +159,29 @@ export const swapTokenCatalogClient = Object.freeze({
   refresh: (): Promise<readonly NearIntentsToken[]> =>
     requests.run(async () => {
       try {
-        const response = await request({ type: 'swap/tokens' })
-        if (!isRuntimeReply(response) || !response.ok) {
-          throw new Error('Token list is temporarily unavailable')
-        }
-        const tokens = Object.freeze(parseSwapTokenCatalogResponse(response.result))
+        assertMainnetProtocolFeature('Swap')
+        const response = await fetchOneClickTokenCatalog()
+        const existing = await cache.readFresh().catch(() => null)
+        const previous = new Map((existing?.tokens ?? []).map(token => [token.assetId, token]))
+        const tokens = Object.freeze(
+          parseSwapTokenCatalogResponse(response.value).map(token => {
+            const prior = previous.get(token.assetId)
+            if (!prior) return token
+            return {
+              ...token,
+              icon: token.icon ?? prior.icon ?? null,
+              coingeckoIcon: token.coingeckoIcon ?? prior.coingeckoIcon ?? null
+            }
+          })
+        )
+        await cache.put(tokens, Date.now(), existing?.iconRefreshState).catch(() => {})
         catalogTokens = tokens
         rememberIcons(tokens)
         return tokens
-      } catch (error) {
+      } catch {
         const cached = await swapTokenCatalogClient.readCached()
         if (cached.length > 0) return cached
-        throw error
+        throw new Error('Token list is temporarily unavailable')
       }
     })
 })

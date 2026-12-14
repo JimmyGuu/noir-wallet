@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
+import { pageUserEvmAssetInspection } from '../../../src/popup/services/user-evm-assets-client'
 import {
   createAssetRegistry,
   createInitialProductChainRegistry,
@@ -236,17 +237,13 @@ test('address discovery keeps inspection separate from addition and rejects a cr
   })
   const requests = []
   let inspectResult = otherChain
+  const originalInspect = pageUserEvmAssetInspection.inspect
+  pageUserEvmAssetInspection.inspect = async () => inspectResult
   globalThis.chrome = {
     runtime: {
       sendMessage: async message => {
         requests.push(message.type)
-        return {
-          ok: true,
-          result:
-            message.type === 'account/assets/inspect'
-              ? inspectResult
-              : createUserEvmAssetRecord(chains, candidate, NOW + 1)
-        }
+        return { ok: true, result: createUserEvmAssetRecord(chains, candidate, NOW + 1) }
       }
     }
   }
@@ -254,7 +251,7 @@ test('address discovery keeps inspection separate from addition and rejects a cr
     await expect(
       inspectTokenAddress({ chainId: 'eip155:1', contractAddress: CONTRACT })
     ).rejects.toThrow(/different network or address/)
-    expect(requests).toEqual(['account/assets/inspect'])
+    expect(requests).toEqual([])
 
     inspectResult = candidate
     const inspected = await inspectTokenAddress({
@@ -266,7 +263,7 @@ test('address discovery keeps inspection separate from addition and rejects a cr
       blockchain: 'eth',
       contractAddress: CONTRACT
     })
-    expect(requests).toEqual(['account/assets/inspect', 'account/assets/inspect'])
+    expect(requests).toEqual([])
     const added = await addInspectedToken(inspected.candidate)
     expect(added.assetId).toBe(ASSET_ID)
     expect(requests.at(-1)).toBe('account/assets/add')
@@ -291,6 +288,7 @@ test('address discovery keeps inspection separate from addition and rejects a cr
     })
     expect(toWalletEvmSwapToken({ ...candidate, assetId: otherChain.assetId })).toBeNull()
   } finally {
+    pageUserEvmAssetInspection.inspect = originalInspect
     globalThis.chrome = previousChrome
   }
 })

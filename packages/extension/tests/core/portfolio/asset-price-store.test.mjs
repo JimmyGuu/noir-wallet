@@ -14,6 +14,7 @@ import {
   getAssetPriceCacheStorageKey
 } from '../../../src/store/price/chrome-asset-price-cache-scope'
 import { AssetPriceClient } from '../../../src/store/price/index'
+import { createBackgroundAssetMarketHistoryService } from '../../../src/store/price/sources'
 import { readDefiLlamaSwapPrice } from '../../../src/services/market/defi-llama-swap-price'
 
 globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.zcash', 'chain.evm']
@@ -217,22 +218,19 @@ test('runs one explicit custom asset refresh if a pending full refresh leaves th
   expect(calls).toEqual([undefined, customAssetId])
 })
 
-test('keeps history availability scoped to the store network', async t => {
+test('keeps history availability scoped to the runtime network', async t => {
   const savedChrome = globalThis.chrome
   t.after(() => {
     globalThis.chrome = savedChrome
   })
   globalThis.chrome = { storage: { local: { get: async () => ({}) } } }
-  const mainnet = new AssetPriceStore('mainnet')
-  const testnet = new AssetPriceStore('testnet')
-  expect(await mainnet.getMarketHistory(ETH, '1d', 'read')).toEqual({
-    result: null,
-    availableRanges: ['1d', '1w', '1m', '3m', '1y', 'all']
-  })
-  expect(await testnet.getMarketHistory(ETH, '1d', 'read')).toEqual({ status: 'unsupported' })
-  expect(await testnet.getMarketHistory('bad-id', '1d', 'read')).toEqual({
-    error: 'Invalid asset market history request'
-  })
+  const mainnet = createBackgroundAssetMarketHistoryService('mainnet')
+  const testnet = createBackgroundAssetMarketHistoryService('testnet')
+  expect(mainnet.supportsAsset(ETH)).toBe(true)
+  expect(await mainnet.readCached(ETH, '1d')).toBeNull()
+  expect(mainnet.getAvailableRanges(ETH)).toEqual(['1d', '1w', '1m', '3m', '1y', 'all'])
+  expect(testnet.supportsAsset(ETH)).toBe(false)
+  expect(() => testnet.supportsAsset('bad-id')).toThrow()
 })
 
 test('isolates cached data by runtime network and rejects writes after invalidation', async () => {
@@ -318,14 +316,9 @@ test('clears legacy and both network user caches without letting old scopes rest
   expect(values[getAssetPriceCacheStorageKey('testnet', userKeys[0])]).toBe('current')
 })
 
-test('sends targeted refresh intent with the active runtime network', async () => {
-  const messages = []
-  const client = new AssetPriceClient(async message => {
-    messages.push(message)
-    return { result: null }
-  })
-  await client.refresh('mainnet', ETH)
-  expect(messages).toEqual([{ type: 'price/refresh', network: 'mainnet', assetId: ETH }])
+test('reads a targeted refresh in the page without a background message', async () => {
+  const client = new AssetPriceClient()
+  await expect(client.refresh('testnet', ETH)).resolves.toBeNull()
 })
 
 test('shares visible refresh across multiple extension windows and stops when all are hidden', async t => {
@@ -421,7 +414,7 @@ test('disconnects the price port and cancels reconnection when the last listener
       }
     }
   }
-  const client = new AssetPriceClient(async () => ({ result: null }))
+  const client = new AssetPriceClient()
   const first = client.subscribe(() => {})
   const second = client.subscribe(() => {})
   const port = ports[0]

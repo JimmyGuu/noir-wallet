@@ -11,6 +11,11 @@ import {
   type UserEvmAssetRecord
 } from '@/core/chains/user-assets'
 import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
+import { inspectUserEvmAsset } from './inspect-user-evm-asset'
+
+export const pageUserEvmAssetInspection = {
+  inspect: inspectUserEvmAsset
+}
 
 type RuntimeMessenger = (message: Readonly<Record<string, unknown>>) => Promise<unknown>
 
@@ -117,16 +122,7 @@ export function createUserEvmAssetsClient(sendMessage: RuntimeMessenger) {
       readonly chainId: string
       readonly contractAddress: string
     }): Promise<UserEvmAssetCandidate> =>
-      parseUserEvmAssetCandidate(
-        resolveChains(),
-        unwrap(
-          await sendMessage({
-            type: 'account/assets/inspect',
-            chainId: input.chainId,
-            contractAddress: input.contractAddress
-          })
-        )
-      ),
+      parseUserEvmAssetCandidate(resolveChains(), await pageUserEvmAssetInspection.inspect(input)),
     add: async (candidate: UserEvmAssetCandidate): Promise<UserEvmAssetRecord> => {
       const chains = resolveChains()
       const parsed = parseUserEvmAssetCandidate(chains, candidate)

@@ -70,25 +70,6 @@ export function createAssets(deps: PortfolioMessageHandlerDeps) {
       })().catch(() => sendResponse(runtimeFailure('Managed Tokens could not be loaded')))
       return true
     },
-    'account/assets/inspect||'(message, _sender, sendResponse) {
-      if (!multichainRuntime.userEvmAssetCoordinator) {
-        sendResponse(runtimeFailure('User EVM Tokens are unavailable'))
-        return true
-      }
-      void multichainRuntime.userEvmAssetCoordinator
-        .inspect({ chainId: message.chainId, contractAddress: message.contractAddress })
-        .then(result => sendResponse(result))
-        .catch(error =>
-          sendResponse(
-            runtimeFailure(
-              error instanceof Error && error.message.length <= 256
-                ? error.message
-                : 'Token contract could not be verified'
-            )
-          )
-        )
-      return true
-    },
     'account/assets/add||'(message, _sender, sendResponse) {
       if (!multichainRuntime.userEvmAssetCoordinator) {
         sendResponse(runtimeFailure('User EVM Tokens are unavailable'))
@@ -279,15 +260,6 @@ export const assetsRoutes: readonly RuntimeRouteSpec[] = [
     action: '',
     chain: '',
     handler: 'account/assets/managed||',
-    parsed: true,
-    keepPayloadAction: false
-  },
-  {
-    type: 'account/assets/inspect',
-    auth: 'none',
-    action: '',
-    chain: '',
-    handler: 'account/assets/inspect||',
     parsed: true,
     keepPayloadAction: false
   },

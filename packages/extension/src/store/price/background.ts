@@ -19,26 +19,15 @@ import {
   ASSET_PRICE_CHECK_MS,
   type AssetPriceSnapshot
 } from '@/core/prices/asset-price-channel'
-import {
-  isAssetMarketHistoryRange,
-  type AssetMarketHistoryRange,
-  type AssetMarketHistoryReadModel
-} from '@/core/prices/asset-market-history'
 import { resolveCatalogPriceAssetId } from '@/services/market/catalog-price-identity'
 import type { AssetDefinitionInput } from '@/core/chains/registry'
 import type { EvmNetworkConfig } from '@/config/networks'
-import { UnsupportedAssetMarketHistoryError } from '@/services/market/history'
-import type { AssetMarketHistoryService } from '@/services/market/asset-market-history-service'
 import { FourMemeMarketClient } from '@/services/market/four-meme-market-client'
 import { ChromeAssetPriceCacheScope } from './chrome-asset-price-cache-scope'
 import { ChromeUserAssetDexPoolCacheRepository } from './chrome-user-asset-pool-cache'
 import { readDefiLlamaSwapPrice } from '@/services/market/defi-llama-swap-price'
 import type { Network } from '@/types'
-import {
-  clearUserAssetPriceCaches,
-  createBackgroundAssetMarketHistoryService,
-  createBackgroundAssetPriceService
-} from '@/store/price/sources'
+import { clearUserAssetPriceCaches, createBackgroundAssetPriceService } from '@/store/price/sources'
 import { backgroundSwapTokenCatalog } from '@/services/swap/dispatch'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import { needsPortfolioPriceRecovery } from '@/core/portfolio/portfolio-fiat'
@@ -67,14 +56,6 @@ interface AssetPriceStoreOptions {
   readonly readPortfolio?: () => Promise<PortfolioReadModel | null>
   readonly now?: () => number
 }
-
-type AssetMarketHistoryResponse =
-  | {
-      result: AssetMarketHistoryReadModel | null
-      availableRanges: readonly AssetMarketHistoryRange[]
-    }
-  | { status: 'unsupported' }
-  | { error: string }
 
 interface CatalogPriceObservation {
   readonly assetId: string
@@ -210,7 +191,6 @@ export function resolveAssetPriceSnapshot(
 
 export class AssetPriceStore {
   private sources!: AssetPriceSources
-  private history!: AssetMarketHistoryService
   private poolCache!: ChromeUserAssetDexPoolCacheRepository
   private readonly fourMeme = new FourMemeMarketClient()
   private readonly now: () => number
@@ -243,8 +223,7 @@ export class AssetPriceStore {
 
   configure(configuration: AssetPriceStoreConfiguration): void {
     this.recovery.reset()
-    const { userEvmAssets, protocolAssets, protocolPriceMappings, customEvmNetworks } =
-      configuration
+    const { userEvmAssets, protocolAssets, protocolPriceMappings } = configuration
     const generation = this.generation + 1
     const isCurrent = () => generation === this.generation
     const scope = new ChromeAssetPriceCacheScope(this.network, isCurrent)
@@ -261,14 +240,6 @@ export class AssetPriceStore {
         protocolPriceMappings,
         options => backgroundSwapTokenCatalog.readNearIntentsCatalog(options)
       )
-    this.history = createBackgroundAssetMarketHistoryService(
-      this.network,
-      userEvmAssets,
-      protocolAssets,
-      protocolPriceMappings,
-      customEvmNetworks,
-      isCurrent
-    )
     this.generation = generation
     this.sources = sources
     this.poolCache = poolCache
@@ -289,39 +260,6 @@ export class AssetPriceStore {
 
   private catalogChanged(): void {
     if (this.snapshot.prices) this.publish(this.primary)
-  }
-
-  async getMarketHistory(
-    assetId: unknown,
-    range: unknown,
-    action: unknown
-  ): Promise<AssetMarketHistoryResponse> {
-    if (
-      typeof assetId !== 'string' ||
-      !isAssetMarketHistoryRange(range) ||
-      (action !== 'read' && action !== 'refresh')
-    ) {
-      return { error: 'Invalid asset market history request' }
-    }
-    const history = this.history
-    try {
-      if (!history.supportsAsset(assetId)) return { status: 'unsupported' }
-    } catch {
-      return { error: 'Invalid asset market history request' }
-    }
-    try {
-      const result =
-        action === 'read'
-          ? await history.readCached(assetId, range)
-          : await history.refresh(assetId, range)
-      if (history !== this.history) return { error: 'Asset market history source changed' }
-      return { result, availableRanges: history.getAvailableRanges(assetId) }
-    } catch (error) {
-      if (history !== this.history) return { error: 'Asset market history source changed' }
-      return error instanceof UnsupportedAssetMarketHistoryError
-        ? { status: 'unsupported' }
-        : { error: 'Asset market history unavailable' }
-    }
   }
 
   async getTokenIcon(assetId: string): Promise<string | undefined> {

@@ -2,9 +2,12 @@ import {
   RHEA_SWAP_CHAIN_CATALOG,
   type RheaSwapCatalogResult
 } from '@/services/swap/providers/rhea/model'
-import { parseRheaSwapCatalogResult } from '@/services/swap/providers/rhea/runtime'
+import { readRheaSwapTokenCatalog } from '@/services/swap/providers/rhea/catalog-read'
 import { withNearNativeCatalogToken } from '@/services/swap/providers/rhea/near-wrap'
-import { unwrap, type RuntimeMessenger } from './transport'
+
+export const pageRheaCatalog = {
+  read: readRheaSwapTokenCatalog
+}
 
 const MAXIMUM_TOKEN_CATALOG_ENTRIES = RHEA_SWAP_CHAIN_CATALOG.length * 2
 const MAXIMUM_CONCURRENT_TOKEN_CATALOG_REQUESTS = 4
@@ -35,7 +38,7 @@ function presentFromCatalog(
   })
 }
 
-export function createCatalogClient(send: RuntimeMessenger) {
+export function createCatalogClient() {
   const tokenCatalog = new Map<
     string,
     Readonly<{ value: RheaSwapCatalogResult; expiresAt: number }>
@@ -62,20 +65,12 @@ export function createCatalogClient(send: RuntimeMessenger) {
     }
     return presentFromCatalog(input.direction, cached.value)
   }
-  const listTokens = async (
-    input: CatalogRequest,
-    refresh?: boolean
-  ): Promise<RheaSwapCatalogResult> => {
+  const listTokens = async (input: CatalogRequest): Promise<RheaSwapCatalogResult> => {
     const key = tokenCatalogKey(input)
-    const request = unwrap(
-      await send({
-        type: 'swap/rhea-tokens',
-        direction: input.direction,
-        tokenListChainIds: [...input.tokenListChainIds],
-        ...(refresh ? { refresh: true } : {})
-      }),
-      parseRheaSwapCatalogResult
-    )
+    const request = await pageRheaCatalog.read({
+      direction: input.direction,
+      tokenListChainIds: input.tokenListChainIds
+    })
     if (request.tokens.length > 0 && request.failedChainIds.length === 0) {
       tokenCatalog.delete(key)
       tokenCatalog.set(
@@ -130,9 +125,7 @@ export function createCatalogClient(send: RuntimeMessenger) {
     if (existing) return existing
     const cached = options.refresh ? null : readCachedTokens(input)
     if (cached) return Promise.resolve(cached)
-    const request = listTokens(input, options.refresh).finally(() =>
-      tokenCatalogRequests.delete(key)
-    )
+    const request = listTokens(input).finally(() => tokenCatalogRequests.delete(key))
     tokenCatalogRequests.set(key, request)
     return request
   }

@@ -15,7 +15,6 @@ import { DedupPromise } from '@/lib/async-utils'
 import { createMarketAssetPriceStore } from '@/background/price/asset-price'
 import { setObservationPriceReader } from '@/background/platform/analytics/observations'
 import { createPortfolioMessageHandlers } from '@/background/account/portfolio-messages'
-import { createMarketMessageHandlers } from '@/background/price/messages'
 import { bitcoinFeatureRuntimePolicy } from '@/background/network/shared/chain-feature-runtime'
 import {
   initializeWalletBalanceSync,
@@ -168,13 +167,6 @@ export function createBackgroundPortfolioRuntime(deps: BackgroundRuntimeDependen
             refreshAssetPrices,
             refreshMultichainRuntimeForUserAssets:
               peers().swap.refreshMultichainRuntimeForUserAssets
-          })
-        ),
-        publishRuntimeHandlers(
-          createMarketMessageHandlers({
-            assetPriceStore,
-            refreshAssetPrices,
-            runtimeNetworkReady: context.runtimeNetworkReady
           })
         )
       ],

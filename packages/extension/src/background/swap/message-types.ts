@@ -12,8 +12,6 @@ export const SWAP_SESSION_MESSAGE_TYPES = [
 
 /** Swap messages parsed by the trusted extension schema before the handler runs. */
 export const SWAP_TRUSTED_MESSAGE_TYPES = [
-  'swap/tokens||',
-  'swap/rhea-tokens||',
   'swap/quote|rhea|',
   'swap/quote|best|',
   'swap/quote|select|',

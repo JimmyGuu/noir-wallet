@@ -1,7 +1,5 @@
 import type { MessageHandler, MessageHandlers } from '@/background/message-dispatch'
 import { createRefreshAssets } from '@/background/swap/handlers/refresh-assets'
-import { createRheaTokens } from '@/background/swap/handlers/rhea-tokens'
-import { createTokens } from '@/background/swap/handlers/tokens'
 import { createCombinedEvm } from '@/background/swap/handlers/combined-evm'
 import { createContinuation } from '@/background/swap/handlers/continuation'
 import { createEvm } from '@/background/swap/handlers/evm'
@@ -30,8 +28,6 @@ export function createSwapMessageHandlers(deps: SwapMessageHandlerDeps): {
       ...createIntentsProgress(deps)
     } satisfies Record<SwapSessionMessageType, MessageHandler>,
     trusted: {
-      ...createTokens(deps),
-      ...createRheaTokens(deps),
       ...createRefreshAssets(deps),
       ...createQuote(deps),
       ...createEvm(deps),

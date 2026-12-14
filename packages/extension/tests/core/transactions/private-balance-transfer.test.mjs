@@ -41,6 +41,7 @@ import {
 } from '../../../src/popup/pages/shield/model/swap-form.ts'
 import { initialBalanceTransferDraft } from '../../../src/popup/services/balance-transfer-draft.ts'
 import { estimateDirectTransfer } from '../../../src/popup/services/balance-transfer-estimate.ts'
+import { pageRheaCatalog } from '../../../src/popup/pages/swap/client/rhea/catalog.ts'
 import { listPrivateTransferDestinationAssets } from '../../../src/popup/services/balance-transfer-asset-picker.ts'
 import {
   readShieldTransferPreference,
@@ -557,8 +558,6 @@ test('quotes both cross-chain transfer directions and rejects a same-chain build
     runtime: {
       sendMessage: async message => {
         switch (message.type) {
-          case 'swap/rhea-tokens':
-            return { ok: true, result: { tokens: [], failedChainIds: [] } }
           case 'swap/quote':
             if (message.action === 'rhea') {
               expect(message.purpose).toBe(purpose)
@@ -683,9 +682,6 @@ test('estimates a same-chain native value transfer and keeps token calldata on t
   globalThis.chrome = {
     runtime: {
       sendMessage: async message => {
-        if (message.type === 'swap/rhea-tokens') {
-          return { ok: true, result: { tokens: [], failedChainIds: [] } }
-        }
         if (message.type === 'swap/quote' && message.action === 'rhea') {
           return {
             ok: true,
@@ -865,22 +861,18 @@ test('shows NEAR prepaid gas on direct transfers without using the native hold a
   const messages = []
   let quoted = null
   const originalChrome = globalThis.chrome
+  const originalCatalog = pageRheaCatalog.read
+  pageRheaCatalog.read = async () => ({
+    tokens: [
+      catalogToken('nep141:wrap.near', 'wrap.near', 'wNEAR', 24),
+      catalogToken('nep141:usdt.tether-token.near', 'usdt.tether-token.near', 'USDT', 6)
+    ],
+    failedChainIds: []
+  })
   globalThis.chrome = {
     runtime: {
       sendMessage: async message => {
         messages.push(message.type)
-        if (message.type === 'swap/rhea-tokens') {
-          return {
-            ok: true,
-            result: {
-              tokens: [
-                catalogToken('nep141:wrap.near', 'wrap.near', 'wNEAR', 24),
-                catalogToken('nep141:usdt.tether-token.near', 'usdt.tether-token.near', 'USDT', 6)
-              ],
-              failedChainIds: []
-            }
-          }
-        }
         if (message.type === 'swap/quote' && message.action === 'rhea') {
           quoted = message.request
           return {
@@ -954,7 +946,6 @@ test('shows NEAR prepaid gas on direct transfers without using the native hold a
     })
     expect(native.nativeHoldRaw).not.toBe(native.sourceNetworkFee.raw)
     expect(messages).toEqual([
-      'swap/rhea-tokens',
       'swap/quote',
       'swap/quote',
       'swap/near',
@@ -973,6 +964,7 @@ test('shows NEAR prepaid gas on direct transfers without using the native hold a
       'swap/submission'
     ])
   } finally {
+    pageRheaCatalog.read = originalCatalog
     globalThis.chrome = originalChrome
   }
 })

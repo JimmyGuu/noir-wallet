@@ -1,62 +1,45 @@
-import { request as sendRuntimeRequest } from '@/lib/runtime-request'
 import { ASSET_PRICE_PORT, type AssetPriceSnapshot } from '@/core/prices/asset-price-channel'
 import {
+  ASSET_PRICE_SOURCE,
   findAssetPrice,
-  isAssetMarketHistoryRange,
-  parseAssetMarketHistoryReadModel,
   parseAssetPriceReadModel,
   type AssetMarketHistoryRange,
-  type AssetMarketHistoryReadModel
+  type AssetPriceQuote,
+  type AssetPriceReadModel
 } from '@/core/prices'
 import { isFreshWalletAssetPrice } from '@/core/prices/asset-price'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { Network } from '@/types'
+import {
+  loadPageAssetMarketHistory,
+  refreshPageAssetPrices,
+  refreshPageSwapPrice,
+  type PageAssetMarketHistoryResult
+} from './page-market'
 
-type PriceMessenger = (message: Readonly<Record<string, unknown>>) => Promise<unknown>
-
-type AssetMarketHistoryResult =
-  | Readonly<{ status: 'unsupported' }>
-  | Readonly<{
-      status: 'available'
-      history: AssetMarketHistoryReadModel | null
-      availableRanges: readonly AssetMarketHistoryRange[]
-    }>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
-function parseAssetMarketHistoryResponse(
-  response: unknown,
-  assetId: string,
-  range: AssetMarketHistoryRange
-): AssetMarketHistoryResult {
-  if (isRecord(response) && Object.keys(response).length === 1) {
-    if (response.status === 'unsupported') return { status: 'unsupported' }
-    if (typeof response.error === 'string') throw new Error(response.error)
+function mergeQuotesByFetchedAt(
+  local: AssetPriceReadModel,
+  incoming: AssetPriceReadModel
+): AssetPriceReadModel {
+  const quotes = new Map<string, AssetPriceQuote>()
+  for (const quote of incoming.quotes) quotes.set(quote.assetId, quote)
+  for (const quote of local.quotes) {
+    const other = quotes.get(quote.assetId)
+    if (!other || quote.fetchedAt >= other.fetchedAt) quotes.set(quote.assetId, quote)
   }
-  if (
-    !isRecord(response) ||
-    Object.keys(response).length !== 2 ||
-    !Object.prototype.hasOwnProperty.call(response, 'result') ||
-    !Array.isArray(response.availableRanges) ||
-    response.availableRanges.length === 0 ||
-    response.availableRanges.length > 6 ||
-    !response.availableRanges.every(isAssetMarketHistoryRange) ||
-    new Set(response.availableRanges).size !== response.availableRanges.length
-  ) {
-    throw new Error('Invalid asset market history response')
-  }
-  const availableRanges = Object.freeze([
-    ...response.availableRanges
-  ]) as readonly AssetMarketHistoryRange[]
-  if (response.result === null) return { status: 'available', history: null, availableRanges }
-  const history = parseAssetMarketHistoryReadModel(response.result)
-  if (history.assetId !== assetId || history.range !== range) {
-    throw new Error('Asset market history response does not match the request')
-  }
-  return { status: 'available', history, availableRanges }
+  const missingAssetIds = [
+    ...new Set([...incoming.missingAssetIds, ...local.missingAssetIds])
+  ].filter(assetId => !quotes.has(assetId))
+  const quoteList = [...quotes.values()]
+  const complete =
+    missingAssetIds.length === 0 && quoteList.every(quote => quote.freshness === 'fresh')
+  return parseAssetPriceReadModel({
+    source: ASSET_PRICE_SOURCE,
+    status: quoteList.length === 0 ? 'error' : complete ? 'ready' : 'partial',
+    fetchedAt: Math.max(local.fetchedAt, incoming.fetchedAt),
+    quotes: quoteList,
+    missingAssetIds
+  })
 }
 
 function parseAssetPriceSnapshot(value: unknown): AssetPriceSnapshot {
@@ -80,9 +63,7 @@ export class AssetPriceClient {
   private closeConnection: (() => void) | undefined
   private reconnect: ReturnType<typeof setTimeout> | undefined
   private readonly listeners = new Set<() => void>()
-  private readonly historyRequests = new Map<string, Promise<AssetMarketHistoryResult>>()
-
-  constructor(private readonly sendMessage: PriceMessenger) {}
+  private readonly historyRequests = new Map<string, Promise<PageAssetMarketHistoryResult>>()
 
   private requestHistory(
     assetId: string,
@@ -92,10 +73,9 @@ export class AssetPriceClient {
     const key = JSON.stringify([assetId, range, action])
     const current = this.historyRequests.get(key)
     if (current) return current
-    const request = Promise.resolve()
-      .then(() => this.sendMessage({ type: 'assets/market/history', assetId, range, action }))
-      .then(response => parseAssetMarketHistoryResponse(response, assetId, range))
-      .finally(() => this.historyRequests.delete(key))
+    const request = loadPageAssetMarketHistory(assetId, range, action).finally(() =>
+      this.historyRequests.delete(key)
+    )
     this.historyRequests.set(key, request)
     return request
   }
@@ -103,8 +83,8 @@ export class AssetPriceClient {
   async loadHistory(
     assetId: string,
     range: AssetMarketHistoryRange,
-    onCached: (result: AssetMarketHistoryResult) => void
-  ): Promise<AssetMarketHistoryResult> {
+    onCached: (result: PageAssetMarketHistoryResult) => void
+  ): Promise<PageAssetMarketHistoryResult> {
     const cached = await this.requestHistory(assetId, range, 'read').catch(() => null)
     if (cached) {
       if (cached.status === 'unsupported' || !cached.availableRanges.includes(range)) return cached
@@ -138,33 +118,46 @@ export class AssetPriceClient {
   }
 
   async refresh(network: Network, assetId?: string) {
-    return this.readRefreshResponse({
-      type: 'price/refresh',
-      network,
-      ...(assetId ? { assetId } : {})
-    })
+    if (network !== DEFAULT_NETWORK) return null
+    try {
+      return this.applyLocalPrices(network, await refreshPageAssetPrices(assetId))
+    } catch {
+      return null
+    }
   }
 
   async refreshSwapPrice(network: Network, assetId: string, swapTokenDecimals: number) {
-    return this.readRefreshResponse({
-      type: 'price/refresh',
-      network,
-      assetId,
-      swapTokenDecimals
-    })
+    if (network !== DEFAULT_NETWORK) return null
+    try {
+      const current = this.snapshot?.network === network ? this.snapshot.prices : null
+      return this.applyLocalPrices(
+        network,
+        await refreshPageSwapPrice(current, assetId, swapTokenDecimals)
+      )
+    } catch {
+      return null
+    }
   }
 
-  private async readRefreshResponse(message: Record<string, unknown>) {
-    const response = await this.sendMessage(message)
-    if (
-      !response ||
-      typeof response !== 'object' ||
-      !('result' in response) ||
-      Object.keys(response).length !== 1
-    ) {
-      throw new Error('Invalid asset price response')
+  private applyLocalPrices(
+    network: Network,
+    model: AssetPriceReadModel | null
+  ): AssetPriceReadModel | null {
+    if (!model) return null
+    const local = this.snapshot?.network === network ? this.snapshot.prices : null
+    if (model === local) return model
+    let prices = model
+    if (local) {
+      try {
+        prices = mergeQuotesByFetchedAt(local, model)
+      } catch {
+        prices = model
+      }
     }
-    return response.result === null ? null : parseAssetPriceReadModel(response.result)
+    const revision = this.snapshot?.network === network ? this.snapshot.revision : 0
+    this.snapshot = Object.freeze({ network, revision, prices })
+    this.listeners.forEach(listener => listener())
+    return prices
   }
 
   async readFreshUsdPrice(network: Network, assetId: string): Promise<string | null> {
@@ -210,7 +203,17 @@ export class AssetPriceClient {
         if (revision === -1) notify()
         revision = incoming.revision
         if (incoming.prices === null && this.snapshot?.network === incoming.network) return
-        this.snapshot = incoming
+        const local = this.snapshot?.network === incoming.network ? this.snapshot.prices : null
+        let prices = incoming.prices
+        if (local && incoming.prices) {
+          try {
+            prices = mergeQuotesByFetchedAt(local, incoming.prices)
+          } catch {
+            prices = incoming.prices
+          }
+        }
+        this.snapshot =
+          prices === incoming.prices ? incoming : Object.freeze({ ...incoming, prices })
         this.listeners.forEach(listener => listener())
       } catch {}
     })
@@ -234,4 +237,4 @@ export class AssetPriceClient {
   }
 }
 
-export const assetPriceClient = new AssetPriceClient(message => sendRuntimeRequest(message))
+export const assetPriceClient = new AssetPriceClient()
