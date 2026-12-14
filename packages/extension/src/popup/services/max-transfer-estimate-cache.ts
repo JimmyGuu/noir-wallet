@@ -6,7 +6,7 @@ import {
   ZcashSyncRequiredError
 } from '@/core/zcash/transfer-result'
 import { classifyError } from '@/lib/errors'
-import { logger, sanitizeDiagnosticMessage } from '@/lib/logger'
+import { logger } from '@/lib/logger'
 import type { FeeQuote, FeeTier } from '@/config/fee'
 import type { FundingSource } from '@/types'
 import { zcashWalletRuntimeClient, type MaxTransferEstimate } from './zcash-wallet-runtime-client'
@@ -227,11 +227,7 @@ export class MaxTransferEstimateCache {
             cause instanceof ZcashSyncRequiredError ||
             classified.technicalMessage === TRANSFER_SYNC_REQUIRED_MESSAGE
           this.errors.set(key, {
-            message: syncRequired
-              ? TRANSFER_SYNC_REQUIRED_MESSAGE
-              : classified.balanceAsset
-                ? classified.userMessage
-                : sanitizeDiagnosticMessage(classified.technicalMessage),
+            message: syncRequired ? TRANSFER_SYNC_REQUIRED_MESSAGE : classified.userMessage,
             ...(classified.balanceAsset ? { insufficientBalance: true } : {}),
             ...(cause instanceof TimeoutError ? { timedOut: true } : {}),
             ...(syncRequired ? { syncRequired: true } : {})

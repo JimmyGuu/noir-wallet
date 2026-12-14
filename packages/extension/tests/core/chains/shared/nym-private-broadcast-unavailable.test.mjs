@@ -38,6 +38,6 @@ test('a build without the Nym tunnel ignores a stored Nym preference', async t =
   })
 
   assert.equal(await readNymPrivateBroadcastEnabled(), false)
-  assert.deepEqual(await lookupTransaction(NODE, TXID), { status: 'confirmed', confirmations: 2 })
+  assert.deepEqual(await lookupTransaction({ nodeRpcUrl: NODE }, TXID), { status: 'confirmed', confirmations: 2 })
   assert.deepEqual(directCalls, [NODE])
 })

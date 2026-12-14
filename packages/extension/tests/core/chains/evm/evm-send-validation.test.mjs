@@ -6,6 +6,9 @@ import {
   buildMoveToMainEvmPath,
   buildPrivateEvmTransferPath,
   buildPrivateGasFundingPath,
+  buildPublicPrivateEvmSendPath,
+  parsePublicPrivateEvmSendDraft,
+  parsePublicPrivateEvmSwapRoute,
   getEvmSendPrepareError,
   getEvmTokenFeeBalanceError,
   resolveEvmNativeMaximumAmount

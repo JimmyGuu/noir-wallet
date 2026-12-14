@@ -312,6 +312,7 @@ function balanceHandlerFixture(manager) {
     './zcash-wallet-runtime': { backgroundZcashWalletRuntime: runtime },
     './sync-scheduler': {
       syncScheduler: sync,
+      withSyncPriority: operation => operation(),
       withTxSyncPause: (_walletId, operation) => {
         sync.pauses += 1
         return operation()

@@ -38,7 +38,6 @@ import type {
 } from '@/core/services/confidential-funding'
 import { getActivityInteractionPresentation } from '@/popup/services/activity-interaction-adapters'
 import { getActivityAddressAlias } from '@/popup/services/activity-address-alias'
-import { getActivityTransactionReferences } from '@/popup/services/activity-transaction-references'
 import {
   getActivityAction,
   isPublicSendToShield,
@@ -746,36 +745,6 @@ function isSignedOrderOrigin(segment: ActivitySegment): boolean {
   )
 }
 
-function getSingleTransactionSwapOrigin(item: ActivityItem): ActivitySegment | undefined {
-  const binding = item.snapshot?.protocol
-  if (
-    item.kind !== 'swap' ||
-    binding?.provider !== 'rhea-cross-chain-dex' ||
-    binding.isCrossChain !== false ||
-    !binding.origin?.chainId ||
-    binding.origin.chainId !== binding.destination?.chainId
-  )
-    return undefined
-
-  const origins = item.segments.filter(segment => segment.role === 'origin')
-  const [origin] = origins
-  if (origins.length !== 1 || origin?.target.kind !== 'onchain') return undefined
-  if (item.segments.some(segment => segment.role === 'refund' && segment.status !== 'created'))
-    return undefined
-
-  const references = getActivityTransactionReferences(item)
-  if (references.some(reference => reference.id !== origin.id)) return undefined
-  if (!isRheaIntentsRoute(binding.router)) return origin
-
-  const settledWithOrigin =
-    item.status === 'final' &&
-    references.length === 1 &&
-    item.segments.some(
-      segment => segment.role === 'destination' && segment.evidence?.transactionHash
-    )
-  return settledWithOrigin ? origin : undefined
-}
-
 export function getActivityDetailTitle(
   item: ActivityItem,
   interactionTitle?: string,
@@ -1205,7 +1174,6 @@ export function getActivityProgressSteps(
   item: ActivityItem,
   chainName: (chainId: string) => string
 ): readonly TransactionProgressStep[] {
-  if (getSingleTransactionSwapOrigin(item)) return []
   const origin = item.segments.find(segment => segment.role === 'origin')
   const directSwapOrigin = getDirectSwapOrigin(item)
   const segments = directSwapOrigin ? [directSwapOrigin] : item.segments

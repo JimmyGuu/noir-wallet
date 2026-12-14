@@ -172,7 +172,7 @@ function createHarness(
                           requestId: message.requestId,
                           result:
                             method === 'eth_chainId'
-                              ? '0x1'
+                              ? activeEvmChainId
                               : method === 'wallet_switchEthereumChain'
                                 ? null
                                 : method === 'eth_accounts' || method === 'eth_requestAccounts'

@@ -66,7 +66,10 @@ test('NEAR Shield quotes lowercase a confidential EVM recipient and omit order c
     return new Response(JSON.stringify(quoteBody(request)), { status: 200 })
   }
   try {
-    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', 'test-token')
+    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', {
+      send: 'test-token',
+      swap: 'swap-token'
+    })
     await api.quote({
       referral: 'noir_receive',
       originAsset: 'nep141:wrap.near',
@@ -167,7 +170,10 @@ test('a NEAR Shield quote with a memo is rejected before use', async () => {
     )
   }
   try {
-    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', 'test-token')
+    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', {
+      send: 'test-token',
+      swap: 'swap-token'
+    })
     await expect(
       api.quote({
         referral: 'noir_receive',

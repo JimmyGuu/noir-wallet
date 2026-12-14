@@ -206,7 +206,10 @@ test('creates a nep413 auth payload whose signer_id is the NEAR account', async 
   globalThis.fetch = async () =>
     new Response(JSON.stringify({ jsonrpc: '2.0', result: { result: salt } }), { status: 200 })
   try {
-    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', 'swap-jwt')
+    const api = new ConfidentialFundingApi(apiConfig, 'https://near.example.test', {
+      send: 'swap-jwt',
+      swap: 'swap-jwt'
+    })
     const near = await api.createAuthPayload(NAMED, 'near')
     expect(near.standard).toBe('nep413')
     const envelope = JSON.parse(near.payload)
