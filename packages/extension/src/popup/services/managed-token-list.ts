@@ -1,6 +1,6 @@
 import type { IntentsManagedAsset } from '@/services/clients/near-intents/types'
 import type { EvmNetworkConfig } from '@/config/networks'
-import { getEvmAssetDefinitions } from '@/core/chains/registry/product-chain-definitions'
+import { getEvmAssetDefinitions } from '@/config/chains/evm'
 import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/user-assets'
 import { getBundledInitialProductAssetDefinitions } from '@/core/chains/registry'
 import {

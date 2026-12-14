@@ -1,4 +1,8 @@
-import { getKnownEvmNetworkIdentities } from './networks'
+import { bitcoinChain } from './chains/bitcoin'
+import { evmChain, getKnownEvmNetworkIdentities } from './chains/evm'
+import { nearChain } from './chains/near'
+import { solanaChain } from './chains/solana'
+import { zcashChain } from './chains/zcash'
 
 const CHAIN_ICON_BASE_URL = 'https://assets.zknoir.com/chain'
 
@@ -7,37 +11,16 @@ interface ChainIconConfig {
 }
 
 const CHAIN_ICONS: Readonly<Record<string, ChainIconConfig>> = Object.freeze({
+  ...zcashChain.icons,
+  ...bitcoinChain.icons,
+  ...evmChain.icons,
+  ...solanaChain.icons,
+  ...nearChain.icons,
   aptos: { file: 'aptos.svg' },
-  arb: { file: 'arbitrum.svg' },
-  arbitrum: { file: 'arbitrum.svg' },
-  avalanche: { file: 'avalanche.svg' },
-  avax: { file: 'avalanche.svg' },
-  base: { file: 'base.svg' },
-  bera: { file: 'berachain.svg' },
-  berachain: { file: 'berachain.svg' },
-  bitcoin: { file: 'bitcoin.svg' },
-  bsc: { file: 'bsc.svg' },
-  btc: { file: 'bitcoin.svg' },
-  eth: { file: 'ethereum.svg' },
-  ethereum: { file: 'ethereum.svg' },
-  evm: { file: 'evm.svg' },
-  gnosis: { file: 'gnosis.svg' },
-  monad: { file: 'monad.svg' },
-  near: { file: 'near.svg' },
   network: { file: 'network.svg' },
-  op: { file: 'optimism.svg' },
-  optimism: { file: 'optimism.svg' },
-  plasma: { file: 'plasma.svg' },
-  pol: { file: 'polygon.svg' },
-  polygon: { file: 'polygon.svg' },
-  sol: { file: 'solana.svg' },
-  solana: { file: 'solana.svg' },
   sui: { file: 'sui.svg' },
   tron: { file: 'tron.svg' },
-  trx: { file: 'tron.svg' },
-  xlayer: { file: 'xlayer.svg' },
-  zcash: { file: 'zcash.svg' },
-  zec: { file: 'zcash.svg' }
+  trx: { file: 'tron.svg' }
 })
 
 export function formatConfiguredChainIconUrl(chain: string): string | undefined {
