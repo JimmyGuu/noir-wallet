@@ -273,7 +273,7 @@ it('returns a selectable implicit account when FastNear fails', async () => {
     },
     importedAccountIds: new Set()
   })
-  assert.equal(fetches, 1)
+  assert.equal(fetches, 2)
   assert.equal(failed.status, 'failed')
   if (failed.status !== 'failed') return
   assert.equal(failed.message, 'Named NEAR accounts are unavailable.')
