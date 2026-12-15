@@ -266,9 +266,6 @@ export function createNearAccountCreationController(
       }
       return { result: { status: 'unavailable' } }
     }
-    if (kind === 'implicit' && material.accountIndex !== 0) {
-      return { result: { status: 'unsupported' } }
-    }
     const accountId = kind === 'implicit' ? material.implicitAddress : nearAccountId
     if (typeof accountId !== 'string') return { result: { status: 'unavailable' } }
     try {

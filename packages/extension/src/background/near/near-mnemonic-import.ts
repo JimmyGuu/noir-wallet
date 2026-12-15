@@ -57,13 +57,14 @@ export async function prepareImportedMnemonicNearAccount(input: {
   }
   await clearNearImportAccountPage()
   if (!account || (plan.keys.length === 0 && plan.pin === null && !plan.startImplicit)) {
-    return applyNearMnemonicImportPlan(plan, unusedEffect(), null)
+    return applyNearMnemonicImportPlan(plan, unusedEffect(), null, account?.accountIndex ?? 0)
   }
   const routeName = await withNearImportTools(input.walletId, account.accountId, tools =>
     applyNearMnemonicImportPlan(
       plan,
       tools.effect,
-      input.choice?.kind === 'discovered' ? input.choice.accountId : null
+      input.choice?.kind === 'discovered' ? input.choice.accountId : null,
+      tools.accountIndex
     )
   )
   if (input.choice?.kind === 'pending' && routeName === 'named') {
@@ -76,6 +77,7 @@ export async function prepareImportedMnemonicNearAccount(input: {
 export interface NearImportTools {
   readonly network: 'mainnet' | 'testnet'
   readonly chainId: 'near:mainnet' | 'near:testnet'
+  readonly accountIndex: number
   readonly keys: NearAccessKeyStore
   readonly effect: NearMnemonicImportEffect
 }
@@ -85,12 +87,8 @@ export async function withNearImportTools<T>(
   accountId: string,
   run: (tools: NearImportTools) => Promise<T>
 ): Promise<T> {
-  const account = readWalletAccount(walletId)
-  if (
-    !account ||
-    account.accountId !== accountId ||
-    account.accountIndex !== NEAR_SHORT_ACCOUNT_INDEX
-  ) {
+  const account = readWalletAccountById(walletId, accountId)
+  if (!account || (account.source === 'private-key' && account.accountIndex !== 0)) {
     throw new Error('NEAR import account is missing')
   }
   const network = DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
@@ -122,11 +120,11 @@ export async function withNearImportTools<T>(
                 payload: {
                   family: 'near',
                   chainId,
-                  accountIndex: NEAR_SHORT_ACCOUNT_INDEX
+                  accountIndex: account.accountIndex
                 }
               },
               value => {
-                const derived = readNearDerivedPublicAccount(value, NEAR_SHORT_ACCOUNT_INDEX)
+                const derived = readNearDerivedPublicAccount(value, account.accountIndex)
                 return { publicKey: derived.publicKey, implicitAddress: derived.address }
               }
             )
@@ -137,7 +135,7 @@ export async function withNearImportTools<T>(
                 payload: {
                   family: 'near-ml-dsa-65',
                   chainId,
-                  accountIndex: NEAR_SHORT_ACCOUNT_INDEX
+                  accountIndex: account.accountIndex
                 }
               },
               value => {
@@ -174,7 +172,7 @@ export async function withNearImportTools<T>(
         }),
       now: () => Date.now()
     }
-    const result = await run({ network, chainId, keys, effect })
+    const result = await run({ network, chainId, accountIndex: account.accountIndex, keys, effect })
     try {
       const stored = await keys.readScope({ walletId, accountId, chainId })
       await rememberNearAccessKeyOrdinals(
@@ -222,6 +220,80 @@ function unusedEffect(): NearMnemonicImportEffectStub {
 }
 
 type NearMnemonicImportEffectStub = Parameters<typeof applyNearMnemonicImportPlan>[1]
+
+function readWalletAccountById(
+  walletId: string,
+  accountId: string
+): {
+  readonly accountId: string
+  readonly accountIndex: number
+  readonly source: NearMnemonicCreateSource
+} | null {
+  const wallet = useWalletStore.getState().getWallet(walletId)
+  const account = wallet?.accounts.find(item => item.id === accountId)
+  if (!wallet || !account || !Number.isSafeInteger(account.derivationIndex)) return null
+  if (account.derivationIndex < 0 || account.derivationIndex >= 2 ** 31) return null
+  return {
+    accountId: account.id,
+    accountIndex: account.derivationIndex,
+    source: sourceFromKey(wallet.keySource)
+  }
+}
+
+export async function deriveNearChoiceKeys(input: {
+  readonly walletId: string
+  readonly accountIndex: number
+  readonly wordCount: 12 | 24
+}): Promise<{
+  readonly publicKey: string
+  readonly implicitAddress: string
+  readonly mlDsaPublicKey: string | null
+}> {
+  const wallet = useWalletStore.getState().getWallet(input.walletId)
+  const source = sourceFromKey(wallet?.keySource)
+  if (
+    !wallet ||
+    source !== 'mnemonic' ||
+    !Number.isSafeInteger(input.accountIndex) ||
+    input.accountIndex < 0 ||
+    input.accountIndex >= 2 ** 31
+  ) {
+    throw new Error('NEAR import account is missing')
+  }
+  const network = DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
+  const chainId = NEAR_NETWORKS[network].chainId
+  const client = new MultichainCommandClient(new BackgroundMultichainTransport())
+  try {
+    const binding = await credentialSession.getCredentialBinding(input.walletId)
+    const ed25519 = await client.execute(
+      {
+        operation: 'account.derive-public',
+        binding,
+        payload: { family: 'near', chainId, accountIndex: input.accountIndex }
+      },
+      value => readNearDerivedPublicAccount(value, input.accountIndex)
+    )
+    let mlDsaPublicKey: string | null = null
+    if (input.wordCount === 24) {
+      const mlDsa = await client.execute(
+        {
+          operation: 'account.derive-public',
+          binding,
+          payload: { family: 'near-ml-dsa-65', chainId, accountIndex: input.accountIndex }
+        },
+        value => {
+          const derived = parseRawNearMlDsaAccessKey(value)
+          if (derived.chainId !== chainId) throw new Error('NEAR ML-DSA chain is invalid')
+          return derived
+        }
+      )
+      mlDsaPublicKey = mlDsa.publicKey
+    }
+    return { publicKey: ed25519.publicKey, implicitAddress: ed25519.address, mlDsaPublicKey }
+  } finally {
+    await client.destroy()
+  }
+}
 
 function readWalletAccount(walletId: string): {
   readonly accountId: string

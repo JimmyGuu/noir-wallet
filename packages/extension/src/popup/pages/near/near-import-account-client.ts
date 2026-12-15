@@ -53,6 +53,57 @@ export async function requestNearImportAccountDiscoverPhrase(input: {
   return readDiscovery(response)
 }
 
+export async function requestNearAccountChoiceDiscover(input: {
+  readonly kind: 'enable' | 'add-account'
+  readonly walletId: string
+  readonly accountId?: string
+  readonly derivationIndex?: number
+}): Promise<NearImportAccountPageData | null> {
+  const response = await chrome.runtime.sendMessage({
+    type: 'NEAR_ACCOUNT_CHOICE_DISCOVER',
+    source: input.kind,
+    walletId: input.walletId,
+    ...(input.kind === 'enable'
+      ? { accountId: input.accountId }
+      : { derivationIndex: input.derivationIndex })
+  })
+  return readDiscovery(response)
+}
+
+export async function requestNearAccountChoiceCommit(input: {
+  readonly kind: 'enable' | 'add-account'
+  readonly walletId: string
+  readonly accountId?: string
+  readonly derivationIndex?: number
+  readonly nearOnly?: true
+  readonly selection: 'implicit' | 'named' | 'bound-implicit' | 'create-named'
+  readonly nearAccountId: string
+  readonly mlDsaFullAccess: boolean
+}): Promise<
+  { readonly status: 'committed'; readonly accountId: string } | { readonly status: 'unavailable' }
+> {
+  const response = await chrome.runtime.sendMessage({
+    type: 'NEAR_ACCOUNT_CHOICE_COMMIT',
+    source: input.kind,
+    walletId: input.walletId,
+    selection: input.selection,
+    nearAccountId: input.nearAccountId,
+    mlDsaFullAccess: input.mlDsaFullAccess,
+    ...(input.kind === 'enable'
+      ? { accountId: input.accountId, ...(input.nearOnly ? { nearOnly: true } : {}) }
+      : { derivationIndex: input.derivationIndex })
+  })
+  const result = readResult(response)
+  if (
+    result?.status === 'committed' &&
+    typeof result.accountId === 'string' &&
+    result.accountId.length > 0
+  ) {
+    return { status: 'committed', accountId: result.accountId }
+  }
+  return { status: 'unavailable' }
+}
+
 export async function requestNearImportAccountCommit(input: {
   readonly walletId: string
   readonly accountId: string

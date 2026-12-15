@@ -388,16 +388,17 @@ import { createBackgroundSolanaDAppHandler } from './solana-dapp'
 import { createBackgroundNearDAppHandler } from './near-dapp'
 import {
   handleNearNamedAccountMessage,
-  resumeNearAccountCreation
+  resumeNearAccountCreation,
+  startImplicitNearAccountCreation
 } from './near/near-account-messages'
 import { handleNearImportAccountMessage } from './near/near-import-account-page'
+import { handleNearAccountChoiceMessage } from './near/near-account-choice'
 import {
   cancelNearAccessKeyWork,
   handleNearAccessKeyMessage,
   isNearAccessKeyRuntimeMessage,
   resumeNearAccessKeyWork
 } from './near/near-access-key-messages'
-import { prepareAddedNearAccount } from './near/near-mnemonic-create'
 import { refreshPinnedNearIdentityAfterCreation } from './near/near-named-account'
 import { nearMnemonicWordCount } from '@/core/chains/near/mnemonic-create'
 import {
@@ -2199,6 +2200,94 @@ async function prepareSoftwareWalletNetworkMetadata(target: Network): Promise<vo
   await flushWalletStore()
 }
 
+async function writeChosenNearChainAccount(input: {
+  readonly walletId: string
+  readonly accountId: string
+  readonly identity: string
+  readonly implicitAddress: string
+}): Promise<void> {
+  await rehydrateWalletStore()
+  const wallet = useWalletStore.getState().getWallet(input.walletId)
+  const account = wallet?.accounts.find(item => item.id === input.accountId)
+  if (!wallet || !account || isZcashHardwareKeySource(wallet.keySource)) {
+    throw new Error('Software wallet account is unavailable')
+  }
+  if (!(await credentialSession.bindZcashCredential(input.walletId))) {
+    throw new Error('The Wallet credential session expired. Unlock and try again.')
+  }
+  const target = DEFAULT_NETWORK
+  const zcashAddresses = await backgroundZcashWalletRuntime.deriveSoftwareWalletAddresses(
+    input.walletId,
+    target
+  )
+  const zcash = zcashAddresses[input.accountId]
+  if (!zcash) throw new Error('Unable to derive the target Zcash Account')
+  const bitcoin = await networkSwitchBitcoinDerivation.deriveAddress(
+    parseKeyDomainId(input.walletId),
+    {
+      chainId: parseChainId(getBitcoinChainId(target)).id,
+      addressType: 'p2wpkh',
+      accountIndex: account.derivationIndex,
+      change: false,
+      addressIndex: 0
+    }
+  )
+  const ed25519 = await deriveSoftwareEd25519NetworkMetadata({
+    keyDomainId: input.walletId,
+    accountIndex: account.derivationIndex,
+    network: target,
+    solanaEnabled: false,
+    nearEnabled: true,
+    nearIdentity: { address: input.identity, implicitAddress: input.implicitAddress }
+  })
+  if (!ed25519.near) throw new Error('NEAR account is unavailable')
+  await credentialLifecycle.synchronizeNetworkAccountMetadata([
+    {
+      keyDomainId: parseKeyDomainId(input.walletId),
+      accountId: parseAccountId(input.accountId),
+      accountIndex: account.derivationIndex,
+      zcashNetwork: target,
+      zcashChainId: getZcashChainId(target),
+      zcashAddresses: zcash,
+      bitcoin,
+      near: ed25519.near
+    }
+  ])
+}
+
+async function readUnlockedMnemonicWordCount(walletId: string): Promise<12 | 24 | null> {
+  const password = backgroundZcashWalletRuntime.getSessionPassword()
+  if (!password) return null
+  try {
+    const phrase = await SecureStorage.loadWalletSeedPhrase(walletId, password)
+    const count = nearMnemonicWordCount(phrase)
+    return count === 12 || count === 24 ? count : null
+  } catch {
+    return null
+  }
+}
+
+async function startChosenNearAccount(input: {
+  readonly walletId: string
+  readonly accountId: string
+  readonly kind: 'implicit' | 'named'
+  readonly nearAccountId: string
+}): Promise<boolean> {
+  const result =
+    input.kind === 'implicit'
+      ? await startImplicitNearAccountCreation({
+          walletId: input.walletId,
+          accountId: input.accountId
+        })
+      : await handleNearNamedAccountMessage({
+          type: 'NEAR_NAMED_ACCOUNT_CREATE',
+          walletId: input.walletId,
+          accountId: input.accountId,
+          nearAccountId: input.nearAccountId
+        })
+  return result.status === 'created'
+}
+
 async function synchronizeCurrentSoftwareWalletNetworkMetadata(): Promise<void> {
   if (nearBetaEnabled) {
     await credentialLifecycle.reconcileImportedNearAccounts(DEFAULT_NETWORK)
@@ -3884,6 +3973,32 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message = parseTrustedExtensionRuntimeMessage(runtimeMessage)
   } catch {
     sendResponse({ error: 'Invalid or unsupported runtime message' })
+    return true
+  }
+
+  if (
+    message.type === 'NEAR_ACCOUNT_CHOICE_DISCOVER' ||
+    message.type === 'NEAR_ACCOUNT_CHOICE_COMMIT'
+  ) {
+    void handleNearAccountChoiceMessage(message, {
+      readWordCount: readUnlockedMnemonicWordCount,
+      createAccount: async input => {
+        const created = await handleAddWalletAccount(input.walletId, undefined, {
+          expectedDerivationIndex: input.derivationIndex,
+          ...(input.birthdayHeight === undefined ? {} : { birthdayHeight: input.birthdayHeight })
+        })
+        const account = useWalletStore.getState().getAccount(input.walletId, created.accountId)
+        if (!account || account.derivationIndex !== input.derivationIndex) {
+          throw new Error('Account derivation index did not match')
+        }
+        return { accountId: created.accountId, derivationIndex: account.derivationIndex }
+      },
+      writeChainAccount: writeChosenNearChainAccount,
+      startOnChainAccount: startChosenNearAccount,
+      sync: () => synchronizeCurrentSoftwareWalletNetworkMetadata()
+    })
+      .then(result => sendResponse({ result }))
+      .catch(() => sendResponse({ error: 'unavailable' }))
     return true
   }
 
@@ -7910,7 +8025,6 @@ async function handleAddWalletAccount(
       accountName,
       options
     )
-    const addedAccount = useWalletStore.getState().getAccount(walletId, accountId)
     const password = backgroundZcashWalletRuntime.getSessionPassword()
     if (!password) throw new Error('Wallet provisioning requires an unlocked session')
     const credentials = await (async () => {
@@ -7921,25 +8035,9 @@ async function handleAddWalletAccount(
         credentialSession.releaseDescriptorRemoval()
       }
     })()
-    let nearNamedAccount = false
-    try {
-      const seedPhrase = await SecureStorage.loadWalletSeedPhrase(walletId, password)
-      nearNamedAccount = await prepareAddedNearAccount({
-        walletId,
-        accountId,
-        nearEnabled:
-          addedAccount !== undefined &&
-          nearBetaEnabled &&
-          isAccountNetworkEnabled(addedAccount, DEFAULT_NETWORK, 'near'),
-        wordCount: nearMnemonicWordCount(seedPhrase)
-      })
-    } catch {
-      logger.warn('NEAR added account setup failed')
-    }
-    // Metadata sync reads a NEAR identity pin written by account recovery.
     await synchronizeCurrentSoftwareWalletNetworkMetadata()
     syncScheduler.onRequestSync()
-    return { accountId, credentialStatus: credentials.status, nearNamedAccount }
+    return { accountId, credentialStatus: credentials.status, nearNamedAccount: false }
   } finally {
     syncScheduler.resumeAfterTx()
   }

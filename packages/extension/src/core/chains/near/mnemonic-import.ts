@@ -68,7 +68,7 @@ export interface NearMnemonicImportSavedKey {
   readonly publicKeyHash?: string
   readonly signer:
     | { readonly kind: 'account' }
-    | { readonly kind: 'wallet-seed'; readonly accountIndex: 0 }
+    | { readonly kind: 'wallet-seed'; readonly accountIndex: number }
 }
 
 export interface NearMnemonicImportDerivedKey {
@@ -208,6 +208,7 @@ export function implicitNearImportBlocked(input: {
 export function planNearImportAccountCommit(input: {
   readonly network: 'mainnet' | 'testnet'
   readonly wordCount: number
+  readonly accountIndex: number
   readonly selection:
     | { readonly type: 'implicit'; readonly mlDsaFullAccess: boolean }
     | {
@@ -261,7 +262,7 @@ export function planNearImportAccountCommit(input: {
     nearSelected: true,
     wordCount: input.wordCount,
     duplicate: false,
-    accountIndex: 0,
+    accountIndex: input.accountIndex,
     choice,
     ...(input.selection.type === 'implicit' || input.selection.ed25519FullAccess !== true
       ? {}
@@ -307,7 +308,7 @@ export function planNearMnemonicImport(input: NearMnemonicImportInput): NearMnem
       keys: Object.freeze(mlDsa ? [LOCAL_ED25519, CONFIRMED_IMPLICIT_ML_DSA] : [LOCAL_ED25519]),
       primary: mlDsa ? 'ml-dsa-65' : 'ed25519',
       pin: input.network === 'mainnet' ? 'implicit' : null,
-      startImplicit: input.network === 'mainnet'
+      startImplicit: input.network === 'mainnet' && input.accountIndex === 0
     })
   }
   if (!isDiscoveredImportAccountId(input.choice.accountId)) return SKIPPED
@@ -329,7 +330,8 @@ export function planNearMnemonicImport(input: NearMnemonicImportInput): NearMnem
 export async function applyNearMnemonicImportPlan(
   plan: NearMnemonicImportPlan,
   effect: NearMnemonicImportEffect,
-  selectedAccountId: string | null
+  selectedAccountId: string | null,
+  accountIndex: number
 ): Promise<NearMnemonicCreateRouteName> {
   const finish = createNearMnemonicCreateFinish({
     plan: {
@@ -382,7 +384,7 @@ export async function applyNearMnemonicImportPlan(
         publicKey: mlDsa.publicKey,
         publicKeyHash: mlDsa.publicKeyHash,
         nearAccountId,
-        signer: { kind: 'wallet-seed', accountIndex: 0 },
+        signer: { kind: 'wallet-seed', accountIndex },
         ...(key.addedAt ? { addedAt: effect.now() } : {})
       })
     }
@@ -499,7 +501,9 @@ function canImportNearAccount(input: NearMnemonicImportInput): boolean {
     input.mode === 'import' &&
     input.nearSelected &&
     !input.duplicate &&
-    input.accountIndex === 0 &&
+    Number.isSafeInteger(input.accountIndex) &&
+    input.accountIndex >= 0 &&
+    input.accountIndex < 2 ** 31 &&
     (input.wordCount === 12 || input.wordCount === 24)
   )
 }

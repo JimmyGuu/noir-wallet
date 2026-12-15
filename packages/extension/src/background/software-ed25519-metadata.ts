@@ -40,6 +40,7 @@ export interface DeriveSoftwareEd25519MetadataInput {
   readonly nearEnabled: boolean
   readonly nearAccountPresence?: SoftwareNearAccountPresence
   readonly nearIdentityPin?: PinnedNearIdentity | null
+  readonly nearIdentity?: PinnedNearIdentity
 }
 
 export type SoftwareNearAccountPresence = 'new' | 'current' | 'other-network'
@@ -249,14 +250,16 @@ export async function deriveSoftwareEd25519NetworkMetadata(
     await commandClient.destroy()
   }
   if (near) {
-    near = await resolveSoftwareNearAccount({
-      network: input.network,
-      chainId: near.chainId,
-      presence: input.nearAccountPresence ?? 'new',
-      derived: near,
-      pin: input.nearIdentityPin ?? null,
-      keyDomainId: input.keyDomainId
-    })
+    near = input.nearIdentity
+      ? applyPinnedNearIdentity(near, input.nearIdentity)
+      : await resolveSoftwareNearAccount({
+          network: input.network,
+          chainId: near.chainId,
+          presence: input.nearAccountPresence ?? 'new',
+          derived: near,
+          pin: input.nearIdentityPin ?? null,
+          keyDomainId: input.keyDomainId
+        })
   }
   return Object.freeze({
     ...(solana === undefined ? {} : { solana }),

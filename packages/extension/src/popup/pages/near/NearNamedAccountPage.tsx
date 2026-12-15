@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { suggestNearAccountName } from '@/core/chains/near/account-name'
 import {
   clearNearImportAccountPage,
@@ -24,6 +24,7 @@ import {
 import { Button } from '@/popup/components/ui/button'
 import { useTranslation } from '@/i18n'
 import { useLocation, useNavigate } from '@/popup/provider/Router'
+import { parseNearChoiceQuery } from '@/core/chains/near/near-choice-entry'
 import { accountNetworksClient } from '@/popup/services/account-networks-client'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { useOnboardingStore } from '@/store/onboarding-store'
@@ -439,6 +440,8 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
 
 export function NearNamedAccountPage() {
   const { t } = useTranslation()
+  const location = useLocation()
+  const choice = useMemo(() => parseNearChoiceQuery(location.search), [location.search])
   const [mode, setMode] = useState<
     'pending' | 'create' | 'import' | 'deferred-import' | 'deferred-create'
   >('pending')
@@ -491,6 +494,9 @@ export function NearNamedAccountPage() {
     }
   }, [])
 
+  if (choice.status === 'ready' || choice.status === 'invalid') {
+    return <NearImportAccountPage choice={choice.status === 'ready' ? choice.entry : 'invalid'} />
+  }
   if (mode === 'import') return <NearImportAccountPage />
   if (mode === 'deferred-import') return <NearImportAccountPage deferred />
   if (mode === 'deferred-create') return <NearWalletCreateAccountPage deferred />

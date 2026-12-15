@@ -7,6 +7,12 @@ import {
   nearNamedAvailabilityAccountId
 } from '@/core/chains/near/mnemonic-create'
 import {
+  clearNearAddAccountChoice,
+  readNearAddAccountChoice,
+  type NearAddAccountEntry,
+  type NearEnableEntry
+} from '@/core/chains/near/near-choice-entry'
+import {
   clearNearImportAccountPage,
   implicitNearImportBlocked,
   nearImportContinueIntent,
@@ -36,6 +42,8 @@ import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
 
 import {
+  requestNearAccountChoiceCommit,
+  requestNearAccountChoiceDiscover,
   requestNearImportAccountCommit,
   requestNearImportAccountDiscover,
   requestNearImportAccountDiscoverPhrase,
@@ -63,9 +71,15 @@ function randomNearAccountNameBytes(size: number): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(size))
 }
 
-export function NearImportAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
+export function NearImportAccountPage({
+  deferred = false,
+  choice = null
+}: {
+  readonly deferred?: boolean
+  readonly choice?: NearEnableEntry | NearAddAccountEntry | 'invalid' | null
+}) {
   const { t } = useTranslation()
-  const { replace } = useNavigate()
+  const { replace, goBack } = useNavigate()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [data, setData] = useState<NearImportAccountPageData | null>(null)
   const [selection, setSelection] = useState<NearImportPageSelection | null>(null)
@@ -159,23 +173,25 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
       setFailed(true)
       setReady(true)
     }
-    const applyDiscovery = async (discovered: NearImportAccountPageData) => {
+    const applyDiscovery = async (discovered: NearImportAccountPageData, showChooser = false) => {
       if (cancelled || left.current) return
       const view = pageView(discovered)
-      const intent = nearImportContinueIntent({
-        network: discovered.network,
-        namedCandidateCount: discovered.namedAccounts.length,
-        boundImplicitCandidateCount: discovered.boundImplicitAccounts.length,
-        mlDsaFullAccess: discovered.implicitMlDsaFullAccess === true
-      })
-      const implicitRow = view.rows.find(row => row.selection.type === 'implicit')
-      if (intent.type === 'implicit' && implicitRow && !implicitRow.disabled) {
-        await importIndexZero(discovered, intent.mlDsaFullAccess === true)
-        return
-      }
-      if (discovered.existingAccount && view.rows.every(row => row.disabled)) {
-        await adoptExistingAccount(discovered.existingAccount)
-        return
+      if (!showChooser) {
+        const intent = nearImportContinueIntent({
+          network: discovered.network,
+          namedCandidateCount: discovered.namedAccounts.length,
+          boundImplicitCandidateCount: discovered.boundImplicitAccounts.length,
+          mlDsaFullAccess: discovered.implicitMlDsaFullAccess === true
+        })
+        const implicitRow = view.rows.find(row => row.selection.type === 'implicit')
+        if (intent.type === 'implicit' && implicitRow && !implicitRow.disabled) {
+          await importIndexZero(discovered, intent.mlDsaFullAccess === true)
+          return
+        }
+        if (discovered.existingAccount && view.rows.every(row => row.disabled)) {
+          await adoptExistingAccount(discovered.existingAccount)
+          return
+        }
       }
       setData(discovered)
       setFailed(false)
@@ -187,6 +203,35 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
       setReady(true)
     }
     void (async () => {
+      if (choice === 'invalid') {
+        if (!cancelled) {
+          setData(null)
+          setFailed(true)
+          setReady(true)
+        }
+        return
+      }
+      if (choice) {
+        if (choice.kind === 'enable') {
+          scope.current = { walletId: choice.walletId, accountId: choice.accountId }
+        }
+        const discovered = await requestNearAccountChoiceDiscover({
+          kind: choice.kind,
+          walletId: choice.walletId,
+          ...(choice.kind === 'enable'
+            ? { accountId: choice.accountId }
+            : { derivationIndex: choice.derivationIndex })
+        })
+        if (cancelled || left.current) return
+        if (!discovered) {
+          setData(null)
+          setFailed(true)
+          setReady(true)
+          return
+        }
+        await applyDiscovery(discovered, true)
+        return
+      }
       if (deferred) {
         const onboarding = useOnboardingStore.getState()
         const count = onboarding.mnemonicWordCount
@@ -256,9 +301,10 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     return () => {
       cancelled = true
     }
-  }, [attempt, deferred, replace])
+  }, [attempt, choice, deferred, replace])
 
   useEffect(() => {
+    if (choice) return
     if (!ready || (form.phase !== 'creating' && form.phase !== 'confirming')) return
     let cancelled = false
     const timer = window.setInterval(() => {
@@ -280,7 +326,7 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [form.phase, ready, replace])
+  }, [choice, form.phase, ready, replace])
 
   useEffect(() => {
     if (!ready || !data || seededName.current || form.phase !== 'idle') return
@@ -295,15 +341,16 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     if (!ready || form.phase !== 'idle' || selection?.type !== 'create-named') return
     const accountId = nearNamedAvailabilityAccountId(form.namePrefix)
     const current = scope.current
-    if (!accountId || (!current && !deferred)) return
+    if (!accountId || (!current && !deferred && !choice)) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       dispatch({ type: 'checking' })
-      const request = current
-        ? requestNearNamedAccount(
-            nearNamedAccountCheckMessage({ ...current, nearAccountId: accountId })
-          )
-        : requestNearNamedAccountNameAvailable(accountId)
+      const request =
+        current && !choice
+          ? requestNearNamedAccount(
+              nearNamedAccountCheckMessage({ ...current, nearAccountId: accountId })
+            )
+          : requestNearNamedAccountNameAvailable(accountId)
       void request
         .then(result => {
           if (controller.signal.aborted || left.current) return
@@ -323,7 +370,7 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [deferred, form.namePrefix, form.phase, ready, selection])
+  }, [choice, deferred, form.namePrefix, form.phase, ready, selection])
 
   const view = data ? pageView(data) : null
   const selectedRow =
@@ -336,7 +383,8 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
           selection,
           implicitExists: data.implicitExists,
           implicitBalanceReady:
-            data.implicitBalanceYocto !== null && data.implicitMlDsaFullAccess !== null
+            data.implicitBalanceYocto !== null && data.implicitMlDsaFullAccess !== null,
+          ...(choice ? { allowImplicitCreate: data.network === 'mainnet' } : {})
         })
       : null
   const busy = submitting || form.phase !== 'idle'
@@ -398,9 +446,125 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     }
   }
 
+  const finishChoice = async (accountId: string) => {
+    if (!choice || choice === 'invalid' || left.current) return
+    if (choice.kind === 'add-account') {
+      await zcashWalletRuntimeClient.switchAccount(choice.walletId, accountId)
+    }
+    if (left.current) return
+    left.current = true
+    if (choice.kind === 'add-account') replace('/')
+    else goBack()
+  }
+
+  const choiceCommit = (chosen: NearImportPageSelection, page: NearImportAccountPageData) => {
+    if (!choice || choice === 'invalid') return null
+    const nearAccountId =
+      chosen.type === 'implicit'
+        ? page.implicitAddress
+        : chosen.type === 'create-named'
+          ? nearNamedAvailabilityAccountId(form.namePrefix)
+          : chosen.accountId
+    if (!nearAccountId) return null
+    const mlDsaFullAccess =
+      chosen.type === 'named'
+        ? page.namedAccounts.find(account => account.accountId === chosen.accountId)
+            ?.mlDsaFullAccess === true
+        : chosen.type === 'bound-implicit'
+          ? page.boundImplicitAccounts.find(account => account.accountId === chosen.accountId)
+              ?.mlDsaFullAccess === true
+          : chosen.type === 'implicit'
+            ? page.implicitMlDsaFullAccess === true
+            : false
+    return {
+      kind: choice.kind,
+      walletId: choice.walletId,
+      ...(choice.kind === 'enable'
+        ? {
+            accountId: choice.accountId,
+            ...(choice.nearOnly ? { nearOnly: true as const } : {})
+          }
+        : { derivationIndex: choice.derivationIndex }),
+      selection: chosen.type,
+      nearAccountId,
+      mlDsaFullAccess
+    }
+  }
+
+  const confirmChoice = () => {
+    const page = data
+    const chosen = selection
+    if (
+      !page ||
+      !chosen ||
+      !action ||
+      action === 'create-named' ||
+      chosen.type === 'create-named' ||
+      busy
+    ) {
+      return
+    }
+    if (chosen.type === 'implicit' && page.implicitMlDsaFullAccess === null) return
+    const message = choiceCommit(chosen, page)
+    if (!message) return
+    setSubmitting(true)
+    dispatch({ type: 'idle' })
+    void requestNearAccountChoiceCommit(message)
+      .then(async result => {
+        if (left.current) return
+        if (result.status === 'committed') {
+          await finishChoice(result.accountId)
+          return
+        }
+        dispatch({ type: 'failure', error: 'unavailable' })
+      })
+      .catch(() => {
+        if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+      })
+      .finally(() => {
+        if (!left.current) setSubmitting(false)
+      })
+  }
+
+  const leaveChoice = () => {
+    if (left.current || busy) return
+    left.current = true
+    void (async () => {
+      if (choice && choice !== 'invalid' && choice.kind === 'add-account') {
+        const stored = await readNearAddAccountChoice()
+        if (!stored?.createdAccountId) await clearNearAddAccountChoice()
+      }
+      goBack()
+    })()
+  }
+
   const createNamed = () => {
     const nearAccountId = nearNamedAvailabilityAccountId(form.namePrefix)
     if (!nearAccountId || form.phase !== 'idle' || busy) return
+    if (choice && choice !== 'invalid') {
+      const page = data
+      if (!page) return
+      const message = choiceCommit({ type: 'create-named' }, page)
+      if (!message) return
+      dispatch({ type: 'creating' })
+      setSubmitting(true)
+      void requestNearAccountChoiceCommit(message)
+        .then(async result => {
+          if (left.current) return
+          if (result.status === 'committed') {
+            await finishChoice(result.accountId)
+            return
+          }
+          dispatch({ type: 'failure', error: 'unavailable' })
+        })
+        .catch(() => {
+          if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+        })
+        .finally(() => {
+          if (!left.current) setSubmitting(false)
+        })
+      return
+    }
     if (!scope.current) {
       if (!deferred) return
       dispatch({ type: 'creating' })
@@ -555,6 +719,10 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
   }
 
   const continueSelection = () => {
+    if (choice && choice !== 'invalid') {
+      void confirmChoice()
+      return
+    }
     if (deferred) {
       void confirmDeferredImport()
       return
@@ -734,7 +902,8 @@ export function NearImportAccountPage({ deferred = false }: { readonly deferred?
     <div className="page-container">
       <PageHeader
         title={t('onboarding.nearAccountKindLabel')}
-        showBack={deferred && !walletCommitted}
+        showBack={(deferred || Boolean(choice)) && !walletCommitted}
+        onBack={choice ? leaveChoice : undefined}
         backDisabled={busy}
       />
       {!ready && <NearImportAccountSkeleton />}

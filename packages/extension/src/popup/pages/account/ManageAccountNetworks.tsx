@@ -6,6 +6,10 @@ import { Input } from '../../components/ui/input'
 import { DatePicker } from '../../components/ui/date-picker'
 import { AccountNetworkFamilyChoices } from '../../components/account/AccountNetworkFamilyChoices'
 import { useNavigate } from '../../provider/Router'
+import {
+  nearAccountChoicePath,
+  planAccountNetworkFamilySave
+} from '@/core/chains/near/near-choice-entry'
 import { useWalletStore, rehydrateWalletStore } from '@/store/wallet-store'
 import { useBonsaiAddress } from '@/popup/hooks/usePortfolioSnapshot'
 import {
@@ -37,6 +41,13 @@ import {
 } from '@/core/chains/registry'
 
 type ZcashHistory = 'new' | 'date' | 'height'
+
+function sameFamilies(
+  left: readonly AccountNetworkFamily[],
+  right: readonly AccountNetworkFamily[]
+): boolean {
+  return left.length === right.length && left.every(family => right.includes(family))
+}
 
 export function ManageAccountNetworks() {
   const { goBack, navigate } = useNavigate()
@@ -230,6 +241,32 @@ export function ManageAccountNetworks() {
       if (current.currentWalletId !== walletId || current.currentAccountId !== accountId) {
         await zcashWalletRuntimeClient.switchAccount(walletId, accountId)
         if (!attempts.current.isCurrent(attempt)) return
+      }
+      const familyPlan = planAccountNetworkFamilySave({ initial, selected })
+      const softwareMnemonic =
+        wallet !== undefined && (wallet.keySource === undefined || wallet.keySource === 'software')
+      if (familyPlan.action === 'choose-near' && softwareMnemonic && walletId && accountId) {
+        const keeping = familyPlan.families
+        if (keeping.length > 0 && !sameFamilies(keeping, initial)) {
+          await setAccountNetworkSelection({
+            walletId,
+            accountId,
+            families: keeping,
+            chainIds: chains.filter(chain => keeping.includes(chain.family)).map(chain => chain.id),
+            ...(birthdayHeight === undefined ? {} : { birthdayHeight })
+          })
+          await rehydrateWalletStore()
+        }
+        if (!attempts.current.isCurrent(attempt)) return
+        navigate(
+          nearAccountChoicePath({
+            kind: 'enable',
+            walletId,
+            accountId,
+            ...(keeping.length === 0 ? { nearOnly: true } : {})
+          })
+        )
+        return
       }
       await setAccountNetworkSelection({
         walletId,

@@ -397,6 +397,15 @@ const isCanonicalHardwarePcztBase64: RuntimeFieldValidator = value =>
 const isMnemonicWordCount: RuntimeFieldValidator = value => value === 12 || value === 24
 const isNearImportAccountSelection: RuntimeFieldValidator = value =>
   value === 'implicit' || value === 'named' || value === 'bound-implicit'
+const isNearChoiceSource: RuntimeFieldValidator = value =>
+  value === 'enable' || value === 'add-account'
+const isNearChoiceSelection: RuntimeFieldValidator = value =>
+  value === 'implicit' ||
+  value === 'named' ||
+  value === 'bound-implicit' ||
+  value === 'create-named'
+const isDerivationIndex: RuntimeFieldValidator = value =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < 2 ** 31
 const isSoftwareWalletProvisioningMode: RuntimeFieldValidator = value =>
   value === 'create' || value === 'import'
 const isMnemonicPhrase: RuntimeFieldValidator = value =>
@@ -1109,6 +1118,20 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
       mlDsaFullAccess: isBoolean
     }
   },
+  NEAR_ACCOUNT_CHOICE_DISCOVER: {
+    required: { source: isNearChoiceSource, walletId: isShortString },
+    optional: { accountId: isShortString, derivationIndex: isDerivationIndex }
+  },
+  NEAR_ACCOUNT_CHOICE_COMMIT: {
+    required: {
+      source: isNearChoiceSource,
+      walletId: isShortString,
+      selection: isNearChoiceSelection,
+      nearAccountId: isShortString,
+      mlDsaFullAccess: isBoolean
+    },
+    optional: { accountId: isShortString, derivationIndex: isDerivationIndex, nearOnly: isBoolean }
+  },
   NEAR_ACCESS_KEYS_LIST: { required: { walletId: isShortString, accountId: isShortString } },
   NEAR_ACCESS_KEY_DRAFT_CREATE: {
     required: { walletId: isShortString, accountId: isShortString, scheme: isNearAccessKeyScheme }
@@ -1545,6 +1568,8 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     NEAR_IMPORT_ACCOUNT_DISCOVER: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_DISCOVER_PHRASE: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_COMMIT: ['extension-page'],
+    NEAR_ACCOUNT_CHOICE_DISCOVER: ['extension-page'],
+    NEAR_ACCOUNT_CHOICE_COMMIT: ['extension-page'],
     NEAR_ACCESS_KEYS_LIST: ['extension-page'],
     NEAR_ACCESS_KEY_DRAFT_CREATE: ['extension-page'],
     NEAR_ACCESS_KEY_DRAFT_DISCARD: ['extension-page'],

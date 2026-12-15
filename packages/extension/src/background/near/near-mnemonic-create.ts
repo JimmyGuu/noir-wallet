@@ -4,7 +4,6 @@ import {
   applyNearMnemonicCreatePlan,
   createNearMnemonicCreateFinish,
   NEAR_SHORT_ACCOUNT_INDEX,
-  planNearAddedAccount,
   planNearMnemonicCreate,
   readNearDerivedPublicAccount,
   type NearMnemonicAccountKind,
@@ -13,7 +12,6 @@ import {
   type NearMnemonicCreateSource,
   type NearMnemonicSavedKey
 } from '@/core/chains/near/mnemonic-create'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
 import { MultichainCommandClient } from '@/infrastructure/keyring/multichain/command-client'
 import { parseRawNearMlDsaAccessKey } from '@/infrastructure/keyring/multichain/raw-wallet-engine'
@@ -27,7 +25,6 @@ import {
   rememberNearAccessKeyOrdinals
 } from '@/core/chains/near/access-keys/labels'
 import { credentialSession } from '../credential-session'
-import { applyAddedNearAccount } from './near-added-account-discovery'
 import { startImplicitNearAccountCreation } from './near-account-messages'
 import { createExtensionNearIdentityPinStore, createNearIdentityPin } from './near-identity-pin'
 
@@ -73,40 +70,6 @@ export async function prepareMnemonicNearAccount(input: {
         })
     })
   }
-}
-
-export async function prepareAddedNearAccount(input: {
-  readonly walletId: string
-  readonly accountId: string
-  readonly nearEnabled: boolean
-  readonly wordCount: number
-}): Promise<boolean> {
-  const account = readWalletAccountById(input.walletId, input.accountId)
-  if (!account) return false
-  const network = DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
-  const plan = planNearAddedAccount({
-    source: account.source,
-    network,
-    nearEnabled: input.nearEnabled,
-    wordCount: input.wordCount,
-    accountIndex: account.accountIndex
-  })
-  if (!plan.offerNamed) return false
-  const rpc = plan.keys.some(key => key.scheme === 'ml-dsa-65')
-    ? createConfiguredNearRpcClient({
-        chainId: NEAR_MAINNET_CHAIN_ID,
-        rpcUrl: NEAR_NETWORKS.mainnet.rpcUrl
-      })
-    : undefined
-  return runNearMnemonicKeyEffect(input.walletId, account.accountId, account.accountIndex, effect =>
-    applyAddedNearAccount({
-      plan,
-      accountIndex: account.accountIndex,
-      network,
-      effect,
-      ...(rpc === undefined ? {} : { rpc })
-    })
-  )
 }
 
 async function runNearMnemonicKeyEffect<T>(
@@ -240,24 +203,6 @@ function storedKey(
     accountId,
     chainId: NEAR_MAINNET_CHAIN_ID,
     ...record
-  }
-}
-
-function readWalletAccountById(
-  walletId: string,
-  accountId: string
-): {
-  readonly accountId: string
-  readonly accountIndex: number
-  readonly source: NearMnemonicCreateSource
-} | null {
-  const wallet = useWalletStore.getState().getWallet(walletId)
-  const account = wallet?.accounts.find(item => item.id === accountId)
-  if (!wallet || !account || !Number.isSafeInteger(account.derivationIndex)) return null
-  return {
-    accountId: account.id,
-    accountIndex: account.derivationIndex,
-    source: sourceFromKey(wallet.keySource)
   }
 }
 

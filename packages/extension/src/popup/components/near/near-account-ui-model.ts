@@ -426,10 +426,12 @@ export function nearImportPageAction(input: {
   readonly selection: NearImportPageSelection
   readonly implicitExists: boolean
   readonly implicitBalanceReady: boolean
+  readonly allowImplicitCreate?: boolean
 }): NearImportPageAction | null {
   if (input.selection.type === 'create-named') return 'create-named'
   if (input.selection.type === 'named' || input.selection.type === 'bound-implicit') return 'adopt'
   if (!input.implicitBalanceReady) return null
+  if (!input.implicitExists && input.allowImplicitCreate === false) return null
   return input.implicitExists ? 'adopt' : 'start-implicit'
 }
 

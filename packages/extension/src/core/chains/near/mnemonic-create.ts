@@ -52,30 +52,12 @@ export type NearMnemonicSavedKey = {
     }
 )
 
-export interface NearAddedAccountPlan {
-  readonly offerNamed: boolean
-  readonly keys: readonly { readonly scheme: NearMnemonicKeyScheme }[]
-  readonly primary: NearMnemonicKeyScheme | null
-}
-
 export interface NearMnemonicCreateEffect {
   derive(scheme: NearMnemonicKeyScheme): Promise<NearMnemonicDerivedKey>
   save(record: NearMnemonicSavedKey): Promise<void>
   setPrimary(scheme: NearMnemonicKeyScheme, publicKey: string): Promise<void>
   pinImplicit(implicitAddress: string): Promise<void>
   pinAccount?(address: string, implicitAddress: string): Promise<void>
-}
-
-export interface NearAddedAccountCandidate {
-  readonly accountId: string
-  readonly kind: 'named' | 'implicit'
-  readonly fullAccess: boolean
-}
-
-export interface NearAddedAccountRecovery {
-  readonly saves: readonly NearMnemonicSavedKey[]
-  readonly primary: { readonly scheme: NearMnemonicKeyScheme; readonly publicKey: string }
-  readonly pin: { readonly address: string; readonly implicitAddress: string }
 }
 
 export interface NamedAccountRecovery {
@@ -90,12 +72,6 @@ const SKIPPED: NearMnemonicCreatePlan = Object.freeze({
   primary: null,
   pinImplicit: false,
   startImplicit: false
-})
-
-const SKIPPED_ADDED: NearAddedAccountPlan = Object.freeze({
-  offerNamed: false,
-  keys: Object.freeze([]),
-  primary: null
 })
 
 const ED25519_KEY = Object.freeze({ scheme: 'ed25519' as const })
@@ -171,99 +147,6 @@ export function nearMnemonicWordCount(mnemonic: string | null): number {
   return mnemonic.trim().split(/\s+/).length
 }
 
-export function planNearAddedAccount(input: {
-  readonly source: NearMnemonicCreateSource
-  readonly network: 'mainnet' | 'testnet'
-  readonly nearEnabled: boolean
-  readonly wordCount: number
-  readonly accountIndex: number
-}): NearAddedAccountPlan {
-  if (!canAddNearNamedAccount(input)) return SKIPPED_ADDED
-  if (input.wordCount === 24) {
-    return Object.freeze({
-      offerNamed: true,
-      keys: Object.freeze([ED25519_KEY, ML_DSA_KEY]),
-      primary: 'ml-dsa-65'
-    })
-  }
-  return Object.freeze({
-    offerNamed: true,
-    keys: Object.freeze([ED25519_KEY]),
-    primary: 'ed25519'
-  })
-}
-
-export function planNearAddedAccountRecovery(input: {
-  readonly accountIndex: number
-  readonly ed25519: NearMnemonicDerivedKey
-  readonly mlDsa: NearMnemonicDerivedKey
-  readonly candidates: readonly NearAddedAccountCandidate[]
-  readonly mlDsaFullAccessAccountIds: ReadonlySet<string>
-  readonly ed25519FullAccessAccountIds: ReadonlySet<string>
-  readonly now: number
-}): NearAddedAccountRecovery | null {
-  if (!Number.isSafeInteger(input.now) || input.now <= 0) {
-    throw new Error('NEAR added account recovery time is invalid')
-  }
-  if (
-    !Number.isSafeInteger(input.accountIndex) ||
-    input.accountIndex < 0 ||
-    input.accountIndex >= 2 ** 31
-  ) {
-    throw new Error('NEAR mnemonic account index is invalid')
-  }
-  if (typeof input.mlDsa.publicKeyHash !== 'string' || input.mlDsa.publicKeyHash.length === 0) {
-    throw new Error('NEAR ML-DSA public key hash is required')
-  }
-  const implicitAddress = implicitHex(input.ed25519.implicitAddress)
-  if (!implicitAddress) throw new Error('NEAR implicit account is invalid')
-
-  const named = input.candidates.filter(
-    candidate =>
-      candidate.kind === 'named' &&
-      candidate.fullAccess &&
-      isNearNamedAccountId(candidate.accountId)
-  )
-  const mlDsaAccount = named.find(candidate =>
-    input.mlDsaFullAccessAccountIds.has(candidate.accountId)
-  )
-  const ed25519Account = named.find(candidate =>
-    input.ed25519FullAccessAccountIds.has(candidate.accountId)
-  )
-  const hit = mlDsaAccount ?? ed25519Account
-  if (!hit) return null
-
-  const mlDsaOnChain = input.mlDsaFullAccessAccountIds.has(hit.accountId)
-  const edOnChain = input.ed25519FullAccessAccountIds.has(hit.accountId)
-  const primary = Object.freeze(
-    mlDsaOnChain
-      ? { scheme: 'ml-dsa-65' as const, publicKey: input.mlDsa.publicKey }
-      : { scheme: 'ed25519' as const, publicKey: input.ed25519.publicKey }
-  )
-  const mlDsaRecord: NearMnemonicSavedKey = {
-    scheme: 'ml-dsa-65',
-    publicKey: input.mlDsa.publicKey,
-    publicKeyHash: input.mlDsa.publicKeyHash,
-    nearAccountId: hit.accountId,
-    signer: { kind: 'wallet-seed', accountIndex: input.accountIndex },
-    ...(mlDsaOnChain ? { addedAt: input.now } : {})
-  }
-  const ed25519Record: NearMnemonicSavedKey | null = edOnChain
-    ? {
-        scheme: 'ed25519',
-        publicKey: input.ed25519.publicKey,
-        nearAccountId: hit.accountId,
-        signer: { kind: 'account' },
-        addedAt: input.now
-      }
-    : null
-  return Object.freeze({
-    saves: Object.freeze(ed25519Record ? [ed25519Record, mlDsaRecord] : [mlDsaRecord]),
-    primary,
-    pin: Object.freeze({ address: hit.accountId, implicitAddress })
-  })
-}
-
 export function nearNamedAccountFinishPath(accountIndex: number): string {
   return accountIndex > 0 ? '/' : ONBOARDING_CONGRATULATIONS_PATH
 }
@@ -311,21 +194,6 @@ export async function applyNearMnemonicCreatePlan(
     primary: plan.primary,
     accountIndex: NEAR_SHORT_ACCOUNT_INDEX,
     pinImplicit: plan.pinImplicit,
-    effect
-  })
-}
-
-export async function applyNearAddedAccountPlan(
-  plan: NearAddedAccountPlan,
-  accountIndex: number,
-  effect: NearMnemonicCreateEffect
-): Promise<void> {
-  if (!plan.offerNamed) return
-  await storePlannedNearKeys({
-    keys: plan.keys,
-    primary: plan.primary,
-    accountIndex,
-    pinImplicit: false,
     effect
   })
 }
@@ -536,24 +404,6 @@ async function storePlannedNearKeys(input: {
   })
   if (input.primary === 'ed25519') await input.effect.setPrimary('ed25519', ed25519.publicKey)
   if (input.pinImplicit) await input.effect.pinImplicit(implicitAddress)
-}
-
-function canAddNearNamedAccount(input: {
-  readonly source: NearMnemonicCreateSource
-  readonly network: 'mainnet' | 'testnet'
-  readonly nearEnabled: boolean
-  readonly wordCount: number
-  readonly accountIndex: number
-}): boolean {
-  return (
-    input.source === 'mnemonic' &&
-    input.network === 'mainnet' &&
-    input.nearEnabled &&
-    Number.isSafeInteger(input.accountIndex) &&
-    input.accountIndex >= 0 &&
-    input.accountIndex < 2 ** 31 &&
-    (input.wordCount === 12 || input.wordCount === 24)
-  )
 }
 
 function canCreateNearAccount(input: NearMnemonicCreateInput): boolean {

@@ -121,6 +121,7 @@ export async function commitImportedNearAccountPage(input: {
       const plan = planNearImportAccountCommit({
         network,
         wordCount: input.wordCount,
+        accountIndex: tools.accountIndex,
         selection: {
           type: 'named',
           accountId: input.nearAccountId,
@@ -129,7 +130,7 @@ export async function commitImportedNearAccountPage(input: {
         }
       })
       if (plan.keys.length === 0 && plan.pin === null) return 'unavailable' as const
-      await applyNearMnemonicImportPlan(plan, tools.effect, input.nearAccountId)
+      await applyNearMnemonicImportPlan(plan, tools.effect, input.nearAccountId, tools.accountIndex)
       await deleteUnplannedKeys(tools, input.walletId, input.accountId, plan)
       return 'committed' as const
     })
@@ -181,6 +182,23 @@ export async function handleNearImportAccountMessage(
     })
   }
   return { status: 'unavailable' }
+}
+
+export async function discoverNearAccountsForPublicKeys(input: {
+  readonly network: 'mainnet' | 'testnet'
+  readonly ed25519: { readonly publicKey: string; readonly implicitAddress: string }
+  readonly mlDsaPublicKey: string | null
+  readonly exclude: { readonly walletId: string; readonly accountId: string } | null
+}): Promise<NearImportAccountDiscovery> {
+  const config = NEAR_NETWORKS[input.network]
+  const rpc = createConfiguredNearRpcClient({ chainId: config.chainId, rpcUrl: config.rpcUrl })
+  return assembleNearImportAccountDiscovery({
+    network: input.network,
+    ed25519: input.ed25519,
+    mlDsaPublicKey: input.mlDsaPublicKey,
+    imported: await loadImportedNearAccounts(input.network, input.exclude),
+    rpc
+  })
 }
 
 async function assembleNearImportAccountDiscovery(input: {
@@ -324,6 +342,7 @@ async function commitBoundImplicitNearImport(
     const plan = planNearImportAccountCommit({
       network,
       wordCount: input.wordCount,
+      accountIndex: tools.accountIndex,
       selection: {
         type: 'bound-implicit',
         accountId: bound.accountId,
@@ -333,7 +352,7 @@ async function commitBoundImplicitNearImport(
       implicitAddress: ed25519.implicitAddress
     })
     if (plan.keys.length === 0 && plan.pin === null) return { status: 'unavailable' }
-    await applyNearMnemonicImportPlan(plan, tools.effect, bound.accountId)
+    await applyNearMnemonicImportPlan(plan, tools.effect, bound.accountId, tools.accountIndex)
     await deleteUnplannedKeys(tools, input.walletId, input.accountId, plan)
     return { status: 'committed' }
   })
@@ -362,6 +381,7 @@ async function commitImplicitNearImport(
     const plan = planNearImportAccountCommit({
       network,
       wordCount: input.wordCount,
+      accountIndex: tools.accountIndex,
       selection: { type: 'implicit', mlDsaFullAccess: input.mlDsaFullAccess },
       implicitAccount: {
         exists: account.status === 'ready',
@@ -369,7 +389,7 @@ async function commitImplicitNearImport(
       }
     })
     if (plan.keys.length === 0 && plan.pin === null) return { status: 'unavailable' }
-    await applyNearMnemonicImportPlan(plan, tools.effect, null)
+    await applyNearMnemonicImportPlan(plan, tools.effect, null, tools.accountIndex)
     await deleteUnplannedKeys(tools, input.walletId, input.accountId, plan)
     return { status: 'committed' }
   })
@@ -481,7 +501,7 @@ async function deriveEphemeralNearKeys(
   }
 }
 
-async function deleteUnplannedKeys(
+export async function deleteUnplannedKeys(
   tools: NearImportTools,
   walletId: string,
   accountId: string,

@@ -155,9 +155,6 @@ function productionDeps() {
       if (!account || keyDomain?.source.kind !== 'software') {
         throw new NearAccountCreationVaultError('unsupported')
       }
-      if (input.kind === 'implicit' && account.accountIndex !== 0) {
-        throw new NearAccountCreationVaultError('unsupported')
-      }
       const needsPrivateExecutionAddress =
         input.kind === 'implicit' ||
         (typeof input.nearAccountId === 'string' && /^[0-9a-f]{64}$/.test(input.nearAccountId))

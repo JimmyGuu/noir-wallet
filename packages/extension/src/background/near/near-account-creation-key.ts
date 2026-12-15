@@ -53,9 +53,6 @@ export function selectNearAccountCreationKey(input: {
   if (keyDomain.source.kind !== 'software' || !supportedAccountIndex(account.accountIndex)) {
     throw new NearAccountCreationVaultError('unsupported')
   }
-  if (input.kind === 'implicit' && account.accountIndex !== 0) {
-    throw new NearAccountCreationVaultError('unsupported')
-  }
   const chainAccounts = input.snapshot.chainAccounts.filter(
     item =>
       item.scope.keyDomainId === input.walletId &&

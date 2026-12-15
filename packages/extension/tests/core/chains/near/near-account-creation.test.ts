@@ -929,20 +929,20 @@ describe('NEAR account creation messages and key selection', () => {
         }),
       (error: unknown) => error instanceof Error && error.message === 'unsupported'
     )
-    assert.throws(
-      () =>
-        selectNearAccountCreationKey({
-          snapshot: {
-            ...snapshot,
-            accounts: [{ id: 'account-1', keyDomainId: 'wallet-1', accountIndex: 1 }]
-          },
-          ...SCOPE,
-          kind: 'implicit',
-          records: [],
-          privateExecutionAddress: null
-        }),
-      (error: unknown) => error instanceof Error && error.message === 'unsupported'
-    )
+    const laterImplicit = selectNearAccountCreationKey({
+      snapshot: {
+        ...snapshot,
+        accounts: [{ id: 'account-1', keyDomainId: 'wallet-1', accountIndex: 1 }]
+      },
+      ...SCOPE,
+      kind: 'implicit',
+      records: [],
+      privateExecutionAddress: null
+    })
+    assert.equal(laterImplicit.accountIndex, 1)
+    assert.deepEqual(laterImplicit.keys, [
+      { scheme: 'ed25519', publicKey: PUBLIC_KEY, signer: { kind: 'account' } }
+    ])
     const named = selectNearAccountCreationKey({
       snapshot,
       ...SCOPE,
@@ -1017,7 +1017,7 @@ describe('NEAR account creation messages and key selection', () => {
     )
   })
 
-  it('creates a named account at a later index and keeps implicit creation on index 0', async () => {
+  it('creates a named account and an explicit implicit account at a later index', async () => {
     let views = 0
     const named = createHarness({
       material: bothKeysMaterial(2),
@@ -1034,12 +1034,18 @@ describe('NEAR account creation messages and key selection', () => {
       new_public_keys: [PUBLIC_KEY, ML_DSA_PUBLIC_KEY]
     })
     assert.equal(JSON.stringify(named.access.snapshot()).includes('"accountIndex":2'), true)
+    let implicitViews = 0
     const implicit = createHarness({
-      material: { ...ed25519Material(), accountIndex: 2 }
+      material: { ...ed25519Material(), accountIndex: 2 },
+      view: async () => {
+        implicitViews += 1
+        return implicitViews === 1 ? 'missing-account' : 'full-access'
+      }
     })
-    const refused = await implicit.controller.startImplicit(SCOPE)
-    assert.deepEqual(refused, { status: 'unsupported' })
-    assert.equal(implicit.fetchCalls.length, 0)
+    const createdImplicit = await implicit.controller.startImplicit(SCOPE)
+    assert.deepEqual(createdImplicit, { status: 'created', accountId: IMPLICIT })
+    assert.equal(implicit.fetchCalls.length, 1)
+    assert.equal(implicit.fetchCalls[0]?.body.new_account_id, IMPLICIT)
   })
 })
 

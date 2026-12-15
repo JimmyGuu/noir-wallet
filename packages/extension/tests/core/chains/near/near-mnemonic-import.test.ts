@@ -294,6 +294,7 @@ describe('NEAR mnemonic import', () => {
 
   it('rewrites a chosen existing account without starting implicit creation', () => {
     const implicit = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'implicit', mlDsaFullAccess: true }
@@ -307,6 +308,7 @@ describe('NEAR mnemonic import', () => {
     )
 
     const freshImplicit = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'implicit', mlDsaFullAccess: false }
@@ -318,6 +320,7 @@ describe('NEAR mnemonic import', () => {
     )
 
     const named = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: false }
@@ -330,6 +333,7 @@ describe('NEAR mnemonic import', () => {
     )
 
     const namedMlDsa = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: true }
@@ -341,6 +345,7 @@ describe('NEAR mnemonic import', () => {
     assert.equal(namedMlDsa.primary, 'ml-dsa-65')
 
     const namedBoth = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: {
@@ -363,6 +368,7 @@ describe('NEAR mnemonic import', () => {
     )
 
     const testnet = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'testnet',
       wordCount: 12,
       selection: { type: 'named', accountId: 'alice.testnet', mlDsaFullAccess: false }
@@ -371,6 +377,7 @@ describe('NEAR mnemonic import', () => {
     assert.equal(testnet.startImplicit, false)
 
     const implicitHex = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'named', accountId: IMPLICIT, mlDsaFullAccess: true }
@@ -379,6 +386,7 @@ describe('NEAR mnemonic import', () => {
     assert.equal(implicitHex.pin, null)
 
     const removedKey = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'implicit', mlDsaFullAccess: true },
@@ -389,6 +397,7 @@ describe('NEAR mnemonic import', () => {
     assert.deepEqual(removedKey.keys, [])
 
     const liveKey = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 12,
       selection: { type: 'implicit', mlDsaFullAccess: false },
@@ -398,6 +407,7 @@ describe('NEAR mnemonic import', () => {
     assert.equal(liveKey.primary, 'ed25519')
 
     const missingAccount = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 12,
       selection: { type: 'implicit', mlDsaFullAccess: false },
@@ -445,12 +455,14 @@ describe('NEAR mnemonic import', () => {
   it('pins a bound implicit account like a discovered account and rejects the index 0 address', async () => {
     const boundId = 'ab'.repeat(32)
     const pinned = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'bound-implicit', accountId: boundId, mlDsaFullAccess: true },
       implicitAddress: IMPLICIT
     })
     const named = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: true }
@@ -469,12 +481,14 @@ describe('NEAR mnemonic import', () => {
     assert.deepEqual(saved.primaries, [{ scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY }])
 
     const short = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 12,
       selection: { type: 'bound-implicit', accountId: boundId, mlDsaFullAccess: false },
       implicitAddress: IMPLICIT
     })
     const shortNamed = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 12,
       selection: { type: 'named', accountId: 'alice.near', mlDsaFullAccess: false }
@@ -485,6 +499,7 @@ describe('NEAR mnemonic import', () => {
     assert.deepEqual(shortSaved.pins, [{ address: boundId, implicitAddress: IMPLICIT }])
 
     const rejected = planNearImportAccountCommit({
+      accountIndex: 0,
       network: 'mainnet',
       wordCount: 24,
       selection: { type: 'bound-implicit', accountId: IMPLICIT, mlDsaFullAccess: true },
@@ -583,12 +598,11 @@ describe('NEAR mnemonic import', () => {
     )
   })
 
-  it('does not start implicit creation for testnet, a private key, Ledger, or a later account', async () => {
+  it('does not start implicit creation for testnet, a private key, Ledger, or a non-import', async () => {
     const cases: readonly NearMnemonicImportInput[] = [
       { ...base, network: 'testnet', choice: { kind: 'implicit' } },
       { ...base, source: 'private-key', choice: { kind: 'implicit' } },
       { ...base, source: 'ledger', choice: { kind: 'implicit' } },
-      { ...base, accountIndex: 1, choice: { kind: 'implicit' } },
       { ...base, mode: 'create', choice: { kind: 'implicit' } },
       { ...base, duplicate: true, choice: { kind: 'implicit' } },
       { ...base, network: 'testnet', choice: { kind: 'create-named' } }
@@ -610,6 +624,21 @@ describe('NEAR mnemonic import', () => {
         assert.deepEqual(outcome.saves, [])
       }
     }
+  })
+
+  it('saves a later implicit account without starting creation', async () => {
+    const outcome = await run({
+      ...base,
+      accountIndex: 1,
+      choice: { kind: 'implicit', mlDsaFullAccess: true }
+    })
+    assert.equal(outcome.starts, 0)
+    assert.equal(outcome.plan.startImplicit, false)
+    assert.equal(outcome.pins.length, 1)
+    assert.deepEqual(outcome.saves.find(record => record.scheme === 'ml-dsa-65')?.signer, {
+      kind: 'wallet-seed',
+      accountIndex: 1
+    })
   })
 
   it('returns the derived implicit address without discovering accounts', async () => {
@@ -723,7 +752,8 @@ async function applySelectedPlan(
       startImplicit: () => Promise.resolve(),
       now: () => 1_700_000_000_000
     },
-    selectedAccountId
+    selectedAccountId,
+    0
   )
   return { saves, pins, primaries }
 }
@@ -790,7 +820,8 @@ async function run(input: NearMnemonicImportInput) {
           },
           now: () => 1_700_000_000_000
         },
-        selected
+        selected,
+        input.accountIndex
       ),
       new Promise<never>((_resolve, reject) => {
         setTimeout(() => reject(new Error('implicit creation was awaited')), 50)
