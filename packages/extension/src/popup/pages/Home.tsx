@@ -1,5 +1,3 @@
-import { request } from '@/lib/runtime-request'
-import { runtimeReplyRecord } from '@/background/runtime/response'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { Tabs, TabsContent } from '../components/ui/tabs'
@@ -23,8 +21,6 @@ import { useLocation, useNavigate } from '../provider/Router'
 import { useWalletStore } from '@/store/wallet-store'
 import { buildAccountKey, useAccountDataStore } from '@/store/account-data-store'
 import { useZcashBalances, useZcashSyncReadStatus } from '@/popup/hooks/usePortfolioSnapshot'
-import { useResyncZcash } from '../hooks/useResyncZcash'
-import { useHomeZcashSyncIssue } from '../hooks/useHomeZcashSyncIssue'
 import { getFundingBalance } from '@/core/wallet/funding-balance'
 import {
   migrationAddresses,
@@ -138,7 +134,6 @@ export function Home({
     disconnectDApp,
     connectCurrentAccount
   } = useDAppConnection()
-  const openResyncZcash = useResyncZcash()
   const { requestSpeedUp, speedUpSheet } = useSpeedUp()
   const {
     getAccount,
@@ -151,7 +146,6 @@ export function Home({
   const portfolioValues = useAccountDataStore(state => state.portfolioValues)
   const setPortfolioValueFor = useAccountDataStore(state => state.setPortfolioValueFor)
   const balances = useZcashBalances()
-  const [syncActionScope, setSyncActionScope] = useState<string | null>(null)
   const [focusTransactionId, setFocusTransactionId] = useState<string | null>(() =>
     new URLSearchParams(location.search).get('transactionId')
   )
@@ -208,8 +202,9 @@ export function Home({
     currentAccount,
     currentNetwork
   )
-  const { isSyncing, syncProgress, currentHeight, latestHeight, etaMs, syncReason } =
-    useAccountDataStore(state => state.getWalletSyncState(currentNetwork, effectiveWalletId ?? ''))
+  const { isSyncing, syncProgress, currentHeight, latestHeight, etaMs } = useAccountDataStore(
+    state => state.getWalletSyncState(currentNetwork, effectiveWalletId ?? '')
+  )
   const syncReadStatus = useZcashSyncReadStatus(
     currentNetwork,
     effectiveWalletId,
@@ -763,11 +758,6 @@ export function Home({
     !accountContextChanging &&
     syncReadStatus === 'available'
   const showInlineSyncProgress = showZcashSyncStatus && isSyncing
-  const syncIssue = useHomeZcashSyncIssue(
-    showZcashSyncStatus && !isSyncing ? modeScopeKey : null,
-    syncReason
-  )
-  const syncActionPending = syncActionScope === modeScopeKey
   const quickShield = useHomeQuickShield({
     active: !accountContextChanging,
     activeAccount: storageV2Account,
@@ -801,41 +791,6 @@ export function Home({
         }
       : undefined
   const darkDAppBar = assetDomain !== 'public'
-
-  const retryZcashSync = async () => {
-    if (syncActionPending || latestModeScopeKey.current !== modeScopeKey) return
-    setSyncActionScope(modeScopeKey)
-    try {
-      const response = runtimeReplyRecord(await request({ type: 'network/sync', action: 'start' }))
-      if (response?.success !== true) throw new Error('Unable to retry Zcash sync')
-    } catch {
-      if (latestModeScopeKey.current === modeScopeKey) toast.error('Unable to retry Zcash sync')
-    } finally {
-      setSyncActionScope(scope => (scope === modeScopeKey ? null : scope))
-    }
-  }
-
-  const handleSyncIssueAction = async () => {
-    if (syncActionPending || latestModeScopeKey.current !== modeScopeKey) return
-    if (syncIssue?.action === 'retry') {
-      void retryZcashSync()
-    } else if (syncIssue?.action === 'restore' && currentWalletId && currentAccountId) {
-      setSyncActionScope(modeScopeKey)
-      try {
-        await openResyncZcash(
-          currentWalletId,
-          currentAccountId,
-          currentAccount?.birthdayHeight || 0,
-          { recovery: true }
-        )
-      } catch {
-        if (latestModeScopeKey.current === modeScopeKey)
-          toast.error('Unable to open Zcash recovery')
-      } finally {
-        setSyncActionScope(scope => (scope === modeScopeKey ? null : scope))
-      }
-    }
-  }
 
   return (
     <div className="page-container min-h-0 overflow-hidden" data-home-domain={assetDomain}>
@@ -1141,43 +1096,6 @@ export function Home({
               )}
             </div>
             <div className="flex flex-1 flex-col">
-              {syncIssue && activeTab !== 'dapp' && (
-                <div
-                  className={
-                    syncIssue.description
-                      ? 'mx-5 mt-2 mb-3 rounded-xl border border-danger/20 bg-danger/5 px-3 py-2'
-                      : 'px-5 py-1'
-                  }
-                >
-                  <div className="flex min-h-7 flex-wrap items-center justify-end gap-2">
-                    <span
-                      role="status"
-                      className={`flex min-w-0 items-center gap-1 text-xs ${syncIssue.description ? 'mr-auto' : ''} ${syncIssue.tone === 'warning' ? 'text-warning' : 'text-danger'}`}
-                    >
-                      <Icon icon={syncIssue.icon} width={13} height={13} className="shrink-0" />
-                      {syncIssue.label}
-                    </span>
-                    {(syncIssue.action === 'retry' ||
-                      Boolean(currentWalletId && currentAccountId)) && (
-                      <button
-                        type="button"
-                        onClick={handleSyncIssueAction}
-                        disabled={syncActionPending}
-                        className="wallet-interactive shrink-0 rounded-sm px-2 py-1 text-xs font-medium text-primary enabled:hover:bg-primary/10 enabled:active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-50"
-                      >
-                        {syncIssue.action === 'restore'
-                          ? 'Restore'
-                          : syncActionPending
-                            ? 'Retrying...'
-                            : 'Retry'}
-                      </button>
-                    )}
-                  </div>
-                  {syncIssue.description && (
-                    <p className="mt-1 text-xs leading-4 text-muted">{syncIssue.description}</p>
-                  )}
-                </div>
-              )}
               {showProviders ? (
                 <TabsContent value="providers" className="mt-0">
                   {activeTab === 'providers' && (

@@ -121,6 +121,44 @@ test('bounds catalog quotes by newest observation and marks expired or omitted p
   expect(snapshot.missingAssetIds).toEqual([expired.assetId, stale.assetId])
 })
 
+test('copies market change onto a visible batch quote only within 5%', () => {
+  const primary = {
+    ...market('100'),
+    quotes: [
+      {
+        ...market('100').quotes[0],
+        marketChange: {
+          source: 'dex-screener',
+          percent24h: '1',
+          fetchedAt: NOW,
+          freshness: 'fresh'
+        }
+      }
+    ]
+  }
+  const batch = priceUsd => ({
+    assetId: ETH,
+    source: 'rhea-batch',
+    priceUsd,
+    sourceUpdatedAt: NOW,
+    fetchedAt: NOW,
+    freshness: 'fresh'
+  })
+  expect(
+    findAssetPrice(resolveAssetPriceSnapshot(primary, [], NOW, [], [batch('105')]), ETH)
+  ).toMatchObject({
+    source: 'rhea-batch',
+    priceUsd: '105',
+    marketChange: { percent24h: '1' }
+  })
+  const diverged = findAssetPrice(
+    resolveAssetPriceSnapshot(primary, [], NOW, [], [batch('110')]),
+    ETH
+  )
+  expect(diverged?.priceUsd).toBe('110')
+  expect(diverged?.marketChange).toBeUndefined()
+})
+
 test('coalesces selected-token lookups, preserves primary prices, and expires the fallback', async () => {
   let now = NOW
   let requests = 0

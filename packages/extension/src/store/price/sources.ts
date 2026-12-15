@@ -11,7 +11,10 @@ import {
   getAssetMarketHistorySourceMappings
 } from '@/services/market/asset-market-source-mappings'
 import { getAssetPriceSourceMappings } from '@/services/market/asset-price-mappings'
-import { BackgroundAssetPriceService } from '@/services/market/asset-price-service'
+import {
+  BackgroundAssetPriceService,
+  type BatchPriceSource
+} from '@/services/market/asset-price-service'
 import type { EvmNetworkConfig } from '@/config/networks'
 import type { Network } from '@/types'
 import { getUserAssetDexPoolDiscoveryPolicy } from '@/services/market/user-asset-market-policy'
@@ -39,12 +42,20 @@ import {
 } from '@/services/market/dex-screener-pool-discovery-service'
 import {
   OneClickAssetPriceService,
-  parseAssetPriceCacheSnapshot
+  parseAssetPriceCacheSnapshot,
+  type AssetPriceCacheSnapshot
 } from '@/services/market/one-click-asset-price-service'
+import { readRheaBatchPrices } from '@/services/market/rhea-batch-prices'
 import { UserAssetDexPriceService } from '@/services/market/user-asset-dex-price-service'
+import {
+  ASSET_PRICE_QUOTE_SOURCES,
+  ASSET_PRICE_SOURCE,
+  type AssetPriceReadModel
+} from '@/core/prices'
 
 const PRICE_CACHE_KEYS = {
   asset: 'asset_price_cache_v1',
+  batch: 'rhea_asset_price_cache_v1',
   marketChange: 'asset_market_change_cache_v1',
   defiLlama: 'defi_llama_market_change_cache_v1',
   userAssetMarket: 'user_asset_market_cache_v1',
@@ -138,8 +149,64 @@ export function createBackgroundAssetPriceService(
                   )
                 })
               })
-        })
+        }),
+    network === 'mainnet'
+      ? rheaBatchPriceSource(
+          new Set(assets.list().map(entry => entry.asset.id)),
+          new Set(userAssetIds),
+          scope.repository(PRICE_CACHE_KEYS.batch, parseAssetPriceCacheSnapshot)
+        )
+      : undefined
   )
+}
+
+function rheaBatchPriceSource(
+  bundledAssetIds: ReadonlySet<string>,
+  userAssetIds: ReadonlySet<string>,
+  cache: {
+    get(): Promise<AssetPriceCacheSnapshot | null>
+    put(snapshot: AssetPriceCacheSnapshot): Promise<void>
+  }
+): BatchPriceSource {
+  return {
+    bundledAssetIds,
+    userAssetIds,
+    read: readRheaBatchPrices,
+    cache: {
+      async get() {
+        const snapshot = await cache.get()
+        if (!snapshot) return null
+        const quotes = snapshot.quotes.map(quote =>
+          Object.freeze({
+            assetId: quote.assetId,
+            source: ASSET_PRICE_QUOTE_SOURCES.rheaBatch,
+            priceUsd: quote.priceUsd,
+            sourceUpdatedAt: quote.sourceUpdatedAt,
+            fetchedAt: quote.sourceUpdatedAt,
+            freshness: 'fresh' as const
+          })
+        )
+        return Object.freeze({
+          source: ASSET_PRICE_SOURCE,
+          status: quotes.length === 0 ? 'error' : 'ready',
+          fetchedAt: snapshot.fetchedAt,
+          quotes: Object.freeze(quotes),
+          missingAssetIds: Object.freeze([])
+        }) satisfies AssetPriceReadModel
+      },
+      async put(model) {
+        await cache.put({
+          version: 1,
+          fetchedAt: model.fetchedAt,
+          quotes: model.quotes.map(quote => ({
+            assetId: quote.assetId,
+            priceUsd: quote.priceUsd,
+            sourceUpdatedAt: quote.fetchedAt
+          }))
+        })
+      }
+    }
+  }
 }
 
 export function clearUserAssetPriceCaches(): Promise<void> {

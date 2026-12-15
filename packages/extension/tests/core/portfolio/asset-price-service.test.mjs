@@ -25,7 +25,8 @@ import {
 } from '../../../src/services/market/rhea-batch-prices'
 import {
   BackgroundAssetPriceService,
-  mergeAssetMarketChanges
+  mergeAssetMarketChanges,
+  preferBatchPrices
 } from '../../../src/services/market/asset-price-service'
 import { BackgroundSwapTokenCatalog } from '../../../src/services/swap/token-catalog'
 import {
@@ -1003,6 +1004,123 @@ test('prefers a fresh trusted DEX price, falls back to Near Intents on divergenc
     priceUsd: '100'
   })
   expect(rejected.quotes[0].marketChange).toBeUndefined()
+
+  const preserved = mergeAssetMarketChanges(prices, market, new Set([mappings[0].assetId]))
+  expect(preserved.quotes[0]).toMatchObject({
+    source: 'near-intents-1click',
+    priceUsd: '100',
+    marketChange: {
+      source: 'dex-screener',
+      percent24h: '-1.25',
+      fetchedAt: 2,
+      freshness: 'fresh'
+    }
+  })
+})
+
+test('prefers a fresh batch price and withholds market change beyond 5%', () => {
+  const { mappings } = createMappings()
+  const assetId = mappings[0].assetId
+  const prices = parseAssetPriceReadModel({
+    source: 'wallet-market-data',
+    status: 'ready',
+    fetchedAt: 1,
+    quotes: [
+      {
+        assetId,
+        source: 'near-intents-1click',
+        priceUsd: '100',
+        sourceUpdatedAt: 1,
+        fetchedAt: 1,
+        freshness: 'fresh',
+        marketChange: {
+          source: 'dex-screener',
+          percent24h: '1',
+          fetchedAt: 1,
+          freshness: 'fresh'
+        }
+      }
+    ],
+    missingAssetIds: []
+  })
+  const batch = {
+    assetId,
+    source: 'rhea-batch',
+    priceUsd: '104',
+    sourceUpdatedAt: 2,
+    fetchedAt: 2,
+    freshness: 'fresh'
+  }
+  expect(preferBatchPrices(prices, new Map([[assetId, batch]])).quotes[0]).toMatchObject({
+    source: 'rhea-batch',
+    priceUsd: '104',
+    marketChange: { percent24h: '1' }
+  })
+  const diverged = preferBatchPrices(prices, new Map([[assetId, { ...batch, priceUsd: '110' }]]))
+  expect(diverged.quotes[0]).toMatchObject({ source: 'rhea-batch', priceUsd: '110' })
+  expect(diverged.quotes[0].marketChange).toBeUndefined()
+  const stale = preferBatchPrices(
+    prices,
+    new Map([[assetId, { ...batch, priceUsd: '50', freshness: 'stale' }]])
+  )
+  expect(stale.quotes[0]).toMatchObject({ source: 'near-intents-1click', priceUsd: '100' })
+})
+
+test('uses a fresh batch price and skips One-Click refresh for that asset', async () => {
+  const { mappings } = createMappings()
+  const assetId = mappings[0].assetId
+  const now = Date.now()
+  const oneClick = {
+    source: 'wallet-market-data',
+    status: 'ready',
+    fetchedAt: now,
+    quotes: [
+      {
+        assetId,
+        source: 'near-intents-1click',
+        priceUsd: '10',
+        sourceUpdatedAt: now,
+        fetchedAt: now,
+        freshness: 'fresh'
+      }
+    ],
+    missingAssetIds: []
+  }
+  let excluded = null
+  const service = new BackgroundAssetPriceService(
+    {
+      readCached: async () => oneClick,
+      refresh: async () => oneClick,
+      refreshExcluding: async ids => {
+        excluded = [...ids]
+        return oneClick
+      }
+    },
+    {
+      readCached: async () => ({ fetchedAt: now, quotes: [], missingAssetIds: [] }),
+      refresh: async () => ({ fetchedAt: now, quotes: [], missingAssetIds: [] })
+    },
+    undefined,
+    undefined,
+    {
+      bundledAssetIds: new Set([assetId]),
+      userAssetIds: new Set(),
+      read: async () => [
+        {
+          assetId,
+          source: 'rhea-batch',
+          priceUsd: '10.2',
+          sourceUpdatedAt: now,
+          fetchedAt: now,
+          freshness: 'fresh'
+        }
+      ],
+      cache: { get: async () => null, put: async () => {} }
+    }
+  )
+  const result = await service.refresh()
+  expect(excluded).toEqual([assetId])
+  expect(result.quotes[0]).toMatchObject({ source: 'rhea-batch', priceUsd: '10.2' })
 })
 
 test('uses a fresh trusted DEX price when Near Intents is missing and rejects stale DEX-only prices', () => {

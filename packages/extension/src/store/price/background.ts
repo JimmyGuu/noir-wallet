@@ -1,3 +1,4 @@
+import Big from 'big.js'
 import type { IntentsProtocolAssetPriceMapping } from '@/services/clients/near-intents/types'
 import {
   ASSET_MARKET_CHANGE_EXPIRES_MS,
@@ -81,8 +82,22 @@ interface SwapPriceLookup {
 
 const MAXIMUM_SWAP_PRICE_CACHE_ITEMS = 64
 const SWAP_PRICE_RETRY_MS = 60_000
+const MAXIMUM_MARKET_PRICE_DIVERGENCE = new Big('0.05')
 
 type VisiblePriceDemand = Extract<AssetPricePortMessage, { kind: 'demand' }>
+
+function batchMarketChangeAgrees(current: AssetPriceQuote, candidate: AssetPriceQuote): boolean {
+  if (!current.marketChange) return false
+  try {
+    return new Big(current.priceUsd)
+      .minus(candidate.priceUsd)
+      .abs()
+      .div(candidate.priceUsd)
+      .lte(MAXIMUM_MARKET_PRICE_DIVERGENCE)
+  } catch {
+    return false
+  }
+}
 
 function agePrimaryQuote(quote: AssetPriceQuote, now: number): AssetPriceQuote | null {
   const isDex = quote.source === ASSET_PRICE_QUOTE_SOURCES.dexScreener
@@ -139,7 +154,9 @@ export function resolveAssetPriceSnapshot(
     if (!current && quotes.size >= MAXIMUM_ASSET_PRICE_ITEMS) continue
     quotes.set(
       quote.assetId,
-      current?.marketChange ? { ...candidate, marketChange: current.marketChange } : candidate
+      current && batchMarketChangeAgrees(current, candidate)
+        ? { ...candidate, marketChange: current.marketChange }
+        : candidate
     )
     missing.delete(quote.assetId)
   }
