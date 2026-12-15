@@ -1,10 +1,15 @@
 import { Icon } from '@iconify/react'
 import { PageHeader } from '../../components/common/PageHeader'
-import { useSettingsStore, AUTO_LOCK_OPTIONS } from '@/store/settings-store'
+import {
+  useSettingsStore,
+  AUTO_LOCK_OPTIONS,
+  TASK_PAUSE_AFTER_OPTIONS
+} from '@/store/settings-store'
 import { useEffect } from 'react'
 
 export function General() {
-  const { autoLockMs, setAutoLockMs, loadSettings } = useSettingsStore()
+  const { autoLockMs, setAutoLockMs, taskPauseAfterMs, setTaskPauseAfterMs, loadSettings } =
+    useSettingsStore()
 
   useEffect(() => {
     loadSettings()
@@ -45,6 +50,29 @@ export function General() {
           </div>
           <p className="text-xs text-muted mt-2">
             Wallet will automatically lock after this period of inactivity
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm text-muted mb-3">Pause a late task after</label>
+          <div className="grid grid-cols-3 gap-2">
+            {TASK_PAUSE_AFTER_OPTIONS.map(option => (
+              <button
+                key={option.value}
+                onClick={() => setTaskPauseAfterMs(option.value)}
+                className={`px-3 py-3 rounded-xl border transition-colors ${
+                  taskPauseAfterMs === option.value
+                    ? 'border-primary bg-primary/10 text-white'
+                    : 'border-white/10 bg-card text-muted hover:bg-white/5'
+                }`}
+              >
+                <span className="text-sm">{option.label}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted mt-2">
+            A task step running this late stops the task until you continue it or return it to
+            Shield
           </p>
         </div>
 
