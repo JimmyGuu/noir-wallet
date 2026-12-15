@@ -20,7 +20,7 @@ const earlyEvmProviderEnabled = parseEnabledChainFeatureFlags(
 export default defineManifest(() => ({
   manifest_version: 3,
   ...(developmentExtensionKey ? { key: developmentExtensionKey } : {}),
-  name: 'Noir Wallet: Zcash & Multichain Crypto Wallet',
+  name: 'Noir Wallet: Zcash & Multichain Crypto Privacy Wallet',
   short_name: 'Noir Wallet',
   version: extensionVersion,
   ...(version !== extensionVersion ? { version_name: version } : {}),

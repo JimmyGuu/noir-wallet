@@ -17,7 +17,7 @@ test('installs the production dist without test-only extension surfaces', async 
     readFileSync(path.join(productionExtensionDirectory, 'manifest.json'), 'utf8')
   ) as { name?: unknown; short_name?: unknown; manifest_version?: unknown }
   expect(manifest).toMatchObject({
-    name: 'Noir Wallet: Zcash & Multichain Crypto Wallet',
+    name: 'Noir Wallet: Zcash & Multichain Crypto Privacy Wallet',
     short_name: 'Noir Wallet',
     manifest_version: 3
   })
