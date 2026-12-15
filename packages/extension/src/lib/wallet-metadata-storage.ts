@@ -1,4 +1,4 @@
-import type { AccountData, Network, WalletItem } from '@/types'
+import type { Network, WalletItem } from '@/types'
 import {
   firstProjectedAccount,
   isAccountChainEnabled,
@@ -9,7 +9,6 @@ import {
 } from '@/core/wallet/account-network-selection'
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
-import { getNearNetworkConfig } from '@/config/networks'
 import { parseV1EncryptedCredentialEnvelope } from '@/infrastructure/keyring/migration/v1-credential-envelope'
 
 export const WALLET_STATE_KEY = 'wallet_state'
@@ -362,56 +361,6 @@ function nearSelectionEnabled(): boolean {
   return readEnabledChainFeatureFlags().includes(NEAR_CHAIN_FEATURE_FLAG)
 }
 
-function withNearFamily(
-  families: readonly AccountNetworkFamily[]
-): readonly AccountNetworkFamily[] {
-  const selected = parseSelectedNetworkFamilies(families)
-  return selected.includes('near') ? selected : parseSelectedNetworkFamilies([...selected, 'near'])
-}
-
-function withNearChain(chainIds: readonly string[], chainId: string): readonly string[] {
-  const selected = parseSelectedChainIds(chainIds)
-  return selected.includes(chainId) ? selected : parseSelectedChainIds([...selected, chainId])
-}
-
-function selectionsDiffer<T>(current: readonly T[], next: readonly T[]): boolean {
-  return current.length !== next.length || current.some((item, index) => item !== next[index])
-}
-
-function backfillAccountNearSelection(account: AccountData): {
-  readonly account: AccountData
-  readonly changed: boolean
-} {
-  let changed = false
-  const networkSelections = { ...account.networkSelections }
-  const networkChainSelections = { ...account.networkChainSelections }
-  for (const network of ['mainnet', 'testnet'] as const) {
-    const families = account.networkSelections?.[network]
-    if (!families) continue
-    const nextFamilies = withNearFamily(families)
-    if (selectionsDiffer(families, nextFamilies)) {
-      networkSelections[network] = nextFamilies
-      changed = true
-    }
-    const chainIds = account.networkChainSelections?.[network]
-    if (!chainIds) continue
-    const nextChainIds = withNearChain(chainIds, getNearNetworkConfig(network).chainId)
-    if (selectionsDiffer(chainIds, nextChainIds)) {
-      networkChainSelections[network] = nextChainIds
-      changed = true
-    }
-  }
-  if (!changed) return { account, changed: false }
-  return {
-    changed: true,
-    account: {
-      ...account,
-      networkSelections,
-      ...(account.networkChainSelections === undefined ? {} : { networkChainSelections })
-    }
-  }
-}
-
 function rememberNearSelectionDecision(
   decided: Set<string>,
   walletId: string,
@@ -424,42 +373,8 @@ function rememberNearSelectionDecision(
 }
 
 export function migrateSoftwareNearNetworkSelection(): Promise<boolean> {
-  if (!nearSelectionEnabled()) return Promise.resolve(false)
-  return withMetadataLock(async () => {
-    const saved = await chrome.storage.local.get([WALLET_STATE_KEY, NEAR_SELECTION_BACKFILL_KEY])
-    const snapshot = parseSnapshot(saved[WALLET_STATE_KEY])
-    if (!snapshot) return false
-    const decided = parseNearSelectionDecisions(saved[NEAR_SELECTION_BACKFILL_KEY])
-    let selectionsChanged = false
-    let decisionsChanged = false
-    const wallets = snapshot.state.wallets.map(wallet => {
-      if (!isSoftwareWalletMetadata(wallet)) return wallet
-      let walletChanged = false
-      const accounts = wallet.accounts.map(account => {
-        if (!rememberNearSelectionDecision(decided, wallet.id, account.id)) return account
-        decisionsChanged = true
-        const next = backfillAccountNearSelection(account)
-        if (!next.changed) return account
-        selectionsChanged = true
-        walletChanged = true
-        return next.account
-      })
-      return walletChanged ? { ...wallet, accounts } : wallet
-    })
-    if (!decisionsChanged) return false
-    await chrome.storage.local.set({
-      ...(selectionsChanged
-        ? {
-            [WALLET_STATE_KEY]: {
-              ...snapshot,
-              state: { ...snapshot.state, wallets }
-            }
-          }
-        : {}),
-      [NEAR_SELECTION_BACKFILL_KEY]: [...decided]
-    })
-    return selectionsChanged
-  })
+  // Existing software accounts keep their saved families during upgrade.
+  return Promise.resolve(false)
 }
 
 export function rememberSoftwareNearSelectionDecisions(wallet: WalletItem): Promise<void> {

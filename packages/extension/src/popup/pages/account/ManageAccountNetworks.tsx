@@ -27,6 +27,7 @@ import {
 } from '../../services/import-zcash-history-selection'
 import dayjs from '@/lib/dayjs'
 import {
+  isAccountNetworkEnabled,
   isRetainedV1UpgradeAccount,
   type AccountNetworkFamily
 } from '@/core/wallet/account-network-selection'
@@ -77,7 +78,7 @@ export function ManageAccountNetworks() {
   const initial = useMemo(
     () =>
       available.filter(
-        family => account?.networkSelections?.[DEFAULT_NETWORK]?.includes(family) ?? true
+        family => !!account && isAccountNetworkEnabled(account, DEFAULT_NETWORK, family)
       ),
     [account, available]
   )

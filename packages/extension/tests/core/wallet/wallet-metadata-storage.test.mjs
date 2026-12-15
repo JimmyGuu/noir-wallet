@@ -209,7 +209,7 @@ test.describe('Wallet metadata persistence', () => {
     }
   })
 
-  test('checks NEAR once for existing software accounts and keeps a later opt-out', async () => {
+  test('does not add NEAR to existing software accounts when chain.near is enabled', async () => {
     const software = {
       ...wallet,
       id: 'wallet:software',
@@ -218,6 +218,11 @@ test.describe('Wallet metadata persistence', () => {
           id: 'account:closed',
           networkSelections: { mainnet: ['zcash', 'evm'], testnet: ['zcash'] },
           networkChainSelections: { mainnet: ['eip155:1'] }
+        },
+        {
+          id: 'account:near',
+          networkSelections: { mainnet: ['zcash', 'near'], testnet: ['zcash', 'near'] },
+          networkChainSelections: { mainnet: ['near:mainnet'] }
         },
         { id: 'account:open' }
       ]
@@ -253,30 +258,24 @@ test.describe('Wallet metadata persistence', () => {
     )
     Object.defineProperty(globalThis, '__ENABLED_CHAIN_FEATURE_FLAGS__', {
       configurable: true,
-      value: ['chain.zcash', 'chain.evm']
+      value: ['chain.zcash', 'chain.evm', 'chain.near']
     })
     try {
       expect(await migrateSoftwareNearNetworkSelection()).toBe(false)
-      expect(storage.values.wallet_near_selection_backfill).toBeUndefined()
-      expect(storage.values.wallet_state.state.wallets[0].accounts[0].networkSelections).toEqual({
+      const migrated = storage.values.wallet_state.state.wallets
+      expect(migrated[0].accounts[0].networkSelections).toEqual({
         mainnet: ['zcash', 'evm'],
         testnet: ['zcash']
       })
-
-      Object.defineProperty(globalThis, '__ENABLED_CHAIN_FEATURE_FLAGS__', {
-        configurable: true,
-        value: ['chain.zcash', 'chain.evm', 'chain.near']
-      })
-      expect(await migrateSoftwareNearNetworkSelection()).toBe(true)
-      const migrated = storage.values.wallet_state.state.wallets
-      expect(migrated[0].accounts[0].networkSelections).toEqual({
-        mainnet: ['zcash', 'evm', 'near'],
+      expect(migrated[0].accounts[0].networkChainSelections).toEqual({ mainnet: ['eip155:1'] })
+      expect(migrated[0].accounts[1].networkSelections).toEqual({
+        mainnet: ['zcash', 'near'],
         testnet: ['zcash', 'near']
       })
-      expect(migrated[0].accounts[0].networkChainSelections).toEqual({
-        mainnet: ['eip155:1', 'near:mainnet']
+      expect(migrated[0].accounts[1].networkChainSelections).toEqual({
+        mainnet: ['near:mainnet']
       })
-      expect(migrated[0].accounts[1].networkSelections).toBeUndefined()
+      expect(migrated[0].accounts[2].networkSelections).toBeUndefined()
       expect(migrated[1].accounts[0].networkSelections).toEqual({
         mainnet: ['evm'],
         testnet: ['evm']
@@ -285,20 +284,7 @@ test.describe('Wallet metadata persistence', () => {
         mainnet: ['zcash'],
         testnet: ['zcash']
       })
-      expect(storage.values.wallet_near_selection_backfill).toEqual([
-        'wallet:software\naccount:closed',
-        'wallet:software\naccount:open'
-      ])
-
-      migrated[0].accounts[0].networkSelections = { mainnet: ['zcash', 'evm'], testnet: ['zcash'] }
-      delete migrated[0].accounts[0].networkChainSelections.mainnet
-      migrated[0].accounts[0].networkChainSelections = { mainnet: ['eip155:1'] }
-      expect(await migrateSoftwareNearNetworkSelection()).toBe(false)
-      expect(migrated[0].accounts[0].networkSelections).toEqual({
-        mainnet: ['zcash', 'evm'],
-        testnet: ['zcash']
-      })
-      expect(migrated[0].accounts[0].networkChainSelections).toEqual({ mainnet: ['eip155:1'] })
+      expect(storage.values.wallet_near_selection_backfill).toBeUndefined()
     } finally {
       if (previousFlag) {
         Object.defineProperty(globalThis, '__ENABLED_CHAIN_FEATURE_FLAGS__', previousFlag)
@@ -353,7 +339,7 @@ test.describe('Wallet metadata persistence', () => {
     }
   })
 
-  test('adds NEAR after a retained V1 account is limited to Zcash', async () => {
+  test('keeps a retained V1 account on Zcash after the NEAR migration', async () => {
     const retained = V1_MIGRATION_FIXTURES.find(fixture => fixture.id === 'software-single-account')
     const retainedState = JSON.parse(retained.local.wallet_state)
     const v1Wallet = retainedState.state.wallets[0]
@@ -371,11 +357,12 @@ test.describe('Wallet metadata persistence', () => {
     })
     try {
       expect(await migrateRetainedV1NetworkSelections()).toBe(true)
-      expect(await migrateSoftwareNearNetworkSelection()).toBe(true)
+      expect(await migrateSoftwareNearNetworkSelection()).toBe(false)
       expect(storage.values.wallet_state.state.wallets[0].accounts[0].networkSelections).toEqual({
-        mainnet: ['zcash', 'near'],
-        testnet: ['zcash', 'near']
+        mainnet: ['zcash'],
+        testnet: ['zcash']
       })
+      expect(storage.values.wallet_near_selection_backfill).toBeUndefined()
     } finally {
       if (previousFlag) {
         Object.defineProperty(globalThis, '__ENABLED_CHAIN_FEATURE_FLAGS__', previousFlag)

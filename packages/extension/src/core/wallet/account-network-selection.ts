@@ -60,17 +60,17 @@ export function isAccountNetworkEnabled(
 ): boolean {
   if (!FAMILIES.has(family)) throw new Error('Unsupported network family')
   const selections = account.networkSelections
-  if (selections === undefined) return true
   if (
-    typeof selections !== 'object' ||
-    selections === null ||
-    Array.isArray(selections) ||
-    Object.keys(selections).some(key => key !== 'mainnet' && key !== 'testnet')
+    selections !== undefined &&
+    (typeof selections !== 'object' ||
+      selections === null ||
+      Array.isArray(selections) ||
+      Object.keys(selections).some(key => key !== 'mainnet' && key !== 'testnet'))
   ) {
     throw new Error('Invalid account network selection')
   }
-  if (!Object.prototype.hasOwnProperty.call(selections, network)) {
-    return true
+  if (selections === undefined || !Object.prototype.hasOwnProperty.call(selections, network)) {
+    return family !== 'near'
   }
   return parseSelectedNetworkFamilies(selections[network]).includes(family)
 }

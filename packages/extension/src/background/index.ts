@@ -2163,7 +2163,10 @@ async function prepareSoftwareWalletNetworkMetadata(target: Network): Promise<vo
         accountIndex: account.derivationIndex,
         network: target,
         solanaEnabled: solanaBetaEnabled,
-        nearEnabled: nearBetaEnabled && (nearPresence !== 'current' || nearIdentityPin !== null),
+        nearEnabled:
+          nearBetaEnabled &&
+          isAccountNetworkEnabled(account, target, 'near') &&
+          (nearPresence !== 'current' || nearIdentityPin !== null),
         nearAccountPresence: nearPresence,
         nearIdentityPin
       })
@@ -6260,6 +6263,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             selectedChainIds
           )
           await rehydrateWalletStore()
+          if (families.includes('near')) {
+            await synchronizeCurrentSoftwareWalletNetworkMetadata()
+          }
           if (disableZcash) syncScheduler.onZcashAccountUnavailable()
           if (enableZcash) syncScheduler.onRequestSync()
           void handleAccountSwitched({ refreshPortfolio: false }).catch(error => {
@@ -7904,6 +7910,7 @@ async function handleAddWalletAccount(
       accountName,
       options
     )
+    const addedAccount = useWalletStore.getState().getAccount(walletId, accountId)
     const password = backgroundZcashWalletRuntime.getSessionPassword()
     if (!password) throw new Error('Wallet provisioning requires an unlocked session')
     const credentials = await (async () => {
@@ -7920,7 +7927,10 @@ async function handleAddWalletAccount(
       nearNamedAccount = await prepareAddedNearAccount({
         walletId,
         accountId,
-        nearEnabled: nearBetaEnabled,
+        nearEnabled:
+          addedAccount !== undefined &&
+          nearBetaEnabled &&
+          isAccountNetworkEnabled(addedAccount, DEFAULT_NETWORK, 'near'),
         wordCount: nearMnemonicWordCount(seedPhrase)
       })
     } catch {

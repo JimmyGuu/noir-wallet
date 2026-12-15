@@ -184,6 +184,38 @@ test.describe('Account networks coordinator', () => {
     const account = { networkSelections: { testnet: defaults } }
     expect(isAccountNetworkEnabled(account, 'testnet', 'zcash')).toBe(false)
     expect(isAccountNetworkEnabled({}, 'testnet', 'zcash')).toBe(true)
+    expect(isAccountNetworkEnabled({}, 'testnet', 'near')).toBe(false)
+    expect(
+      isAccountNetworkEnabled(
+        { networkSelections: { mainnet: ['zcash', 'evm'] } },
+        'mainnet',
+        'near'
+      )
+    ).toBe(false)
+    expect(
+      isAccountNetworkEnabled(
+        { networkSelections: { mainnet: ['zcash', 'evm'] } },
+        'testnet',
+        'zcash'
+      )
+    ).toBe(true)
+    expect(
+      isAccountNetworkEnabled(
+        { networkSelections: { mainnet: ['zcash', 'evm'] } },
+        'testnet',
+        'near'
+      )
+    ).toBe(false)
+    expect(
+      isAccountNetworkEnabled(
+        { networkSelections: { mainnet: ['zcash', 'near'] } },
+        'mainnet',
+        'near'
+      )
+    ).toBe(true)
+    expect(() => isAccountNetworkEnabled({ networkSelections: null }, 'mainnet', 'near')).toThrow(
+      'Invalid account network selection'
+    )
     let enabled = false
     const coordinator = new AccountNetworksCoordinator({
       repository: repository(),
@@ -607,9 +639,10 @@ test.describe('Account networks coordinator', () => {
     const nearChainId = 'near:testnet'
     const nearAddress = '11'.repeat(32)
     const nearPrivate = 'b90b217039eed36162aef24e79ec0be08063210c65eff1a1c3d1af7c11fa8af4'
-    const nearChains = createAddressGatedChainRegistry(createInitialProductChainRegistry('testnet'), [
-      'chain.near'
-    ])
+    const nearChains = createAddressGatedChainRegistry(
+      createInitialProductChainRegistry('testnet'),
+      ['chain.near']
+    )
     const calls = []
     const nearSnapshot = (source, accountIndex) => ({
       ...snapshot(),
@@ -662,9 +695,9 @@ test.describe('Account networks coordinator', () => {
     expect(
       (await read({ kind: 'software', mnemonicWordCount: 24 }, 4)).privateExecutionAddress
     ).toBe(nearPrivate)
-    expect((await read({ kind: 'private-key', chainFamily: 'near' }, 0)).privateExecutionAddress).toBe(
-      nearPrivate
-    )
+    expect(
+      (await read({ kind: 'private-key', chainFamily: 'near' }, 0)).privateExecutionAddress
+    ).toBe(nearPrivate)
     expect(
       (await read({ kind: 'private-key', chainFamily: 'near' }, 3)).privateExecutionAddress
     ).toBeUndefined()
