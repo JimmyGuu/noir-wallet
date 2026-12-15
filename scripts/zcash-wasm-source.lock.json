@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "034bc8ad349fc19fbecc7c1be2da8c0b09b7c83c",
+  "sourceCommit": "5c4b3171f44522474f87cc17456ec2280b9c2edd",
   "generatedArtifacts": {
     "LICENSE.md": {
       "bytes": 11358,
@@ -18,20 +18,20 @@
       "sha256": "6982a7a006a69849d666aaf4ac7ea07a42931f850c31006782b1937fd5704f96"
     },
     "zcash_wallet_wasm_bg.wasm": {
-      "bytes": 72158403,
-      "sha256": "13c717aa753dafea8233665529ea1df601bb44da3d4bc99f13bc83552ee3a81d"
+      "bytes": 72155041,
+      "sha256": "09bd6b1f6fba818bba122b373e6b248146e3e0a78d927a9ce84002723c0c5a42"
     },
     "zcash_wallet_wasm_bg.wasm.d.ts": {
-      "bytes": 16953,
-      "sha256": "1884a232cc2dbb66d46690cc109cbfc90d2dfb6ec9695ab51fc7a9c5a20d1f12"
+      "bytes": 17160,
+      "sha256": "0e4cc1f294d4f5bfa8f5196729b0fd1606056f874630c8ec1eae432374a8680c"
     },
     "zcash_wallet_wasm.d.ts": {
-      "bytes": 61253,
-      "sha256": "544f21306adf1a5ce8da5460b0f292e28d7a5732a1166aa5eea644ac0952483b"
+      "bytes": 61411,
+      "sha256": "5c95d6aad1eab05677ab20f0255e23bd72e981b5985b7213c39001e23078f94f"
     },
     "zcash_wallet_wasm.js": {
-      "bytes": 166346,
-      "sha256": "e8c7445624f29834fecab4e0d9076f5fa0d4eaacd2d2e7219a544567ac26c0d8"
+      "bytes": 168059,
+      "sha256": "9046e26dd6668b2ab3466564ee84a93e6084aa7fda554f6ab3048fd453927b5b"
     }
   }
 }
