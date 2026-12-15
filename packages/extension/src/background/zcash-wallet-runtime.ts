@@ -3216,8 +3216,7 @@ export class BackgroundZcashWalletRuntime {
     const { currentWalletId: walletId, currentAccountId: accountId, currentNetwork } = this.store
     const network = this.network
     const session = this.passwordGeneration
-    const config = getNetworkConfig(network)
-    const pool = getZcashRpcPoolKey(config)
+    const pool = getZcashRpcPoolKey(getNetworkConfig(network))
     const height = walletId ? this.getWalletScannedHeight(walletId) : 0
     const isCurrent = () => {
       const state = this.store
@@ -3240,8 +3239,6 @@ export class BackgroundZcashWalletRuntime {
         !accountId ||
         currentNetwork !== network ||
         height <= 0 ||
-        (network !== 'testnet' &&
-          !config.lightwalletdFallbackUrls.some(url => url !== config.rpcUrl)) ||
         !isCurrent()
       ) {
         throw error

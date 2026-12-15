@@ -45,11 +45,7 @@ export interface ZeroIndexerOptions {
 
 /** Runtime Lightwalletd settings. Supply them again when restoring wallet bytes. */
 export interface LightwalletdOptions {
-  /** Ordered fallback gRPC-Web endpoints for the wallet's network.
-   * NU8 discovery requires a majority of configured operators, with a minimum
-   * of two on mainnet. A single operator is sufficient on testnet.
-   * Subdomains under the same provider domain count as one vote.
-   */
+  /** Ordered fallback gRPC-Web endpoints for the wallet's network. */
   fallbackUrls?: string[]
   /** Concurrent transparent address history requests. Defaults to 6 and accepts 1 through 6. */
   transparentHistoryConcurrency?: number
@@ -1826,11 +1822,11 @@ export interface InitOutput {
   readonly rustsecp256k1_v0_14_default_illegal_callback_fn: (a: number, b: number) => void
   readonly rustsecp256k1_v0_14_context_create: (a: number) => number
   readonly rustsecp256k1_v0_14_context_destroy: (a: number) => void
-  readonly __wasm_bindgen_func_elem_21981: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_21998: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_14461: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_21983: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_14385: (a: number, b: number) => void
+  readonly __wasm_bindgen_func_elem_21974: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_21991: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_14454: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_21976: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_14378: (a: number, b: number) => void
   readonly memory: WebAssembly.Memory
   readonly __wbindgen_export: (a: number, b: number) => number
   readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number
