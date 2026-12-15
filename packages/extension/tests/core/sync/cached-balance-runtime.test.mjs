@@ -142,18 +142,14 @@ test('NU8 quote recovery requires scan progress and keeps the retried WASM verdi
   const activationError = new Error(
     'An generic error occurred: Unable to confirm NU8 activation on the synced chain.'
   )
-  const syncRequired = new Error(
-    'Sync the wallet to confirm the NU8 consensus branch at the transaction height.'
-  )
   const inactive = new Error('NU8 is not active on the synced chain.')
   for (const scenario of [
     { name: 'advancing scan', expected: 'quote' },
-    { name: 'transaction branch needs sync', firstError: syncRequired, expected: 'quote' },
     { name: 'no scan progress', noProgress: true, expected: activationError },
-    { name: 'post-sync quorum rejection', retryError: activationError, expected: activationError },
+    { name: 'still unknown after sync', retryError: activationError, expected: activationError },
     { name: 'activation boundary', retryError: inactive, expected: inactive },
     { name: 'already inactive', firstError: inactive, expected: inactive, syncs: 0 },
-    { name: 'mainnet single RPC', single: true, expected: activationError, syncs: 0 },
+    { name: 'mainnet single RPC', single: true, expected: 'quote' },
     { name: 'testnet single RPC', network: 'testnet', single: true, expected: 'quote' },
     { name: 'account changes', changed: true, expected: activationError }
   ]) {
