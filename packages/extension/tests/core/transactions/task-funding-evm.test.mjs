@@ -260,10 +260,46 @@ const FOUR_MEME_ABI = parseAbi([
   'function balanceOf(address owner) view returns (uint256)',
   'function allowance(address owner, address spender) view returns (uint256)',
   'function approve(address spender, uint256 amount) returns (bool)',
-  'function decimals() view returns (uint8)'
+  'function decimals() view returns (uint8)',
+  'function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
+  'function getTokenV8Safe(address token) view returns ((uint8 status, uint256 reserve, uint256 circulatingSupply, uint256 price, uint8 tokenVersion, uint256 r, uint256 h, uint256 k, uint256 dexSupplyThresh, address quoteTokenAddress, bool nativeToQuoteSwapEnabled, bytes32 extensionID, uint256 buyTaxRate, uint256 sellTaxRate, address pool, uint256 progress, uint8 lpFeeProfile, uint8 dexId))',
+  'function nftGate(address token) view returns (address)',
+  'function quoteExactInput((address inputToken, address outputToken, uint256 inputAmount) params) returns (uint256)',
+  'function swapExactInput((address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, bytes permitData) params) payable returns (uint256)',
+  'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
+  'function unwrapWETH9(uint256 amountMinimum, address recipient) payable',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)'
 ])
 const ZERO = '0x0000000000000000000000000000000000000000'
 const USDT = '0x55d398326f99059ff775485246999027b3197955'
+const ZEC = FOUR_MEME_BSC.zec
+// PancakeSwap V3's BNB/bnbZEC pool: a BNB is 0.7 ZEC, and a ZEC 1.4 BNB.
+const zecForBnb = wei => (wei * 7n) / 10n
+const bnbForZec = zec => (zec * 14n) / 10n
+// Flap's Portal: a ZEC or a BNB buys 1000 tokens, and 1000 tokens sell for one.
+function flapState(token) {
+  return {
+    status: token?.flap ? (token.graduated ? 4 : 1) : 0,
+    reserve: 0n,
+    circulatingSupply: 0n,
+    price: 0n,
+    tokenVersion: 0,
+    r: 0n,
+    h: 0n,
+    k: 0n,
+    dexSupplyThresh: 0n,
+    quoteTokenAddress: token?.quote ?? ZERO,
+    nativeToQuoteSwapEnabled: false,
+    extensionID: `0x${'0'.repeat(64)}`,
+    buyTaxRate: 0n,
+    sellTaxRate: 0n,
+    pool: ZERO,
+    progress: 0n,
+    lpFeeProfile: 0,
+    dexId: 0
+  }
+}
 // 4Gacha's buy that takes BNB along, and its tokens(address) record.
 const GACHA_BUY = '0x995ee6da'
 const GACHA_BUY_PARAMETERS = parseAbiParameters(
@@ -305,10 +341,24 @@ function fourMemeCall(state, to, data) {
     return result(found?.gacha && found.graduated ? evmAddress(`pair:${token}`) : ZERO)
   }
   if (functionName === 'getReserves') return result([10n ** 24n, 10n ** 21n, 0])
+  if (target === FOUR_MEME_BSC.flapPortal && functionName === 'getTokenV8Safe') {
+    return result(flapState(state.tokens.get(args[0].toLowerCase())))
+  }
+  if (target === FOUR_MEME_BSC.flapPortal && functionName === 'nftGate') {
+    return result(state.tokens.get(args[0].toLowerCase())?.gate ?? ZERO)
+  }
+  if (target === FOUR_MEME_BSC.flapPortal && functionName === 'quoteExactInput') {
+    return result(args[0].inputAmount / 1000n)
+  }
+  if (target === FOUR_MEME_BSC.pancakeV3Quoter && functionName === 'quoteExactInputSingle') {
+    const { tokenIn, amountIn } = args[0]
+    const out = tokenIn.toLowerCase() === ZEC ? bnbForZec(amountIn) : zecForBnb(amountIn)
+    return result([out, 0n, 0, 0n])
+  }
   if (target === FOUR_MEME_BSC.helper3) {
     const token = state.tokens.get(args[0].toLowerCase())
     if (!token) throw new Error('execution reverted')
-    if (token.gacha) {
+    if (token.gacha || token.flap) {
       // The helper knows only its own curve's tokens.
       return result([0n, ZERO, ZERO, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, false])
     }
@@ -373,6 +423,8 @@ function fourMemeCall(state, to, data) {
 // PancakeSwap's prices: a BNB is 500 tokens or 450 USDT, and a USDT is 3 tokens.
 function pancakeHop(from, to, amount) {
   const { wbnb } = FOUR_MEME_BSC
+  if (from === ZEC) return amount * 1000n
+  if (to === ZEC) return amount / 1000n
   if (from === wbnb && to === USDT) return amount * 450n
   if (from === USDT && to === wbnb) return amount / 450n
   if (from === wbnb) return amount * 500n
@@ -543,6 +595,60 @@ function fakeExecute(state, tokens, sender, to, data, value) {
     atLeast(bnb, minimum)
     debit(token, amountIn)
     return { nativeIn: bnb, gasUsed: 150_000n }
+  }
+  if (
+    to === FOUR_MEME_BSC.pancakeRouter &&
+    functionName === 'swapExactTokensForTokensSupportingFeeOnTransferTokens'
+  ) {
+    const [amountIn, minimum, path] = args
+    const [from, out] = path.map(address => address.toLowerCase())
+    if (from !== ZEC) sellable(from)
+    const received = pancakeHops(path, from === ZEC ? amountIn : taxed(from, amountIn))
+    const delivered = out === ZEC ? received : taxed(out, received)
+    atLeast(delivered, minimum)
+    debit(from, amountIn)
+    credit(out, delivered)
+    return { nativeIn: 0n, gasUsed: 160_000n }
+  }
+  if (to === FOUR_MEME_BSC.flapPortal && functionName === 'swapExactInput') {
+    const { inputToken, outputToken, inputAmount, minOutputAmount } = args[0]
+    const input = inputToken.toLowerCase()
+    const output = outputToken.toLowerCase()
+    if (input === ZERO || input === ZEC) {
+      if (input === ZERO ? value !== inputAmount : value !== 0n) throw new Error('bad value')
+      if (input === ZEC) debit(ZEC, inputAmount)
+      const received = taxed(output, inputAmount * 1000n)
+      atLeast(received, minOutputAmount)
+      credit(output, received)
+      return { nativeIn: 0n, gasUsed: 220_000n }
+    }
+    sellable(input)
+    const proceeds = taxed(input, inputAmount / 1000n)
+    atLeast(proceeds, minOutputAmount)
+    debit(input, inputAmount)
+    if (output === ZEC) {
+      credit(ZEC, proceeds)
+      return { nativeIn: 0n, gasUsed: 220_000n }
+    }
+    return { nativeIn: proceeds, gasUsed: 220_000n }
+  }
+  if (to === FOUR_MEME_BSC.pancakeV3Router && functionName === 'exactInputSingle') {
+    const { amountIn, amountOutMinimum } = args[0]
+    if (value !== amountIn) throw new Error('bad value')
+    atLeast(zecForBnb(amountIn), amountOutMinimum)
+    credit(ZEC, zecForBnb(amountIn))
+    return { nativeIn: 0n, gasUsed: 120_000n }
+  }
+  if (to === FOUR_MEME_BSC.pancakeV3Router && functionName === 'multicall') {
+    const [swap, unwrap] = args[0].map(item =>
+      decodeFunctionData({ abi: FOUR_MEME_ABI, data: item })
+    )
+    const { amountIn, amountOutMinimum } = swap.args[0]
+    const bnb = bnbForZec(amountIn)
+    atLeast(bnb, amountOutMinimum)
+    atLeast(bnb, unwrap.args[0])
+    debit(ZEC, amountIn)
+    return { nativeIn: bnb, gasUsed: 160_000n }
   }
   throw new Error(`unexpected ${functionName}`)
 }
@@ -1175,7 +1281,7 @@ test('a BSC task leg buys and sells four.meme tokens it plans and checks itself'
     'priced in BNB or USDT'
   )
   await expect(trade('buy', evmAddress('not-four-meme'), '1000000000')).rejects.toThrow(
-    'not a four.meme token'
+    'four.meme and Flap tokens only'
   )
   await expect(trade('buy', FOUR_MEME_BSC.wbnb, '1000000000')).rejects.toThrow('Token address')
   await expect(trade('buy', curve, '30000000000000000')).rejects.toThrow('enough BNB')
@@ -1186,6 +1292,165 @@ test('a BSC task leg buys and sells four.meme tokens it plans and checks itself'
   await expect(trade('buy', curve, '1000000000')).rejects.toThrow('planned transaction')
   bsc.state.tamperCalldata = undefined
   expect(bsc.state.signed.length).toBe(signedBefore)
+})
+
+test('a ZEC task swaps its BNB into bnbZEC, trades Flap tokens priced in ZEC, and swaps back before it returns', async () => {
+  const now = { value: 5_000_000 }
+  const tasks = evmTasks(1)
+  const bsc = fakeBsc()
+  const shieldFake = bscShield(now)
+  const runner = service({ tasks, bsc, now, shield: shieldFake.shield })
+  const review = await runner.createReview({
+    legCount: 1,
+    principal: 'bnb',
+    totalRaw: '20000000000000000',
+    release: { mode: 'immediate', windowMs: 0 },
+    slippageBps: 100,
+    evmPay: 'zec'
+  })
+  expect(review.loop.evmPay).toBe('zec')
+  const loopId = review.loop.loopId
+  await runner.approve(loopId, review.loop.reviewFingerprint)
+  await runner.tick()
+  const leg = (await runner.get(loopId)).loop.legs[0]
+  const max = 2n ** 256n - 1n
+  const zecOf = () => bsc.state.tokenBalances.get(`${ZEC}:${leg.address}`) ?? 0n
+  const mine = async changes => {
+    const pending = (await runner.get(loopId)).loop.legs[0].pending
+    changes?.()
+    const at = bsc.setBalance(leg.address, bsc.state.balances.get(leg.address))
+    bsc.state.receipts.set(pending.signature, { status: 'success', blockNumber: at, feeRaw: '1' })
+    await runner.tick()
+    return pending
+  }
+  const trade = (side, token, amountIn) =>
+    runner.trade({
+      taskSequence: 9,
+      legIndex: 0,
+      inputMint: side === 'sell' ? token : null,
+      outputMint: side === 'buy' ? token : null,
+      amountIn,
+      slippageBps: 100
+    })
+  const flap = evmAddress('flap-zec-token')
+  bsc.state.tokens.set(flap, { flap: true, quote: ZEC })
+
+  // The funding arrives in BNB; the leg swaps all but its gas into bnbZEC at once.
+  const block = bsc.setBalance(leg.address, 19_000_000_000_000_000n)
+  bsc.state.receipts.set(evmHash('payout'), { status: 'success', blockNumber: block, feeRaw: '0' })
+  Object.assign(shieldFake.plans.get(leg.deliveries[0].attempts.at(-1).fundingPlanId), {
+    phase: 'ready',
+    withdraws: [{ transactionHash: evmHash('payout') }]
+  })
+  await expect(trade('buy', flap, '1000000000000000')).rejects.toThrow('Funds have not reached')
+  await runner.tick()
+  let signed = bsc.state.signed.at(-1)
+  // It keeps 4.4 million gas at 0.1 gwei: its approvals, trades and return, and this swap.
+  const swapped = 19_000_000_000_000_000n - 440_000_000_000_000n
+  expect(signed.transaction).toMatchObject({
+    to: FOUR_MEME_BSC.pancakeV3Router,
+    value: swapped.toString()
+  })
+  const purchase = decoded(signed)
+  expect(purchase.functionName).toBe('exactInputSingle')
+  expect(purchase.args[0]).toMatchObject({ fee: 2500, amountIn: swapped })
+  expect(purchase.args[0].recipient.toLowerCase()).toBe(leg.address)
+  expect(purchase.args[0].tokenOut.toLowerCase()).toBe(ZEC)
+  expect((await runner.get(loopId)).loop.legs[0].pending.kind).toBe('zec-swap')
+  await expect(trade('buy', flap, '1000000000000000')).rejects.toThrow('still waiting')
+
+  // Then it approves Flap, PancakeSwap V2 and V3 for its bnbZEC, one a pass, and is ready.
+  await mine(() => {
+    bsc.state.balances.set(leg.address, 19_000_000_000_000_000n - swapped)
+    bsc.state.tokenBalances.set(`${ZEC}:${leg.address}`, zecForBnb(swapped))
+  })
+  const spenders = [
+    FOUR_MEME_BSC.flapPortal,
+    FOUR_MEME_BSC.pancakeRouter,
+    FOUR_MEME_BSC.pancakeV3Router
+  ]
+  for (const spender of spenders) {
+    expect((await runner.get(loopId)).zecReady).toEqual([])
+    await expect(trade('buy', flap, '1000000000000000')).rejects.toThrow(
+      /still waiting|still swapping its BNB into ZEC/
+    )
+    signed = bsc.state.signed.at(-1)
+    expect(signed.transaction.to).toBe(ZEC)
+    const approval = decoded(signed)
+    expect(approval.functionName).toBe('approve')
+    expect(approval.args.map(String).map(arg => arg.toLowerCase())).toEqual([spender, String(max)])
+    await mine(() => bsc.state.allowances.set(`${ZEC}:${leg.address}:${spender}`, max))
+  }
+  expect((await runner.get(loopId)).zecReady).toEqual([0])
+
+  // Buys spend bnbZEC on Flap's Portal and carry no BNB.
+  const zecSpent = 2_000_000_000_000_000n
+  const bought = await trade('buy', flap, zecSpent.toString())
+  expect(bought).toMatchObject({ router: 'flap', outAmount: (zecSpent * 1000n).toString() })
+  signed = bsc.state.signed.at(-1)
+  expect(signed.transaction).toMatchObject({ to: FOUR_MEME_BSC.flapPortal, value: '0' })
+  const buy = decoded(signed)
+  expect(buy.functionName).toBe('swapExactInput')
+  expect(buy.args[0]).toMatchObject({
+    inputAmount: zecSpent,
+    minOutputAmount: (zecSpent * 1000n * 99n) / 100n,
+    permitData: '0x'
+  })
+  expect(buy.args[0].inputToken.toLowerCase()).toBe(ZEC)
+  expect((await runner.get(loopId)).loop.legs[0].heldTokens).toEqual([flap])
+  await mine(() => {
+    bsc.state.tokenBalances.set(`${ZEC}:${leg.address}`, zecOf() - zecSpent)
+    bsc.state.tokenBalances.set(`${flap}:${leg.address}`, zecSpent * 1000n)
+  })
+
+  // A ZEC task buys only tokens priced in ZEC, and a BNB task none of those.
+  const curve = evmAddress('bnb-curve-token')
+  bsc.state.tokens.set(curve, {})
+  await expect(trade('buy', curve, '1000000000000000')).rejects.toThrow(
+    'A ZEC task trades only tokens priced in ZEC'
+  )
+
+  // Its return sells the token for bnbZEC first, approving Flap for it, then swaps the bnbZEC
+  // back to BNB, which the router unwraps to the leg, and sweeps.
+  await runner.endTask(loopId)
+  now.value += 10 * 60_000
+  await runner.tick()
+  signed = bsc.state.signed.at(-1)
+  expect(signed.transaction.to).toBe(flap)
+  const flapApproval = decoded(signed)
+  expect(flapApproval.functionName).toBe('approve')
+  expect(flapApproval.args[0].toLowerCase()).toBe(FOUR_MEME_BSC.flapPortal)
+  await mine(() =>
+    bsc.state.allowances.set(`${flap}:${leg.address}:${FOUR_MEME_BSC.flapPortal}`, max)
+  )
+  signed = bsc.state.signed.at(-1)
+  const sale = decoded(signed)
+  expect(sale.functionName).toBe('swapExactInput')
+  expect(sale.args[0].outputToken.toLowerCase()).toBe(ZEC)
+  await mine(() => {
+    bsc.state.tokenBalances.set(`${flap}:${leg.address}`, 0n)
+    bsc.state.tokenBalances.set(`${ZEC}:${leg.address}`, zecOf() + zecSpent)
+  })
+  signed = bsc.state.signed.at(-1)
+  expect(signed.transaction).toMatchObject({ to: FOUR_MEME_BSC.pancakeV3Router, value: '0' })
+  const back = decoded(signed)
+  expect(back.functionName).toBe('multicall')
+  const [swapBack, unwrap] = back.args[0].map(item =>
+    decodeFunctionData({ abi: FOUR_MEME_ABI, data: item })
+  )
+  expect(swapBack.args[0]).toMatchObject({ amountIn: zecOf(), fee: 2500 })
+  expect(swapBack.args[0].recipient.toLowerCase()).toBe(FOUR_MEME_BSC.pancakeV3Router)
+  expect(swapBack.args[0].tokenOut.toLowerCase()).toBe(FOUR_MEME_BSC.wbnb)
+  expect(unwrap.functionName).toBe('unwrapWETH9')
+  expect(unwrap.args[1].toLowerCase()).toBe(leg.address)
+  const zecBack = zecOf()
+  await mine(() => {
+    bsc.state.tokenBalances.set(`${ZEC}:${leg.address}`, 0n)
+    bsc.state.balances.set(leg.address, bsc.state.balances.get(leg.address) + bnbForZec(zecBack))
+  })
+  signed = bsc.state.signed.at(-1)
+  expect(signed.transaction.input).toBe('0x')
+  expect(signed.transaction.to).toBe(shieldFake.deposits.get('deposit:0').depositAddress)
 })
 
 test('the task list sends nothing about a BSC task to Jupiter, so its tokens show no price', async () => {

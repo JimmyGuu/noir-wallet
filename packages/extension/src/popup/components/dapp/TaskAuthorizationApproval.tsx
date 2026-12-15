@@ -16,6 +16,8 @@ interface TaskAuthorizationApprovalProps {
 
 interface TaskAuthorizationView {
   readonly chain: 'solana' | 'bsc'
+  // BSC: what the buys spend, BNB or bnbZEC.
+  readonly pay: 'BNB' | 'ZEC' | null
   readonly taskSequence: number
   readonly scene: string
   readonly chainName: string
@@ -66,12 +68,14 @@ function readView(data: unknown): TaskAuthorizationView | null {
     !tokenCaps.every(cap => isRecord(cap) && isAddress(cap.mint) && isDecimal(cap.amountRaw)) ||
     !isDecimal(data.maxPriorityFeeLamports) ||
     !Number.isSafeInteger(data.durationMs) ||
-    (data.durationMs as number) <= 0
+    (data.durationMs as number) <= 0 ||
+    (data.pay !== undefined && (chain !== 'bsc' || data.pay !== 'zec'))
   ) {
     return null
   }
   return {
     chain,
+    pay: chain === 'bsc' ? (data.pay === 'zec' ? 'ZEC' : 'BNB') : null,
     taskSequence: data.taskSequence as number,
     scene: data.scene,
     chainName: data.chainName,
@@ -84,11 +88,12 @@ function readView(data: unknown): TaskAuthorizationView | null {
   }
 }
 
-function formatWeiAsBnb(raw: string): string {
+// BNB and bnbZEC both have 18 decimals.
+function formatWei(raw: string, symbol: string): string {
   const wei = BigInt(raw)
   const unit = 10n ** 18n
   const fraction = (wei % unit).toString().padStart(18, '0').replace(/0+$/, '')
-  return `${(wei / unit).toString()}${fraction ? `.${fraction}` : ''} BNB`
+  return `${(wei / unit).toString()}${fraction ? `.${fraction}` : ''} ${symbol}`
 }
 
 export function formatLamportsAsSol(raw: string): string {
@@ -129,7 +134,7 @@ function Row({ label, children }: { readonly label: string; readonly children: R
 }
 
 function Summary({ view }: { readonly view: TaskAuthorizationView }) {
-  const native = view.chain === 'bsc' ? 'BNB' : 'SOL'
+  const native = view.pay === 'ZEC' ? 'BNB, ZEC' : (view.pay ?? 'SOL')
   const tokens = view.tokenCaps.length
   const wallets = `${view.legs.length} task address${view.legs.length === 1 ? '' : 'es'}`
   return (
@@ -155,8 +160,10 @@ function Limits({ view }: { readonly view: TaskAuthorizationView }) {
       <div className="space-y-3 text-sm">
         {view.chain === 'bsc' ? (
           <>
-            <Row label="Most BNB the buys may spend">
-              <span className="font-sans tabular-nums">{formatWeiAsBnb(view.lamportsCap)}</span>
+            <Row label={`Most ${view.pay} the buys may spend`}>
+              <span className="font-sans tabular-nums">
+                {formatWei(view.lamportsCap, view.pay ?? 'BNB')}
+              </span>
             </Row>
             {ends}
             {view.tokenCaps.map(cap => (
@@ -240,12 +247,12 @@ export function TaskAuthorizationApproval(props: TaskAuthorizationApprovalProps)
             <ApprovalDetailCard title="Trades without asking">
               <div className="space-y-3 text-sm">
                 <p>
-                  Buys and sales the wallet builds itself on four.meme and PancakeSwap for the
-                  tokens listed above, paying with BNB up to the BNB limit.
+                  Buys and sales the wallet builds itself on four.meme, Flap and PancakeSwap for the
+                  tokens listed above, paying with {view.pay} up to the {view.pay} limit.
                 </p>
                 <p className="text-muted">
-                  Sales only bring BNB back to the same task address, and nothing can be sent to
-                  another address. Any other transaction still asks for your approval.
+                  Sales only bring {view.pay} back to the same task address, and nothing can be sent
+                  to another address. Any other transaction still asks for your approval.
                 </p>
                 <Row label="Network">{view.chainName}</Row>
               </div>

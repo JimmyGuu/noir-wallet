@@ -104,10 +104,18 @@ export const TASK_TRANSACTION_KINDS = Object.freeze([
   'swap-back',
   'close',
   'sweep',
-  // EVM only: lets a token's trading contract take the leg's tokens when it sells them.
-  'approve'
+  // EVM only: lets a trading contract take what the leg sells, or the bnbZEC a ZEC task buys with.
+  'approve',
+  // EVM only: a ZEC task's leg swaps its BNB, all but what it keeps for gas, into bnbZEC once its
+  // funding has arrived.
+  'zec-swap'
 ] as const)
 export type TaskTransactionKind = (typeof TASK_TRANSACTION_KINDS)[number]
+
+// Swaps a leg sends while its task is funding; the rest belong to its return.
+function isFundingSwap(kind: TaskTransactionKind | undefined): boolean {
+  return kind === 'work-swap' || kind === 'trade' || kind === 'zec-swap'
+}
 
 export const TASK_UNWIND_STATES = Object.freeze([
   'idle',
@@ -257,6 +265,8 @@ export interface TaskFundingLoop {
   // Exactly one of these is set: Solana loops keep their original field.
   readonly solanaChainId?: string
   readonly evmChainId?: string
+  // EVM only: the task trades in bnbZEC. Funding still arrives, and returns, in BNB.
+  readonly evmPay?: 'zec'
   readonly principal: TaskFundingAsset
   readonly gas: TaskFundingAsset | null
   readonly release: TaskFundingRelease
@@ -313,6 +323,7 @@ export function createTaskFundingLoop(
     taskSequence: number
     solanaChainId?: string
     evmChainId?: string
+    evmPay?: 'zec'
     principal: TaskFundingAsset
     gas: TaskFundingAsset | null
     release: TaskFundingRelease
@@ -336,6 +347,7 @@ export function createTaskFundingLoop(
     taskSequence: input.taskSequence,
     ...(input.solanaChainId !== undefined ? { solanaChainId: input.solanaChainId } : {}),
     ...(input.evmChainId !== undefined ? { evmChainId: input.evmChainId } : {}),
+    ...(input.evmPay !== undefined ? { evmPay: input.evmPay } : {}),
     principal: input.principal,
     gas: input.gas,
     release: input.release,
@@ -415,6 +427,7 @@ export function taskFundingReviewContent(
     | 'taskSequence'
     | 'solanaChainId'
     | 'evmChainId'
+    | 'evmPay'
     | 'principal'
     | 'gas'
     | 'release'
@@ -435,6 +448,8 @@ export function taskFundingReviewContent(
     ...(loop.evmChainId !== undefined
       ? { evmChainId: loop.evmChainId }
       : { solanaChainId: loop.solanaChainId }),
+    // Likewise BNB reviews.
+    ...(loop.evmPay !== undefined ? { evmPay: loop.evmPay } : {}),
     principal: loop.principal,
     gas: loop.gas,
     release: loop.release,
@@ -826,7 +841,7 @@ export function recordTaskPendingTransaction(
       if (leg.pending) throw new Error('Task leg already has a transaction in flight')
       const kind = pending.kind === 'approve' ? sale : pending.kind
       if (!kind) throw new Error('Task leg approval does not name its sale')
-      const fundingStage = kind === 'work-swap' || kind === 'trade'
+      const fundingStage = isFundingSwap(kind)
       // A paused or ending task sends no swap, and neither does an address returning to Shield.
       const trading =
         loop.stage === 'funding' &&
@@ -921,9 +936,7 @@ export function resolveTaskPendingTransaction(
       }
       const { pending: _resolved, ...rest } = leg
       const confirmedSweep = record.kind === 'sweep' && record.outcome === 'confirmed'
-      const worked =
-        leg.worked ||
-        ((record.kind === 'work-swap' || record.kind === 'trade') && record.outcome === 'confirmed')
+      const worked = leg.worked || (isFundingSwap(record.kind) && record.outcome === 'confirmed')
       return {
         // A leg that has swapped needs no work swap any more.
         ...(worked ? withoutWork(rest) : rest),
@@ -1652,8 +1665,7 @@ function parseLeg(
   }) as TaskFundingLeg
   if (
     leg.pending &&
-    leg.pending.kind !== 'work-swap' &&
-    leg.pending.kind !== 'trade' &&
+    !isFundingSwap(leg.pending.kind) &&
     !(leg.pending.kind === 'approve' && leg.unwind.state === 'idle') &&
     leg.unwind.state !== 'active'
   ) {
@@ -1707,6 +1719,7 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
     [
       'solanaChainId',
       'evmChainId',
+      'evmPay',
       'approvedAt',
       'pause',
       'endRequestedAt',
@@ -1746,6 +1759,9 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
   if (chain.evmChainId !== undefined && !/^eip155:[1-9][0-9]{0,9}$/.test(chain.evmChainId)) {
     throw new Error(`${label}.evmChainId is invalid`)
   }
+  if (record.evmPay !== undefined && family !== 'evm') {
+    throw new Error(`${label} pays in bnbZEC on a chain without it`)
+  }
   const gas = record.gas === null ? null : parseTaskFundingAsset(record.gas, `${label}.gas`, family)
   const fingerprint = readString(record.reviewFingerprint, `${label}.reviewFingerprint`, 64)
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error(`${label}.reviewFingerprint is invalid`)
@@ -1755,6 +1771,9 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
     scope: parseTaskPeaScope(record.scope),
     taskSequence: readSafeInteger(record.taskSequence, `${label}.taskSequence`, MAX_BIP32_INDEX),
     ...chain,
+    ...readOptional(record, 'evmPay', item =>
+      readLiteral(item, ['zec'] as const, `${label}.evmPay`)
+    ),
     principal: parseTaskFundingAsset(record.principal, `${label}.principal`, family),
     gas,
     release: Object.freeze({ mode, windowMs }),
@@ -1858,7 +1877,7 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
     ) {
       throw new Error(`${label} started an unwind early`)
     }
-    if (returning && (leg.pending?.kind === 'work-swap' || leg.pending?.kind === 'trade')) {
+    if (returning && isFundingSwap(leg.pending?.kind)) {
       throw new Error(`${label} swaps while unwinding`)
     }
     if (leg.work && (loop.stage !== 'funding' || returning)) {

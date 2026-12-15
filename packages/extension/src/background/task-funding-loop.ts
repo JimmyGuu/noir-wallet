@@ -109,6 +109,8 @@ import {
   EVM_NATIVE_TRANSFER_GAS,
   EVM_TOKEN_DUST,
   EVM_USDT_RESIDUE_MIN,
+  EVM_ZEC_RESIDUE_MIN,
+  EVM_ZEC_SPENDERS,
   estimateEvmGasLimit,
   evmReturnGas,
   EvmTradeRefusedError,
@@ -117,6 +119,8 @@ import {
   planEvmApprove,
   planEvmTrade,
   planEvmUsdtSale,
+  planEvmZecPurchase,
+  planEvmZecSale,
   readEvmTokenAllowance,
   readEvmTokenBalance,
   readEvmTokenDecimals,
@@ -129,6 +133,17 @@ import {
 import type { TaskFundingEvmPort } from './task-funding-evm'
 import type { RestoredTaskPeaTasks } from './task-pea'
 import { scanEvmTaskSequences, TASK_RECOVERY_LEGS } from './task-recovery'
+
+// A ZEC task's leg keeps this much gas in BNB when it swaps the rest into bnbZEC, for its
+// approvals, its trades and its return, priced at no less than BSC's usual lowest gas price.
+const ZEC_LEG_KEEP_GAS = 4_000_000n
+const ZEC_KEEP_GAS_PRICE_MIN = 100_000_000n
+// The swap into bnbZEC takes less gas than this, headroom included.
+const ZEC_SWAP_GAS = 400_000n
+// A leg whose swap into bnbZEC failed this often stops trying, and says so.
+const MAX_ZEC_SWAP_FAILURES = 2
+const ZEC_NOT_READY = 'is still swapping its BNB into ZEC; try again shortly'
+const ALLOWANCE_SET = 2n ** 255n
 
 // A prepared Shield quote may pay out up to 1% less than the approved preview before the attempt
 // is abandoned and quoted again.
@@ -377,6 +392,8 @@ export interface CreateTaskFundingReviewInput {
   readonly drill?: boolean
   // Funds this existing task, such as one the workbench provisioned, instead of creating one.
   readonly taskSequence?: number
+  // A BSC task that trades in bnbZEC.
+  readonly evmPay?: 'zec'
 }
 
 export interface TaskFundingTradeInput {
@@ -434,6 +451,8 @@ export interface TaskFundingLoopView {
   readonly latency: TaskFundingLatencySummary
   readonly friction: TaskFundingFriction | null
   readonly notice?: string
+  // A ZEC task: the legs that have swapped into bnbZEC and approved what they trade it with.
+  readonly zecReady?: readonly number[]
 }
 
 export interface TaskFundingLoopServiceOptions {
@@ -516,6 +535,12 @@ function legTradeRefusal(leg: TaskFundingLeg): string | null {
   return arrived ? null : 'Funds have not reached this task address yet'
 }
 
+function zecSwapped(leg: TaskFundingLeg): boolean {
+  return leg.transactions.some(
+    record => record.kind === 'zec-swap' && record.outcome === 'confirmed'
+  )
+}
+
 /** Why the wallet will not do what was asked, in its own words, which name no node or contract. */
 function shieldShortfallMessage(asset: TaskFundingAsset, shortfall: bigint): string {
   return `Shield needs ${formatUnits(shortfall, asset.decimals)} more ${asset.symbol} for this round`
@@ -577,6 +602,8 @@ export class TaskFundingLoopService {
   private readonly holdingsReads = new Map<string, LoopHoldingsRead>()
   // A token's decimals never change, so each token's are read once.
   private readonly tokenDecimals = new Map<string, Promise<number>>()
+  // ZEC task legs that have swapped into bnbZEC and approved every contract they trade it with.
+  private readonly zecReady = new Set<string>()
 
   constructor(private readonly options: TaskFundingLoopServiceOptions) {
     this.now = options.now ?? Date.now
@@ -658,6 +685,7 @@ export class TaskFundingLoopService {
         (typeof input.gasLamportsPerLeg !== 'string' ||
           !/^[1-9][0-9]{0,18}$/.test(input.gasLamportsPerLeg))) ||
       (input.drill !== undefined && typeof input.drill !== 'boolean') ||
+      (input.evmPay !== undefined && (input.evmPay !== 'zec' || input.principal !== 'bnb')) ||
       (input.taskSequence !== undefined &&
         (!Number.isSafeInteger(input.taskSequence) || input.taskSequence < 0)) ||
       !Number.isSafeInteger(input.legCount) ||
@@ -763,6 +791,7 @@ export class TaskFundingLoopService {
       scope: context.scope,
       taskSequence: task.taskSequence,
       ...(evm ? { evmChainId: evm.chainId } : { solanaChainId: context.solanaChainId }),
+      ...(input.evmPay ? { evmPay: input.evmPay } : {}),
       principal,
       gas,
       release: Object.freeze({ ...input.release }),
@@ -1434,13 +1463,21 @@ export class TaskFundingLoopService {
           ),
           readEvmTokenBalance(evm, FOUR_MEME_BSC.usdt, address)
         ])
-        // USDT four.meme refunded from a buy is sold back on return, so it is listed with the rest.
+        // A ZEC task's bnbZEC, and USDT four.meme refunded from a buy, are swapped back on return,
+        // so they are listed with the rest.
+        const zec =
+          loop.evmPay === 'zec' ? await readEvmTokenBalance(evm, FOUR_MEME_BSC.zec, address) : 0n
         return {
           lamports,
-          tokens:
-            usdt >= EVM_USDT_RESIDUE_MIN
-              ? [...tokens, { mint: FOUR_MEME_BSC.usdt, amountRaw: usdt.toString(), decimals: 18 }]
-              : tokens
+          tokens: [
+            ...tokens,
+            ...(usdt >= EVM_USDT_RESIDUE_MIN
+              ? [{ mint: FOUR_MEME_BSC.usdt, amountRaw: usdt.toString(), decimals: 18 }]
+              : []),
+            ...(zec >= EVM_ZEC_RESIDUE_MIN
+              ? [{ mint: FOUR_MEME_BSC.zec, amountRaw: zec.toString(), decimals: 18 }]
+              : [])
+          ]
         }
       }
       const [lamports, accounts] = await Promise.all([
@@ -1544,6 +1581,7 @@ export class TaskFundingLoopService {
       loop = await this.observeDeliveries(loop)
       loop = await this.observeLegTransactions(loop)
       if (!holding) loop = await this.advanceWork(loop)
+      if (!holding) loop = await this.advanceZecSetup(loop)
       loop = await this.startReturnIfReady(loop)
     } else if (loop.stage === 'unwinding') {
       loop = await this.observeLegTransactions(loop)
@@ -2090,6 +2128,94 @@ export class TaskFundingLoopService {
     return loop
   }
 
+  /**
+   * Gets a ZEC task's legs ready to trade once their funding arrives, one transaction per leg and
+   * pass: each swaps its BNB, all but the gas it keeps, into bnbZEC, then approves the contracts it
+   * trades bnbZEC with. A swap that fails is tried again on a later pass, a limited number of times.
+   */
+  private async advanceZecSetup(loop: TaskFundingLoop): Promise<TaskFundingLoop> {
+    if (loop.evmPay !== 'zec') return loop
+    const evm = this.requireEvm()
+    let task: TaskPeaTask | null = null
+    for (const leg of loop.legs) {
+      const key = `${loop.loopId}:${leg.legIndex}`
+      if (leg.pending || leg.unwind.state !== 'idle' || this.zecReady.has(key)) continue
+      if (legTradeRefusal(leg)) continue
+      try {
+        task ??= await this.requireTask(loop)
+        if (!zecSwapped(leg)) {
+          const failures = leg.transactions.filter(record => record.kind === 'zec-swap').length
+          if (failures >= MAX_ZEC_SWAP_FAILURES) {
+            this.notices.set(
+              loop.loopId,
+              `Task address ${leg.legIndex + 1} could not swap its BNB into ZEC`
+            )
+            continue
+          }
+          loop = await this.sendZecSwap(loop, task, leg)
+          continue
+        }
+        const allowances = await Promise.all(
+          EVM_ZEC_SPENDERS.map(spender =>
+            readEvmTokenAllowance(evm, FOUR_MEME_BSC.zec, leg.address, spender)
+          )
+        )
+        const spender = EVM_ZEC_SPENDERS.find((_, index) => allowances[index]! < ALLOWANCE_SET)
+        if (!spender) {
+          this.zecReady.add(key)
+          continue
+        }
+        loop = await this.sendEvmLegTransaction(
+          loop,
+          task,
+          leg,
+          'approve',
+          planEvmApprove(FOUR_MEME_BSC.zec, spender),
+          { mint: FOUR_MEME_BSC.zec },
+          0n,
+          this.readLegForSend(leg),
+          'trade'
+        )
+      } catch (error) {
+        this.notices.set(
+          loop.loopId,
+          `Task address ${leg.legIndex + 1} could not get ready to trade in ZEC: ${errorMessage(error)}`
+        )
+      }
+    }
+    return loop
+  }
+
+  private async sendZecSwap(
+    loop: TaskFundingLoop,
+    task: TaskPeaTask,
+    leg: TaskFundingLeg
+  ): Promise<TaskFundingLoop> {
+    const reads = this.readLegForSend(leg)
+    const [gasPrice, balance] = await Promise.all([reads.gasPrice, reads.balance])
+    const price = gasPrice > ZEC_KEEP_GAS_PRICE_MIN ? gasPrice : ZEC_KEEP_GAS_PRICE_MIN
+    const amountIn = balance - (ZEC_LEG_KEEP_GAS + ZEC_SWAP_GAS) * price
+    if (amountIn <= 0n) {
+      throw new EvmTradeRefusedError('It holds too little BNB to keep gas and swap the rest')
+    }
+    const plan = await planEvmZecPurchase(this.requireEvm(), {
+      leg: leg.address,
+      amountIn: amountIn.toString(),
+      slippageBps: loop.slippageBps,
+      nowMs: this.now()
+    })
+    return this.sendEvmLegTransaction(
+      loop,
+      task,
+      leg,
+      'zec-swap',
+      plan,
+      { amountRaw: plan.amountIn },
+      ZEC_LEG_KEEP_GAS,
+      reads
+    )
+  }
+
   // ---- Unwind (B7) ---------------------------------------------------------------------------
 
   private async isLegEmpty(loop: TaskFundingLoop, address: string): Promise<boolean> {
@@ -2100,7 +2226,10 @@ export class TaskFundingLoopService {
       for (const token of held) {
         if ((await readEvmTokenBalance(evm, token, address)) >= EVM_TOKEN_DUST) return false
       }
-      return (await readEvmTokenBalance(evm, FOUR_MEME_BSC.usdt, address)) < EVM_USDT_RESIDUE_MIN
+      return (
+        (await readEvmTokenBalance(evm, FOUR_MEME_BSC.usdt, address)) < EVM_USDT_RESIDUE_MIN &&
+        (await readEvmTokenBalance(evm, FOUR_MEME_BSC.zec, address)) < EVM_ZEC_RESIDUE_MIN
+      )
     }
     const [lamports, accounts] = await Promise.all([
       this.options.chain.getBalance(address),
@@ -2458,11 +2587,13 @@ export class TaskFundingLoopService {
     const update = (change: (current: TaskFundingLoop) => TaskFundingLoop) =>
       this.options.store.update(loop.loopId, change)
     const evm = this.requireEvm()
-    // Tokens go back to BNB first, one transaction per pass; dust the curve cannot sell stays.
-    // USDT a USDT-priced buy was refunded follows them; less than a cent of it stays.
+    // Tokens are sold first, one transaction per pass; dust the curve cannot sell stays. USDT a
+    // USDT-priced buy was refunded follows them, and then bnbZEC, which tokens priced in ZEC sell
+    // for; a residue too small to be worth a swap stays.
     const sales: readonly (readonly [string, bigint])[] = [
       ...(leg.heldTokens ?? []).map(token => [token, EVM_TOKEN_DUST] as const),
-      [FOUR_MEME_BSC.usdt, EVM_USDT_RESIDUE_MIN]
+      [FOUR_MEME_BSC.usdt, EVM_USDT_RESIDUE_MIN],
+      [FOUR_MEME_BSC.zec, EVM_ZEC_RESIDUE_MIN]
     ]
     for (const [token, minimum] of sales) {
       const amount = await readEvmTokenBalance(evm, token, leg.address)
@@ -2538,12 +2669,28 @@ export class TaskFundingLoopService {
     amountIn: string,
     slippageBps: number
   ): Promise<EvmTradeSent> {
+    const zec = loop.evmPay === 'zec'
+    if (zec && !zecSwapped(leg)) {
+      throw new EvmTradeRefusedError(`Task address ${leg.legIndex + 1} ${ZEC_NOT_READY}`)
+    }
     const reads = this.readLegForSend(leg)
     const plan = await planEvmTrade(
       this.requireEvm(),
-      { side: 'buy', token, leg: leg.address, amountIn, slippageBps, nowMs: this.now() },
+      {
+        side: 'buy',
+        token,
+        leg: leg.address,
+        amountIn,
+        slippageBps,
+        nowMs: this.now(),
+        pay: zec ? 'zec' : 'bnb'
+      },
       this.venues
     )
+    // The leg approves bnbZEC for every venue before it trades, so a buy never waits on one.
+    if (plan.spender && BigInt(plan.allowance ?? '0') < BigInt(plan.amountIn)) {
+      throw new EvmTradeRefusedError(`Task address ${leg.legIndex + 1} ${ZEC_NOT_READY}`)
+    }
     const next = await this.sendEvmLegTransaction(
       loop,
       task,
@@ -2558,9 +2705,9 @@ export class TaskFundingLoopService {
   }
 
   /**
-   * Sells a token, or USDT four.meme refunded, for BNB. A token the leg has not yet let the trading
-   * contract take is approved first; that approval is the transaction sent this time, and the sale
-   * follows on a later call.
+   * Sells a token for what it is priced in, or USDT four.meme refunded or bnbZEC for BNB. A token
+   * the leg has not yet let the trading contract take is approved first; that approval is the
+   * transaction sent this time, and the sale follows on a later call.
    */
   private async sendEvmSale(
     loop: TaskFundingLoop,
@@ -2577,7 +2724,9 @@ export class TaskFundingLoopService {
     const plan =
       token === FOUR_MEME_BSC.usdt
         ? await planEvmUsdtSale(evm, sale)
-        : await planEvmTrade(evm, { ...sale, side: 'sell', token }, this.venues)
+        : token === FOUR_MEME_BSC.zec
+          ? await planEvmZecSale(evm, sale)
+          : await planEvmTrade(evm, { ...sale, side: 'sell', token }, this.venues)
     const spender = plan.spender!
     const allowance =
       plan.allowance === undefined
@@ -2635,7 +2784,7 @@ export class TaskFundingLoopService {
     loop: TaskFundingLoop,
     task: TaskPeaTask,
     leg: TaskFundingLeg,
-    kind: 'trade' | 'swap-back' | 'approve',
+    kind: 'trade' | 'swap-back' | 'approve' | 'zec-swap',
     // A gas limit the plan already estimated for this exact call saves estimating it again.
     plan: EvmCallPlan & Readonly<{ gasLimit?: string }>,
     extra: Pick<TaskPendingTransaction, 'amountRaw' | 'mint' | 'outputMint'>,
@@ -3043,7 +3192,16 @@ export class TaskFundingLoopService {
       loop,
       latency: summarizeTaskFundingLatency(loop),
       friction: computeTaskFundingFriction(loop),
-      ...(notice ? { notice } : {})
+      ...(notice ? { notice } : {}),
+      ...(loop.evmPay === 'zec'
+        ? {
+            zecReady: Object.freeze(
+              loop.legs
+                .filter(leg => this.zecReady.has(`${loop.loopId}:${leg.legIndex}`))
+                .map(leg => leg.legIndex)
+            )
+          }
+        : {})
     })
   }
 }

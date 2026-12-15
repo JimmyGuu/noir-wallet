@@ -182,7 +182,9 @@ export function taskWalletPermissionLeft(
   const { permission } = task
   if (!permission || permission.expiresAt <= now) return null
   const left = BigInt(permission.limitRaw) - BigInt(permission.spentRaw)
-  return leftText(left.toString(), permission.limitRaw, task.nativeDecimals, task.nativeSymbol)
+  // bnbZEC has as many decimals as BNB.
+  const symbol = permission.pay === 'zec' ? 'ZEC' : task.nativeSymbol
+  return leftText(left.toString(), permission.limitRaw, task.nativeDecimals, symbol)
 }
 
 /**

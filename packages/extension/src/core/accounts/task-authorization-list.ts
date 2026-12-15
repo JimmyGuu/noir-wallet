@@ -27,8 +27,10 @@ export interface TaskAuthorizationSummary {
   readonly scene: TaskPeaScene
   readonly origin: string
   readonly expiresAt: number
-  // Which chain the grant covers; spent and cap count that chain's native coin (lamports or wei).
+  // Which chain the grant covers; spent and cap count that chain's native coin (lamports or wei),
+  // or bnbZEC on a BSC task that trades in it.
   readonly chain: 'solana' | 'bsc'
+  readonly pay?: 'zec'
   readonly lamportsSpent: string
   readonly lamportsCap: string
   readonly tokens: readonly TaskAuthorizationTokenUsage[]
@@ -63,6 +65,7 @@ export function summarizeTaskAuthorizations(
         Object.freeze({
           ...common,
           chain: 'bsc' as const,
+          ...(evm.pay ? { pay: evm.pay } : {}),
           lamportsCap: evm.weiCap,
           // The grant lists tokens the wallet may buy; none of them may leave the task.
           tokens: Object.freeze(
@@ -153,16 +156,20 @@ function parseSummary(value: unknown, label: string): TaskAuthorizationSummary {
       'lamportsCap',
       'tokens'
     ],
-    [],
+    ['pay'],
     label
   )
   const chain = readLiteral(record.chain, ['solana', 'bsc'] as const, `${label}.chain`)
+  if (record.pay !== undefined && chain !== 'bsc') throw new Error(`${label}.pay is invalid`)
   return Object.freeze({
     taskSequence: readSafeInteger(record.taskSequence, `${label}.taskSequence`, MAX_BIP32_INDEX),
     scene: readLiteral(record.scene, TASK_PEA_SCENES, `${label}.scene`),
     origin: readSiteOrigin(record.origin, `${label}.origin`),
     expiresAt: readSafeInteger(record.expiresAt, `${label}.expiresAt`, Number.MAX_SAFE_INTEGER),
     chain,
+    ...(record.pay === undefined
+      ? {}
+      : { pay: readLiteral(record.pay, ['zec'] as const, `${label}.pay`) }),
     lamportsSpent: readAmount(record.lamportsSpent, `${label}.lamportsSpent`),
     lamportsCap: readAmount(record.lamportsCap, `${label}.lamportsCap`),
     tokens: readArray(

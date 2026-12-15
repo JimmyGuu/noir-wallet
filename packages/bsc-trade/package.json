@@ -1,7 +1,7 @@
 {
   "name": "@noir-wallet/bsc-trade",
   "version": "0.1.0",
-  "description": "BSC task address trading shared by Noir Wallet and the trader SDK: four.meme and PancakeSwap V2 plans, signing checks and node reads",
+  "description": "BSC task address trading shared by Noir Wallet and the trader SDK: four.meme, Flap and PancakeSwap plans, signing checks and node reads",
   "private": true,
   "type": "module",
   "sideEffects": false,

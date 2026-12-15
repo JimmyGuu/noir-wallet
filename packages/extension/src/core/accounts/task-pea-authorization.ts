@@ -37,14 +37,18 @@ export interface TaskPeaSolanaPolicy {
 
 /**
  * BSC: the wallet itself builds every trade, so the grant only names the tokens the site may have
- * it buy and how much BNB those buys may spend. Sales only bring BNB back to the leg.
+ * it buy and how much those buys may spend, in BNB or, for a task that trades in it, bnbZEC. Sales
+ * only bring that back to the leg.
  */
 export interface TaskPeaEvmPolicy {
   // CAIP-2, such as eip155:56.
   readonly chainId: string
+  // In the smallest unit of what the buys spend; BNB and bnbZEC both have 18 decimals.
   readonly weiCap: string
   // Lowercase token contracts.
   readonly tokens: readonly string[]
+  // The buys spend bnbZEC instead of BNB.
+  readonly pay?: 'zec'
 }
 
 export interface TaskPeaSpend {
@@ -183,7 +187,7 @@ export function parseTaskPeaSolanaPolicy(value: unknown): TaskPeaSolanaPolicy {
 export function parseTaskPeaEvmPolicy(value: unknown): TaskPeaEvmPolicy {
   const label = 'task PEA EVM policy'
   const record = readRecord(value, label)
-  assertExactKeys(record, ['chainId', 'weiCap', 'tokens'], [], label)
+  assertExactKeys(record, ['chainId', 'weiCap', 'tokens'], ['pay'], label)
   const chainId = readString(record.chainId, `${label}.chainId`, 32)
   if (!/^eip155:[1-9][0-9]{0,9}$/.test(chainId)) throw new Error(`${label}.chainId is invalid`)
   const tokens = readArray(
@@ -203,7 +207,10 @@ export function parseTaskPeaEvmPolicy(value: unknown): TaskPeaEvmPolicy {
   return Object.freeze({
     chainId,
     weiCap: readUnsignedDecimal(record.weiCap, `${label}.weiCap`, MAX_UINT64),
-    tokens: Object.freeze(tokens)
+    tokens: Object.freeze(tokens),
+    ...(record.pay === undefined
+      ? {}
+      : { pay: readLiteral(record.pay, ['zec'] as const, `${label}.pay`) })
   })
 }
 

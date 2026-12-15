@@ -144,7 +144,8 @@ export function unwindLabel(leg: TaskFundingLeg): string {
       'swap-back': 'Swapping back',
       close: 'Closing token accounts',
       sweep: 'Returning to Shield',
-      approve: 'Approving token'
+      approve: 'Approving token',
+      'zec-swap': 'Swapping BNB into ZEC'
     }[leg.pending.kind]
   }
   switch (leg.unwind.state) {

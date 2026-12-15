@@ -26,6 +26,8 @@ interface TaskFundingView {
   readonly chainName: string
   readonly symbol: string
   readonly decimals: number
+  // Funding a BSC task that trades in bnbZEC.
+  readonly zec: boolean
   readonly totalRaw: string | null
   readonly spreadMs: number
   // How late a step may run before the task pauses, so that continuing it asks again.
@@ -74,6 +76,7 @@ function readView(data: unknown): TaskFundingView | null {
     (data.decimals as number) < 0 ||
     (data.decimals as number) > 18 ||
     (phase === 'fund' && !isDecimal(data.totalRaw)) ||
+    (data.pay !== undefined && (phase !== 'fund' || data.pay !== 'zec')) ||
     (data.spreadMs !== undefined && !Number.isSafeInteger(data.spreadMs)) ||
     (data.pauseAfterMs !== undefined && !Number.isSafeInteger(data.pauseAfterMs)) ||
     (data.approveBy !== undefined && !Number.isSafeInteger(data.approveBy)) ||
@@ -103,6 +106,7 @@ function readView(data: unknown): TaskFundingView | null {
     chainName: data.chainName,
     symbol: data.symbol,
     decimals: data.decimals as number,
+    zec: data.pay === 'zec',
     totalRaw: phase === 'fund' ? (data.totalRaw as string) : null,
     spreadMs: (data.spreadMs as number | undefined) ?? 0,
     pauseAfterMs: (data.pauseAfterMs as number | undefined) ?? null,
@@ -228,6 +232,13 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
                       Each task address receives its own amount straight from Shield. Your main
                       address never sends to them.
                     </p>
+                    {view.zec ? (
+                      <p className="text-muted">
+                        This task trades in ZEC: once its BNB arrives, each task address swaps it
+                        into bnbZEC on PancakeSwap, keeping a little BNB for gas, and swaps it back
+                        to BNB before it returns to Shield.
+                      </p>
+                    ) : null}
                   </>
                 ) : (
                   <>

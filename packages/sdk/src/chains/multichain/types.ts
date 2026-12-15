@@ -152,12 +152,16 @@ export interface NoirAuthorizeWorkflowTaskParams {
   }
   /**
    * Authorizes wallet-built trades on the task's BSC legs (BNB Smart Chain mainnet): buys of the
-   * listed four.meme token contracts, paid in BNB up to `weiCap`, and sales back to BNB.
+   * listed four.meme and Flap token contracts, paid in BNB up to `weiCap`, and sales back to BNB.
+   * A task funded with `pay: 'zec'` trades tokens priced in ZEC instead: its grant names the same
+   * `pay`, and buys spend bnbZEC up to `weiCap` and sell back to it.
    */
   bsc?: {
     tokens: readonly string[]
-    /** BNB, in wei, the buys may spend over the authorization. */
+    /** What the buys may spend over the authorization, in wei of BNB or of bnbZEC (18 decimals). */
     weiCap: string
+    /** The task trades in bnbZEC; it must match how the task was funded. */
+    pay?: 'zec'
   }
 }
 
@@ -231,6 +235,12 @@ export interface NoirFundTaskFromShieldParams {
    * many legs can take longer than the window.
    */
   spreadMs?: number
+  /**
+   * A BSC task that trades tokens priced in ZEC. Funding still leaves Shield as BNB; once it
+   * arrives, each address swaps it into bnbZEC on PancakeSwap V3, keeping a little BNB for gas,
+   * and approves the contracts it trades bnbZEC with. It swaps back to BNB before it returns.
+   */
+  pay?: 'zec'
 }
 
 /**
@@ -244,8 +254,9 @@ export interface NoirSwapOnTaskParams {
   side: 'buy' | 'sell'
   mint: string
   /**
-   * Native coin to spend when buying (lamports, or wei on BSC); raw token units to sell when
-   * selling. On BSC, `mint` is the token contract.
+   * Native coin to spend when buying (lamports, or wei on BSC; wei of bnbZEC on a task that trades
+   * in ZEC); raw token units to sell when selling. On BSC, `mint` is the token contract, and a sale
+   * is paid in what the token is priced in.
    */
   amountRaw: string
   slippageBps: number
@@ -284,13 +295,15 @@ export interface NoirTaskFundingLeg {
   /** `sentAt`: when the wallet sent it; absent from older wallets. */
   pending: { kind: string; signature: string; sentAt?: number } | null
   transactions: readonly {
-    kind: 'work-swap' | 'trade' | 'swap-back' | 'close' | 'sweep' | 'approve'
+    kind: 'work-swap' | 'trade' | 'swap-back' | 'close' | 'sweep' | 'approve' | 'zec-swap'
     signature: string
     outcome: 'confirmed' | 'failed' | 'expired'
     feeLamports: string
     /** When the wallet recorded the outcome (ms since epoch); absent from older wallets. */
     at?: number
   }[]
+  /** A task that trades in ZEC: whether this address has swapped into bnbZEC and can trade. */
+  zecReady?: boolean
   /** What the leg holds now, read by the wallet; absent once the task closed or if the read failed. */
   holdings?: {
     /** The native coin: lamports, or wei of BNB on BSC. */
@@ -348,6 +361,8 @@ export interface NoirTaskFunding {
   returnStartedAt?: number
   symbol: string
   decimals: number
+  /** The task trades in bnbZEC; `symbol` and the amounts stay BNB, which funding and returns move. */
+  pay?: 'zec'
   legs: readonly NoirTaskFundingLeg[]
   friction?: {
     fundedRaw: string

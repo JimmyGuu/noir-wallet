@@ -91,9 +91,14 @@ export interface TaskWalletTask {
   readonly recoveredAt?: number
   readonly createdAt: number
   readonly closedAt: number | null
-  // The site's permission to trade with the task, live or ended: how much native coin it lets the
-  // site spend, and how much of that is spent. Null when the task has none.
-  readonly permission: Readonly<{ expiresAt: number; limitRaw: string; spentRaw: string }> | null
+  // The site's permission to trade with the task, live or ended: how much native coin, or bnbZEC
+  // under `pay`, it lets the site spend, and how much of that is spent. Null when the task has none.
+  readonly permission: Readonly<{
+    expiresAt: number
+    limitRaw: string
+    spentRaw: string
+    pay?: 'zec'
+  }> | null
   // While Shield is funding the task: the total the user approved, how much of it is still in
   // Shield, and about when the last of it lands; null while the task is paused.
   readonly funding: Readonly<{
@@ -248,7 +253,8 @@ export function buildTaskWalletTask(
     permission: authorization
       ? Object.freeze({
           expiresAt: authorization.expiresAt,
-          ...taskPeaNativeSpend(authorization)
+          ...taskPeaNativeSpend(authorization),
+          ...(authorization.evm?.pay ? { pay: authorization.evm.pay } : {})
         })
       : null,
     funding: fundingProgress(loop, input.now),

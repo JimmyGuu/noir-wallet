@@ -192,6 +192,17 @@ test('a BSC grant lists token contracts and caps the BNB its buys spend', () => 
     /exactly one chain/
   )
   assert.deepEqual(parseTaskPeaAuthorization(JSON.parse(JSON.stringify(grant))), grant)
+
+  // A grant for a task that trades in ZEC says so, and nothing else may stand in its place.
+  const zec = createTaskPeaAuthorization({
+    origin: ORIGIN,
+    now: 1_000,
+    durationMs: 60 * 60_000,
+    evm: { chainId: 'eip155:56', weiCap: '10000000000000000', tokens: [token], pay: 'zec' }
+  })
+  assert.equal(zec.evm.pay, 'zec')
+  assert.deepEqual(parseTaskPeaAuthorization(JSON.parse(JSON.stringify(zec))), zec)
+  assert.throws(() => parseTaskPeaAuthorization({ ...zec, evm: { ...zec.evm, pay: 'bnb' } }), /pay/)
 })
 
 test('every build serves the hosted workbench, and only development builds a local one', () => {
@@ -589,6 +600,21 @@ test('a live trading permission shows how much of its limit is left, until it en
   })
   const bsc = { ...shown(bnb), nativeSymbol: 'BNB', nativeDecimals: 18 }
   assert.equal(taskWalletPermissionLeft(bsc, 2_000), '0.02 of 0.02 BNB')
+
+  // A task that trades in ZEC counts its limit in bnbZEC.
+  const zec = createTaskPeaAuthorization({
+    origin: ORIGIN,
+    now: 1_000,
+    durationMs: 60 * 60_000,
+    evm: {
+      chainId: 'eip155:56',
+      weiCap: '30000000000000000',
+      tokens: [`0x${'ab'.repeat(20)}`],
+      pay: 'zec'
+    }
+  })
+  const zecTask = { ...shown(zec), nativeSymbol: 'BNB', nativeDecimals: 18 }
+  assert.equal(taskWalletPermissionLeft(zecTask, 2_000), '0.03 of 0.03 ZEC')
 })
 
 test('task addresses still list holdings when token prices are unavailable', async () => {

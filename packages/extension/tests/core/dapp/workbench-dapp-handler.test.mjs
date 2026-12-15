@@ -850,7 +850,8 @@ function fakeFunding(calls, loop) {
   return {
     async createReview(input) {
       calls.push(['createReview', input])
-      return { loop: fundingLoop('review') }
+      const review = fundingLoop('review')
+      return { loop: input.evmPay ? { ...review, evmPay: input.evmPay } : review }
     },
     async approve(loopId, fingerprint) {
       calls.push(['approveLoop', loopId, fingerprint])
@@ -1255,6 +1256,78 @@ test('a BSC task is funded in BNB and trades token contracts with 18-decimal amo
   })
   await expect(
     handler.request({ method: 'noir_swapOnTask', params: { ...params, mint: SOLANA_LEG } }, ORIGIN)
+  ).rejects.toMatchObject({ code: -32602 })
+})
+
+test('a BSC task funded to trade in ZEC is authorized with a bnbZEC budget, and only so', async () => {
+  const calls = []
+  const zecLoop = { ...fundingLoop('funding'), evmPay: 'zec' }
+  const { handler, calls: handlerCalls } = createHandler({
+    task: BSC_TASK,
+    funding: fakeFunding(calls, zecLoop)
+  })
+  await handler.request(
+    {
+      method: 'noir_fundTaskFromShield',
+      params: { taskSequence: 4, totalRaw: '10000000000000000', pay: 'zec' }
+    },
+    ORIGIN
+  )
+  expect(calls.find(call => call[0] === 'createReview')[1]).toMatchObject({
+    principal: 'bnb',
+    evmPay: 'zec'
+  })
+  expect(handlerCalls.find(call => call[0] === 'approveFunding')[2].pay).toBe('zec')
+  for (const pay of ['bnb', 'ZEC']) {
+    await expect(
+      handler.request(
+        {
+          method: 'noir_fundTaskFromShield',
+          params: { taskSequence: 4, totalRaw: '10000000000000000', pay }
+        },
+        ORIGIN
+      )
+    ).rejects.toMatchObject({ code: -32602 })
+  }
+
+  // The grant must count what the task's buys spend.
+  const params = {
+    taskSequence: 4,
+    durationMs: 3_600_000,
+    bsc: { tokens: [BSC_TOKEN], weiCap: '50000000000000000' }
+  }
+  await expect(
+    handler.request({ method: 'noir_authorizeWorkflowTask', params }, ORIGIN)
+  ).rejects.toMatchObject({ code: -32602, message: expect.stringContaining('trades in ZEC') })
+  await handler.request(
+    {
+      method: 'noir_authorizeWorkflowTask',
+      params: { ...params, bsc: { ...params.bsc, pay: 'zec' } }
+    },
+    ORIGIN
+  )
+  expect(handlerCalls.find(call => call[0] === 'approve')[2]).toMatchObject({
+    chain: 'bsc',
+    pay: 'zec',
+    lamportsCap: '50000000000000000'
+  })
+  expect(handlerCalls.find(call => call[0] === 'authorizeTask')[2].evm).toEqual({
+    chainId: 'eip155:56',
+    weiCap: '50000000000000000',
+    tokens: [BSC_TOKEN.toLowerCase()],
+    pay: 'zec'
+  })
+
+  // Only a BSC task trades in ZEC.
+  const solana = createHandler({ funding: fakeFunding([], fundingLoop('funding')) })
+  await expect(
+    solana.handler.request(
+      {
+        method: 'noir_fundTaskFromShield',
+        params: { taskSequence: 4, totalLamports: '10000000', pay: 'zec' }
+      },
+      ORIGIN
+    )
   ).rejects.toMatchObject({ code: -32602 })
 })
 

@@ -113,6 +113,13 @@ type WorkbenchConnectionView = (
 ) &
   Readonly<{ walletVersion?: string }>
 
+// A BSC task trades in BNB or bnbZEC from its funding on, and its grant must count the same.
+function payMismatch(pay: 'zec' | undefined): string {
+  return pay === 'zec'
+    ? 'This task trades in ZEC; authorize it with pay "zec".'
+    : 'This task trades in BNB; authorize it without pay "zec".'
+}
+
 function sameAccount(left: TaskPeaScope, right: TaskPeaScope): boolean {
   return (
     left.network === right.network &&
@@ -122,9 +129,11 @@ function sameAccount(left: TaskPeaScope, right: TaskPeaScope): boolean {
 }
 
 export interface TaskAuthorizationApprovalData {
-  // On BSC, tokenCaps lists the tokens the wallet may buy (amounts 0), lamportsCap is the BNB the
-  // buys may spend in wei, and there are no destinations or priority fees.
+  // On BSC, tokenCaps lists the tokens the wallet may buy (amounts 0), lamportsCap is what the
+  // buys may spend in wei of BNB, or of bnbZEC under `pay`, and there are no destinations or
+  // priority fees.
   readonly chain: 'solana' | 'bsc'
+  readonly pay?: 'zec'
   readonly taskSequence: number
   readonly scene: TaskPeaTask['scene']
   readonly chainName: string
@@ -145,6 +154,8 @@ export interface TaskFundingApprovalData {
   readonly chainName: string
   readonly symbol: string
   readonly decimals: number
+  // Funding a BSC task that trades in bnbZEC: its addresses swap the BNB into it once it arrives.
+  readonly pay?: 'zec'
   // Total leaving Shield when funding; omitted when returning, since chain state decides it.
   readonly totalRaw?: string
   readonly spreadMs?: number
@@ -466,6 +477,7 @@ function publicFunding(
     ...(loop.unwindStartedAt !== undefined ? { returnStartedAt: loop.unwindStartedAt } : {}),
     symbol: loop.principal.symbol,
     decimals: loop.principal.decimals,
+    ...(loop.evmPay ? { pay: loop.evmPay } : {}),
     legs: Object.freeze(
       loop.legs.map(leg => {
         const principal = leg.deliveries.find(item => item.kind === 'principal')
@@ -505,6 +517,7 @@ function publicFunding(
             )
           ),
           ...(holdings.has(leg.legIndex) ? { holdings: holdings.get(leg.legIndex) } : {}),
+          ...(view.zecReady ? { zecReady: view.zecReady.includes(leg.legIndex) } : {}),
           unwind: leg.unwind.state,
           ...(leg.unwind.blockedReason ? { blockedReason: leg.unwind.blockedReason } : {}),
           returnedRaw: leg.unwind.deposits
@@ -686,7 +699,12 @@ export class WorkbenchDAppHandler {
   private async fundFromShield(params: unknown, origin: string, context: WorkbenchTaskContext) {
     const input = parseParams(params, 'noir_fundTaskFromShield params', record => {
       // totalLamports funds a Solana task; totalRaw funds either, in the native coin's base unit.
-      assertExactKeys(record, ['taskSequence'], ['totalLamports', 'totalRaw', 'spreadMs'], 'params')
+      assertExactKeys(
+        record,
+        ['taskSequence'],
+        ['totalLamports', 'totalRaw', 'spreadMs', 'pay'],
+        'params'
+      )
       if ((record.totalLamports === undefined) === (record.totalRaw === undefined)) {
         throw new Error('Give exactly one of totalLamports and totalRaw')
       }
@@ -701,13 +719,16 @@ export class WorkbenchDAppHandler {
         spreadMs:
           record.spreadMs === undefined
             ? 0
-            : readSafeInteger(record.spreadMs, 'spreadMs', MAX_SPREAD_MS)
+            : readSafeInteger(record.spreadMs, 'spreadMs', MAX_SPREAD_MS),
+        // A BSC task that trades in bnbZEC.
+        pay: record.pay === undefined ? undefined : readLiteral(record.pay, ['zec'] as const, 'pay')
       }
     })
     const funding = this.requireFunding()
     const task = await this.findTask(context.scope, input.taskSequence)
     const chain = taskChain(task)
     if (chain === 'bsc' && input.lamportsOnly) invalidParams('Fund a BSC task with totalRaw.')
+    if (chain !== 'bsc' && input.pay) invalidParams('Only a BSC task trades in ZEC.')
     if (chain === 'solana' && BigInt(input.totalRaw) > 10n ** 15n) {
       invalidParams('Invalid noir_fundTaskFromShield params.')
     }
@@ -729,7 +750,8 @@ export class WorkbenchDAppHandler {
           input.spreadMs > 0
             ? { mode: 'spread', windowMs: input.spreadMs }
             : { mode: 'immediate', windowMs: 0 },
-        slippageBps: FUNDING_SLIPPAGE_BPS
+        slippageBps: FUNDING_SLIPPAGE_BPS,
+        ...(input.pay ? { evmPay: input.pay } : {})
       })
       .catch((error: unknown) => {
         if (error instanceof TaskAddressesUsedError) {
@@ -746,6 +768,7 @@ export class WorkbenchDAppHandler {
       chainName: chain === 'bsc' ? BSC_CHAIN_NAME : context.solanaChainName,
       symbol: loop.principal.symbol,
       decimals: loop.principal.decimals,
+      ...(loop.evmPay ? { pay: loop.evmPay } : {}),
       totalRaw: loop.legs
         .reduce(
           (sum, leg) =>
@@ -796,7 +819,15 @@ export class WorkbenchDAppHandler {
       }
     })
     const funding = this.requireFunding()
-    const chain = taskChain(await this.findTask(context.scope, input.taskSequence))
+    const task = await this.findTask(context.scope, input.taskSequence)
+    const chain = taskChain(task)
+    // A grant counts what the task's buys spend, so it must name what they spend.
+    if (chain === 'bsc' && task.authorization?.evm) {
+      const loop = await funding.findTaskLoop(context.scope, input.taskSequence)
+      if (loop && loop.evmPay !== task.authorization.evm.pay) {
+        throw new Caip25ProviderError(4100, payMismatch(loop.evmPay))
+      }
+    }
     // Token addresses and amounts take the chain's own form: base58 and u64 on Solana, 0x hex
     // contracts and 18-decimal amounts on BSC.
     if (chain === 'bsc') {
@@ -1191,7 +1222,7 @@ export class WorkbenchDAppHandler {
         }
       } else {
         const bsc = readRecord(record.bsc, 'bsc')
-        assertExactKeys(bsc, ['tokens', 'weiCap'], [], 'bsc')
+        assertExactKeys(bsc, ['tokens', 'weiCap'], ['pay'], 'bsc')
         policy = { evm: parseTaskPeaEvmPolicy({ ...bsc, chainId: BSC_CHAIN_ID }) }
       }
       const durationMs = readSafeInteger(
@@ -1204,6 +1235,10 @@ export class WorkbenchDAppHandler {
     })
     const task = await this.findTask(context.scope, input.taskSequence)
     const family = 'evm' in input.policy ? 'evm' : 'solana'
+    if ('evm' in input.policy) {
+      const loop = await this.options.funding()?.findTaskLoop(context.scope, task.taskSequence)
+      if (loop && loop.evmPay !== input.policy.evm.pay) invalidParams(payMismatch(loop.evmPay))
+    }
     const legs = task.legs.filter(leg => leg.family === family && leg.state !== 'retired')
     if (legs.length === 0) {
       invalidParams(`The task has no ${family === 'evm' ? 'BSC' : 'Solana'} leg to authorize.`)
@@ -1223,6 +1258,7 @@ export class WorkbenchDAppHandler {
         ? {
             ...common,
             chain: 'bsc',
+            ...(input.policy.evm.pay ? { pay: input.policy.evm.pay } : {}),
             chainName: BSC_CHAIN_NAME,
             destinations: Object.freeze([]),
             lamportsCap: input.policy.evm.weiCap,

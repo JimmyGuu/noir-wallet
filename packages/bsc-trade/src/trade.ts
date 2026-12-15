@@ -1,13 +1,18 @@
-// BSC task legs trade four.meme tokens. The wallet builds every trade itself and runs it from the
-// leg on one pinned block before anything is signed: the minimum it signs bounds what actually
-// reaches the leg, after the token's own transfer tax, and a buy goes ahead only if selling the
-// tokens straight back works and returns most of the BNB.
+// BSC task legs trade meme tokens. The wallet builds every trade itself and runs it from the leg on
+// one pinned block before anything is signed: the minimum it signs bounds what actually reaches the
+// leg, after the token's own transfer tax, and a buy goes ahead only if selling the tokens straight
+// back works and returns most of what it spent.
 //
-// Tokens still on their bonding curve trade on four.meme: standard tokens through TokenManager2 or
-// its helper, tokens from the 4Gacha template through four.meme's 4Gacha trading contract. Tokens
-// that have graduated trade on PancakeSwap V2. A token is priced in BNB or in USDT; either way the
-// leg pays and is paid in BNB, swapping through USDT inside the same transaction. So a leg holds
-// BNB, the tokens it bought, and at most the USDT four.meme refunds from a curve buy.
+// Tokens still on their bonding curve trade where they launched: four.meme tokens through
+// TokenManager2 or its helper, tokens from four.meme's 4Gacha template through its 4Gacha trading
+// contract, and Flap tokens through Flap's Portal. Tokens that have graduated trade on PancakeSwap
+// V2 against what they are priced in.
+//
+// A task pays in BNB or in bnbZEC. A BNB task trades tokens priced in BNB or in USDT, paying and
+// being paid in BNB and swapping through USDT inside the same transaction, so its legs hold BNB, the
+// tokens they bought, and at most the USDT four.meme refunds from a curve buy. A ZEC task trades Flap
+// tokens priced in ZEC: its legs swap their BNB into bnbZEC on PancakeSwap V3 once funded, keeping
+// enough BNB for gas, pay and are paid in bnbZEC, and swap it back to BNB before they return.
 
 import {
   decodeAbiParameters,
@@ -29,8 +34,32 @@ export const FOUR_MEME_BSC = Object.freeze({
   pancakeFactory: '0xca143ce32fe78f1f7019d7d551a6402fc5350c73',
   wbnb: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
   // BSC-USD: the one token besides BNB that the wallet trades four.meme tokens priced in.
-  usdt: '0x55d398326f99059ff775485246999027b3197955'
+  usdt: '0x55d398326f99059ff775485246999027b3197955',
+  // Binance-Peg Zcash (bnbZEC), 18 decimals: what a ZEC task pays with.
+  zec: '0x1ba42e5193dfa8b03d15dd1b86a3113bbbef8eeb',
+  // Flap's Portal, which trades Flap tokens on their curve.
+  flapPortal: '0xe2ce6ab80874fa9fa2aae65d277dd6b8e65c9de0',
+  // PancakeSwap V3's SwapRouter and QuoterV2, where a ZEC task's legs swap BNB and bnbZEC.
+  pancakeV3Router: '0x1b81d678ffb9c0263b24a97847620c99d213eb14',
+  pancakeV3Quoter: '0xb048bbc1ee6b733fffcfb9e9cef7375518e25997'
 })
+
+// The BNB/bnbZEC pool on PancakeSwap V3 with by far the most liquidity: 0.25%.
+const ZEC_POOL_FEE = 2_500
+// Gas a ZEC task's leg spends at the end swapping bnbZEC back to BNB: an approval and the swap.
+const ZEC_RETURN_GAS = 300_000n
+// A bnbZEC balance below this is not worth swapping back to BNB and stays behind.
+export const EVM_ZEC_RESIDUE_MIN = 10n ** 12n
+// Flap tokens whose extension still trades through the Portal's swapExactInput: none, and two
+// that only add launch options.
+const FLAP_EXTENSIONS: ReadonlySet<string> = new Set([
+  `0x${'0'.repeat(64)}`,
+  '0xc87a159bf445e83477134d6374216c321695c2f3e23ee3351c8d3df6ec740253',
+  '0x9c312f81d9a1b68ba5472ca93c5447d57f897fbf4a8c468b315a67fe8016d1ab'
+])
+// Flap's token status: trading on its curve, and graduated to PancakeSwap.
+const FLAP_TRADING = 1
+const FLAP_GRADUATED = 4
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 // TokenManager2 reverts trades whose amounts are not whole multiples of 1 gwei.
@@ -78,7 +107,16 @@ const abi = parseAbi([
   'function balanceOf(address owner) view returns (uint256)',
   'function allowance(address owner, address spender) view returns (uint256)',
   'function approve(address spender, uint256 amount) returns (bool)',
-  'function decimals() view returns (uint8)'
+  'function decimals() view returns (uint8)',
+  'function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
+  'function getTokenV8Safe(address token) view returns ((uint8 status, uint256 reserve, uint256 circulatingSupply, uint256 price, uint8 tokenVersion, uint256 r, uint256 h, uint256 k, uint256 dexSupplyThresh, address quoteTokenAddress, bool nativeToQuoteSwapEnabled, bytes32 extensionID, uint256 buyTaxRate, uint256 sellTaxRate, address pool, uint256 progress, uint8 lpFeeProfile, uint8 dexId))',
+  'function nftGate(address token) view returns (address)',
+  'function quoteExactInput((address inputToken, address outputToken, uint256 inputAmount) params) returns (uint256)',
+  'function swapExactInput((address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, bytes permitData) params) payable returns (uint256)',
+  'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)',
+  'function unwrapWETH9(uint256 amountMinimum, address recipient) payable',
+  'function multicall(bytes[] data) payable returns (bytes[] results)',
+  'function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)'
 ])
 
 // 4Gacha's buy that takes BNB along, buy(address,uint256,uint256,uint256,bytes) by its arguments;
@@ -141,7 +179,10 @@ export interface EvmCallPort {
   ): Promise<readonly (readonly EvmSimulatedCall[])[]>
 }
 
-export type EvmTradeRoute = 'four.meme' | 'pancakeswap-v2'
+export type EvmTradeRoute = 'four.meme' | 'flap' | 'pancakeswap-v2' | 'pancakeswap-v3'
+
+/** What a task's buys spend and its sales bring back: BNB, or bnbZEC on a ZEC task. */
+export type EvmPayAsset = 'bnb' | 'zec'
 
 export interface EvmCallPlan {
   readonly to: string
@@ -153,22 +194,24 @@ export interface EvmTradePlan extends EvmCallPlan {
   readonly route: EvmTradeRoute
   readonly side: 'buy' | 'sell'
   readonly token: string
-  // What the leg spends: wei for a buy, token units for a sell, rounded to what the route takes.
+  // What the leg spends, rounded to what the route takes: the pay asset's smallest unit for a buy,
+  // token units for a sell.
   readonly amountIn: string
-  // What reached the leg when the trade ran in simulation: tokens for a buy, wei for a sale.
+  // What reached the leg when the trade ran in simulation: tokens for a buy, the pay asset for a
+  // sale.
   readonly outAmount: string
   readonly minAmountOut: string
-  // The contract a sell needs an allowance for.
+  // The contract the leg must let take what it spends: the token on a sale, bnbZEC on a ZEC buy.
   readonly spender: string | null
   // A buy: the gas the leg's approval and sale of these tokens used in simulation.
   readonly saleGas?: string
   // The gas this trade used in simulation; absent when the node could not simulate it.
   readonly gasUsed?: string
-  // A sale: what the leg lets `spender` take, read at the head while the sale was planned, since
-  // an approval that just landed may be newer than the block the plan reads.
+  // What the leg lets `spender` take, read at the head while the trade was planned, since an
+  // approval that just landed may be newer than the block the plan reads.
   readonly allowance?: string
   // A buy: the gas limit for this exact call from the leg, estimated at the head while the sale
-  // back was simulated.
+  // back was simulated; absent when the leg must approve first.
   readonly gasLimit?: string
 }
 
@@ -179,6 +222,9 @@ export type EvmTradeInput = Readonly<{
   amountIn: string
   slippageBps: number
   nowMs: number
+  // What a buy spends: BNB unless the task pays in bnbZEC. A sale is paid in what the token is
+  // priced in.
+  pay?: EvmPayAsset
 }>
 
 function hex(value: string): Hex {
@@ -226,14 +272,15 @@ export function normalizeEvmToken(token: string): string {
 // ---- Where a token trades ----------------------------------------------------------------------
 
 export interface TokenVenue {
-  readonly route: EvmTradeRoute
+  readonly route: 'four.meme' | 'flap' | 'pancakeswap-v2'
   // Whose contract trades the token while it is on its curve.
-  readonly curve: 'token-manager-2' | '4gacha'
-  // What four.meme prices the token in; the leg pays and is paid in BNB either way.
-  readonly quote: 'bnb' | 'usdt'
+  readonly curve: 'token-manager-2' | '4gacha' | 'flap'
+  // What the token is priced in. A BNB task pays BNB for tokens priced in BNB or USDT; a ZEC task
+  // pays bnbZEC for tokens priced in it.
+  readonly quote: 'bnb' | 'usdt' | 'zec'
 }
 
-const NOT_FOUR_MEME = 'This token is not a four.meme token'
+const NOT_SUPPORTED = 'The wallet trades four.meme and Flap tokens only'
 const UNSUPPORTED_QUOTE = 'Only four.meme tokens priced in BNB or USDT are supported'
 
 async function readTokenVenue(
@@ -245,11 +292,17 @@ async function readTokenVenue(
   try {
     info = await read(port, FOUR_MEME_BSC.helper3, 'getTokenInfo', [token], block)
   } catch {
-    // The helper refuses contracts it does not know, which 4Gacha may still trade.
+    // The helper refuses contracts it does not know, which 4Gacha or Flap may still trade.
   }
   // The helper answers zeros for a token its curve never launched, 4Gacha's among them.
   if (!info || info[0] === 0n || info[1].toLowerCase() === ZERO_ADDRESS) {
-    return readGachaVenue(port, token, block)
+    const [gacha, flap] = await Promise.all([
+      readGachaVenue(port, token, block),
+      readFlapVenue(port, token, block)
+    ])
+    const venue = gacha ?? flap
+    if (!venue) throw new EvmTradeRefusedError(NOT_SUPPORTED)
+    return venue
   }
   const [version, tokenManager, quote] = info
   if (version !== 2n || tokenManager.toLowerCase() !== FOUR_MEME_BSC.tokenManager2) {
@@ -281,11 +334,12 @@ function wordAddress(word: string | undefined): string {
   return `0x${(word ?? '').slice(24)}`.toLowerCase()
 }
 
+// Null when 4Gacha does not know the token.
 async function readGachaVenue(
   port: EvmCallPort,
   token: string,
   block?: bigint
-): Promise<TokenVenue> {
+): Promise<TokenVenue | null> {
   let record: readonly string[]
   try {
     record = abiWords(
@@ -296,17 +350,72 @@ async function readGachaVenue(
       )
     )
   } catch {
-    throw new EvmTradeRefusedError(NOT_FOUR_MEME)
+    return null
   }
-  if (record.length < 10 || wordAddress(record[3]) !== token) {
-    throw new EvmTradeRefusedError(NOT_FOUR_MEME)
-  }
+  if (record.length < 10 || wordAddress(record[3]) !== token) return null
   const quote = wordAddress(record[9])
   const priced = quote === FOUR_MEME_BSC.wbnb ? 'bnb' : quote === FOUR_MEME_BSC.usdt ? 'usdt' : null
   if (!priced) throw new EvmTradeRefusedError(UNSUPPORTED_QUOTE)
   // 4Gacha's record does not tell a graduated token apart; its liquidity in PancakeSwap V2 does.
   const graduated = await hasPancakeLiquidity(port, token, quote, block)
   return { curve: '4gacha', quote: priced, route: graduated ? 'pancakeswap-v2' : 'four.meme' }
+}
+
+type FlapTokenState = Readonly<{
+  status: number
+  quoteTokenAddress: string
+  extensionID: string
+}>
+
+// Null when Flap's Portal does not know the token.
+async function readFlapVenue(
+  port: EvmCallPort,
+  token: string,
+  block?: bigint
+): Promise<TokenVenue | null> {
+  let state: FlapTokenState
+  try {
+    state = await read<FlapTokenState>(
+      port,
+      FOUR_MEME_BSC.flapPortal,
+      'getTokenV8Safe',
+      [token],
+      block
+    )
+  } catch {
+    return null
+  }
+  if (state.status === 0) return null
+  const quote = state.quoteTokenAddress.toLowerCase()
+  const priced = quote === ZERO_ADDRESS ? 'bnb' : quote === FOUR_MEME_BSC.zec ? 'zec' : null
+  if (!priced) {
+    throw new EvmTradeRefusedError('Only Flap tokens priced in BNB or ZEC are supported')
+  }
+  // Flap's migrator pairs a graduated token with what it is priced in on PancakeSwap V2.
+  if (state.status === FLAP_GRADUATED) {
+    return { curve: 'flap', quote: priced, route: 'pancakeswap-v2' }
+  }
+  if (state.status !== FLAP_TRADING) {
+    throw new EvmTradeRefusedError('This Flap token is not trading')
+  }
+  if (!FLAP_EXTENSIONS.has(state.extensionID.toLowerCase())) {
+    throw new EvmTradeRefusedError('This Flap token uses an extension the wallet does not support')
+  }
+  const gate = await read<string>(port, FOUR_MEME_BSC.flapPortal, 'nftGate', [token], block)
+  if (gate.toLowerCase() !== ZERO_ADDRESS) {
+    throw new EvmTradeRefusedError('This Flap token sells only to holders of its NFT')
+  }
+  return { curve: 'flap', quote: priced, route: 'flap' }
+}
+
+/** A task trades only tokens priced in what it pays with. */
+function assertPays(venue: TokenVenue, pay: EvmPayAsset): void {
+  if (pay === 'zec' && venue.quote !== 'zec') {
+    throw new EvmTradeRefusedError('A ZEC task trades only tokens priced in ZEC')
+  }
+  if (pay === 'bnb' && venue.quote === 'zec') {
+    throw new EvmTradeRefusedError('This token is priced in ZEC; trade it from a ZEC task')
+  }
 }
 
 async function hasPancakeLiquidity(
@@ -359,18 +468,58 @@ interface TradeCall {
   readonly route: EvmTradeRoute
   readonly to: string
   readonly value: bigint
-  // What the leg spends: wei for a buy, token units for a sale, rounded to what the route takes.
+  // What the leg spends, rounded to what the route takes: the pay asset for a buy, the token for a
+  // sale.
   readonly amountIn: bigint
-  // A sale: the contract the token must be approved for.
+  // The contract what the leg spends must be approved for: the token on a sale, bnbZEC on a ZEC
+  // buy.
   readonly spender: string | null
   // The calldata with the minimum the leg must receive.
   readonly data: (minimum: bigint) => Hex
 }
 
-type TradeTarget = Readonly<{ token: string; leg: string; amountIn: bigint; nowMs: number }>
+type TradeTarget = Readonly<{
+  token: string
+  leg: string
+  amountIn: bigint
+  nowMs: number
+  pay: EvmPayAsset
+}>
 
-function pancakePath(venue: TokenVenue, from: string, to: string): Hex[] {
-  return [from, ...(venue.quote === 'usdt' ? [FOUR_MEME_BSC.usdt] : []), to] as Hex[]
+// What a leg pays into PancakeSwap and is paid out of it: WBNB, whose router wraps and unwraps
+// BNB, or bnbZEC.
+function pancakePaySide(venue: TokenVenue): string {
+  return venue.quote === 'zec' ? FOUR_MEME_BSC.zec : FOUR_MEME_BSC.wbnb
+}
+
+function pancakeBuyPath(venue: TokenVenue, token: string): Hex[] {
+  const through = venue.quote === 'usdt' ? [FOUR_MEME_BSC.usdt] : []
+  return [pancakePaySide(venue), ...through, token] as Hex[]
+}
+
+function pancakeSalePath(venue: TokenVenue, token: string): Hex[] {
+  return [...pancakeBuyPath(venue, token)].reverse()
+}
+
+function flapSwapData(input: string, output: string, amountIn: bigint, minimum: bigint): Hex {
+  return encodeFunctionData({
+    abi,
+    functionName: 'swapExactInput',
+    args: [
+      {
+        inputToken: input as Hex,
+        outputToken: output as Hex,
+        inputAmount: amountIn,
+        minOutputAmount: minimum,
+        permitData: '0x'
+      }
+    ]
+  })
+}
+
+// What a Flap token's Portal trade pays with or pays out: the zero address for BNB, else bnbZEC.
+function flapPayToken(venue: TokenVenue): string {
+  return venue.quote === 'zec' ? FOUR_MEME_BSC.zec : ZERO_ADDRESS
 }
 
 function gachaBuyData(token: string, funds: bigint, minimum: bigint): Hex {
@@ -391,8 +540,36 @@ async function buyCall(
 ): Promise<TradeCall> {
   const { token, leg, amountIn } = target
   if (amountIn === 0n) throw new EvmTradeRefusedError('Amount is too small to trade')
+  if (venue.route === 'pancakeswap-v2' && venue.quote === 'zec') {
+    const path = pancakeBuyPath(venue, token)
+    const deadline = swapDeadline(target.nowMs)
+    return {
+      route: venue.route,
+      to: FOUR_MEME_BSC.pancakeRouter,
+      value: 0n,
+      amountIn,
+      spender: FOUR_MEME_BSC.pancakeRouter,
+      data: minimum =>
+        encodeFunctionData({
+          abi,
+          functionName: 'swapExactTokensForTokensSupportingFeeOnTransferTokens',
+          args: [amountIn, minimum, path, leg as Hex, deadline]
+        })
+    }
+  }
+  if (venue.route === 'flap') {
+    const zec = venue.quote === 'zec'
+    return {
+      route: 'flap',
+      to: FOUR_MEME_BSC.flapPortal,
+      value: zec ? 0n : amountIn,
+      amountIn,
+      spender: zec ? FOUR_MEME_BSC.flapPortal : null,
+      data: minimum => flapSwapData(flapPayToken(venue), token, amountIn, minimum)
+    }
+  }
   if (venue.route === 'pancakeswap-v2') {
-    const path = pancakePath(venue, FOUR_MEME_BSC.wbnb, token)
+    const path = pancakeBuyPath(venue, token)
     const deadline = swapDeadline(target.nowMs)
     return {
       route: venue.route,
@@ -493,9 +670,38 @@ async function buyCall(
 function saleCall(venue: TokenVenue, target: TradeTarget): TradeCall {
   const { token, leg } = target
   if (target.amountIn === 0n) throw new EvmTradeRefusedError('Amount is too small to trade')
+  if (venue.route === 'pancakeswap-v2' && venue.quote === 'zec') {
+    const { amountIn } = target
+    const path = pancakeSalePath(venue, token)
+    const deadline = swapDeadline(target.nowMs)
+    return {
+      route: venue.route,
+      to: FOUR_MEME_BSC.pancakeRouter,
+      value: 0n,
+      amountIn,
+      spender: FOUR_MEME_BSC.pancakeRouter,
+      data: minimum =>
+        encodeFunctionData({
+          abi,
+          functionName: 'swapExactTokensForTokensSupportingFeeOnTransferTokens',
+          args: [amountIn, minimum, path, leg as Hex, deadline]
+        })
+    }
+  }
+  if (venue.route === 'flap') {
+    const { amountIn } = target
+    return {
+      route: 'flap',
+      to: FOUR_MEME_BSC.flapPortal,
+      value: 0n,
+      amountIn,
+      spender: FOUR_MEME_BSC.flapPortal,
+      data: minimum => flapSwapData(token, flapPayToken(venue), amountIn, minimum)
+    }
+  }
   if (venue.route === 'pancakeswap-v2') {
     const { amountIn } = target
-    const path = pancakePath(venue, token, FOUR_MEME_BSC.wbnb)
+    const path = pancakeSalePath(venue, token)
     const deadline = swapDeadline(target.nowMs)
     return {
       route: venue.route,
@@ -573,14 +779,17 @@ async function quoteSale(
   block: bigint
 ): Promise<{ readonly out: bigint | null; readonly minimum?: (slippageBps: number) => bigint }> {
   if (venue.route === 'pancakeswap-v2') {
-    return {
-      out: await quotePancake(
-        port,
-        call.amountIn,
-        pancakePath(venue, token, FOUR_MEME_BSC.wbnb),
-        block
-      )
-    }
+    return { out: await quotePancake(port, call.amountIn, pancakeSalePath(venue, token), block) }
+  }
+  if (venue.route === 'flap') {
+    const out = await read<bigint>(
+      port,
+      FOUR_MEME_BSC.flapPortal,
+      'quoteExactInput',
+      [{ inputToken: token, outputToken: flapPayToken(venue), inputAmount: call.amountIn }],
+      block
+    )
+    return { out }
   }
   // 4Gacha quotes nothing.
   if (venue.curve === '4gacha') return { out: null }
@@ -688,11 +897,12 @@ export async function planEvmTrade(
   input: EvmTradeInput,
   venues?: TokenVenueCache
 ): Promise<EvmTradePlan> {
-  const target = {
+  const target: TradeTarget = {
     token: normalizeEvmToken(input.token),
     leg: input.leg.toLowerCase(),
     amountIn: BigInt(input.amountIn),
-    nowMs: input.nowMs
+    nowMs: input.nowMs,
+    pay: input.pay ?? 'bnb'
   }
   const load = () => readTokenVenue(port, target.token)
   // Every read and simulation of one plan sees the same block, so they agree with each other. A
@@ -703,10 +913,16 @@ export async function planEvmTrade(
     venues ? venues.read(target.token, load) : load().then(venue => ({ venue, reused: false }))
   ])
   const block = head - PINNED_BLOCK_LAG
-  const plan = (venue: TokenVenue) =>
-    input.side === 'buy'
-      ? planBuy(port, venue, target, input.slippageBps, block)
-      : planSale(port, venue, target, input.slippageBps, block)
+  const plan = (venue: TokenVenue) => {
+    if (input.side === 'buy') {
+      assertPays(venue, target.pay)
+      return planBuy(port, venue, target, input.slippageBps, block)
+    }
+    // A sale is paid in what the token is priced in, whatever the task pays with: a ZEC task's
+    // return then swaps the bnbZEC back to BNB.
+    const pay: EvmPayAsset = venue.quote === 'zec' ? 'zec' : 'bnb'
+    return planSale(port, venue, { ...target, pay }, input.slippageBps, block)
+  }
   try {
     return await plan(known.venue)
   } catch (error) {
@@ -719,6 +935,40 @@ export async function planEvmTrade(
   }
 }
 
+/**
+ * Brackets calls with balance reads of the leg's tokens, so a simulation shows what they moved. A
+ * ZEC task's leg is paid in bnbZEC, which the reads include; a BNB task's leg is paid in BNB, which
+ * each call reports itself.
+ */
+function bracketed(
+  leg: string,
+  assets: readonly string[],
+  calls: readonly EvmCallPlan[]
+): Readonly<{
+  calls: readonly EvmCallPlan[]
+  read: (results: readonly EvmSimulatedCall[]) => Readonly<{
+    moved: readonly EvmSimulatedCall[]
+    change: (asset: string) => bigint
+  }>
+}> {
+  const reads = assets.map(asset => balanceCall(asset, leg))
+  return {
+    calls: [...reads, ...calls, ...reads],
+    read: results => {
+      const before = results.slice(0, reads.length)
+      const moved = results.slice(reads.length, reads.length + calls.length)
+      const after = results.slice(reads.length + calls.length)
+      return {
+        moved,
+        change: asset => {
+          const index = assets.indexOf(asset)
+          return readUint(after[index]) - readUint(before[index])
+        }
+      }
+    }
+  }
+}
+
 async function planBuy(
   port: EvmCallPort,
   venue: TokenVenue,
@@ -727,8 +977,16 @@ async function planBuy(
   block: bigint
 ): Promise<EvmTradePlan> {
   const { token, leg } = target
+  const zec = target.pay === 'zec'
   const call = await buyCall(port, venue, target, block)
   const buy = plannedCall(call, 0n)
+  // A ZEC buy needs the venue let take the leg's bnbZEC, read at the head alongside.
+  const allowing = call.spender
+    ? readEvmTokenAllowance(port, FOUR_MEME_BSC.zec, leg, call.spender)
+    : null
+  allowing?.catch(() => {})
+  // The simulation approves first, as the leg will have by the time the buy is sent.
+  const approved = call.spender ? [approveCall(FOUR_MEME_BSC.zec, call.spender)] : []
   // Without the node's simulation nothing bounds what a buy gets, so the wallet does not buy.
   const simulate = (blocks: readonly (readonly EvmCallPlan[])[]) =>
     port.simulate({ from: leg, block, blocks }).catch((error: unknown) => {
@@ -737,47 +995,55 @@ async function planBuy(
       }
       throw error
     })
-  // The buy alone: what reaches the leg after the token's own tax, and whether a curve near its
-  // end would refund part of it in USDT.
-  const [alone = []] = await simulate([
-    [
-      balanceCall(token, leg),
-      balanceCall(FOUR_MEME_BSC.usdt, leg),
-      buy,
-      balanceCall(token, leg),
-      balanceCall(FOUR_MEME_BSC.usdt, leg)
-    ]
-  ])
-  const bought = alone[2]
+  // The buy alone: what reaches the leg after the token's own tax, what it paid, and whether a
+  // curve near its end would refund part of it in USDT.
+  const measured = [token, FOUR_MEME_BSC.usdt, ...(zec ? [FOUR_MEME_BSC.zec] : [])]
+  const alone = bracketed(leg, measured, [buy])
+  const [results = []] = await simulate([[...approved, ...alone.calls]])
+  const { moved, change } = alone.read(results.slice(approved.length))
+  const bought = moved[0]
   if (!bought?.success) throw new EvmTradeRefusedError('The trade would fail on chain')
-  const received = readUint(alone[3]) - readUint(alone[0])
+  const received = change(token)
   if (received <= 0n) throw new EvmTradeRefusedError('This buy would get no tokens')
-  if (readUint(alone[4]) - readUint(alone[1]) >= EVM_USDT_RESIDUE_MIN) {
+  if (change(FOUR_MEME_BSC.usdt) >= EVM_USDT_RESIDUE_MIN) {
     throw new EvmTradeRefusedError('four.meme has less left on this curve than this buy; buy less')
   }
+  const spent = zec ? -change(FOUR_MEME_BSC.zec) : call.value - bought.nativeIn
   const minimum = withSlippage(received, slippageBps)
   const planned = plannedCall(call, minimum)
-  // The exact call is known now, so its estimate runs while the sale back is checked.
-  const estimating = estimateEvmGasLimit(port, leg, planned)
-  estimating.catch(() => {})
+  // The exact call is known now, so its estimate runs while the sale back is checked. A ZEC buy
+  // the leg has not yet approved would revert at the head, so its estimate waits for the approval.
+  const allowance = allowing ? await allowing : null
+  const estimating =
+    allowance === null || allowance >= call.amountIn
+      ? estimateEvmGasLimit(port, leg, planned)
+      : null
+  estimating?.catch(() => {})
   // Then everything straight back, a block later: the token must sell, and a round trip must not
   // cost more than fees and a modest tax.
   const sale = saleCall(venue, { ...target, amountIn: received })
-  const [, [approval, sold] = []] = await simulate([
-    [buy],
-    [approveCall(token, sale.spender!), plannedCall(sale, 0n)]
+  const back = bracketed(leg, zec ? [FOUR_MEME_BSC.zec] : [], [
+    approveCall(token, sale.spender!),
+    plannedCall(sale, 0n)
   ])
+  const [, backResults = []] = await simulate([[...approved, buy], back.calls])
+  const {
+    moved: [approval, sold],
+    change: backChange
+  } = back.read(backResults)
   if (!approval?.success || !sold?.success) {
     throw new EvmTradeRefusedError(
       'Selling this token right after buying it fails on chain, so the wallet does not buy it'
     )
   }
-  const spent = call.value - bought.nativeIn
-  if (sold.nativeIn * 100n < spent * MIN_ROUND_TRIP_PERCENT) {
+  const returned = zec ? backChange(FOUR_MEME_BSC.zec) : sold.nativeIn
+  if (returned * 100n < spent * MIN_ROUND_TRIP_PERCENT) {
     throw new EvmTradeRefusedError(
-      `Selling right after this buy would bring back only ${percent(sold.nativeIn, spent)}% of the BNB, so the wallet does not buy it`
+      `Selling right after this buy would bring back only ${percent(returned, spent)}% of the ${zec ? 'ZEC' : 'BNB'}, so the wallet does not buy it`
     )
   }
+  // A ZEC task's leg also swaps its bnbZEC back to BNB before it returns.
+  const saleGas = approval.gasUsed + sold.gasUsed + (zec ? ZEC_RETURN_GAS : 0n)
   return Object.freeze({
     route: call.route,
     side: 'buy',
@@ -785,10 +1051,11 @@ async function planBuy(
     amountIn: call.amountIn.toString(),
     outAmount: received.toString(),
     minAmountOut: minimum.toString(),
-    spender: null,
-    saleGas: (approval.gasUsed + sold.gasUsed).toString(),
+    spender: call.spender,
+    ...(allowance === null ? {} : { allowance: allowance.toString() }),
+    saleGas: saleGas.toString(),
     gasUsed: bought.gasUsed.toString(),
-    gasLimit: (await estimating).toString(),
+    ...(estimating ? { gasLimit: (await estimating).toString() } : {}),
     ...planned
   })
 }
@@ -801,6 +1068,7 @@ async function planSale(
   block: bigint
 ): Promise<EvmTradePlan> {
   const { token, leg } = target
+  const zec = target.pay === 'zec'
   const call = saleCall(venue, target)
   const tokenManagerSale =
     venue.route === 'four.meme' && venue.curve === 'token-manager-2' && venue.quote === 'bnb'
@@ -813,13 +1081,16 @@ async function planSale(
   let gasUsed: bigint | null = null
   try {
     // Approved first, as the leg will be by the time the sale itself is sent.
-    const [[, sold] = []] = await port.simulate({
+    const sale = bracketed(leg, zec ? [FOUR_MEME_BSC.zec] : [], [plannedCall(call, 0n)])
+    const [results = []] = await port.simulate({
       from: leg,
       block,
-      blocks: [[approveCall(token, call.spender!), plannedCall(call, 0n)]]
+      blocks: [[approveCall(token, call.spender!), ...sale.calls]]
     })
+    const { moved, change } = sale.read(results.slice(1))
+    const sold = moved[0]
     if (!sold?.success) throw new EvmTradeRefusedError('The trade would fail on chain')
-    received = sold.nativeIn
+    received = zec ? change(FOUR_MEME_BSC.zec) : sold.nativeIn
     gasUsed = sold.gasUsed
   } catch (error) {
     // A return must not stall on the node: the route's own quote prices the sale instead.
@@ -835,7 +1106,9 @@ async function planSale(
   if (outAmount === null) {
     throw new EvmTradeRefusedError('The BSC node could not check this sale; try again later')
   }
-  if (outAmount === 0n) throw new EvmTradeRefusedError('This sale would bring back no BNB')
+  if (outAmount === 0n) {
+    throw new EvmTradeRefusedError(`This sale would bring back no ${zec ? 'ZEC' : 'BNB'}`)
+  }
   const minimum = quoted?.minimum?.(slippageBps) ?? withSlippage(outAmount, slippageBps)
   return Object.freeze({
     route: call.route,
@@ -848,6 +1121,118 @@ async function planSale(
     allowance: (await allowing).toString(),
     ...(gasUsed === null ? {} : { gasUsed: gasUsed.toString() }),
     ...plannedCall(call, minimum)
+  })
+}
+
+// ---- BNB and bnbZEC ------------------------------------------------------------------------------
+
+type ZecSwapInput = Readonly<{ leg: string; amountIn: string; slippageBps: number; nowMs: number }>
+
+async function quoteZecPool(port: EvmCallPort, from: string, to: string, amountIn: bigint) {
+  let out: bigint
+  try {
+    ;[out] = await read<readonly [bigint, bigint, number, bigint]>(
+      port,
+      FOUR_MEME_BSC.pancakeV3Quoter,
+      'quoteExactInputSingle',
+      [{ tokenIn: from, tokenOut: to, amountIn, fee: ZEC_POOL_FEE, sqrtPriceLimitX96: 0n }]
+    )
+  } catch {
+    throw new EvmTradeRefusedError('PancakeSwap could not price this swap between BNB and ZEC')
+  }
+  if (out === 0n) throw new EvmTradeRefusedError('Amount is too small to swap')
+  return out
+}
+
+function zecPoolSwap(
+  from: string,
+  to: string,
+  recipient: string,
+  amountIn: bigint,
+  minimum: bigint,
+  nowMs: number
+): Hex {
+  return encodeFunctionData({
+    abi,
+    functionName: 'exactInputSingle',
+    args: [
+      {
+        tokenIn: from as Hex,
+        tokenOut: to as Hex,
+        fee: ZEC_POOL_FEE,
+        recipient: recipient as Hex,
+        deadline: swapDeadline(nowMs),
+        amountIn,
+        amountOutMinimum: minimum,
+        sqrtPriceLimitX96: 0n
+      }
+    ]
+  })
+}
+
+/** Swaps a ZEC task leg's BNB into bnbZEC on PancakeSwap V3, once its funding has arrived. */
+export async function planEvmZecPurchase(
+  port: EvmCallPort,
+  input: ZecSwapInput
+): Promise<EvmTradePlan> {
+  const amountIn = BigInt(input.amountIn)
+  if (amountIn === 0n) throw new EvmTradeRefusedError('Amount is too small to swap')
+  const leg = input.leg.toLowerCase()
+  const { wbnb, zec } = FOUR_MEME_BSC
+  const outAmount = await quoteZecPool(port, wbnb, zec, amountIn)
+  const minAmountOut = withSlippage(outAmount, input.slippageBps)
+  return Object.freeze({
+    route: 'pancakeswap-v3',
+    side: 'buy',
+    token: zec,
+    amountIn: amountIn.toString(),
+    outAmount: outAmount.toString(),
+    minAmountOut: minAmountOut.toString(),
+    spender: null,
+    to: FOUR_MEME_BSC.pancakeV3Router,
+    value: amountIn.toString(),
+    data: zecPoolSwap(wbnb, zec, leg, amountIn, minAmountOut, input.nowMs)
+  })
+}
+
+/**
+ * Swaps a ZEC task leg's bnbZEC back into BNB on PancakeSwap V3, for its return: the router keeps
+ * the WBNB it swaps to and unwraps it to the leg in the same transaction.
+ */
+export async function planEvmZecSale(
+  port: EvmCallPort,
+  input: ZecSwapInput
+): Promise<EvmTradePlan> {
+  const amountIn = BigInt(input.amountIn)
+  if (amountIn === 0n) throw new EvmTradeRefusedError('Amount is too small to swap')
+  const leg = input.leg.toLowerCase()
+  const { wbnb, zec, pancakeV3Router } = FOUR_MEME_BSC
+  const [outAmount, allowance] = await Promise.all([
+    quoteZecPool(port, zec, wbnb, amountIn),
+    readEvmTokenAllowance(port, zec, leg, pancakeV3Router)
+  ])
+  const minAmountOut = withSlippage(outAmount, input.slippageBps)
+  const unwrap = encodeFunctionData({
+    abi,
+    functionName: 'unwrapWETH9',
+    args: [minAmountOut, leg as Hex]
+  })
+  return Object.freeze({
+    route: 'pancakeswap-v3',
+    side: 'sell',
+    token: zec,
+    amountIn: amountIn.toString(),
+    outAmount: outAmount.toString(),
+    minAmountOut: minAmountOut.toString(),
+    spender: pancakeV3Router,
+    allowance: allowance.toString(),
+    to: pancakeV3Router,
+    value: '0',
+    data: encodeFunctionData({
+      abi,
+      functionName: 'multicall',
+      args: [[zecPoolSwap(zec, wbnb, pancakeV3Router, amountIn, minAmountOut, input.nowMs), unwrap]]
+    })
   })
 }
 
@@ -884,26 +1269,42 @@ export async function planEvmUsdtSale(
   })
 }
 
+// The contracts a leg may let take a token it bought, and those it may let take its bnbZEC.
+const TOKEN_SPENDERS: readonly string[] = [
+  FOUR_MEME_BSC.tokenManager2,
+  FOUR_MEME_BSC.gacha,
+  FOUR_MEME_BSC.pancakeRouter,
+  FOUR_MEME_BSC.flapPortal
+]
+/**
+ * What a ZEC task's leg approves for its bnbZEC once it has swapped into it, before it trades: the
+ * venues it buys on, and the pool it swaps back to BNB in on its return.
+ */
+export const EVM_ZEC_SPENDERS: readonly string[] = Object.freeze([
+  FOUR_MEME_BSC.flapPortal,
+  FOUR_MEME_BSC.pancakeRouter,
+  FOUR_MEME_BSC.pancakeV3Router
+])
+
 /**
  * A task leg is a one-time wallet holding only this task's tokens, so it lets the trading
  * contracts the wallet itself chose take any amount; each later sale then needs one transaction.
- * USDT only ever goes to PancakeSwap, to be sold back into BNB.
+ * USDT only ever goes to PancakeSwap V2, to be sold back into BNB. bnbZEC goes to Flap and
+ * PancakeSwap V2 to buy, and to PancakeSwap V3 to be swapped back into BNB.
  */
 export function planEvmApprove(token: string, spender: string): EvmCallPlan {
   const normalizedSpender = spender.toLowerCase()
-  if (
-    normalizedSpender !== FOUR_MEME_BSC.tokenManager2 &&
-    normalizedSpender !== FOUR_MEME_BSC.gacha &&
-    normalizedSpender !== FOUR_MEME_BSC.pancakeRouter
-  ) {
-    throw new Error('Task legs only approve four.meme and PancakeSwap')
-  }
-  const usdt = token.toLowerCase() === FOUR_MEME_BSC.usdt
-  if (usdt && normalizedSpender !== FOUR_MEME_BSC.pancakeRouter) {
-    throw new Error('Task legs only approve USDT for PancakeSwap')
-  }
+  const normalizedToken = token.toLowerCase()
+  const allowed =
+    normalizedToken === FOUR_MEME_BSC.usdt
+      ? normalizedSpender === FOUR_MEME_BSC.pancakeRouter
+      : normalizedToken === FOUR_MEME_BSC.zec
+        ? EVM_ZEC_SPENDERS.includes(normalizedSpender)
+        : TOKEN_SPENDERS.includes(normalizedSpender)
+  if (!allowed) throw new Error('Task legs only approve the trading contracts the wallet uses')
+  const paid = normalizedToken === FOUR_MEME_BSC.usdt || normalizedToken === FOUR_MEME_BSC.zec
   return Object.freeze({
-    to: usdt ? FOUR_MEME_BSC.usdt : normalizeEvmToken(token),
+    to: paid ? normalizedToken : normalizeEvmToken(token),
     value: '0',
     data: encodeFunctionData({
       abi,
@@ -963,6 +1364,76 @@ function isSellPath(path: readonly string[] | null): boolean {
   return path.length === 3 && isTradedToken(path[0]) && path[1] === FOUR_MEME_BSC.usdt
 }
 
+// bnbZEC to a token, or a token to bnbZEC.
+function isZecPath(path: readonly string[] | null): boolean {
+  if (!path || path.length !== 2) return false
+  const [from, to] = path
+  return (
+    (from === FOUR_MEME_BSC.zec && isTradedToken(to)) ||
+    (isTradedToken(from) && to === FOUR_MEME_BSC.zec)
+  )
+}
+
+type FlapSwap = Readonly<{
+  inputToken: string
+  outputToken: string
+  inputAmount: bigint
+  permitData: string
+}>
+
+// A Flap trade between a token and BNB or bnbZEC; only a BNB buy carries BNB, exactly its input.
+function isFlapSwap(value: bigint, swap: FlapSwap | undefined): boolean {
+  if (!swap || swap.permitData !== '0x') return false
+  const input = swap.inputToken.toLowerCase()
+  const output = swap.outputToken.toLowerCase()
+  const pays = (address: string) => address === ZERO_ADDRESS || address === FOUR_MEME_BSC.zec
+  if (pays(input) && isTradedToken(output)) {
+    return input === ZERO_ADDRESS ? value > 0n && value === swap.inputAmount : value === 0n
+  }
+  return isTradedToken(input) && pays(output) && value === 0n
+}
+
+type PoolSwap = Readonly<{
+  tokenIn: string
+  tokenOut: string
+  fee: number
+  recipient: string
+  amountIn: bigint
+  amountOutMinimum: bigint
+  sqrtPriceLimitX96: bigint
+}>
+
+function isZecPoolSwap(swap: PoolSwap | undefined, from: string, to: string, recipient: string) {
+  return (
+    swap !== undefined &&
+    sameAddress(swap.tokenIn, from) &&
+    sameAddress(swap.tokenOut, to) &&
+    swap.fee === ZEC_POOL_FEE &&
+    sameAddress(swap.recipient, recipient) &&
+    swap.sqrtPriceLimitX96 === 0n
+  )
+}
+
+// BNB into bnbZEC for the leg, or bnbZEC into WBNB the router then unwraps to the leg.
+function isZecPoolCall(value: bigint, leg: string, call: DecodedCall): boolean {
+  const { wbnb, zec, pancakeV3Router } = FOUR_MEME_BSC
+  if (call.functionName === 'exactInputSingle') {
+    const [swap] = call.args as [PoolSwap | undefined]
+    return isZecPoolSwap(swap, wbnb, zec, leg) && value > 0n && value === swap!.amountIn
+  }
+  if (call.functionName !== 'multicall' || value !== 0n) return false
+  const [inner] = call.args as [unknown]
+  if (!Array.isArray(inner) || inner.length !== 2) return false
+  const [swapCall, unwrapCall] = inner.map(item =>
+    typeof item === 'string' ? decodeCall(item) : null
+  )
+  if (swapCall?.functionName !== 'exactInputSingle') return false
+  if (unwrapCall?.functionName !== 'unwrapWETH9') return false
+  const [swap] = swapCall.args as [PoolSwap | undefined]
+  const [, recipient] = unwrapCall.args
+  return isZecPoolSwap(swap, zec, wbnb, pancakeV3Router) && sameAddress(recipient, leg)
+}
+
 function isPlannedCall(to: string, value: bigint, leg: string, call: DecodedCall): boolean {
   const { functionName, args } = call
   if (to === FOUR_MEME_BSC.tokenManager2) {
@@ -1012,6 +1483,11 @@ function isPlannedCall(to: string, value: bigint, leg: string, call: DecodedCall
     }
     return false
   }
+  // Flap's Portal trades for its caller too, and a permit could spend more than the call names.
+  if (to === FOUR_MEME_BSC.flapPortal) {
+    return functionName === 'swapExactInput' && isFlapSwap(value, args[0] as FlapSwap)
+  }
+  if (to === FOUR_MEME_BSC.pancakeV3Router) return isZecPoolCall(value, leg, call)
   if (to === FOUR_MEME_BSC.pancakeRouter) {
     if (functionName === 'swapExactETHForTokensSupportingFeeOnTransferTokens') {
       const [, path, recipient] = args
@@ -1021,25 +1497,28 @@ function isPlannedCall(to: string, value: bigint, leg: string, call: DecodedCall
       const [, , path, recipient] = args
       return value === 0n && sameAddress(recipient, leg) && isSellPath(addressList(path))
     }
+    if (functionName === 'swapExactTokensForTokensSupportingFeeOnTransferTokens') {
+      const [, , path, recipient] = args
+      return value === 0n && sameAddress(recipient, leg) && isZecPath(addressList(path))
+    }
     return false
   }
   if (functionName !== 'approve' || value !== 0n) return false
   const [spender] = args
-  if (to === FOUR_MEME_BSC.usdt) return sameAddress(spender, FOUR_MEME_BSC.pancakeRouter)
-  return (
-    isTradedToken(to) &&
-    (sameAddress(spender, FOUR_MEME_BSC.tokenManager2) ||
-      sameAddress(spender, FOUR_MEME_BSC.gacha) ||
-      sameAddress(spender, FOUR_MEME_BSC.pancakeRouter))
-  )
+  if (typeof spender !== 'string') return false
+  const normalizedSpender = spender.toLowerCase()
+  if (to === FOUR_MEME_BSC.usdt) return normalizedSpender === FOUR_MEME_BSC.pancakeRouter
+  if (to === FOUR_MEME_BSC.zec) return EVM_ZEC_SPENDERS.includes(normalizedSpender)
+  return isTradedToken(to) && TOKEN_SPENDERS.includes(normalizedSpender)
 }
 
 /**
  * The last check before a leg key signs a contract call, whoever planned it: the calldata must
  * decode to one of the calls this module builds. What a trade buys or returns goes only to the leg
- * itself, no third party takes a fee, a buy spends no more than the BNB it carries, and only
- * four.meme's TokenManager2 and 4Gacha contracts or PancakeSwap's router may be approved, USDT only
- * for the router.
+ * itself, no third party takes a fee, a buy spends no more than the BNB it carries, and a leg
+ * approves only the trading contracts the wallet uses: four.meme's TokenManager2 and 4Gacha, Flap's
+ * Portal and PancakeSwap's routers, USDT only for PancakeSwap V2 and bnbZEC only for Flap and
+ * PancakeSwap.
  */
 export function assertEvmTaskCall(call: EvmCallPlan, legAddress: string): void {
   const decoded = decodeCall(call.data)
@@ -1048,7 +1527,7 @@ export function assertEvmTaskCall(call: EvmCallPlan, legAddress: string): void {
     !/^[0-9]{1,78}$/.test(call.value) ||
     !isPlannedCall(call.to.toLowerCase(), BigInt(call.value), legAddress.toLowerCase(), decoded)
   ) {
-    throw new Error('Task addresses only sign the four.meme and PancakeSwap calls the wallet plans')
+    throw new Error('Task addresses only sign the trades and approvals the wallet plans')
   }
 }
 

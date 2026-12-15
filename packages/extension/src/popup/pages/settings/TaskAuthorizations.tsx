@@ -34,6 +34,11 @@ function formatNative(raw: string, chain: TaskAuthorizationSummary['chain']): st
   return formatTokenQuantity(formatBaseUnitDecimalAmount(raw, NATIVE[chain].decimals))
 }
 
+// What the buys spend: the chain's coin, or bnbZEC, which has as many decimals as BNB.
+function spendSymbol(authorization: TaskAuthorizationSummary): string {
+  return authorization.pay === 'zec' ? 'ZEC' : NATIVE[authorization.chain].symbol
+}
+
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-3">
@@ -90,11 +95,11 @@ function AuthorizationCard({
       </div>
       <dl className="space-y-2 border-t border-white/10 px-4 py-3 text-sm">
         <Row label="Time left">{formatTimeLeft(authorization.expiresAt - now)}</Row>
-        <Row label={`${NATIVE[authorization.chain].symbol} spent`}>
+        <Row label={`${spendSymbol(authorization)} spent`}>
           <span className="tabular-nums">
             {formatNative(authorization.lamportsSpent, authorization.chain)} of{' '}
             {formatNative(authorization.lamportsCap, authorization.chain)}{' '}
-            {NATIVE[authorization.chain].symbol}
+            {spendSymbol(authorization)}
           </span>
         </Row>
         {authorization.chain === 'bsc'
