@@ -445,21 +445,18 @@ test.describe('Multichain Worker runtime boundaries', () => {
       kdfParams: { memoryKib: 64 * 1024, iterations: 3, parallelism: 1 }
     }
     expect(parseRawEncryptedVault(strongerVault)).toEqual(strongerVault)
-    for (const kdfParams of [
-      { memoryKib: 64 * 1024, iterations: 2, parallelism: 1 },
-      { memoryKib: 19 * 1024, iterations: 3, parallelism: 1 },
-      { memoryKib: 64 * 1024, iterations: 3, parallelism: 2 }
-    ]) {
-      expect(() => parseRawEncryptedVault({ ...VAULT, kdfParams })).toThrow('KDF parameters')
-    }
     expect(() => parseRawEncryptedVault({ ...VAULT, salt: 'EREREREREREREREREREREQ==' })).toThrow()
     expect(() => parseRawEncryptedVault({ ...VAULT, nonce: 'AA'.repeat(24) })).toThrow()
-    expect(() =>
-      parseRawEncryptedVault({
-        ...VAULT,
-        kdfParams: { ...VAULT.kdfParams, iterations: 3 }
-      })
-    ).toThrow()
+    for (const kdfParams of [
+      { memoryKib: 19 * 1024, iterations: 3, parallelism: 1 },
+      { memoryKib: 64 * 1024, iterations: 2, parallelism: 1 },
+      { memoryKib: 64 * 1024, iterations: 3, parallelism: 2 },
+      { memoryKib: 19 * 1024, iterations: 2, parallelism: 2 }
+    ]) {
+      expect(() => parseRawEncryptedVault({ ...VAULT, kdfParams })).toThrow(
+        /KDF parameters do not match/
+      )
+    }
   })
 
   test('round-trips binary payloads through the Chrome JSON message codec', () => {
