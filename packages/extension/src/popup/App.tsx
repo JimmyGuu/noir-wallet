@@ -89,6 +89,11 @@ import { DeveloperSettings } from './pages/settings/DeveloperSettings'
 import { AddressBook } from './pages/settings/AddressBook'
 import { TermsOfUse } from './pages/settings/TermsOfUse'
 import { ViewSeedPhrase } from './pages/settings/ViewSeedPhrase'
+import { TaskAuthorizations } from './pages/settings/TaskAuthorizations'
+import { TaskFunding } from './pages/settings/TaskFunding'
+import { TaskWallets } from './pages/TaskWallets'
+import { taskWalletsEnabled } from './hooks/useTaskWallets'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { VotingRounds } from './pages/voting/VotingRounds'
 import { VotingRound } from './pages/voting/VotingRound'
 import { Update } from './pages/Update'
@@ -117,6 +122,10 @@ const multichainSendEnabled =
   resolveSolanaFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled ||
   resolveNearFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled
 const evmNetworkSettingsEnabled = resolveEvmFeatureRuntimePolicy(
+  __ENABLED_CHAIN_FEATURE_FLAGS__
+).newOperationsEnabled
+// Task authorizations only cover Solana task addresses.
+const taskAuthorizationsEnabled = resolveSolanaFeatureRuntimePolicy(
   __ENABLED_CHAIN_FEATURE_FLAGS__
 ).newOperationsEnabled
 
@@ -266,6 +275,24 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
         element={evmNetworkSettingsEnabled ? <ManageTokens /> : <Settings />}
       />
       <Route path="/security-privacy" element={<SecurityPrivacy />} />
+      <Route
+        path="/task-authorizations"
+        element={taskAuthorizationsEnabled ? <TaskAuthorizations /> : <Settings />}
+      />
+      <Route
+        path="/task-funding"
+        element={
+          taskAuthorizationsEnabled && DEFAULT_NETWORK === 'mainnet' ? (
+            <TaskFunding />
+          ) : (
+            <Settings />
+          )
+        }
+      />
+      <Route
+        path="/task-wallets"
+        element={taskWalletsEnabled ? <TaskWallets /> : <Navigate replace to="/" />}
+      />
       <Route path="/zero-indexer-nodes" element={<ZeroIndexerNodes />} />
       <Route path="/developer-settings" element={<DeveloperSettings />} />
       <Route path="/address-book" element={<AddressBook />} />
