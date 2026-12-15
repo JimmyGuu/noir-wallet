@@ -11,21 +11,17 @@ import {
 const { version, description } = packageJson
 
 const extensionVersion = version.split('-')[0]
-const isTestnet = process.env.NETWORK_MODE === 'testnet'
 const developmentExtensionKey = resolveDevelopmentExtensionKey(process.env)
 const earlyEvmProviderEnabled = parseEnabledChainFeatureFlags(
   process.env.ENABLED_CHAIN_FEATURE_FLAGS,
   ALL_CHAIN_FEATURE_FLAGS
 ).includes(EVM_CHAIN_FEATURE_FLAG)
 
-export default defineManifest(async env => ({
+export default defineManifest(() => ({
   manifest_version: 3,
   ...(developmentExtensionKey ? { key: developmentExtensionKey } : {}),
-  name: isTestnet
-    ? '[Testnet] Noir Wallet'
-    : env.mode === 'staging'
-      ? '[Staging] Noir Wallet'
-      : 'Noir Wallet',
+  name: 'Noir Wallet: Zcash & Multichain Crypto Wallet',
+  short_name: 'Noir Wallet',
   version: extensionVersion,
   ...(version !== extensionVersion ? { version_name: version } : {}),
   description,
