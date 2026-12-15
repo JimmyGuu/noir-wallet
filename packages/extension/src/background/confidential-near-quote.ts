@@ -1,6 +1,7 @@
 import { isAddress } from 'viem'
 import { nearConfidentialPortfolioAssetId } from '@/core/chains/near/near-portfolio-assets'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
+import type { OneClickViewer } from '@/core/services/near-intents/one-click-order'
 
 export const NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID = 'nep141:wrap.near'
 export const NEAR_CONFIDENTIAL_CHAIN_ASSET_ID = 'near:mainnet/slip44:397'
@@ -43,6 +44,8 @@ export function normalizeNearConfidentialQuote<
     readonly originAsset: string
     readonly recipient: string
     readonly refundTo?: string
+    readonly settlement?: string
+    readonly viewer?: OneClickViewer | null
     readonly recipientType: 'CONFIDENTIAL_INTENTS' | 'DESTINATION_CHAIN'
     readonly refundType: 'ORIGIN_CHAIN' | 'CONFIDENTIAL_INTENTS'
   }
@@ -59,6 +62,13 @@ export function normalizeNearConfidentialQuote<
     input.recipientType === 'DESTINATION_CHAIN'
   ) {
     const accountId = canonicalNearAccount(recipient)
+    if (
+      input.settlement === 'private-withdrawal' &&
+      input.viewer?.chainFamily === 'near' &&
+      accountId !== input.viewer.walletAddress
+    ) {
+      throw new Error('Confidential quote route is invalid')
+    }
     if (accountId) refundTo = accountId
   }
   if (recipient === input.recipient && refundTo === input.refundTo) return input

@@ -859,19 +859,26 @@ export class ConfidentialFundingApi {
       readonly refundType: 'ORIGIN_CHAIN' | 'CONFIDENTIAL_INTENTS'
       readonly recipientType: 'CONFIDENTIAL_INTENTS' | 'DESTINATION_CHAIN'
       readonly slippageBps: number
-      readonly settlement?: 'cluster' | 'onchain-transfer' | 'private-withdrawal'
     } & (
-      | { readonly dry: true; readonly viewer?: never }
       | {
-          readonly dry: false
+          readonly settlement: 'private-withdrawal'
           readonly refundType: 'CONFIDENTIAL_INTENTS'
-          readonly viewer?: OneClickViewer | null
+          readonly dry: boolean
+          readonly viewer: OneClickViewer
         }
-      | {
-          readonly dry: false
-          readonly refundType: 'ORIGIN_CHAIN'
-          readonly viewer: OneClickViewer | null
-        }
+      | ({ readonly settlement?: 'cluster' | 'onchain-transfer' } & (
+          | { readonly dry: true; readonly viewer?: never }
+          | {
+              readonly dry: false
+              readonly refundType: 'CONFIDENTIAL_INTENTS'
+              readonly viewer?: OneClickViewer | null
+            }
+          | {
+              readonly dry: false
+              readonly refundType: 'ORIGIN_CHAIN'
+              readonly viewer: OneClickViewer | null
+            }
+        ))
     ),
     signal?: AbortSignal
   ): Promise<ConfidentialQuote> {
@@ -894,8 +901,8 @@ export class ConfidentialFundingApi {
       input.refundType === 'CONFIDENTIAL_INTENTS' &&
       input.recipientType === 'DESTINATION_CHAIN' &&
       input.refundTo === undefined &&
-      isAddress(input.signerId) &&
-      !/^0x0{40}$/i.test(input.signerId)
+      Boolean(input.signerId) &&
+      input.viewer?.walletAddress === input.signerId
     const isInternalSwap =
       input.depositType === 'CONFIDENTIAL_INTENTS' &&
       input.refundType === 'CONFIDENTIAL_INTENTS' &&

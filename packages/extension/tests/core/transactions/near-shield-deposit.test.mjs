@@ -1437,7 +1437,9 @@ test('Shield login keeps a NEAR principal off the legacy EVM session', async () 
     assetMappings: []
   })
 
-  await expect(coordinator.resolveShieldAccountAddress(scope)).resolves.toBe(nearAccount)
+  const nearViewer = { chainFamily: 'near', walletAddress: nearAccount }
+  const evmViewer = { chainFamily: 'evm', walletAddress: lowercaseRecipient, signingMode: 'public' }
+  await expect(coordinator.resolveShieldAccountViewer(scope)).resolves.toEqual(nearViewer)
   expect(chains).toEqual(['near:mainnet'])
   await expect(
     coordinator.refreshBalances({ network: 'mainnet', ...scope }, false)
@@ -1446,17 +1448,17 @@ test('Shield login keeps a NEAR principal off the legacy EVM session', async () 
 
   loginKind = 'near'
   chains.length = 0
-  await expect(coordinator.resolveShieldAccountAddress(scope)).resolves.toBe(nearAccount)
+  await expect(coordinator.resolveShieldAccountViewer(scope)).resolves.toEqual(nearViewer)
   expect(chains).toEqual(['near:mainnet'])
 
   loginKind = 'evm'
   chains.length = 0
-  await expect(coordinator.resolveShieldAccountAddress(scope)).resolves.toBe(lowercaseRecipient)
+  await expect(coordinator.resolveShieldAccountViewer(scope)).resolves.toEqual(evmViewer)
   expect(chains).toEqual([evmChainId])
 
   loginKind = null
   chains.length = 0
-  await expect(coordinator.resolveShieldAccountAddress(scope)).resolves.toBe(lowercaseRecipient)
+  await expect(coordinator.resolveShieldAccountViewer(scope)).resolves.toEqual(evmViewer)
   expect(chains).toEqual([evmChainId])
 })
 

@@ -43,7 +43,7 @@ import { ConfidentialFundingApi } from '@/services/confidential/confidential-fun
 import { queryOneClickOrderStatus, resolveZcashOneClickViewer } from './one-click-status'
 import {
   PublicConfidentialTransfer,
-  type ResolvePrivateWithdrawRefundAddress
+  type ResolvePrivateWithdrawViewer
 } from './public-confidential-transfer'
 
 export async function readRheaZcashTransferDeadline(
@@ -491,7 +491,7 @@ export async function recoverRheaWithdrawActivity(
 let service: RheaSwapService | null | undefined
 
 export function createBackgroundRheaSwapService(
-  resolvePrivateWithdrawRefundAddress?: ResolvePrivateWithdrawRefundAddress
+  resolvePrivateWithdrawViewer?: ResolvePrivateWithdrawViewer
 ): RheaSwapService | null {
   if (service !== undefined) return service
   const accessTokens = getRheaAccessTokens()
@@ -511,7 +511,7 @@ export function createBackgroundRheaSwapService(
             queryOneClickOrderStatus,
             undefined,
             resolveZcashOneClickViewer,
-            resolvePrivateWithdrawRefundAddress
+            resolvePrivateWithdrawViewer
           )
         }
       : {})

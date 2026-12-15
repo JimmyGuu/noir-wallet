@@ -56,9 +56,9 @@ import type { queryOneClickOrderStatus, resolveZcashOneClickViewer } from './one
 import { loadConfidentialViewerChoice } from './confidential-viewer-choice'
 
 const ROUTER = 'nearintents'
-export type ResolvePrivateWithdrawRefundAddress = (
+export type ResolvePrivateWithdrawViewer = (
   scope: Pick<PublicConfidentialBuildScope, 'walletId' | 'accountId'>
-) => Promise<string>
+) => Promise<OneClickViewer>
 
 function nearDepositContractId(address: string): string {
   if (address === 'near' || address === 'native' || address === WRAP_NEAR_CONTRACT_ID) {
@@ -166,7 +166,7 @@ export class PublicConfidentialTransfer {
     private readonly getTokens: () => Promise<readonly SwapToken[]> = () =>
       backgroundSwapTokenCatalog.refresh().catch(() => []),
     private readonly resolveZcashViewer?: typeof resolveZcashOneClickViewer,
-    private readonly resolvePrivateWithdrawRefundAddress?: ResolvePrivateWithdrawRefundAddress
+    private readonly resolvePrivateWithdrawViewer?: ResolvePrivateWithdrawViewer
   ) {}
 
   async quote(
@@ -376,25 +376,22 @@ export class PublicConfidentialTransfer {
       slippageBps: request.slippageBps
     } as const
     if (scope && isPrivateWithdrawPurpose(scope.purpose)) {
-      const refundAddress = await this.resolvePrivateWithdrawRefundAddress?.(scope)
-      if (!refundAddress || refundAddress.toLowerCase() === request.sender.toLowerCase()) {
+      const viewer = await this.resolvePrivateWithdrawViewer?.(scope)
+      if (
+        !viewer?.walletAddress ||
+        viewer.walletAddress.toLowerCase() === request.sender.toLowerCase()
+      ) {
         throw new Error('Shield refund account is unavailable')
       }
       signal?.throwIfAborted()
-      const signerId = refundAddress.toLowerCase()
-      const route = {
-        ...binding,
-        signerId,
-        refundType: 'CONFIDENTIAL_INTENTS' as const,
-        settlement: 'private-withdrawal' as const
-      }
-      // A NEAR-chain asset skips the implicit EVM owner, so the live quote must name the Shield account.
-      if (ownership.dry) return this.api.quote({ ...route, dry: true }, signal)
       return this.api.quote(
         {
-          ...route,
-          dry: false,
-          viewer: { chainFamily: 'evm', walletAddress: signerId, signingMode: 'public' }
+          ...binding,
+          signerId: viewer.walletAddress,
+          viewer,
+          refundType: 'CONFIDENTIAL_INTENTS',
+          settlement: 'private-withdrawal',
+          dry: ownership.dry
         },
         signal
       )

@@ -799,7 +799,7 @@ const readAssetPrices = () => assetPriceStore.then(store => store.readCached())
 setObservationPriceReader(readAssetPrices)
 const rheaSwapService =
   DEFAULT_NETWORK === 'mainnet'
-    ? createBackgroundRheaSwapService(resolvePrivateWithdrawRefundAddress)
+    ? createBackgroundRheaSwapService(resolvePrivateWithdrawViewer)
     : null
 const combinedSwapRepository = new IndexedDbTransactionRepository()
 const combinedEvmSwap = new CombinedEvmSwap({
@@ -892,12 +892,12 @@ async function readDirectoryNearPrivateExecutionAddress(
   }
 }
 
-async function resolvePrivateWithdrawRefundAddress(scope: {
+async function resolvePrivateWithdrawViewer(scope: {
   readonly walletId: string
   readonly accountId: string
 }) {
   if (!confidentialFundingCoordinator) throw new Error('Shield refund account is unavailable')
-  return confidentialFundingCoordinator.resolveShieldAccountAddress({
+  return confidentialFundingCoordinator.resolveShieldAccountViewer({
     keyDomainId: scope.walletId,
     accountId: scope.accountId
   })
@@ -988,17 +988,14 @@ async function requireCurrentPrivateSwapQuote(
       throw new Error('Private quote execution does not match its reviewed route.')
     }
     if (!isWithdraw) return binding
-    if (quote.request.fromChain === 'near') {
-      return Object.freeze({ ...binding, balanceTransfer: 'withdraw', refundDomain: 'shield' })
-    }
     const build = await rheaSwapService.readPreparedBuild(quoteHandle)
     const viewer = build.deposit?.viewer
-    const refundAddress = await resolvePrivateWithdrawRefundAddress(quote.scope)
+    const expectedViewer = await resolvePrivateWithdrawViewer(quote.scope)
     if (
       build.executionId !== binding.executionId ||
-      viewer?.chainFamily !== 'evm' ||
-      viewer.signingMode !== 'public' ||
-      viewer.walletAddress.toLowerCase() !== refundAddress.toLowerCase()
+      viewer?.chainFamily !== expectedViewer.chainFamily ||
+      viewer.signingMode !== expectedViewer.signingMode ||
+      viewer.walletAddress !== expectedViewer.walletAddress
     ) {
       throw new Error('Withdraw refund account changed. Get a new quote.')
     }

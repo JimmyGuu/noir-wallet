@@ -153,7 +153,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       },
       async () => [usdc, sol, arbitrumUsdc],
       undefined,
-      async () => '0x5555555555555555555555555555555555555555'
+      async () => ({ chainFamily: 'evm', walletAddress: shieldRefundAddress, signingMode: 'public' })
     )
     const client = new RheaSwapCatalogClient({
       baseUrl: config.rheaSwapApiUrl,
@@ -448,8 +448,13 @@ test('quotes a NEAR public-private move through 1Click and pays the solver depos
 
 test('names the Shield account on a live NEAR Directly withdraw quote', async () => {
   const depositAddress = '33'.repeat(32)
-  const publicAccount = '22'.repeat(32)
-  const shieldAddress = '0x5555555555555555555555555555555555555555'
+  const evmViewer = {
+    chainFamily: 'evm',
+    walletAddress: '0x5555555555555555555555555555555555555555',
+    signingMode: 'public'
+  }
+  const nearViewer = { chainFamily: 'near', walletAddress: 'alice.near' }
+  let viewer = evmViewer
   const usdt = {
     assetId: 'nep141:usdt.tether-token.near',
     symbol: 'USDT',
@@ -469,7 +474,6 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
     amountIn: '1000000',
     slippageBps: 50,
     sender: '11'.repeat(32),
-    recipient: publicAccount,
     confidentiality: 'basic'
   }
   const config = {
@@ -488,9 +492,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
       originAsset: usdt.assetId,
       destinationAsset: usdt.assetId,
       amount: request.amountIn,
-      refundTo: publicAccount,
       refundType: 'CONFIDENTIAL_INTENTS',
-      recipient: publicAccount,
       recipientType: 'DESTINATION_CHAIN',
       confidentiality: 'basic',
       depositMode: 'SIMPLE'
@@ -500,7 +502,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
       expect(body.user).toBeUndefined()
       expect(body.userChainFamily).toBeUndefined()
     } else {
-      expect(body).toMatchObject({ user: shieldAddress, userChainFamily: 'evm' })
+      expect(body).toMatchObject({ user: viewer.walletAddress, userChainFamily: viewer.chainFamily })
     }
     return Response.json({
       correlationId: 'near-private-withdraw-quote',
@@ -522,7 +524,7 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
       },
       async () => [usdt],
       undefined,
-      async () => shieldAddress
+      async () => viewer
     )
     const client = new RheaSwapCatalogClient({
       baseUrl: config.rheaSwapApiUrl,
@@ -530,20 +532,32 @@ test('names the Shield account on a live NEAR Directly withdraw quote', async ()
       publicConfidentialTransfer: adapter
     })
     const service = new RheaSwapService(client, new MemoryRheaSwapQuoteSessionStore())
-    const quote = await service.quote(request, undefined, {
+    const scope = {
       walletId: 'wallet',
       accountId: 'account',
       purpose: 'private-transfer'
-    })
-    await service.prepare(quote.quoteHandle)
-    const prepared = await service.readPreparedBuild(quote.quoteHandle)
-    expect(bodies.filter(body => body.dry)).toHaveLength(1)
-    expect(bodies.filter(body => !body.dry)).toHaveLength(1)
-    expect(prepared.deposit?.viewer).toEqual({
-      chainFamily: 'evm',
-      walletAddress: shieldAddress,
-      signingMode: 'public'
-    })
+    }
+    for (const [recipient, owner] of [
+      ['22'.repeat(32), evmViewer],
+      ['alice.near', evmViewer],
+      ['alice.near', nearViewer]
+    ]) {
+      viewer = owner
+      bodies.length = 0
+      const quote = await service.quote({ ...request, recipient }, undefined, scope)
+      await service.prepare(quote.quoteHandle)
+      const prepared = await service.readPreparedBuild(quote.quoteHandle)
+      expect(bodies).toMatchObject([
+        { dry: true, recipient, refundTo: recipient },
+        { dry: false, recipient, refundTo: recipient }
+      ])
+      expect(prepared.deposit?.viewer).toEqual(owner)
+    }
+    bodies.length = 0
+    await expect(
+      service.quote({ ...request, recipient: 'other.near' }, undefined, scope)
+    ).rejects.toThrow('Confidential quote route is invalid')
+    expect(bodies).toHaveLength(0)
   } finally {
     globalThis.fetch = originalFetch
   }

@@ -382,10 +382,21 @@ async function directSpendFeesMatch(
   )
 }
 
-function confidentialSpendViewer(signerId: string): OneClickViewer {
-  return isConfidentialEvmSigner(signerId)
-    ? { chainFamily: 'evm', walletAddress: signerId, signingMode: 'public' }
-    : { chainFamily: 'near', walletAddress: signerId }
+function confidentialSpendViewer(
+  identity: Pick<ConfidentialSigningIdentity, 'kind' | 'address'>
+): OneClickViewer {
+  return {
+    chainFamily: identity.kind,
+    walletAddress: identity.address,
+    ...(identity.kind === 'evm' ? { signingMode: 'public' as const } : {})
+  }
+}
+
+function storedSpendViewer(plan: ConfidentialFundingPlan): OneClickViewer {
+  return confidentialSpendViewer({
+    kind: isConfidentialEvmSigner(plan.signerId) ? 'evm' : 'near',
+    address: plan.signerId
+  })
 }
 
 function confidentialOwnerOrderMatches(quote: ConfidentialQuote, viewer: OneClickViewer): boolean {
@@ -2857,7 +2868,7 @@ export class ConfidentialFundingCoordinator {
           }
         : {
             refundType: 'CONFIDENTIAL_INTENTS' as const,
-            viewer: confidentialSpendViewer(spendIdentity.address)
+            viewer: confidentialSpendViewer(spendIdentity)
           }),
       recipient: isDeposit ? spendIdentity.address : destinationAddress,
       depositType: isDeposit ? 'ORIGIN_CHAIN' : 'CONFIDENTIAL_INTENTS',
@@ -4019,7 +4030,7 @@ export class ConfidentialFundingCoordinator {
     return project(snapshot, [])
   }
 
-  async resolveShieldAccountAddress(scope: Readonly<{ keyDomainId: string; accountId: string }>) {
+  async resolveShieldAccountViewer(scope: Readonly<{ keyDomainId: string; accountId: string }>) {
     const identity = await this.resolveShieldAccountIdentity()
     if (
       identity.context.chainAccount.scope.keyDomainId !== scope.keyDomainId ||
@@ -4027,7 +4038,13 @@ export class ConfidentialFundingCoordinator {
     ) {
       throw new Error('Active Wallet Account changed')
     }
-    return identity.address
+    if (
+      identity.kind === 'evm' &&
+      (!isAddress(identity.address) || /^0x0{40}$/i.test(identity.address))
+    ) {
+      throw new Error('Shield refund account is unavailable')
+    }
+    return confidentialSpendViewer(identity)
   }
 
   private async requireConfidentialSession(
@@ -5208,7 +5225,7 @@ export class ConfidentialFundingCoordinator {
   }
 
   private async quoteClusterWithdraws(plan: ConfidentialFundingPlan, slippageBps: number) {
-    const viewer = confidentialSpendViewer(plan.signerId)
+    const viewer = storedSpendViewer(plan)
     const quotes = await Promise.all(
       plan.splitSourceAmounts.map(sourceAmountRaw =>
         this.quoteBound({
@@ -5424,7 +5441,7 @@ export class ConfidentialFundingCoordinator {
     let formalMinimumOutputRaw = plan.minimumOutputRaw
     if (!row) throw new Error('Shield withdraw intent is unavailable')
     if (!row.signedPayload) {
-      const viewer = confidentialSpendViewer(plan.signerId)
+      const viewer = storedSpendViewer(plan)
       const frozenQuote =
         keepsFrozenConfidentialQuote(plan) && plan.swapQuote?.quoteRequest.dry === false
           ? plan.swapQuote
@@ -5585,7 +5602,7 @@ export class ConfidentialFundingCoordinator {
         })
       }
     }
-    const viewer = confidentialSpendViewer(plan.signerId)
+    const viewer = storedSpendViewer(plan)
     const signed: Array<{
       readonly sequence: number
       readonly quote: ConfidentialQuote
