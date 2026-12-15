@@ -310,6 +310,8 @@ function balanceHandlerFixture(manager) {
       }
     },
     './zcash-wallet-runtime': { backgroundZcashWalletRuntime: runtime },
+    // Requests in these tests come from no window, so prompts open without a source window.
+    './extension-prompt-surface': { readPromptSourceWindowId: () => undefined },
     './sync-scheduler': {
       syncScheduler: sync,
       withTxSyncPause: (_walletId, operation) => {
