@@ -75,6 +75,7 @@ const MIN_AUTHORIZATION_MS = 60_000
 // BSC task legs live on BNB Smart Chain mainnet; the wallet names the chain, never the page.
 const BSC_CHAIN_ID = 'eip155:56'
 const BSC_CHAIN_NAME = 'BNB Smart Chain'
+const BSC_NATIVE_ASSET_ID = `${BSC_CHAIN_ID}/slip44:714`
 // A Solana transaction is at most 1232 bytes, which is 1644 base64 characters.
 const MAX_TRANSACTION_BASE64_LENGTH = 1_644
 
@@ -174,6 +175,7 @@ export type WorkbenchTaskFunding = Pick<
   | 'legHoldings'
   | 'recoverTasks'
   | 'heldTokens'
+  | 'checkShieldFunding'
 >
 
 /** What the key export window shows: the task and its addresses. */
@@ -263,6 +265,8 @@ export interface WorkbenchDAppHandlerOptions {
   ) => Promise<boolean>
   // The key file of a task's addresses, after the Worker checks the password.
   readonly exportTaskKeys: (input: TaskKeyExportInput) => Promise<string>
+  // Opens the wallet's Shield deposit page for an asset, in a window of its own.
+  readonly openShieldDeposit?: (assetId: string) => Promise<void>
   // Reads chain state: a leg may retire only once it holds no SOL and no token accounts.
   readonly isSolanaLegEmpty: (address: string, chainId: ChainId) => Promise<boolean>
   // What a funded leg holds now, read through the wallet's own RPC.
@@ -557,6 +561,9 @@ export class WorkbenchDAppHandler {
     }
     if (request.method === 'noir_getTaskFunding') return this.getFunding(request.params, origin)
     if (request.method === 'noir_listTasks') return this.listTasks(request.params, origin)
+    if (request.method === 'noir_checkShieldFunding') {
+      return this.checkShieldFunding(request.params, origin)
+    }
     await this.options.ensureUnlocked?.()
     if (request.method === 'noir_connect') return this.connect(request.params, origin)
     if (request.method === 'noir_requestUnlock') {
@@ -591,6 +598,8 @@ export class WorkbenchDAppHandler {
         return this.recoverTasks(request.params)
       case 'noir_exportTaskKeys':
         return this.exportKeys(request.params, origin, context)
+      case 'noir_openShieldDeposit':
+        return this.openShieldDeposit(request.params)
     }
   }
 
@@ -993,6 +1002,50 @@ export class WorkbenchDAppHandler {
 
   // A progress read: the account and its connection come from wallet metadata and the task from
   // storage, so it works while the wallet is locked and opens no window.
+  /**
+   * Whether Shield holds what a BSC task's funding round would take. The page learns only the
+   * shortfall, never the balance; a locked wallet, or a Shield it cannot read without signing,
+   * answers unknown.
+   */
+  private async checkShieldFunding(params: unknown, origin: string) {
+    const account = await this.requireAccount()
+    await this.requireConnected(origin, account.scope)
+    const input = parseParams(params, 'noir_checkShieldFunding params', record => {
+      assertExactKeys(record, ['taskSequence', 'totalRaw'], [], 'params')
+      return {
+        taskSequence: readTaskSequence(record),
+        totalRaw: readUnsignedDecimal(record.totalRaw, 'totalRaw', 10n ** 21n)
+      }
+    })
+    const task = await this.findTask(account.scope, input.taskSequence)
+    if (taskChain(task) !== 'bsc' || !(await this.options.isUnlocked())) {
+      return { status: 'unknown' }
+    }
+    const check = await this.requireFunding().checkShieldFunding(
+      account.scope,
+      'bnb',
+      input.totalRaw
+    )
+    if (!check) return { status: 'unknown' }
+    return check.shortfallRaw === '0'
+      ? { status: 'enough' }
+      : {
+          status: 'short',
+          symbol: check.symbol,
+          decimals: check.decimals,
+          shortfallRaw: check.shortfallRaw
+        }
+  }
+
+  private async openShieldDeposit(params: unknown) {
+    readNoParams(params, 'noir_openShieldDeposit params')
+    if (!this.options.openShieldDeposit) {
+      throw new Caip25ProviderError(4200, 'This wallet build cannot open Shield deposits.')
+    }
+    await this.options.openShieldDeposit(BSC_NATIVE_ASSET_ID)
+    return { opened: true }
+  }
+
   private async getFunding(params: unknown, origin: string) {
     const account = await this.requireAccount()
     await this.requireConnected(origin, account.scope)

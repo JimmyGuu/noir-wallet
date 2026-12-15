@@ -29,7 +29,8 @@ import {
 } from '../../../src/core/services/task-funding/index.ts'
 import {
   ChromeTaskFundingLoopStore,
-  TaskFundingLoopService
+  TaskFundingLoopService,
+  TaskRefusedError
 } from '../../../src/background/task-funding-loop.ts'
 import { ChromeTaskPeaStore, TaskPeaService } from '../../../src/background/task-pea.ts'
 import { toCaip25ErrorShape } from '../../../src/background/multichain-session-dapp-handler.ts'
@@ -893,6 +894,56 @@ test('a BSC task leg is funded from Shield, sweeps its whole balance back and re
   await runner.tick()
   expect(bsc.state.signed).toHaveLength(2)
   expect(bsc.state.signed[1].transaction.to).toBe(deposits.get('deposit:1').depositAddress)
+})
+
+test('a Shield balance short of the round is a refusal the page can show', async () => {
+  const now = { value: 5_000_000 }
+  const tasks = evmTasks(2)
+  const { shield } = bscShield(now)
+  const runner = service({
+    tasks,
+    bsc: fakeBsc(),
+    now,
+    shield: {
+      ...shield,
+      refreshBalances: async () => [{ tokenId: BNB.protocolAssetId, available: '5000000000000000' }]
+    }
+  })
+  const review = runner.createReview({
+    legCount: 2,
+    principal: 'bnb',
+    totalRaw: '6000000000000000',
+    release: { mode: 'immediate', windowMs: 0 },
+    slippageBps: 100
+  })
+  await expect(review).rejects.toBeInstanceOf(TaskRefusedError)
+  await expect(review).rejects.toThrow('Shield needs 0.001 more BNB for this round')
+  expect(tasks.created).toEqual([])
+  // The page can ask first, with the session Shield already has: never signing.
+  const authorized = []
+  const checker = service({
+    tasks,
+    bsc: fakeBsc(),
+    now,
+    shield: {
+      ...shield,
+      refreshBalances: async (scope, authorize) => {
+        authorized.push(authorize)
+        return [{ tokenId: BNB.protocolAssetId, available: '5000000000000000' }]
+      }
+    }
+  })
+  await expect(checker.checkShieldFunding(SCOPE, 'bnb', '6000000000000000')).resolves.toEqual({
+    symbol: 'BNB',
+    decimals: 18,
+    shortfallRaw: '1000000000000000'
+  })
+  await expect(checker.checkShieldFunding(SCOPE, 'bnb', '5000000000000000')).resolves.toEqual({
+    symbol: 'BNB',
+    decimals: 18,
+    shortfallRaw: '0'
+  })
+  expect(authorized).toEqual([false, false])
 })
 
 test('BSC task addresses count in BNB and are not valued at the SOL price', () => {

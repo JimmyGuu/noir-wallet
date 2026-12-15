@@ -225,6 +225,58 @@ test('serves task methods only to the Noir workbench origins', async () => {
   expect(calls).toEqual([])
 })
 
+test('tells the page how much Shield lacks for a BSC round, never its balance', async () => {
+  let shortfallRaw = '3000000000000000'
+  const checks = []
+  const funding = {
+    async checkShieldFunding(scope, principal, totalRaw) {
+      checks.push([principal, totalRaw])
+      return shortfallRaw === null ? null : { symbol: 'BNB', decimals: 18, shortfallRaw }
+    }
+  }
+  const bscTask = { ...TASK, legs: [leg(0, 'evm'), leg(1, 'evm')] }
+  const { handler, state } = createHandler({ task: bscTask, funding })
+  const check = () =>
+    handler.request(
+      {
+        method: 'noir_checkShieldFunding',
+        params: { taskSequence: 4, totalRaw: '6000000000000000' }
+      },
+      ORIGIN
+    )
+  await expect(check()).resolves.toEqual({
+    status: 'short',
+    symbol: 'BNB',
+    decimals: 18,
+    shortfallRaw: '3000000000000000'
+  })
+  expect(checks).toEqual([['bnb', '6000000000000000']])
+  shortfallRaw = '0'
+  await expect(check()).resolves.toEqual({ status: 'enough' })
+  shortfallRaw = null
+  await expect(check()).resolves.toEqual({ status: 'unknown' })
+  // A locked wallet is not asked, and opens no window.
+  state.unlocked = false
+  checks.length = 0
+  await expect(check()).resolves.toEqual({ status: 'unknown' })
+  expect(checks).toEqual([])
+})
+
+test('a Solana task gets no Shield check', async () => {
+  const funding = {
+    checkShieldFunding: async () => {
+      throw new Error('not asked')
+    }
+  }
+  const { handler } = createHandler({ funding })
+  await expect(
+    handler.request(
+      { method: 'noir_checkShieldFunding', params: { taskSequence: 4, totalRaw: '1' } },
+      ORIGIN
+    )
+  ).resolves.toEqual({ status: 'unknown' })
+})
+
 test('a build without Solana creates BSC task addresses only', async () => {
   const { handler, calls } = createHandler({ solanaTasksEnabled: false })
   for (const legs of [['solana'], ['evm', 'solana']]) {

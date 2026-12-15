@@ -12,6 +12,7 @@ export type {
   NoirProveTaskLanesParams,
   NoirProveTaskLanesResult,
   NoirExportTaskKeysResult,
+  NoirCheckShieldFundingResult,
   NoirFundTaskFromShieldParams,
   NoirListTasksResult,
   NoirRecoverTasksParams,

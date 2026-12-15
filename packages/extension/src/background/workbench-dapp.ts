@@ -1,3 +1,4 @@
+import { UI_CONFIG } from '@/config/extension'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { isDevelopmentBuild } from '@/config/build-channel'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
@@ -126,6 +127,16 @@ export function createBackgroundWorkbenchDAppHandler(
           onSubmit: submit
         })
       ).approved,
+    openShieldDeposit: async assetId => {
+      const route = `/shield?${new URLSearchParams({ assetId, provider: 'near-confidential' })}`
+      await chrome.windows.create({
+        url: chrome.runtime.getURL(`index.html#${route}`),
+        type: 'popup',
+        width: UI_CONFIG.DAPP_WINDOW.WIDTH,
+        height: UI_CONFIG.DAPP_WINDOW.HEIGHT,
+        focused: true
+      })
+    },
     exportTaskKeys: async ({ scope, ...input }) =>
       credentialLifecycle.exportTaskKeys({
         ...input,

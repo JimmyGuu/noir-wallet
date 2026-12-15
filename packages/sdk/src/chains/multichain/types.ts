@@ -48,6 +48,8 @@ export type NoirWorkbenchMethod =
   | 'noir_returnTaskToShield'
   | 'noir_continueTask'
   | 'noir_getTaskFunding'
+  | 'noir_checkShieldFunding'
+  | 'noir_openShieldDeposit'
   | 'noir_listTasks'
   | 'noir_recoverTasks'
   | 'noir_exportTaskKeys'
@@ -426,6 +428,17 @@ export interface NoirTaskSequenceParams {
 export interface NoirExportTaskKeysResult {
   exported: boolean
 }
+
+/**
+ * `noir_checkShieldFunding` with `{ taskSequence, totalRaw }`: whether Shield holds what funding a
+ * BSC task with `totalRaw` would take. It never opens a window and never gives the balance, only
+ * how much is missing. `unknown` while the wallet is locked, for a Solana task, or when Shield
+ * cannot be read without signing. `noir_openShieldDeposit` opens the wallet's Shield deposit page
+ * for BNB and resolves with `{ opened: true }`.
+ */
+export type NoirCheckShieldFundingResult =
+  | { status: 'enough' | 'unknown' }
+  | { status: 'short'; symbol: string; decimals: number; shortfallRaw: string }
 
 /**
  * `noir_returnTaskToShield`. Without `legIndexes` it ends the task: funding still in Shield is

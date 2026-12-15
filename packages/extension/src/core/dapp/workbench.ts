@@ -13,6 +13,8 @@ export const WORKBENCH_RUNTIME_METHODS = Object.freeze([
   'noir_returnTaskToShield',
   'noir_continueTask',
   'noir_getTaskFunding',
+  'noir_checkShieldFunding',
+  'noir_openShieldDeposit',
   'noir_listTasks',
   'noir_recoverTasks',
   'noir_exportTaskKeys',

@@ -1,3 +1,4 @@
+import { formatUnits } from 'viem'
 import {
   taskPeaAccountKey,
   type TaskPeaLeg,
@@ -516,6 +517,17 @@ function legTradeRefusal(leg: TaskFundingLeg): string | null {
 }
 
 /** Why the wallet will not do what was asked, in its own words, which name no node or contract. */
+function shieldShortfallMessage(asset: TaskFundingAsset, shortfall: bigint): string {
+  return `Shield needs ${formatUnits(shortfall, asset.decimals)} more ${asset.symbol} for this round`
+}
+
+/** Whether Shield holds a round's principal; null when it cannot be read without signing. */
+export type ShieldFundingCheck = Readonly<{
+  symbol: string
+  decimals: number
+  shortfallRaw: string
+}>
+
 export class TaskRefusedError extends Error {
   constructor(message: string) {
     super(message)
@@ -606,6 +618,32 @@ export class TaskFundingLoopService {
     })
   }
 
+  /**
+   * How much a round's principal exceeds what Shield holds, read with the session Shield already
+   * has: it never signs or opens a window. Null when the balance cannot be read that way.
+   */
+  async checkShieldFunding(
+    scope: TaskPeaScope,
+    principal: 'bnb',
+    totalRaw: string
+  ): Promise<ShieldFundingCheck | null> {
+    const asset = principal === 'bnb' ? this.options.evm?.nativeAsset() : null
+    if (!asset) return null
+    const balances = await this.options.shield
+      .refreshBalances(this.shieldScope(scope), false)
+      .catch(() => null)
+    if (!balances) return null
+    const available = BigInt(
+      getConfidentialAvailableForAsset(balances, asset.protocolAssetId) ?? '0'
+    )
+    const shortfall = BigInt(totalRaw) - available
+    return Object.freeze({
+      symbol: asset.symbol,
+      decimals: asset.decimals,
+      shortfallRaw: (shortfall > 0n ? shortfall : 0n).toString()
+    })
+  }
+
   // ---- Review and approval -------------------------------------------------------------------
 
   async createReview(input: CreateTaskFundingReviewInput): Promise<TaskFundingLoopView> {
@@ -636,9 +674,11 @@ export class TaskFundingLoopService {
       throw new Error('Task funding request is invalid')
     }
     const evm = input.principal === 'bnb' ? this.options.evm : undefined
-    if (input.principal === 'bnb' && !evm) throw new Error('BSC task funding is unavailable')
+    if (input.principal === 'bnb' && !evm) {
+      throw new TaskRefusedError('BSC task funding is unavailable in this wallet build')
+    }
     const refusal = familyRefusal(context, evm ? 'evm' : 'solana')
-    if (refusal) throw new Error(refusal)
+    if (refusal) throw new TaskRefusedError(refusal)
     const principal =
       input.principal === 'bnb' ? evm!.nativeAsset() : this.options.resolveAsset(input.principal)
     const gas = !evm && principal?.mint ? this.options.resolveAsset('sol') : null
@@ -674,8 +714,9 @@ export class TaskFundingLoopService {
     ]
     for (const need of needs) {
       const available = getConfidentialAvailableForAsset(balances, need.asset.protocolAssetId)
-      if (available === null || BigInt(available) < need.amount) {
-        throw new Error(`Shield ${need.asset.symbol} balance is not enough for this round`)
+      const shortfall = need.amount - BigInt(available ?? '0')
+      if (shortfall > 0n) {
+        throw new TaskRefusedError(shieldShortfallMessage(need.asset, shortfall))
       }
     }
     const task =
