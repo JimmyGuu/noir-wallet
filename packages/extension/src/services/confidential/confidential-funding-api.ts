@@ -859,6 +859,7 @@ export class ConfidentialFundingApi {
       readonly refundType: 'ORIGIN_CHAIN' | 'CONFIDENTIAL_INTENTS'
       readonly recipientType: 'CONFIDENTIAL_INTENTS' | 'DESTINATION_CHAIN'
       readonly slippageBps: number
+      readonly swapType?: OneClickQuoteRequest['swapType']
     } & (
       | {
           readonly settlement: 'private-withdrawal'
@@ -934,7 +935,7 @@ export class ConfidentialFundingApi {
     const nearSource = isNearChainConfidentialProtocolAsset(normalized.originAsset)
     const request = createOneClickQuoteRequest({
       dry: normalized.dry,
-      swapType: 'EXACT_INPUT',
+      swapType: normalized.swapType ?? 'EXACT_INPUT',
       slippageTolerance: normalized.slippageBps,
       originAsset: normalized.originAsset,
       depositType: normalized.depositType,
