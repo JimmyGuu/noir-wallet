@@ -39,7 +39,8 @@ function isTokenProgramId(value: string): value is TokenProgramId {
 export function createBackgroundWorkbenchDAppHandler(
   endpointSettings: ChainEndpointSettings | undefined,
   getFunding: () => WorkbenchTaskFunding | null,
-  promptUnlock: () => Promise<void>
+  promptUnlock: () => Promise<void>,
+  solanaTasksEnabled: boolean
 ): WorkbenchDAppHandler {
   const network = resolveSolanaRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
   const solanaChainId = parseChainId(network.chainId).id
@@ -88,6 +89,7 @@ export function createBackgroundWorkbenchDAppHandler(
   const readAccount = () => readActiveWorkbenchAccount(storageRepository, network.chainId)
   return new WorkbenchDAppHandler({
     tasks,
+    solanaTasksEnabled,
     signing,
     ensureUnlocked: async () => {
       if (!(await credentialSession.hasUnlockSession())) await promptUnlock()

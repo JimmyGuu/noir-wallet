@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TaskWalletsOverview } from '@/core/services/task-funding/task-wallets'
-import { resolveSolanaFeatureRuntimePolicy } from '@/core/chains/feature-runtime-policy'
+import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { taskFundingClient } from '@/popup/services/task-funding-client'
 
-// Task addresses hold Shield funds only on Mainnet, in builds with Solana operations.
-export const taskWalletsEnabled =
-  resolveSolanaFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled &&
-  DEFAULT_NETWORK === 'mainnet'
+// Task addresses hold Shield funds, which exist only on Mainnet.
+export const taskWalletsEnabled = taskFeaturesEnabled && DEFAULT_NETWORK === 'mainnet'
 
 /**
  * Reads where Shield-funded money sits in task addresses and keeps it current. With `advance`,

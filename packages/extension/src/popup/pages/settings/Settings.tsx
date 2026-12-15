@@ -7,11 +7,7 @@ import { SidebarModeToggle } from '@/popup/components/shell/SidebarModeToggle'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useTranslation } from '@/i18n'
 import { taskWalletsEnabled } from '@/popup/hooks/useTaskWallets'
-import { resolveSolanaFeatureRuntimePolicy } from '@/core/chains/feature-runtime-policy'
-
-const taskAuthorizationsEnabled = resolveSolanaFeatureRuntimePolicy(
-  __ENABLED_CHAIN_FEATURE_FLAGS__
-).newOperationsEnabled
+import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 
 export function Settings() {
   const { navigate } = useNavigate()
@@ -33,7 +29,7 @@ export function Settings() {
     ...(taskWalletsEnabled && activeAccount?.walletSource.kind === 'software'
       ? [{ label: 'Tasks', icon: 'lucide:layers', action: () => navigate('/task-wallets') }]
       : []),
-    ...(taskAuthorizationsEnabled && activeAccount?.walletSource.kind === 'software'
+    ...(taskFeaturesEnabled && activeAccount?.walletSource.kind === 'software'
       ? [
           {
             label: 'Task Authorizations',

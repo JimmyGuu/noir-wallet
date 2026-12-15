@@ -24,7 +24,10 @@ import {
   TaskPeaTradeDeniedError
 } from '../../../src/core/accounts/task-pea-authorization.ts'
 import { taskPeaAccountKey } from '../../../src/core/accounts/task-pea.ts'
-import { isDevelopmentWorkbenchOrigin } from '../../../src/core/dapp/first-party-policy.ts'
+import {
+  isDevelopmentWorkbenchOrigin,
+  isWorkbenchOrigin
+} from '../../../src/core/dapp/first-party-policy.ts'
 import { TaskFundingLoopService } from '../../../src/background/task-funding-loop.ts'
 import { createJupiterTokenInfoReader } from '../../../src/core/services/task-funding/jupiter-tokens.ts'
 import {
@@ -191,19 +194,17 @@ test('a BSC grant lists token contracts and caps the BNB its buys spend', () => 
   assert.deepEqual(parseTaskPeaAuthorization(JSON.parse(JSON.stringify(grant))), grant)
 })
 
-test('only development builds treat a local dev server as the workbench', () => {
+test('every build serves the hosted workbench, and only development builds a local one', () => {
   assert.equal(isDevelopmentWorkbenchOrigin('http://localhost:5005', true), true)
   assert.equal(isDevelopmentWorkbenchOrigin('http://127.0.0.1:5173', true), true)
   assert.equal(isDevelopmentWorkbenchOrigin('http://localhost:5005', false), false)
   assert.equal(isDevelopmentWorkbenchOrigin('http://localhost.evil.com:5005', true), false)
   assert.equal(isDevelopmentWorkbenchOrigin('https://localhost:5005', true), false)
-  assert.equal(isDevelopmentWorkbenchOrigin('https://noir-workbench.pages.dev', true), true)
-  assert.equal(isDevelopmentWorkbenchOrigin('https://noir-workbench.pages.dev', false), false)
+  assert.equal(isWorkbenchOrigin('https://noir-workbench.pages.dev'), true)
+  assert.equal(isWorkbenchOrigin('https://app.zknoir.com'), true)
   // Preview deployments get their own subdomain and are not the workbench.
-  assert.equal(
-    isDevelopmentWorkbenchOrigin('https://f28e0764.noir-workbench.pages.dev', true),
-    false
-  )
+  assert.equal(isWorkbenchOrigin('https://f28e0764.noir-workbench.pages.dev'), false)
+  assert.equal(isWorkbenchOrigin('http://noir-workbench.pages.dev'), false)
 })
 
 test('the Jupiter client checks the quote it gets and builds each quote once', async () => {
@@ -857,17 +858,14 @@ test('a task being funded shows what is still to leave Shield, and when the rest
 test('a task opens its batch page on the workbench, and several open the overview', () => {
   const task = { chain: 'bsc', origin: 'https://app.zknoir.com', taskSequence: 17 }
   assert.equal(taskWorkbenchUrl(task, false), 'https://app.zknoir.com/#/wallets/17')
-  // A task no site trades with opens the hosted workbench, which only development builds have.
-  assert.equal(
-    taskWorkbenchUrl({ ...task, origin: null }, true),
-    'https://noir-workbench.pages.dev/#/wallets/17'
-  )
-  assert.equal(taskWorkbenchUrl({ ...task, origin: null }, false), null)
-  // Only a workbench is ever opened, and a local one only by a development build.
-  assert.equal(taskWorkbenchUrl({ ...task, origin: 'https://evil.example' }, false), null)
+  // A task no workbench site trades with opens the hosted workbench, in every build.
+  const hosted = 'https://noir-workbench.pages.dev/#/wallets/17'
+  assert.equal(taskWorkbenchUrl({ ...task, origin: null }, false), hosted)
+  assert.equal(taskWorkbenchUrl({ ...task, origin: 'https://evil.example' }, false), hosted)
+  // A local workbench only by a development build.
   const local = { ...task, origin: 'http://localhost:5004' }
   assert.equal(taskWorkbenchUrl(local, true), 'http://localhost:5004/#/wallets/17')
-  assert.equal(taskWorkbenchUrl(local, false), null)
+  assert.equal(taskWorkbenchUrl(local, false), hosted)
   // The workbench does not show Solana tasks.
   assert.equal(taskWorkbenchUrl({ ...task, chain: 'solana' }, true), null)
 

@@ -5,26 +5,25 @@ const AUTO_CONNECT_DAPP_ORIGINS: ReadonlySet<string> = new Set([
   'https://noirdevelop.refburrow.top'
 ])
 
+// The hosted workbench, where the wallet opens a task's page by default.
+const HOSTED_WORKBENCH_ORIGIN = 'https://noir-workbench.pages.dev'
+
 // Task PEA workbench methods create addresses and sign without per-transaction prompts inside a
 // task authorization, so they stay limited to the official workbench origins.
 const WORKBENCH_DAPP_ORIGINS: ReadonlySet<string> = new Set([
   'https://app.zknoir.com',
-  'https://noirdevelop.refburrow.top'
+  'https://noirdevelop.refburrow.top',
+  HOSTED_WORKBENCH_ORIGIN
 ])
 
-// Development builds also serve the workbench from a local dev server and from its hosted test
-// deployment. Release builds never do.
+// Development builds also serve the workbench from a local dev server. Release builds never do.
 const DEVELOPMENT_WORKBENCH_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1):[0-9]{2,5}$/
-const DEVELOPMENT_HOSTED_WORKBENCH_ORIGIN = 'https://noir-workbench.pages.dev'
 
 export function isDevelopmentWorkbenchOrigin(
   origin: string,
   development: boolean = isDevelopmentBuild()
 ): boolean {
-  return (
-    development &&
-    (DEVELOPMENT_WORKBENCH_ORIGIN.test(origin) || origin === DEVELOPMENT_HOSTED_WORKBENCH_ORIGIN)
-  )
+  return development && DEVELOPMENT_WORKBENCH_ORIGIN.test(origin)
 }
 
 export function isWorkbenchOrigin(origin: string): boolean {
@@ -32,20 +31,20 @@ export function isWorkbenchOrigin(origin: string): boolean {
 }
 
 /**
- * Where the wallet opens the workbench for a task: the site that trades with it, or the hosted
- * workbench in development builds. Null when neither is known.
+ * Where the wallet opens the workbench for a task: the site that trades with it, else the hosted
+ * workbench.
  */
 export function workbenchOriginFor(
   origin: string | null,
   development: boolean = isDevelopmentBuild()
-): string | null {
+): string {
   if (
     origin !== null &&
     (WORKBENCH_DAPP_ORIGINS.has(origin) || isDevelopmentWorkbenchOrigin(origin, development))
   ) {
     return origin
   }
-  return development ? DEVELOPMENT_HOSTED_WORKBENCH_ORIGIN : null
+  return HOSTED_WORKBENCH_ORIGIN
 }
 
 export function shouldAutoConnectDApp(origin: string): boolean {

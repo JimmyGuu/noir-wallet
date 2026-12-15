@@ -65,8 +65,7 @@ export function taskWorkbenchUrl(
   development?: boolean
 ): string | null {
   if (task.chain !== 'bsc') return null
-  const origin = workbenchOriginFor(task.origin, development)
-  return origin === null ? null : `${origin}/#/wallets/${task.taskSequence}`
+  return `${workbenchOriginFor(task.origin, development)}/#/wallets/${task.taskSequence}`
 }
 
 /**

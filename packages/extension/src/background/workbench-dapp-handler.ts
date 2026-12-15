@@ -217,6 +217,8 @@ export interface WorkbenchDAppHandlerOptions {
   >
   // Shield funding exists only on mainnet builds.
   readonly funding: () => WorkbenchTaskFunding | null
+  // Builds without Solana operations create BSC tasks only. Defaults to true.
+  readonly solanaTasksEnabled?: boolean
   readonly approveFunding: (origin: string, data: TaskFundingApprovalData) => Promise<boolean>
   readonly signing: Pick<TaskPeaSigningService, 'signSolanaTransaction' | 'signRelayLaneProof'>
   // Resolves the active software account; throws a provider error when that is unavailable.
@@ -1099,6 +1101,9 @@ export class WorkbenchDAppHandler {
       if (legFamilies.length === 0) throw new Error('legs must not be empty')
       return { scene: readLiteral(record.scene, TASK_PEA_SCENES, 'scene'), legFamilies }
     })
+    if (this.options.solanaTasksEnabled === false && input.legFamilies.includes('solana')) {
+      invalidParams('This wallet build creates BSC task addresses only.')
+    }
     const task = await (this.options.funding() ?? this.options.tasks).createTask({
       scope: context.scope,
       ...input

@@ -93,6 +93,7 @@ import { TaskAuthorizations } from './pages/settings/TaskAuthorizations'
 import { TaskFunding } from './pages/settings/TaskFunding'
 import { TaskWallets } from './pages/TaskWallets'
 import { taskWalletsEnabled } from './hooks/useTaskWallets'
+import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { VotingRounds } from './pages/voting/VotingRounds'
 import { VotingRound } from './pages/voting/VotingRound'
@@ -122,10 +123,6 @@ const multichainSendEnabled =
   resolveSolanaFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled ||
   resolveNearFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled
 const evmNetworkSettingsEnabled = resolveEvmFeatureRuntimePolicy(
-  __ENABLED_CHAIN_FEATURE_FLAGS__
-).newOperationsEnabled
-// Task authorizations only cover Solana task addresses.
-const taskAuthorizationsEnabled = resolveSolanaFeatureRuntimePolicy(
   __ENABLED_CHAIN_FEATURE_FLAGS__
 ).newOperationsEnabled
 
@@ -277,16 +274,12 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
       <Route path="/security-privacy" element={<SecurityPrivacy />} />
       <Route
         path="/task-authorizations"
-        element={taskAuthorizationsEnabled ? <TaskAuthorizations /> : <Settings />}
+        element={taskFeaturesEnabled ? <TaskAuthorizations /> : <Settings />}
       />
       <Route
         path="/task-funding"
         element={
-          taskAuthorizationsEnabled && DEFAULT_NETWORK === 'mainnet' ? (
-            <TaskFunding />
-          ) : (
-            <Settings />
-          )
+          taskFeaturesEnabled && DEFAULT_NETWORK === 'mainnet' ? <TaskFunding /> : <Settings />
         }
       />
       <Route

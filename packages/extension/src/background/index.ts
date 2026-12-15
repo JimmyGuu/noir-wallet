@@ -356,6 +356,7 @@ import {
 } from '@/core/dapp/native-transfer-provider'
 import { createBackgroundSolanaDAppHandler } from './solana-dapp'
 import { createBackgroundWorkbenchDAppHandler } from './workbench-dapp'
+import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 import {
   createBackgroundTaskFundingLoopService,
   routeTaskFundingMessage,
@@ -1688,16 +1689,17 @@ async function reloadMultichainRuntime(
   })
   bitcoinDAppHandler = createBackgroundBitcoinDAppHandler(bitcoinTransferController, bitcoinRpcUrl)
   solanaDAppHandler = solanaOperationsEnabled ? createBackgroundSolanaDAppHandler(settings) : null
-  workbenchDAppHandler = solanaOperationsEnabled
+  workbenchDAppHandler = taskFeaturesEnabled
     ? createBackgroundWorkbenchDAppHandler(
         settings,
         () => taskFundingLoopService,
-        () => promptUnlock({ restoreZcashRuntime: false })
+        () => promptUnlock({ restoreZcashRuntime: false }),
+        solanaOperationsEnabled
       )
     : null
   // Task funding moves Shield funds, which exist only on Mainnet.
   taskFundingLoopService =
-    solanaOperationsEnabled && DEFAULT_NETWORK === 'mainnet'
+    taskFeaturesEnabled && DEFAULT_NETWORK === 'mainnet'
       ? createBackgroundTaskFundingLoopService({
           endpointSettings: settings,
           getShield: () => confidentialFundingCoordinator,

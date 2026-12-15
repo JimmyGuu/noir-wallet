@@ -102,6 +102,8 @@ function createHandler({
   // Whether the account's tasks were looked for on chain; left out, the handler is not told.
   searched,
   walletVersion,
+  // False for a build without Solana operations; left out, the handler is not told.
+  solanaTasksEnabled,
   // What the user does in the key export window, given its submit: whether one went through.
   keyExportWindow = async () => false
 } = {}) {
@@ -110,6 +112,7 @@ function createHandler({
   const store = connections ?? memoryConnections(connected ? [[ORIGIN, SCOPE]] : [])
   const handler = new WorkbenchDAppHandler({
     ...(ensureUnlocked ? { ensureUnlocked: () => ensureUnlocked(calls) } : {}),
+    ...(solanaTasksEnabled === undefined ? {} : { solanaTasksEnabled }),
     funding: () => funding,
     approveFunding: async (origin, data) => {
       calls.push(['approveFunding', origin, data])
@@ -220,6 +223,21 @@ test('serves task methods only to the Noir workbench origins', async () => {
     })
   }
   expect(calls).toEqual([])
+})
+
+test('a build without Solana creates BSC task addresses only', async () => {
+  const { handler, calls } = createHandler({ solanaTasksEnabled: false })
+  for (const legs of [['solana'], ['evm', 'solana']]) {
+    await expect(
+      handler.request({ method: 'noir_provisionPeaBatch', params: { scene: 'meme', legs } }, ORIGIN)
+    ).rejects.toMatchObject({ code: -32602 })
+  }
+  expect(calls.filter(call => call[0] === 'createTask')).toEqual([])
+  await handler.request(
+    { method: 'noir_provisionPeaBatch', params: { scene: 'meme', legs: ['evm'] } },
+    ORIGIN
+  )
+  expect(calls.filter(call => call[0] === 'createTask')).toHaveLength(1)
 })
 
 test('connects the site to the active account once, after the user approves', async () => {
