@@ -2,7 +2,7 @@ import { FEE_TIERS, type FeeTier } from '@/config/fee'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { staticFeeFallbackZats } from '@/core/zcash/fee-policy'
 import { NETWORK_FEE_TIERS, type NetworkFeeTier } from '@/core/transactions/domain'
-import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin/bitcoin-fee-tier'
+import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin'
 import {
   formatEvmPriorityFeeGwei,
   formatEvmWeiAsGwei,

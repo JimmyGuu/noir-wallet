@@ -20,6 +20,7 @@ The popup and approval UI initiate actions; the Background service worker owns d
 - Call existing services directly within the same trust and execution boundary. Keep a Background adapter only when it owns a distinct responsibility, such as authorization, account binding, or transaction recovery. Remove pass-through wrappers and preserve failure reasons so callers do not have to repeat work to recover them.
 - Render from available local state without waiting for WASM or network initialization. Disable actions until ready, then await their prerequisites in the action handler. Keep non-critical catch-up sync off the UI completion path after a Zcash broadcast is recorded locally.
 - Keep wallet computation and credential persistence behind their existing Worker and keyring boundaries. Do not route secret material through UI or dApp messages for convenience.
+- Callers outside `packages/extension/src/infrastructure/chains/` import chain adapter code through `@/infrastructure/chains`, `@/infrastructure/chains/{family}`, or `@/infrastructure/chains/shared`, except for direct imports of `rpc-endpoints.ts`, `rpc-registry-client.ts`, `nym-private-broadcast-preferences.ts`, and `zero-indexer-preferences.ts`.
 
 ## Global Network Mode
 

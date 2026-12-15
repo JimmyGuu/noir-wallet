@@ -10,7 +10,7 @@ import {
 import { parseEvmAddNetworkApproval } from '../../../src/popup/services/dapp-approval-summary'
 import { resolveEvmNetworkCatalog } from '../../../src/core/chains/evm-runtime-config'
 import { formatConfiguredChainIconUrl } from '../../../src/config/icons'
-import { getEvmAssetDefinitions } from '../../../src/core/chains/registry/product-chain-definitions'
+import { getEvmAssetDefinitions } from '../../../src/config/chains/evm'
 
 const origin = 'https://dapp.example'
 const request = (chainId = '0x7a69') =>

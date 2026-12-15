@@ -21,7 +21,7 @@ import {
 import {
   ChromeSessionPendingTransactionStore,
   type SessionStorageArea
-} from '../pending-transaction-store'
+} from '../shared/pending-transaction-store'
 import { parsePreparedEvmTransfer, type PreparedEvmTransfer } from './evm-transaction-builder'
 import { serializePreparedEvmUnsignedTransaction } from './evm-signed-transaction'
 import { createKeystoneEthereumSignRequest } from '@/lib/keystone'

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
-import { mapEvmWalletRuntimeError } from '../../../src/background/network/evm/evm-wallet-runtime-error'
+import { mapEvmWalletRuntimeError } from '../../../src/infrastructure/chains/evm/wallet/evm-wallet-runtime-error'
 import { EvmTransactionError } from '../../../src/infrastructure/chains/evm/evm-transaction-builder'
 import {
   createRheaSwapClient,

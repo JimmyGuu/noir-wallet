@@ -10,7 +10,7 @@ import {
   type SigningResult
 } from '@/core/keyring/ports'
 import type { KeyDomainId } from '@/core/keyring/domain'
-import type { EvmSigningPreparePayload } from '@/infrastructure/chains/evm/evm-transaction-builder'
+import type { EvmSigningPreparePayload } from '@/infrastructure/chains/evm'
 import {
   assertExactKeys,
   readBoolean,

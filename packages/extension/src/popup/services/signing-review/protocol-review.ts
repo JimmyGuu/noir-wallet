@@ -22,13 +22,15 @@ import {
   type SigningSummaryReviewRow,
   type TokenAuthorizationReview
 } from './review-model'
-import { decodeEvmPermitReview } from '@/infrastructure/chains/evm/evm-permit-review'
 import {
   isDisplayedErc20Symbol,
   type DisplayedErc20Metadata
 } from '@/core/chains/evm/displayed-erc20-metadata'
-import { formatEvmWeiAsGwei } from '@/infrastructure/chains/evm'
-import { decodeErc20CalldataRequest } from '@/infrastructure/chains/evm/evm-contract-call-classification'
+import {
+  decodeErc20CalldataRequest,
+  decodeEvmPermitReview,
+  formatEvmWeiAsGwei
+} from '@/infrastructure/chains/evm'
 import { formatSortAddress } from '@/lib/format'
 import {
   formatAmount,

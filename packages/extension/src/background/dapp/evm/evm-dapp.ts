@@ -6,20 +6,23 @@ import { supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { getEvmNetworkConfig, type EvmNetworkConfig } from '@/config/networks'
 import {
   createConfiguredEvmRpcClient,
-  loadActiveEvmPortfolioContext
+  loadActiveEvmPortfolioContext,
+  parseEvmAccountBinding
 } from '@/infrastructure/chains/evm'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import { dappManager } from '@/core/dapp/dapp-manager'
 import { accountContextTransition } from '../../account/account-context-transition'
-import type { BackgroundEvmTransferController } from '../../network/evm/evm-transfer-controller'
-import { credentialSession } from '../../wallet/session/credential-session'
-import { dappHandler } from '../shared/dapp-handler'
 import {
   BackgroundEvmDAppHandler,
+  ChromeSessionEvmDAppOperationStore,
+  type BackgroundEvmTransferController,
   type EvmDAppSendQueueBlock,
   type EvmDAppTabInfo
-} from './evm-dapp-handler'
+} from '@/infrastructure/chains/evm'
+import { credentialSession } from '../../wallet/session/credential-session'
+import { dappHandler } from '../shared/dapp-handler'
+import { requestLedgerSignature } from '../../hardware/ledger-signing-coordinator'
 import { Eip1193ProviderError, type ParsedEip1193ChainRequest } from '@/core/dapp/eip1193'
 import { readWalletMetadata, setAccountNetworkSelection } from '@/lib/wallet-metadata-storage'
 import { rehydrateWalletStore } from '@/store/wallet-store'
@@ -29,19 +32,22 @@ import {
   isDAppNetworkEnabled,
   listDAppChainAccounts
 } from '../shared/dapp-chain-account-catalog'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { PrivateExecutionUnavailableError } from '@/core/dapp/dapp-execution-mode'
 import { dappExecutionModeCoordinator } from '../../account/dapp-execution-mode'
-import { evmDAppOperationStore } from './evm-dapp-operation-store'
+import { createChainHostPorts } from '../../network/shared/chain-host-ports'
 import {
   NEAR_INTENTS_TRANSACTION_MONITOR_ALARM,
   type RheaSwapEvmSignatureCoordinator,
   type RheaSwapService
 } from '@/services/swap/dispatch'
 import { EvmDAppPrivateTransferCoordinator } from './evm-dapp-private-transfer'
-import { EVM_TRANSACTION_MONITOR_ALARM } from '@/background/network/evm/evm-transaction-monitor'
+import { EVM_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
 
 const SEND_QUEUE_NOTIFICATION_ID = 'evm-dapp-send-queue'
+
+export const evmDAppOperationStore = new ChromeSessionEvmDAppOperationStore(
+  createChainHostPorts().readEvmDappSessionStorage()
+)
 
 export function registerEvmDAppSendQueueNotification(): void {
   chrome.notifications.onClicked.addListener(notificationId => {
@@ -180,6 +186,7 @@ export function createBackgroundEvmDAppHandler(
     onSendQueueBlocked: notifySendQueueBlocked,
     ...(privateTransfer === undefined ? {} : { privateTransfer }),
     operationStore: evmDAppOperationStore,
+    requestLedgerSignature,
     signer,
     // The reads a dApp asks for are its own, not part of a transaction the wallet sends.
     rpc: createConfiguredEvmRpcClient(DEFAULT_NETWORK, network, { direct: true }),

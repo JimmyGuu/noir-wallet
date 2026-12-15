@@ -30,7 +30,7 @@ import { VisibleRecovery } from '@/store/visible-recovery'
 import { needsPortfolioBalanceRecovery } from '@/core/portfolio/recovery'
 import { refreshConfidentialBalanceSource } from '@/store/balance/confidential-source'
 import type { ConfidentialFundingCoordinator } from '@/services/shield/dispatch'
-import { mapEvmWalletRuntimeError } from '@/background/network/evm/evm-wallet-runtime-error'
+import { mapEvmWalletRuntimeError } from '@/infrastructure/chains/evm'
 import { createBackgroundPortfolioCoordinator } from '@/background/account/portfolio'
 
 const BALANCE_PORT = 'noir:balances'

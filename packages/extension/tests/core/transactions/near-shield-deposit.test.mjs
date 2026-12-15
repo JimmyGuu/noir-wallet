@@ -1472,7 +1472,7 @@ test('Ledger NEAR deposits use the public account and reject private execution',
   }
   try {
     const { loadActiveNearTransferContext } =
-      await import('../../../src/background/network/near/near-transfer')
+      await import('../../../src/infrastructure/chains/near/wallet/near-transfer')
     const ledgerSource = {
       kind: 'hardware',
       vendor: 'ledger',

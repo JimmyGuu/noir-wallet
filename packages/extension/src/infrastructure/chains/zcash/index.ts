@@ -3,3 +3,4 @@ export {
   attestZcashLightwalletdEndpoint,
   type AttestZcashLightwalletdEndpointInput
 } from './zcash-network-attestation'
+export { zcashChainModule } from './module'

@@ -3,8 +3,8 @@ import {
   getActiveChainEndpointSettings
 } from '@/core/chains/chain-endpoint-settings'
 import { getNearNetworkConfigs } from '@/config/networks'
-import { resolveNearRpcEndpointOptions } from '../managed-rpc-endpoints'
-import { createJsonRpcFailoverFetch } from '../json-rpc-failover-fetch'
+import { resolveNearRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
+import { createJsonRpcFailoverFetch } from '../shared/json-rpc-failover-fetch'
 import { createNearRpcClient } from './near-rpc-client'
 
 export function createConfiguredNearRpcClient(network: {

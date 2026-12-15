@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundEvmDAppHandler } from '../../../src/background/dapp/evm/evm-dapp-handler'
+import { BackgroundEvmDAppHandler } from '../../../src/infrastructure/chains/evm/dapp/evm-dapp-handler'
 import { BUILTIN_EVM_NETWORKS, EVM_NETWORKS } from '../../../src/config/networks'
 import { EvmRpcError } from '../../../src/infrastructure/chains/evm/evm-rpc-client'
 import { EvmTransactionError } from '../../../src/infrastructure/chains/evm/evm-transaction-builder'
@@ -2139,6 +2139,148 @@ test.describe('Background EVM dApp handler', () => {
         eventName: 'accountsChanged',
         data: [account.chainAccount.identity.value]
       }
+    ])
+  })
+
+  test('returns the approved transaction hash and does not reject the transfer', async () => {
+    const state = harness()
+    const origin = 'https://dapp.example'
+    await state.handler.request({ method: 'eth_requestAccounts' }, origin, {})
+    await expect(
+      state.handler.request(
+        {
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: account.chainAccount.identity.value,
+              to: '0x2222222222222222222222222222222222222222',
+              value: '0x1'
+            }
+          ]
+        },
+        origin,
+        {}
+      )
+    ).resolves.toBe(`0x${'55'.repeat(32)}`)
+    expect(state.rejectedTransfers).toEqual([])
+    expect(state.approvalCalls.map(call => call.action)).toEqual(['evmConnect', 'evmTransaction'])
+  })
+
+  test('rejects a denied transaction and releases the prepared transfer', async () => {
+    const state = harness({
+      approval: {
+        requestExternalApproval: async (_origin, action) => ({
+          approved: action !== 'evmTransaction',
+          requestId: action
+        }),
+        broadcastProviderEvent: async () => {},
+        cancelPendingApprovals: () => 0
+      }
+    })
+    const origin = 'https://dapp.example'
+    await state.handler.request({ method: 'eth_requestAccounts' }, origin, {})
+    await expect(
+      state.handler.request(
+        {
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: account.chainAccount.identity.value,
+              to: '0x2222222222222222222222222222222222222222',
+              value: '0x1'
+            }
+          ]
+        },
+        origin,
+        {}
+      )
+    ).rejects.toMatchObject({
+      code: 4001,
+      message: 'User rejected the transaction request.'
+    })
+    expect(state.rejectedTransfers).toEqual([`0x${'33'.repeat(32)}`])
+  })
+
+  test('rejects the transaction when the active account changes after approval', async () => {
+    let generationId = 'generation-1'
+    const state = harness({
+      loadActiveContext: async () => ({ ...account, generationId }),
+      transferController: {
+        approveForDApp: async (_transactionId, _fingerprint, authorize) => {
+          generationId = 'generation-2'
+          await authorize(account)
+          throw new Error('approved after the account changed')
+        }
+      }
+    })
+    const origin = 'https://dapp.example'
+    await state.handler.request({ method: 'eth_requestAccounts' }, origin, {})
+    await expect(
+      state.handler.request(
+        {
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: account.chainAccount.identity.value,
+              to: '0x2222222222222222222222222222222222222222',
+              value: '0x1'
+            }
+          ]
+        },
+        origin,
+        {}
+      )
+    ).rejects.toMatchObject({
+      code: 4100,
+      message: 'The active EVM account changed. Review the transaction request again.'
+    })
+    expect(state.rejectedTransfers).toEqual([`0x${'33'.repeat(32)}`])
+  })
+
+  test('returns the signed hash when broadcast stays recoverable', async () => {
+    const hash = `0x${'ab'.repeat(32)}`
+    const state = harness({
+      transferController: {
+        approveForDApp: async (transactionId, _fingerprint, authorize) => {
+          await authorize(account)
+          return {
+            status: 'signed-pending-broadcast',
+            graph: {
+              root: { id: transactionId, status: 'signed' },
+              segments: [
+                {
+                  role: 'origin',
+                  status: 'signed',
+                  evidence: { transactionHash: hash }
+                }
+              ]
+            }
+          }
+        }
+      }
+    })
+    const origin = 'https://dapp.example'
+    await state.handler.request({ method: 'eth_requestAccounts' }, origin, {})
+    await expect(
+      state.handler.request(
+        {
+          method: 'eth_sendTransaction',
+          params: [
+            {
+              from: account.chainAccount.identity.value,
+              to: '0x2222222222222222222222222222222222222222',
+              value: '0x1'
+            }
+          ]
+        },
+        origin,
+        {}
+      )
+    ).resolves.toBe(hash)
+    expect(state.rejectedTransfers).toEqual([])
+    expect(state.persistedOperations).toEqual([
+      expect.objectContaining({ origin }),
+      { deleted: `0x${'33'.repeat(32)}` }
     ])
   })
 })

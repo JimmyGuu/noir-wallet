@@ -41,6 +41,7 @@ export {
   attestSolanaRpcEndpoint,
   type AttestSolanaRpcEndpointInput
 } from './solana-network-attestation'
+export { solanaChainModule } from './module'
 export {
   buildSolanaNativeTransfer,
   buildSolanaTokenTransfer,
@@ -105,3 +106,13 @@ export {
   type SolanaTransactionMonitorResult
 } from './solana-transaction-monitor'
 export { createConfiguredSolanaRpcClient } from './solana-configured-rpc-client'
+export { encodeSolanaBase58, parseBase58Bytes, parseCanonicalBase64 } from './solana-rpc-codecs'
+export { BackgroundSolanaDAppHandler } from './dapp/solana-dapp-handler'
+export { createBackgroundSolanaDAppHandler } from './dapp/solana-dapp'
+export { BackgroundSolanaTransferController } from './wallet/solana-transfer-controller'
+export {
+  createBackgroundSolanaTransferController,
+  loadActiveSolanaTransferContext
+} from './wallet/solana-transfer'
+export { createSolanaTransferHandlers } from './wallet/solana-transfer-messages'
+export { solanaTransferRouteSpecs } from './wallet/solana-transfer-routes'

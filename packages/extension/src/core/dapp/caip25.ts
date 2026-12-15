@@ -2,16 +2,7 @@ import { parseChainId } from '@/core/chains/registry'
 import type { AccountRef } from './dapp-manager'
 import { getDAppSessionScopeLimit } from './first-party-policy'
 
-export const CAIP25_RUNTIME_METHODS = Object.freeze([
-  'wallet_createSession',
-  'wallet_getSession',
-  'wallet_getTokenList',
-  'wallet_openTokenManager',
-  'wallet_revokeSession',
-  'wallet_invokeMethod'
-] as const)
-
-export type Caip25RuntimeMethod = (typeof CAIP25_RUNTIME_METHODS)[number]
+export { CAIP25_RUNTIME_METHODS, type Caip25RuntimeMethod } from './methods/caip25'
 
 export interface Caip25ScopeRequest {
   readonly chains?: readonly string[]

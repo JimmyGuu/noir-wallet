@@ -22,7 +22,7 @@ import {
   formatSpendingCap,
   parseSpendingCapInput,
   unlimitedSpendingCapRaw
-} from '@/infrastructure/chains/evm/erc20-approve-amount'
+} from '@/infrastructure/chains/evm'
 import type { DAppExecutionMode } from '@/core/dapp/dapp-execution-mode'
 import type {
   SigningSummaryReviewRow,

@@ -1,4 +1,8 @@
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { createChainHostPorts } from '@/background/network/shared/chain-host-ports'
+import { createChainModuleHost } from '@/background/network/shared/chain-module-host'
 import { getBitcoinChainId, getZcashChainId } from '@/core/chains/registry'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
 import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
@@ -9,16 +13,14 @@ import { dappManager } from '@/core/dapp/dapp-manager'
 import { Eip1193ProviderError, type EvmDAppRuntimeMethod } from '@/core/dapp/eip1193'
 import {
   NativeTransferProviderError,
-  type NearDAppRuntimeMethod,
-  type SolanaDAppRuntimeMethod
+  type NearDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
+import type { BackgroundNearDAppHandler } from '@/infrastructure/chains/near'
+import type { BackgroundSolanaDAppHandler } from '@/infrastructure/chains/solana'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import type { BackgroundBitcoinDAppHandler } from '../bitcoin/bitcoin-dapp-handler'
-import type { EvmDAppOriginRuntime } from '../evm/evm-dapp-origin-runtime'
+import type { BackgroundBitcoinDAppHandler } from '@/infrastructure/chains/bitcoin'
+import type { EvmDAppOriginRuntime } from '@/infrastructure/chains/evm'
 import type { BackgroundMultichainSessionDAppHandlerOptions } from '../connections/multichain-session-dapp-handler'
-import type { BackgroundNearDAppHandler } from '../near/near-dapp-handler'
-import type { BackgroundSolanaDAppHandler } from '../solana/solana-dapp-handler'
-
 type Dispatch = BackgroundMultichainSessionDAppHandlerOptions['dispatch']
 
 interface ChainRuntime {
@@ -51,6 +53,17 @@ const CAIP25_CONNECTION_METHODS = new Set([
 ])
 
 export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
+  const chainModuleHost = createChainModuleHost({
+    modules: CHAIN_MODULES,
+    enabledFlags: readEnabledChainFeatureFlags(),
+    ports: createChainHostPorts({
+      readSolanaDappHandler: () => runtime.solana,
+      readBitcoinDappHandler: () => runtime.bitcoin,
+      readNearDappHandler: () => runtime.near,
+      readEvmDappRuntime: () => runtime.evm
+    })
+  })
+
   async function assertCaip25MethodPermission(
     family: Parameters<Dispatch>[0],
     method: string,
@@ -122,6 +135,18 @@ export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
       return result
     }
     await assertCaip25MethodPermission(chainId, request.method, origin)
+    if (chainModuleHost.hasDapp(chainId)) {
+      const dispatched = await chainModuleHost.dispatchDapp(
+        chainId,
+        {
+          method: request.method,
+          ...(request.params === undefined ? {} : { params: request.params })
+        },
+        origin,
+        tabInfo
+      )
+      if (dispatched.handled) return dispatched.result
+    }
     const params = Array.isArray(request.params) ? request.params : undefined
     if (chainId === 'bitcoin') {
       return runtime.bitcoin.request(
@@ -133,17 +158,7 @@ export function createDAppChainRouter(runtime: ChainRuntime): Dispatch {
         tabInfo
       )
     }
-    if (chainId === 'solana') {
-      if (!runtime.solana) throw new Error('Solana dApp runtime is unavailable')
-      return runtime.solana.request(
-        {
-          method: request.method as SolanaDAppRuntimeMethod,
-          ...(params === undefined ? {} : { params })
-        },
-        origin,
-        tabInfo
-      )
-    }
+    if (chainId === 'solana') throw new Error('Solana dApp runtime is unavailable')
     if (chainId === 'near') {
       if (!runtime.near) throw new Error('NEAR dApp runtime is unavailable')
       return runtime.near.request(

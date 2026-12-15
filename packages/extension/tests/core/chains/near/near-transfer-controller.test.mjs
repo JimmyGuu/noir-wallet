@@ -2,7 +2,7 @@ import '../../services/install-extension-test-globals.mjs'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundNearTransferController } from '../../../../src/background/network/near/near-transfer-controller'
+import { BackgroundNearTransferController } from '../../../../src/infrastructure/chains/near/index.ts'
 
 const chainId = 'near:testnet'
 const signerId = '00'.repeat(32)
@@ -52,7 +52,8 @@ function setup(context = activeContext) {
     calls,
     controller: new BackgroundNearTransferController({
       orchestrator,
-      loadActiveContext: async () => context
+      loadActiveContext: async () => context,
+      runActiveOperation: operation => operation()
     })
   }
 }

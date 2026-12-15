@@ -1,4 +1,4 @@
-import type { Network } from '@/types'
+type Network = 'mainnet' | 'testnet'
 
 export const BITCOIN_CHAIN_IDS = Object.freeze({
   mainnet: 'bip122:000000000019d6689c085ae165831e93',

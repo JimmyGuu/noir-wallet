@@ -13,25 +13,25 @@ import {
 import {
   encodeSolanaBase58,
   parseBase58Bytes,
-  parseCanonicalBase64
-} from '@/infrastructure/chains/solana/solana-rpc-codecs'
-import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
+  parseCanonicalBase64,
+  parseSolanaTransactionEnvelope
+} from '@/infrastructure/chains/solana'
 import { parseChainId } from '@/core/chains/registry'
 import { ed25519 } from '@noble/curves/ed25519'
 import { PublicKey, VersionedTransaction } from '@solana/web3.js'
 import type { LedgerSolanaSigningRequest, LedgerSolanaSigningResponse } from '@/lib/ledger/solana'
 import { buildLedgerSolanaSummary } from './ledger-solana-summary'
 import { sha256, decodeBase64 } from './signing-adapter-common'
+import type {
+  LedgerSigningResume,
+  SolanaTransactionSigningPreparePayload
+} from '@/core/keyring/ports'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
-  type LedgerSigningBridge,
-  type LedgerSigningResume
+  type LedgerSigningBridge
 } from './ledger-signing-bridge'
-import {
-  SolanaSimulationError,
-  type SolanaReadRpc
-} from '@/infrastructure/chains/solana/solana-rpc-types'
+import { SolanaSimulationError, type SolanaReadRpc } from '@/infrastructure/chains/solana'
 import type { SolanaSigningPreparePayload } from './signing-adapter-solana'
 import {
   assertExactKeys,
@@ -45,11 +45,6 @@ import {
   BackgroundMultichainTransport,
   type BackgroundMultichainForwarder
 } from './background-transport'
-
-export type SolanaTransactionSigningPreparePayload = Extract<
-  SolanaSigningPreparePayload,
-  { readonly kind: 'solana-transaction' }
->
 
 export type SolanaMessageSigningPreparePayload = Extract<
   SolanaSigningPreparePayload,

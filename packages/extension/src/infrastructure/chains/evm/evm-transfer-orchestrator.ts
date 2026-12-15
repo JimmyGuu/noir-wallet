@@ -36,7 +36,7 @@ import {
   hasReachedTransactionStatus,
   persistSignedTransactionGraph,
   transitionPendingTransactionGraph
-} from '../pending-transaction-graph'
+} from '../shared/pending-transaction-graph'
 import {
   assertEvmSigningSummaryMatchesPrepared,
   assertEvmReplacementNonceAvailable,

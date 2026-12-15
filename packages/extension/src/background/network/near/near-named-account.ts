@@ -18,7 +18,7 @@ import {
   type NearAccountCreationRejectionReason,
   type NearAccountCreationTarget,
   type SubmitNearAccountCreationInput
-} from '@/infrastructure/chains/near/account-creation'
+} from '@/infrastructure/chains/near'
 import {
   NearAccountCreationVaultError,
   type NearAccountCreationKeyMaterial

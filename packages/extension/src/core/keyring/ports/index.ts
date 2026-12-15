@@ -76,3 +76,13 @@ export type {
   ZcashSignerPort,
   ZcashSigningIntent
 } from './zcash-signer'
+export type {
+  BitcoinAddressDerivationPort,
+  LedgerSigningResume,
+  NearAttachedKeySigningMaterial,
+  NearSigningPreparePayload,
+  NearTransactionSigningPreparePayload,
+  SolanaResolvedAddressLookupTable,
+  SolanaTransactionReviewContext,
+  SolanaTransactionSigningPreparePayload
+} from './chain-signing'

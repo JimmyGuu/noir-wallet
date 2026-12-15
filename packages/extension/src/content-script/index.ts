@@ -12,6 +12,7 @@ import {
   type DAppRuntimeRequestMessage,
   type NoirRuntimeEventMessage
 } from '@/lib/runtime-message-security'
+import { INJECTED_CHAIN_PROVIDERS } from './providers/registry'
 
 const RATE_LIMIT = { maxPerSecond: 10, burstCapacity: 20 }
 let tokenBucket = RATE_LIMIT.burstCapacity
@@ -52,10 +53,16 @@ let pageGeneration = 0
 window.addEventListener('pagehide', () => {
   pageGeneration++
 })
-const EVM_PROVIDER_ENABLED = __ENABLED_CHAIN_FEATURE_FLAGS__.includes('chain.evm')
-const BITCOIN_PROVIDER_ENABLED = __ENABLED_CHAIN_FEATURE_FLAGS__.includes('chain.bitcoin')
-const SOLANA_PROVIDER_ENABLED = __ENABLED_CHAIN_FEATURE_FLAGS__.includes('chain.solana')
-const NEAR_PROVIDER_ENABLED = __ENABLED_CHAIN_FEATURE_FLAGS__.includes('chain.near')
+
+function injectedChain(chainId: unknown) {
+  return INJECTED_CHAIN_PROVIDERS.find(provider => provider.chainId === chainId)
+}
+
+function injectedChainEnabled(chainId: unknown): boolean {
+  const provider = injectedChain(chainId)
+  if (!provider?.featureFlag) return true
+  return __ENABLED_CHAIN_FEATURE_FLAGS__.includes(provider.featureFlag)
+}
 
 const BACKGROUND_RESPONSE_ERROR =
   'No response from Noir Wallet background. Reload the page and try again.'
@@ -158,7 +165,7 @@ function setupMessageBridge() {
     if (event.source !== window) return
     if (event.data?.target !== 'noir-content-script') return
     if (
-      EVM_PROVIDER_ENABLED &&
+      injectedChainEnabled('evm') &&
       (event.data.type === 'NOIR_EVM_WALLET_CONFIG' || event.data.type === 'NOIR_EVM_WALLET_CHOICE')
     ) {
       const { requestId, type, wallets } = event.data
@@ -193,45 +200,15 @@ function setupMessageBridge() {
 
     const { requestId, chainId, payload } = event.data
 
-    if (chainId === 'evm' && !EVM_PROVIDER_ENABLED) {
-      window.postMessage(
-        {
-          target: 'noir-provider',
-          requestId,
-          error: { code: 4200, message: 'The EVM provider is unavailable in this wallet build.' }
-        },
-        window.location.origin
-      )
-      return
-    }
-
-    if (chainId === 'bitcoin' && !BITCOIN_PROVIDER_ENABLED) {
+    const gatedProvider = injectedChain(chainId)
+    if (gatedProvider?.featureFlag && !injectedChainEnabled(chainId)) {
       window.postMessage(
         {
           target: 'noir-provider',
           requestId,
           error: {
             code: 4200,
-            message: 'The Bitcoin provider is unavailable in this wallet build.'
-          }
-        },
-        window.location.origin
-      )
-      return
-    }
-
-    if (
-      (chainId === 'solana' && !SOLANA_PROVIDER_ENABLED) ||
-      (chainId === 'near' && !NEAR_PROVIDER_ENABLED)
-    ) {
-      const chainName = chainId === 'solana' ? 'Solana' : 'NEAR'
-      window.postMessage(
-        {
-          target: 'noir-provider',
-          requestId,
-          error: {
-            code: 4200,
-            message: `The ${chainName} provider is unavailable in this wallet build.`
+            message: `The ${gatedProvider.displayName} provider is unavailable in this wallet build.`
           }
         },
         window.location.origin
@@ -252,14 +229,10 @@ function setupMessageBridge() {
           target: 'noir-provider',
           requestId,
           error:
-            (chainId === 'evm' ||
-              chainId === 'bitcoin' ||
-              chainId === 'solana' ||
-              chainId === 'near') &&
-            typeof payload?.method === 'string'
+            gatedProvider?.featureFlag && typeof payload?.method === 'string'
               ? {
                   code: 4200,
-                  message: `The requested ${chainId === 'evm' ? 'EVM' : chainId === 'bitcoin' ? 'Bitcoin' : chainId === 'solana' ? 'Solana' : 'NEAR'} method is not supported.`
+                  message: `The requested ${gatedProvider.displayName} method is not supported.`
                 }
               : chainId === 'shield' && typeof payload?.method === 'string'
                 ? { code: 4200, message: 'The requested Shield method is not supported.' }

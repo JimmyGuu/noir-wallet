@@ -27,7 +27,7 @@ import {
   createAssetRegistry,
   createInitialProductChainRegistry
 } from '../../../../src/core/chains/registry/index'
-import { getEvmAssetDefinitions } from '../../../../src/core/chains/registry/product-chain-definitions'
+import { getEvmAssetDefinitions } from '../../../../src/config/chains/evm'
 
 const network = parseCustomEvmNetwork({
   chainId: 'eip155:31337',

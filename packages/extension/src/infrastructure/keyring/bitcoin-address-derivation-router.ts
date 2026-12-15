@@ -16,7 +16,7 @@ import type {
   StorageV2Snapshot
 } from '@/ports/repositories'
 import { readActiveHardwareCredential } from './active-hardware-credential-inventory'
-import type { BitcoinAddressDerivationPort } from './multichain/bitcoin-derivation-client'
+import type { BitcoinAddressDerivationPort } from '@/core/keyring/ports'
 
 type DerivationStorageRepository = Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
 

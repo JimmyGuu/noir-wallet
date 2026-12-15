@@ -6,8 +6,10 @@ import {
   parseSwapTokenCatalogSnapshot
 } from '@/infrastructure/persistence/chrome-swap-token-catalog-cache'
 import { SWAP_TOKEN_CATALOG_CACHE_STORAGE_KEY } from '@/infrastructure/persistence/swap-token-catalog-storage'
-import { getUserEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/chrome-user-evm-asset-catalog'
-import { getDetectedEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/chrome-detected-evm-asset-catalog'
+import {
+  getDetectedEvmAssetCatalogStorageKey,
+  getUserEvmAssetCatalogStorageKey
+} from '@/infrastructure/chains/evm'
 import { DedupPromise } from '@/lib/async-utils'
 import { assertMainnetProtocolFeature, DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { nearProtocolAssetIdFromWalletAsset } from '@/core/chains/near/near-portfolio-assets'

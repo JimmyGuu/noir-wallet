@@ -2,7 +2,7 @@ import '../../services/install-extension-test-globals.mjs'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundNearTransferController } from '../../../../src/background/network/near/near-transfer-controller'
+import { BackgroundNearTransferController } from '../../../../src/infrastructure/chains/near/index.ts'
 import {
   NEAR_CHAIN_FEATURE_FLAG,
   ZCASH_CHAIN_FEATURE_FLAG
@@ -501,6 +501,7 @@ test('registers both parties before wrapping the shortfall', async () => {
 test('forwards an intents deposit without loosening a native transfer intent', async () => {
   const calls = []
   const controller = new BackgroundNearTransferController({
+    runActiveOperation: operation => operation(),
     loadActiveContext: async () => ({
       chainAccount: {
         id: 'chain-account:near:active',

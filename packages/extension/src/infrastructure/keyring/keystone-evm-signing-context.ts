@@ -1,5 +1,5 @@
 import type { ChainAccount } from '@/core/accounts/domain'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
+import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
 import { parseKeyDomainId, type KeyDomainId } from '@/core/keyring/domain'
 import type { KeystoneHardwareCredential } from '@/core/wallet/hardware-wallet-data'
 import { projectKeystoneMultiCoinAccounts } from '@/lib/keystone'

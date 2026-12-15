@@ -1,6 +1,6 @@
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import { parseTransactionId, type TransactionId } from '@/core/transactions/domain'
-import type { BitcoinAddressDerivationPort } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
+import type { BitcoinAddressDerivationPort } from '@/core/keyring/ports'
 import type { BitcoinChangeReservation } from './bitcoin-change-reservation-model'
 import type { BitcoinChangeReservationCoordinator } from './bitcoin-change-reservation-coordinator'
 import { selectBitcoinCoins, selectBitcoinFeeRate } from './bitcoin-coin-selection'

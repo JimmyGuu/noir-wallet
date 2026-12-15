@@ -50,7 +50,7 @@ import {
 import { isRetryableWalletRpcError, isWalletDirtyError } from '@/core/zcash/wallet-rpc-errors'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { decodeWorkerRpcError, type WorkerRpcErrorResponse } from './rpc-errors'
-import { readZeroIndexerOptionsForWorker } from '@/infrastructure/chains/zero-indexer-preferences'
+import { readZeroIndexerOptionsForWorker } from '@/lib/message-client'
 import type { ZeroIndexerOptions } from '@/core/zcash/zero-indexer'
 
 const { LIGHT, MEDIUM, WASM_HEAVY, TRANSACTION } = WALLET_CONFIG.SYNC.RPC_TIMEOUT_MS

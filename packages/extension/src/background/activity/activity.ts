@@ -33,10 +33,12 @@ import {
   loadActiveBitcoinDiscoveryContext,
   type BitcoinDiscoveryState
 } from '@/infrastructure/chains/bitcoin'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
-import { listEvmHistoryCacheByScope } from '@/infrastructure/chains/evm/evm-activity-history-cache'
-import { BASE_ACROSS_CHAIN_ID } from '@/infrastructure/chains/evm/evm-base-across-receipts'
-import { hasObservedEvmReceipt } from '@/infrastructure/chains/evm/evm-indexed-activity'
+import {
+  BASE_ACROSS_CHAIN_ID,
+  hasObservedEvmReceipt,
+  listEvmHistoryCacheByScope,
+  parseEvmAccountBinding
+} from '@/infrastructure/chains/evm'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
 import {

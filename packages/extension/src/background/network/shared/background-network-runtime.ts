@@ -1,4 +1,9 @@
 import { publishRuntimeHandlers } from '@/background/runtime/all-routes'
+import { registerRuntimeRoute } from '@/background/runtime/routes'
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
+import { createChainHostPorts } from './chain-host-ports'
+import { createChainModuleHost } from './chain-module-host'
 import { getNearNetworkConfig } from '@/config/networks'
 import { createExtensionNearIdentityPinStore } from '../near/near-identity-pin'
 import {
@@ -49,8 +54,12 @@ import {
 } from '@/background/network/shared/chain-feature-runtime'
 import type { BackgroundRuntimeDependencies } from '@/background/background-context'
 import { formatLogError, logger } from '@/lib/logger'
-import { EVM_TRANSACTION_MONITOR_ALARM } from '@/background/network/evm/evm-transaction-monitor'
-import { BITCOIN_TRANSACTION_MONITOR_ALARM } from '@/background/network/bitcoin/bitcoin-transaction-monitor'
+import { EVM_TRANSACTION_MONITOR_ALARM } from '@/core/transactions/monitor-alarms'
+import {
+  BITCOIN_TRANSACTION_MONITOR_ALARM,
+  ChromeSessionBitcoinPendingTransferStore,
+  createBitcoinTransferHandlers
+} from '@/infrastructure/chains/bitcoin'
 import {
   NEAR_TRANSACTION_MONITOR_ALARM,
   SOLANA_TRANSACTION_MONITOR_ALARM
@@ -59,17 +68,21 @@ import { ChainEndpointSettingsCoordinator } from '@/background/network/shared/ch
 import { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { ChromeSessionEvmPendingTransferStore } from '@/infrastructure/chains/evm'
-import { ChromeSessionBitcoinPendingTransferStore } from '@/infrastructure/chains/bitcoin'
-import { ChromeSessionSolanaPendingTransferStore } from '@/infrastructure/chains/solana'
-import { ChromeSessionNearPendingTransferStore } from '@/infrastructure/chains/near'
-import { createSolanaTransferHandlers } from '@/background/network/solana/solana-transfer-messages'
-import { createNearTransferHandlers } from '@/background/network/near/near-transfer-messages'
-import { createBitcoinTransferHandlers } from '@/background/network/bitcoin/bitcoin-transfer-messages'
-import { createEvmTransferHandlers } from '@/background/network/evm/evm-transfer-messages'
+import {
+  ChromeSessionSolanaPendingTransferStore,
+  createSolanaTransferHandlers
+} from '@/infrastructure/chains/solana'
+import {
+  ChromeSessionNearPendingTransferStore,
+  createNearTransferHandlers
+} from '@/infrastructure/chains/near'
+import {
+  createEvmConfirmationEstimateHandlers,
+  createEvmTransferHandlers
+} from '@/infrastructure/chains/evm'
 import { selectProjectedAccountForNetworkSwitch } from '@/background/account/account-switch'
 import { createNearAccountHandlers } from '@/background/network/near/messages'
 import { createNetworkSettingsHandlers } from '@/background/network/shared/network-settings-messages'
-import { createEvmConfirmationEstimateHandlers } from '@/background/network/evm/evm-confirmation-estimate-messages'
 import type { BackgroundMessageGroups } from '@/background/message-dispatch'
 
 export const NETWORK_MODE_RESTART_ALARM = 'network-mode-restart'
@@ -98,6 +111,18 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
   const networkSwitchBitcoinPending = new ChromeSessionBitcoinPendingTransferStore()
   const networkSwitchSolanaPending = new ChromeSessionSolanaPendingTransferStore()
   const networkSwitchNearPending = new ChromeSessionNearPendingTransferStore()
+  const chainModuleHost = createChainModuleHost({
+    modules: CHAIN_MODULES,
+    enabledFlags: readEnabledChainFeatureFlags(),
+    ports: createChainHostPorts({
+      readSolanaTransferController: () => context.multichainRuntime.solanaTransferController,
+      readBitcoinTransferController: () => context.multichainRuntime.bitcoinTransferController,
+      readNearTransferController: () => context.multichainRuntime.nearTransferController,
+      readEvmTransferRouter: () => context.multichainRuntime.evmTransferRouter,
+      readEvmTransferCatalog: () =>
+        context.multichainRuntime.accountNetworksCoordinator.readCatalog()
+    })
+  })
   function createMultichainRuntime(shieldRuntime: ShieldRuntimeDependencies) {
     const multichainRuntime: BackgroundMultichainRuntime = new BackgroundMultichainRuntime(
       context.runtimeNetworkReady,
@@ -369,22 +394,70 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
   }
 
   function createMessageHandlers(): BackgroundMessageGroups {
+    for (const spec of chainModuleHost.walletRoutes) {
+      const handler = chainModuleHost.walletHandler(spec.handler)
+      if (!handler) continue
+      registerRuntimeRoute(
+        spec.type,
+        spec.auth,
+        spec.action,
+        spec.chain,
+        (message, sender, sendResponse) => {
+          const result = handler(message, sender, sendResponse)
+          if (result === true || result === false) return result
+          return undefined
+        },
+        spec.parsed,
+        spec.keepPayloadAction,
+        spec.restoreActionFrom
+      )
+    }
     return {
       parsed: [
         publishRuntimeHandlers(
-          createSolanaTransferHandlers(() => context.multichainRuntime.solanaTransferController)
+          chainModuleHost.walletRoutes.some(
+            route => route.handler === 'network/transfer|prepare|solana'
+          )
+            ? {}
+            : createSolanaTransferHandlers(
+                () => context.multichainRuntime.solanaTransferController,
+                createChainHostPorts()
+              )
         ),
         publishRuntimeHandlers(
-          createNearTransferHandlers(() => context.multichainRuntime.nearTransferController)
+          chainModuleHost.walletRoutes.some(
+            route => route.handler === 'network/transfer|prepare|near'
+          )
+            ? {}
+            : createNearTransferHandlers(
+                () => context.multichainRuntime.nearTransferController,
+                createChainHostPorts()
+              )
         ),
         publishRuntimeHandlers(
-          createBitcoinTransferHandlers(() => context.multichainRuntime.bitcoinTransferController)
+          chainModuleHost.walletRoutes.some(
+            route => route.handler === 'network/transfer|prepare|bitcoin'
+          )
+            ? {}
+            : createBitcoinTransferHandlers(
+                () => context.multichainRuntime.bitcoinTransferController,
+                createChainHostPorts()
+              )
         ),
         publishRuntimeHandlers(
-          createEvmTransferHandlers({
-            getRouter: () => context.multichainRuntime.evmTransferRouter,
-            readCatalog: () => context.multichainRuntime.accountNetworksCoordinator.readCatalog()
-          })
+          chainModuleHost.walletRoutes.some(
+            route => route.handler === 'network/transfer|prepare|evm'
+          )
+            ? {}
+            : {
+                ...createEvmTransferHandlers({
+                  getRouter: () => context.multichainRuntime.evmTransferRouter,
+                  readCatalog: () =>
+                    context.multichainRuntime.accountNetworksCoordinator.readCatalog(),
+                  ports: createChainHostPorts()
+                }),
+                ...createEvmConfirmationEstimateHandlers()
+              }
         ),
         publishRuntimeHandlers(
           createNearAccountHandlers(synchronizeCurrentSoftwareWalletNetworkMetadata)
@@ -397,8 +470,7 @@ export function createBackgroundNetworkRuntime(deps: BackgroundRuntimeDependenci
             getNetworkRestartRequired: () => context.restart.isRequired(),
             switchGlobalNetworkMode
           })
-        ),
-        publishRuntimeHandlers(createEvmConfirmationEstimateHandlers({ evmFeatureRuntimePolicy }))
+        )
       ],
       handlerValidated: []
     }

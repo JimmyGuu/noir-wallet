@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import { initEccLib, networks, payments } from 'bitcoinjs-lib'
 
-import { BackgroundBitcoinTransferController } from '../../../../src/background/network/bitcoin/bitcoin-transfer-controller'
+import { BackgroundBitcoinTransferController } from '../../../../src/infrastructure/chains/bitcoin/index.ts'
 import { BitcoinTransactionBuildError } from '../../../../src/infrastructure/chains/bitcoin/index'
 
 initEccLib(secp256k1)
@@ -107,6 +107,7 @@ function harness(options = {}) {
     preparation,
     orchestrator,
     loadActiveContext: async () => (options.noContext ? null : context),
+    runActiveOperation: operation => operation(),
     scanActive: async () =>
       options.mismatchedDiscovery
         ? {

@@ -8,7 +8,7 @@ import type {
   NearAccessKeyScheme,
   NearAccessKeyStoragePort
 } from '@/core/chains/near/access-keys'
-import type { NearAccessKeyExecutionFailureCode } from '@/infrastructure/chains/near/access-keys'
+import type { NearAccessKeyExecutionFailureCode } from '@/infrastructure/chains/near'
 import { withMetadataLock } from '@/lib/wallet-metadata-storage'
 
 export const NEAR_ACCESS_KEY_OPS_STORAGE_KEY = 'nearAccessKeyOps.v1'

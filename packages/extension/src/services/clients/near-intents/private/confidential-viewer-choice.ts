@@ -6,7 +6,7 @@ import {
 } from '@/core/chains/near/key-capabilities'
 import type { NearIntentsViewer } from '../types'
 import type { ConfidentialNearIntentsViewerChoice } from './viewer'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
+import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 
 const storage = new IndexedDbStorageV2Repository()

@@ -33,7 +33,7 @@ import {
   type NymTunnelLink,
   type NymTunnelWait
 } from '@/core/nym/tunnel-supervisor'
-import { readNymPrewarmOriginsFromBackground } from '@/infrastructure/chains/nym-private-broadcast-preferences'
+import { readNymPrewarmOriginsFromBackground } from '@/lib/message-client'
 import { withTimeout } from '@/lib/async-utils'
 
 const TUNNEL_PAGE_PATH = 'src/offscreen/nym-tunnel.html'

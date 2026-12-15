@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { describeNearPrivateSendRoute } from '../../../../src/popup/services/near-send-routing'
+import { describeNearPrivateSendRoute } from '../../../../src/core/chains/near/near-private-send-route.ts'
 import {
   NEAR_PRIVATE_SEND_TOGGLE_MESSAGE,
   buildNearPrivateSendRouteInput,

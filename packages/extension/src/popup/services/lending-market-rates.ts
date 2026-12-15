@@ -1,7 +1,6 @@
 import type { NearNetworkConfig } from '@/config/networks'
 import { createAssetId, getZcashChainId, parseChainId } from '@/core/chains/registry'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
-import { isRecord } from '@/infrastructure/chains/near/near-rpc-codecs'
+import { createConfiguredNearRpcClient, isRecord } from '@/infrastructure/chains/near'
 import { DedupPromise } from '@/lib/async-utils'
 import Big from '@/lib/big'
 

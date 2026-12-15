@@ -11,8 +11,7 @@ import {
   type UserEvmAssetCandidate
 } from '@/core/chains/user-assets'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { readErc20Metadata } from '@/infrastructure/chains/evm/evm-erc20-metadata-reader'
-import { createConfiguredEvmRpcClient } from '@/infrastructure/chains/evm'
+import { createConfiguredEvmRpcClient, readErc20Metadata } from '@/infrastructure/chains/evm'
 import { lookupTokenContractIcon } from '@/services/clients/coingecko/token-contract-icon'
 
 export async function inspectUserEvmAsset(input: {

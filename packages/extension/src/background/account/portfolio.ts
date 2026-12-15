@@ -12,7 +12,7 @@ import {
   type AssetDefinitionInput
 } from '@/core/chains/registry'
 import { createWalletEvmBalanceSources } from '@/background/network/evm/evm-balance'
-import { createNearSupplementalAssetRegistry } from '@/infrastructure/chains/near/near-supplemental-asset-registry'
+import { createNearSupplementalAssetRegistry } from '@/infrastructure/chains/near'
 import {
   SingleChainPortfolioCoordinator,
   UnifiedPortfolioCoordinator

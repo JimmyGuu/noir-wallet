@@ -5,7 +5,7 @@ import { readSolanaBalances } from '../../../src/infrastructure/chains/solana/so
 import { createSolanaActivityHistorySource } from '../../../src/infrastructure/chains/solana/solana-activity-history-source'
 import { attestSolanaRpcEndpoint } from '../../../src/infrastructure/chains/solana/solana-network-attestation'
 import { createSolanaRpcClient } from '../../../src/infrastructure/chains/solana/solana-rpc-client'
-import { resolveSolanaRpcEndpointOptions } from '../../../src/infrastructure/chains/managed-rpc-endpoints'
+import { resolveSolanaRpcEndpointOptions } from '../../../src/infrastructure/chains/shared/managed-rpc-endpoints'
 import {
   fetchRpcRegistry,
   setActiveRpcRegistryDocument

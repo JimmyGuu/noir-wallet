@@ -1,21 +1,15 @@
-import { EVM_DAPP_RUNTIME_METHODS, type EvmDAppRuntimeMethod } from '@/core/dapp/eip1193'
+import type { BitcoinDAppRuntimeMethod } from '@/core/dapp/bitcoin-provider'
+import type { Caip25RuntimeMethod } from '@/core/dapp/caip25'
 import { parseDAppExecutionModeScope } from '@/core/dapp/dapp-execution-mode'
-import {
-  BITCOIN_DAPP_RUNTIME_METHODS,
-  type BitcoinDAppRuntimeMethod
-} from '@/core/dapp/bitcoin-provider'
-import {
-  NEAR_DAPP_RUNTIME_METHODS,
-  SOLANA_DAPP_RUNTIME_METHODS,
-  type NearDAppRuntimeMethod,
-  type NativeTransferDAppRuntimeMethod,
-  type SolanaDAppRuntimeMethod
+import type { EvmDAppRuntimeMethod } from '@/core/dapp/eip1193'
+import { DAPP_METHOD_TABLES, type DAppProviderChainId } from '@/core/dapp/methods/registry'
+import type { ZcashDAppRuntimeMethod } from '@/core/dapp/methods/zcash'
+import type {
+  NearDAppRuntimeMethod,
+  NativeTransferDAppRuntimeMethod,
+  SolanaDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
-import { CAIP25_RUNTIME_METHODS, type Caip25RuntimeMethod } from '@/core/dapp/caip25'
-import {
-  SHIELD_DAPP_RUNTIME_METHODS,
-  type ShieldDAppRuntimeMethod
-} from '@/core/dapp/shield-provider'
+import type { ShieldDAppRuntimeMethod } from '@/core/dapp/shield-provider'
 import { parseRheaSwapQuoteRequest } from '@/core/transactions/rhea-swap/rhea-swap-model'
 import { isNymRouteGroup } from '@/core/nym/private-broadcast-protocol'
 import { isNymTunnelStatusTime } from '@/core/nym/tunnel-status'
@@ -27,7 +21,7 @@ import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
 import { isBonsaiNativeZecIntentsSwap } from '@/core/transactions/native-zec-intents-swap'
 import { parseSelectedNetworkFamilies } from '@/core/wallet/account-network-selection'
-import { parseEvmFeeSelection } from '@/infrastructure/chains/evm/evm-fee-tier'
+import { parseEvmFeeSelection } from '@/infrastructure/chains/evm'
 import { isBalanceChannel } from '@/store/balance/updates'
 import {
   hasTransparentIncludingUnifiedEncoding,
@@ -50,33 +44,12 @@ export interface RuntimeMessageSenderLike {
 
 export type OwnExtensionSenderContext = 'service-worker' | 'offscreen-document' | 'extension-page'
 
-export const ZCASH_DAPP_RUNTIME_METHODS = Object.freeze([
-  'zcash_getAccounts',
-  'zcash_requestAccounts',
-  'zcash_getBalance',
-  'zcash_getMaxTransfer',
-  'zcash_getPublicKey',
-  'zcash_getAddresses',
-  'zcash_sendTransaction',
-  'zcash_signMessage',
-  'zcash_exportViewingKey',
-  'zcash_shieldFunds',
-  'zcash_switchNetwork',
-  'zcash_checkLendingMcaAccount',
-  'zcash_disconnect'
-] as const)
+export { ZCASH_DAPP_RUNTIME_METHODS, type ZcashDAppRuntimeMethod } from '@/core/dapp/methods/zcash'
 
-export const DAPP_RUNTIME_METHODS = Object.freeze([
-  ...ZCASH_DAPP_RUNTIME_METHODS,
-  ...EVM_DAPP_RUNTIME_METHODS,
-  ...BITCOIN_DAPP_RUNTIME_METHODS,
-  ...SOLANA_DAPP_RUNTIME_METHODS,
-  ...NEAR_DAPP_RUNTIME_METHODS,
-  ...CAIP25_RUNTIME_METHODS,
-  ...SHIELD_DAPP_RUNTIME_METHODS
-] as const)
+export const DAPP_RUNTIME_METHODS = Object.freeze(
+  DAPP_METHOD_TABLES.flatMap(table => [...table.methods])
+)
 
-export type ZcashDAppRuntimeMethod = (typeof ZCASH_DAPP_RUNTIME_METHODS)[number]
 export type DAppRuntimeMethod =
   | ZcashDAppRuntimeMethod
   | EvmDAppRuntimeMethod
@@ -90,7 +63,7 @@ export type DAppRuntimeMethod =
 export interface DAppRuntimeRequestMessage {
   readonly type: 'dapp/request'
   readonly requestId: string
-  readonly chainId: 'zcash' | 'evm' | 'bitcoin' | 'solana' | 'near' | 'multichain' | 'shield'
+  readonly chainId: DAppProviderChainId
   readonly siteMetadata?: {
     readonly faviconUrl: string
   }
@@ -1537,13 +1510,13 @@ if (
 
 const textEncoder = new TextEncoder()
 const dappMethodSet = new Set<string>(DAPP_RUNTIME_METHODS)
-const zcashDappMethodSet = new Set<string>(ZCASH_DAPP_RUNTIME_METHODS)
-const evmDappMethodSet = new Set<string>(EVM_DAPP_RUNTIME_METHODS)
-const bitcoinDappMethodSet = new Set<string>(BITCOIN_DAPP_RUNTIME_METHODS)
-const solanaDappMethodSet = new Set<string>(SOLANA_DAPP_RUNTIME_METHODS)
-const nearDappMethodSet = new Set<string>(NEAR_DAPP_RUNTIME_METHODS)
-const caip25DappMethodSet = new Set<string>(CAIP25_RUNTIME_METHODS)
-const shieldDappMethodSet = new Set<string>(SHIELD_DAPP_RUNTIME_METHODS)
+const dappMethodsByChain = new Map<DAppProviderChainId, ReadonlySet<string>>(
+  DAPP_METHOD_TABLES.map(table => [table.chainId, new Set<string>(table.methods)])
+)
+
+function isDAppProviderChainId(value: string): value is DAppProviderChainId {
+  return DAPP_METHOD_TABLES.some(table => table.chainId === value)
+}
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 export function isRuntimeRecord(value: unknown): value is Record<string, unknown> {
@@ -1836,20 +1809,8 @@ export function parseDAppRuntimeRequestMessage(value: unknown): DAppRuntimeReque
     throw new Error('Invalid dApp runtime method')
   }
   if (
-    (value.chainId === 'zcash' && !zcashDappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'evm' && !evmDappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'bitcoin' && !bitcoinDappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'solana' && !solanaDappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'near' && !nearDappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'multichain' && !caip25DappMethodSet.has(value.request.method)) ||
-    (value.chainId === 'shield' && !shieldDappMethodSet.has(value.request.method)) ||
-    (value.chainId !== 'zcash' &&
-      value.chainId !== 'evm' &&
-      value.chainId !== 'bitcoin' &&
-      value.chainId !== 'solana' &&
-      value.chainId !== 'near' &&
-      value.chainId !== 'multichain' &&
-      value.chainId !== 'shield')
+    !isDAppProviderChainId(value.chainId) ||
+    !dappMethodsByChain.get(value.chainId)?.has(value.request.method)
   ) {
     throw new Error('dApp runtime method does not match its provider')
   }

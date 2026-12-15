@@ -1,6 +1,6 @@
 import { FEE_TIERS } from '@/config/fee'
 import type { NetworkFeeTier } from '@/core/transactions/domain'
-import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin/bitcoin-fee-tier'
+import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin'
 import { formatConfirmationTime, formatIntentsConfirmationTime } from './confirmation-time-format'
 
 export function estimateZcashSendTime(): string {

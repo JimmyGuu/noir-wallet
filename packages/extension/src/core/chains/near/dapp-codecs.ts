@@ -1,7 +1,14 @@
 import { parseNearAccountId } from '@/core/chains/near'
 import { NativeTransferProviderError } from '@/core/dapp/native-transfer-provider'
-import { encodeNearFunctionArgs } from '@/infrastructure/chains/near/near-rpc-codecs'
 import { bytesToBase64 } from '@/lib/bytes'
+
+export function encodeNearFunctionArgs(value: Readonly<Record<string, unknown>>): string {
+  const serialized = JSON.stringify(value)
+  const bytes = new TextEncoder().encode(serialized)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
 
 const MAXIMUM_U64 = 18_446_744_073_709_551_615n
 const MAXIMUM_U128 = 340_282_366_920_938_463_463_374_607_431_768_211_455n

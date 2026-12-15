@@ -1,7 +1,7 @@
 import type { MessageHandler } from '@/background/message-dispatch'
 import type { RuntimeRouteSpec } from '@/background/runtime/bind'
 import { createEvmWalletRuntimeError } from '@/core/chains/evm'
-import { mapEvmWalletRuntimeError } from '@/background/network/evm/evm-wallet-runtime-error'
+import { mapEvmWalletRuntimeError } from '@/infrastructure/chains/evm'
 import type { PortfolioMessageHandlerDeps } from '@/background/account/handlers/portfolio-support'
 
 export function createRoot(deps: PortfolioMessageHandlerDeps) {

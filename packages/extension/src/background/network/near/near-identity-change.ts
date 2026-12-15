@@ -13,8 +13,9 @@ export async function publishNearIdentityChange(change: {
     accountId: parseAccountId(change.accountId)
   }
   await new ActivityHistoryCache(DEFAULT_NETWORK).clearNearItems(scope).catch(() => undefined)
-  const { createBackgroundNearDAppHandler } = await import('@/background/dapp/near/near-dapp')
-  await createBackgroundNearDAppHandler()
+  const { createBackgroundNearDAppHandler } = await import('@/infrastructure/chains/near')
+  const { createChainHostPorts } = await import('@/background/network/shared/chain-host-ports')
+  await createBackgroundNearDAppHandler(undefined, createChainHostPorts())
     .notifyAccountsChanged()
     .catch(() => undefined)
 }

@@ -13,11 +13,11 @@ import {
 import {
   createConfiguredEvmRpcClient,
   EvmPortfolioCoordinator,
+  parseEvmAccountBinding,
   type EvmPortfolioCoordinatorOptions
 } from '@/infrastructure/chains/evm'
 import { createEvmBalanceRpc } from '@/services/balance/rpc-sources'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { credentialSession } from '../../wallet/session/credential-session'
 import {
   IndexedDbPortfolioCacheRepository,

@@ -50,7 +50,7 @@ import {
 } from '@/services/clients/crosschain/order-status'
 import { getRheaSwapQuoteDeadline, isRheaSwapQuoteFresh } from './quote-validity'
 import { DedupPromise, SerialTaskQueue } from '@/lib/async-utils'
-import { EvmRpcError } from '@/infrastructure/chains/evm/evm-rpc-client'
+import { EvmRpcError } from '@/infrastructure/chains/evm'
 import type { FundingSource } from '@/types/wallet'
 import { isZcashPaymentAddress } from '@/core/zcash/address'
 import { assertZcashDepositSource } from '@/core/zcash/account-addresses'

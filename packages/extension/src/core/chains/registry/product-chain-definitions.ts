@@ -1,134 +1,78 @@
 import type { Network } from '@/types'
+import { CHAIN_CONFIGS } from '@/config/chains'
+import { bitcoinChain } from '@/config/chains/bitcoin'
 import {
-  BITCOIN_CHAIN_FEATURE_FLAG,
-  EVM_CHAIN_FEATURE_FLAG,
-  NEAR_CHAIN_FEATURE_FLAG,
-  SOLANA_CHAIN_FEATURE_FLAG,
-  ZCASH_CHAIN_FEATURE_FLAG
-} from '@/config/multichain-feature-flags'
-import {
+  evmChain,
+  evmProductNetwork,
+  getEvmAssetDefinitions,
   getEvmNetworkConfigs,
-  getNearNetworkConfig,
+  type EvmNetworkConfig
+} from '@/config/chains/evm'
+import {
   getNearNetworkConfigs,
-  getSolanaNetworkConfig,
+  nearChain,
+  nearProductNetwork,
+  type NearNetworkConfig
+} from '@/config/chains/near'
+import {
   getSolanaNetworkConfigs,
-  type EvmNetworkConfig,
-  type NearNetworkConfig,
+  solanaChain,
+  solanaProductNetwork,
   type SolanaNetworkConfig
-} from '@/config/networks'
-import { BITCOIN_ADDRESS_POLICY } from '@/core/chains/bitcoin'
+} from '@/config/chains/solana'
+import type { ProductChainNetwork } from '@/config/chains/types'
 import type { AssetDefinitionInput } from './asset-registry'
-import type { ChainDefinitionInput } from './chain-registry'
-import { createChainRegistry, type ChainRegistry } from './chain-registry'
+import type { ChainCapabilities } from './capabilities'
 import { BITCOIN_CHAIN_IDS, ZCASH_CHAIN_IDS } from './chain-ids'
+import {
+  createChainRegistry,
+  type ChainDefinitionInput,
+  type ChainRegistry
+} from './chain-registry'
 
-function zcashDefinition(network: Network): ChainDefinitionInput {
+function defineProductChain(
+  chain: {
+    readonly family: ChainDefinitionInput['family']
+    readonly featureFlag: ChainDefinitionInput['featureFlag']
+  },
+  network: ProductChainNetwork,
+  capabilities: ChainCapabilities
+): ChainDefinitionInput {
   return {
-    id: ZCASH_CHAIN_IDS[network],
-    family: 'zcash',
-    network: { kind: network, name: network },
-    displayName: network === 'mainnet' ? 'Zcash' : 'Zcash Testnet',
-    featureFlag: ZCASH_CHAIN_FEATURE_FLAG,
+    id: network.id,
+    family: chain.family,
+    network: { kind: network.kind, name: network.name },
+    displayName: network.displayName,
+    featureFlag: chain.featureFlag,
     capabilities: {
       address: {
-        status: 'available',
-        addressSchemes: ['zcash-full-unified', 'zcash-shielded-unified', 'zcash-transparent-p2pkh'],
-        derivationSchemes: ['zip32-unified'],
-        supportsRotation: true,
-        supportsChange: false
+        ...capabilities.address,
+        addressSchemes: [...capabilities.address.addressSchemes],
+        derivationSchemes: [...capabilities.address.derivationSchemes]
       },
       signing: {
-        status: 'available',
-        transactionFormats: ['v5'],
-        messageFormats: []
+        ...capabilities.signing,
+        transactionFormats: [...capabilities.signing.transactionFormats],
+        messageFormats: [...capabilities.signing.messageFormats]
       },
       transaction: {
-        status: 'available',
-        model: 'hybrid-utxo',
-        actions: ['native-transfer', 'shield']
+        ...capabilities.transaction,
+        actions: [...capabilities.transaction.actions]
       }
     }
   }
 }
 
 export function getEvmChainDefinition(config: EvmNetworkConfig): ChainDefinitionInput {
-  return {
-    id: config.chainId,
-    family: 'evm',
-    network: { kind: config.networkMode, name: config.networkName },
-    displayName: config.displayName,
-    featureFlag: EVM_CHAIN_FEATURE_FLAG,
-    capabilities: {
-      address: {
-        status: 'available',
-        addressSchemes: ['evm'],
-        derivationSchemes: ['bip44', 'imported'],
-        supportsRotation: false,
-        supportsChange: false
-      },
-      signing: {
-        status: 'available',
-        transactionFormats: ['legacy', 'eip2930', 'eip1559'],
-        messageFormats: ['eip191', 'eip712']
-      },
-      transaction: {
-        status: 'available',
-        model: 'account',
-        actions: ['native-transfer', 'token-transfer']
-      }
-    }
-  }
-}
-
-function bitcoinDefinition(network: Network): ChainDefinitionInput {
-  const addressTargets = BITCOIN_ADDRESS_POLICY.importDiscovery
-  return {
-    id: BITCOIN_CHAIN_IDS[network],
-    family: 'bitcoin',
-    network: { kind: network, name: network },
-    displayName: network === 'mainnet' ? 'Bitcoin' : 'Bitcoin Testnet',
-    featureFlag: BITCOIN_CHAIN_FEATURE_FLAG,
-    capabilities: {
-      address: {
-        status: 'available',
-        addressSchemes: addressTargets.map(target => target.addressScheme),
-        derivationSchemes: [...addressTargets.map(target => target.derivationScheme), 'imported'],
-        supportsRotation: true,
-        supportsChange: true
-      },
-      signing: {
-        status: 'available',
-        transactionFormats: ['psbt-v0'],
-        messageFormats: ['bip322']
-      },
-      transaction: {
-        status: 'available',
-        model: 'utxo',
-        actions: ['native-transfer']
-      }
-    }
-  }
+  return defineProductChain(evmChain, evmProductNetwork(config), evmChain.availableCapabilities)
 }
 
 export function getSolanaWaitingChainDefinition(config: SolanaNetworkConfig): ChainDefinitionInput {
-  return {
-    id: config.chainId,
-    family: 'solana',
-    network: { kind: config.cluster, name: config.clusterName },
-    displayName: config.displayName,
-    featureFlag: SOLANA_CHAIN_FEATURE_FLAG,
-    capabilities: {
-      address: {
-        status: 'waiting',
-        addressSchemes: [],
-        derivationSchemes: [],
-        supportsRotation: false,
-        supportsChange: false
-      },
-      signing: { status: 'waiting', transactionFormats: [], messageFormats: [] },
-      transaction: { status: 'waiting', model: 'account', actions: [] }
-    }
-  }
+  return defineProductChain(
+    solanaChain,
+    solanaProductNetwork(config),
+    solanaChain.waitingCapabilities
+  )
 }
 
 export function getSolanaWaitingChainDefinitions(): readonly ChainDefinitionInput[] {
@@ -136,45 +80,15 @@ export function getSolanaWaitingChainDefinitions(): readonly ChainDefinitionInpu
 }
 
 export function getSolanaBetaChainDefinition(config: SolanaNetworkConfig): ChainDefinitionInput {
-  return {
-    ...getSolanaWaitingChainDefinition(config),
-    capabilities: {
-      address: {
-        status: 'available',
-        addressSchemes: ['solana'],
-        derivationSchemes: ['slip10', 'imported'],
-        supportsRotation: false,
-        supportsChange: false
-      },
-      signing: { status: 'available', transactionFormats: ['legacy'], messageFormats: [] },
-      transaction: {
-        status: 'available',
-        model: 'account',
-        actions: ['native-transfer', 'token-transfer']
-      }
-    }
-  }
+  return defineProductChain(
+    solanaChain,
+    solanaProductNetwork(config),
+    solanaChain.availableCapabilities
+  )
 }
 
 export function getNearWaitingChainDefinition(config: NearNetworkConfig): ChainDefinitionInput {
-  return {
-    id: config.chainId,
-    family: 'near',
-    network: { kind: config.network, name: config.network },
-    displayName: config.displayName,
-    featureFlag: NEAR_CHAIN_FEATURE_FLAG,
-    capabilities: {
-      address: {
-        status: 'waiting',
-        addressSchemes: [],
-        derivationSchemes: [],
-        supportsRotation: false,
-        supportsChange: false
-      },
-      signing: { status: 'waiting', transactionFormats: [], messageFormats: [] },
-      transaction: { status: 'waiting', model: 'account', actions: [] }
-    }
-  }
+  return defineProductChain(nearChain, nearProductNetwork(config), nearChain.waitingCapabilities)
 }
 
 export function getNearWaitingChainDefinitions(): readonly ChainDefinitionInput[] {
@@ -182,30 +96,15 @@ export function getNearWaitingChainDefinitions(): readonly ChainDefinitionInput[
 }
 
 export function getNearBetaChainDefinition(config: NearNetworkConfig): ChainDefinitionInput {
-  return {
-    ...getNearWaitingChainDefinition(config),
-    capabilities: {
-      address: {
-        status: 'available',
-        addressSchemes: ['near'],
-        derivationSchemes: ['slip10', 'imported'],
-        supportsRotation: false,
-        supportsChange: false
-      },
-      signing: { status: 'available', transactionFormats: ['borsh-v0'], messageFormats: [] },
-      transaction: {
-        status: 'available',
-        model: 'account',
-        actions: ['native-transfer', 'token-transfer', 'contract-call']
-      }
-    }
-  }
+  return defineProductChain(nearChain, nearProductNetwork(config), nearChain.availableCapabilities)
 }
 
 export function getEvmBitcoinChainDefinitions(network: Network): readonly ChainDefinitionInput[] {
   return Object.freeze([
     ...getEvmNetworkConfigs(network).map(getEvmChainDefinition),
-    bitcoinDefinition(network)
+    ...bitcoinChain
+      .initialProductNetworks(network)
+      .map(item => defineProductChain(bitcoinChain, item, bitcoinChain.availableCapabilities))
   ])
 }
 
@@ -213,16 +112,18 @@ export function getInitialProductChainDefinitions(
   network: Network,
   additionalEvmNetworks: readonly EvmNetworkConfig[] = []
 ): readonly ChainDefinitionInput[] {
-  return Object.freeze([
-    zcashDefinition(network),
-    ...getEvmNetworkConfigs(network).map(getEvmChainDefinition),
-    ...additionalEvmNetworks.map(getEvmChainDefinition),
-    bitcoinDefinition(network),
-    getSolanaBetaChainDefinition(
-      getSolanaNetworkConfig(network === 'mainnet' ? 'mainnet' : 'devnet')
-    ),
-    getNearBetaChainDefinition(getNearNetworkConfig(network))
-  ])
+  return Object.freeze(
+    CHAIN_CONFIGS.flatMap(chain => {
+      const networks =
+        chain.family === 'evm'
+          ? [
+              ...chain.initialProductNetworks(network),
+              ...additionalEvmNetworks.map(evmProductNetwork)
+            ]
+          : chain.initialProductNetworks(network)
+      return networks.map(item => defineProductChain(chain, item, chain.availableCapabilities))
+    })
+  )
 }
 
 export function createEvmBitcoinChainRegistry(network: Network): ChainRegistry {
@@ -259,50 +160,8 @@ export function getBitcoinChainId(network: Network): string {
   return BITCOIN_CHAIN_IDS[network]
 }
 
-export function getEvmAssetDefinitions(config: EvmNetworkConfig): readonly AssetDefinitionInput[] {
-  return Object.freeze([
-    Object.freeze({
-      chainId: config.chainId,
-      namespace: 'slip44',
-      reference: config.nativeCurrency.slip44Reference,
-      kind: 'native',
-      metadata: {
-        name: config.nativeCurrency.name,
-        symbol: config.nativeCurrency.symbol,
-        decimals: config.nativeCurrency.decimals
-      },
-      source: 'bundled',
-      verification: 'trusted'
-    }),
-    ...(config.usdcContract
-      ? [
-          Object.freeze({
-            chainId: config.chainId,
-            namespace: 'erc20',
-            reference: config.usdcContract,
-            kind: 'token' as const,
-            metadata: { name: 'USD Coin', symbol: 'USDC', decimals: 6 },
-            source: 'bundled' as const,
-            verification: 'trusted' as const
-          })
-        ]
-      : []),
-    ...(config.bundledErc20Assets ?? []).map(({ contract, ...metadata }) =>
-      Object.freeze({
-        chainId: config.chainId,
-        namespace: 'erc20',
-        reference: contract,
-        kind: 'token' as const,
-        metadata,
-        source: 'bundled' as const,
-        verification: 'trusted' as const
-      })
-    )
-  ])
-}
-
 export function getBundledEvmAssetDefinitions(network: Network): readonly AssetDefinitionInput[] {
-  return Object.freeze(getEvmNetworkConfigs(network).flatMap(getEvmAssetDefinitions))
+  return Object.freeze(evmChain.bundledAssets(network))
 }
 
 const starterEvmAssets = getBundledEvmAssetDefinitions('mainnet')
@@ -330,89 +189,21 @@ export const MAINNET_STARTER_PORTFOLIO_ASSET_IDS = Object.freeze([
 export function getBundledBitcoinAssetDefinitions(
   network: Network
 ): readonly AssetDefinitionInput[] {
-  return Object.freeze([
-    {
-      chainId: BITCOIN_CHAIN_IDS[network],
-      namespace: 'slip44',
-      reference: '0',
-      kind: 'native',
-      metadata: {
-        name: 'Bitcoin',
-        symbol: 'BTC',
-        decimals: 8
-      },
-      source: 'bundled',
-      verification: 'trusted'
-    }
-  ])
+  return Object.freeze(bitcoinChain.bundledAssets(network))
 }
 
 export function getBundledInitialProductAssetDefinitions(
   network: Network,
   additionalEvmNetworks: readonly EvmNetworkConfig[] = []
 ): readonly AssetDefinitionInput[] {
-  return Object.freeze([
-    {
-      chainId: ZCASH_CHAIN_IDS[network],
-      namespace: 'slip44',
-      reference: '133',
-      kind: 'native',
-      metadata: {
-        name: 'Zcash',
-        symbol: 'ZEC',
-        decimals: 8
-      },
-      source: 'bundled',
-      verification: 'trusted'
-    },
-    ...getBundledEvmAssetDefinitions(network),
-    ...additionalEvmNetworks.flatMap(getEvmAssetDefinitions),
-    ...getBundledBitcoinAssetDefinitions(network),
-    {
-      chainId:
-        network === 'mainnet'
-          ? 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
-          : 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
-      namespace: 'slip44',
-      reference: '501',
-      kind: 'native',
-      metadata: {
-        name: 'Solana',
-        symbol: 'SOL',
-        decimals: 9
-      },
-      source: 'bundled',
-      verification: 'trusted'
-    },
-    {
-      chainId: network === 'mainnet' ? 'near:mainnet' : 'near:testnet',
-      namespace: 'slip44',
-      reference: '397',
-      kind: 'native',
-      metadata: {
-        name: 'NEAR',
-        symbol: 'NEAR',
-        decimals: 24
-      },
-      source: 'bundled',
-      verification: 'trusted'
-    },
-    ...(network === 'mainnet'
-      ? [
-          {
-            chainId: 'near:mainnet',
-            namespace: 'nep141',
-            reference: 'wrap.near',
-            kind: 'token' as const,
-            metadata: {
-              name: 'Wrapped NEAR',
-              symbol: 'wNEAR',
-              decimals: 24
-            },
-            source: 'bundled' as const,
-            verification: 'trusted' as const
-          }
-        ]
-      : [])
-  ])
+  return Object.freeze(
+    CHAIN_CONFIGS.flatMap(chain =>
+      chain.family === 'evm'
+        ? [
+            ...chain.bundledAssets(network),
+            ...additionalEvmNetworks.flatMap(getEvmAssetDefinitions)
+          ]
+        : chain.bundledAssets(network)
+    )
+  )
 }

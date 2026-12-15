@@ -1,0 +1,2204 @@
+{
+  "mainnet": {
+    "initialChainDefinitions": [
+      {
+        "id": "bip122:00040fe8ec8471911baa1db1266ea15d",
+        "family": "zcash",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "Zcash",
+        "featureFlag": "chain.zcash",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "zcash-full-unified",
+              "zcash-shielded-unified",
+              "zcash-transparent-p2pkh"
+            ],
+            "derivationSchemes": [
+              "zip32-unified"
+            ],
+            "supportsRotation": true,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "v5"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "hybrid-utxo",
+            "actions": [
+              "native-transfer",
+              "shield"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:1",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "Ethereum",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:42161",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "arbitrum-one"
+        },
+        "displayName": "Arbitrum",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:56",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "bsc-mainnet"
+        },
+        "displayName": "BNB Chain",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:8453",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "base-mainnet"
+        },
+        "displayName": "Base",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:137",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "polygon-mainnet"
+        },
+        "displayName": "Polygon",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "bip122:000000000019d6689c085ae165831e93",
+        "family": "bitcoin",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "Bitcoin",
+        "featureFlag": "chain.bitcoin",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "bitcoin-p2wpkh",
+              "bitcoin-p2pkh",
+              "bitcoin-p2sh-p2wpkh",
+              "bitcoin-p2tr"
+            ],
+            "derivationSchemes": [
+              "bip84",
+              "bip44",
+              "bip49",
+              "bip86",
+              "imported"
+            ],
+            "supportsRotation": true,
+            "supportsChange": true
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "psbt-v0"
+            ],
+            "messageFormats": [
+              "bip322"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "utxo",
+            "actions": [
+              "native-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        "family": "solana",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet-beta"
+        },
+        "displayName": "Solana",
+        "featureFlag": "chain.solana",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "solana"
+            ],
+            "derivationSchemes": [
+              "slip10",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "near:mainnet",
+        "family": "near",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "NEAR",
+        "featureFlag": "chain.near",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "near"
+            ],
+            "derivationSchemes": [
+              "slip10",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "borsh-v0"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer",
+              "contract-call"
+            ]
+          }
+        }
+      }
+    ],
+    "evmBitcoinChainDefinitions": [
+      {
+        "id": "eip155:1",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "Ethereum",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:42161",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "arbitrum-one"
+        },
+        "displayName": "Arbitrum",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:56",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "bsc-mainnet"
+        },
+        "displayName": "BNB Chain",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:8453",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "base-mainnet"
+        },
+        "displayName": "Base",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:137",
+        "family": "evm",
+        "network": {
+          "kind": "mainnet",
+          "name": "polygon-mainnet"
+        },
+        "displayName": "Polygon",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "bip122:000000000019d6689c085ae165831e93",
+        "family": "bitcoin",
+        "network": {
+          "kind": "mainnet",
+          "name": "mainnet"
+        },
+        "displayName": "Bitcoin",
+        "featureFlag": "chain.bitcoin",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "bitcoin-p2wpkh",
+              "bitcoin-p2pkh",
+              "bitcoin-p2sh-p2wpkh",
+              "bitcoin-p2tr"
+            ],
+            "derivationSchemes": [
+              "bip84",
+              "bip44",
+              "bip49",
+              "bip86",
+              "imported"
+            ],
+            "supportsRotation": true,
+            "supportsChange": true
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "psbt-v0"
+            ],
+            "messageFormats": [
+              "bip322"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "utxo",
+            "actions": [
+              "native-transfer"
+            ]
+          }
+        }
+      }
+    ],
+    "bundledAssetDefinitions": [
+      {
+        "chainId": "bip122:00040fe8ec8471911baa1db1266ea15d",
+        "namespace": "slip44",
+        "reference": "133",
+        "kind": "native",
+        "metadata": {
+          "name": "Zcash",
+          "symbol": "ZEC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:1",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:1",
+        "namespace": "erc20",
+        "reference": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:1",
+        "namespace": "erc20",
+        "reference": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        "kind": "token",
+        "metadata": {
+          "name": "Tether USD",
+          "symbol": "USDT",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:42161",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:42161",
+        "namespace": "erc20",
+        "reference": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "slip44",
+        "reference": "714",
+        "kind": "native",
+        "metadata": {
+          "name": "BNB",
+          "symbol": "BNB",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "erc20",
+        "reference": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "erc20",
+        "reference": "0x55d398326f99059ff775485246999027b3197955",
+        "kind": "token",
+        "metadata": {
+          "name": "Tether USD",
+          "symbol": "USDT",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:8453",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:8453",
+        "namespace": "erc20",
+        "reference": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "slip44",
+        "reference": "966",
+        "kind": "native",
+        "metadata": {
+          "name": "POL",
+          "symbol": "POL",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "erc20",
+        "reference": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "erc20",
+        "reference": "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+        "kind": "token",
+        "metadata": {
+          "name": "Wrapped Ether",
+          "symbol": "WETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "bip122:000000000019d6689c085ae165831e93",
+        "namespace": "slip44",
+        "reference": "0",
+        "kind": "native",
+        "metadata": {
+          "name": "Bitcoin",
+          "symbol": "BTC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        "namespace": "slip44",
+        "reference": "501",
+        "kind": "native",
+        "metadata": {
+          "name": "Solana",
+          "symbol": "SOL",
+          "decimals": 9
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "near:mainnet",
+        "namespace": "slip44",
+        "reference": "397",
+        "kind": "native",
+        "metadata": {
+          "name": "NEAR",
+          "symbol": "NEAR",
+          "decimals": 24
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "near:mainnet",
+        "namespace": "nep141",
+        "reference": "wrap.near",
+        "kind": "token",
+        "metadata": {
+          "name": "Wrapped NEAR",
+          "symbol": "wNEAR",
+          "decimals": 24
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ],
+    "bundledEvmAssetDefinitions": [
+      {
+        "chainId": "eip155:1",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:1",
+        "namespace": "erc20",
+        "reference": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:1",
+        "namespace": "erc20",
+        "reference": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        "kind": "token",
+        "metadata": {
+          "name": "Tether USD",
+          "symbol": "USDT",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:42161",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:42161",
+        "namespace": "erc20",
+        "reference": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "slip44",
+        "reference": "714",
+        "kind": "native",
+        "metadata": {
+          "name": "BNB",
+          "symbol": "BNB",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "erc20",
+        "reference": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:56",
+        "namespace": "erc20",
+        "reference": "0x55d398326f99059ff775485246999027b3197955",
+        "kind": "token",
+        "metadata": {
+          "name": "Tether USD",
+          "symbol": "USDT",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:8453",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:8453",
+        "namespace": "erc20",
+        "reference": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "slip44",
+        "reference": "966",
+        "kind": "native",
+        "metadata": {
+          "name": "POL",
+          "symbol": "POL",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "erc20",
+        "reference": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:137",
+        "namespace": "erc20",
+        "reference": "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+        "kind": "token",
+        "metadata": {
+          "name": "Wrapped Ether",
+          "symbol": "WETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ],
+    "bundledBitcoinAssetDefinitions": [
+      {
+        "chainId": "bip122:000000000019d6689c085ae165831e93",
+        "namespace": "slip44",
+        "reference": "0",
+        "kind": "native",
+        "metadata": {
+          "name": "Bitcoin",
+          "symbol": "BTC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ]
+  },
+  "testnet": {
+    "initialChainDefinitions": [
+      {
+        "id": "bip122:05a60a92d99d85997cce3b87616c089f",
+        "family": "zcash",
+        "network": {
+          "kind": "testnet",
+          "name": "testnet"
+        },
+        "displayName": "Zcash Testnet",
+        "featureFlag": "chain.zcash",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "zcash-full-unified",
+              "zcash-shielded-unified",
+              "zcash-transparent-p2pkh"
+            ],
+            "derivationSchemes": [
+              "zip32-unified"
+            ],
+            "supportsRotation": true,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "v5"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "hybrid-utxo",
+            "actions": [
+              "native-transfer",
+              "shield"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:11155111",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "sepolia"
+        },
+        "displayName": "Ethereum Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:421614",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "arbitrum-sepolia"
+        },
+        "displayName": "Arbitrum Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:97",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "bsc-testnet"
+        },
+        "displayName": "BSC Testnet",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:84532",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "base-sepolia"
+        },
+        "displayName": "Base Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:80002",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "polygon-amoy"
+        },
+        "displayName": "Polygon Amoy",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "bip122:000000000933ea01ad0ee984209779ba",
+        "family": "bitcoin",
+        "network": {
+          "kind": "testnet",
+          "name": "testnet"
+        },
+        "displayName": "Bitcoin Testnet",
+        "featureFlag": "chain.bitcoin",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "bitcoin-p2wpkh",
+              "bitcoin-p2pkh",
+              "bitcoin-p2sh-p2wpkh",
+              "bitcoin-p2tr"
+            ],
+            "derivationSchemes": [
+              "bip84",
+              "bip44",
+              "bip49",
+              "bip86",
+              "imported"
+            ],
+            "supportsRotation": true,
+            "supportsChange": true
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "psbt-v0"
+            ],
+            "messageFormats": [
+              "bip322"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "utxo",
+            "actions": [
+              "native-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+        "family": "solana",
+        "network": {
+          "kind": "devnet",
+          "name": "devnet"
+        },
+        "displayName": "Solana Devnet",
+        "featureFlag": "chain.solana",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "solana"
+            ],
+            "derivationSchemes": [
+              "slip10",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "near:testnet",
+        "family": "near",
+        "network": {
+          "kind": "testnet",
+          "name": "testnet"
+        },
+        "displayName": "NEAR Testnet",
+        "featureFlag": "chain.near",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "near"
+            ],
+            "derivationSchemes": [
+              "slip10",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "borsh-v0"
+            ],
+            "messageFormats": []
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer",
+              "contract-call"
+            ]
+          }
+        }
+      }
+    ],
+    "evmBitcoinChainDefinitions": [
+      {
+        "id": "eip155:11155111",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "sepolia"
+        },
+        "displayName": "Ethereum Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:421614",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "arbitrum-sepolia"
+        },
+        "displayName": "Arbitrum Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:97",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "bsc-testnet"
+        },
+        "displayName": "BSC Testnet",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:84532",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "base-sepolia"
+        },
+        "displayName": "Base Sepolia",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "eip155:80002",
+        "family": "evm",
+        "network": {
+          "kind": "testnet",
+          "name": "polygon-amoy"
+        },
+        "displayName": "Polygon Amoy",
+        "featureFlag": "chain.evm",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "evm"
+            ],
+            "derivationSchemes": [
+              "bip44",
+              "imported"
+            ],
+            "supportsRotation": false,
+            "supportsChange": false
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "legacy",
+              "eip2930",
+              "eip1559"
+            ],
+            "messageFormats": [
+              "eip191",
+              "eip712"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "account",
+            "actions": [
+              "native-transfer",
+              "token-transfer"
+            ]
+          }
+        }
+      },
+      {
+        "id": "bip122:000000000933ea01ad0ee984209779ba",
+        "family": "bitcoin",
+        "network": {
+          "kind": "testnet",
+          "name": "testnet"
+        },
+        "displayName": "Bitcoin Testnet",
+        "featureFlag": "chain.bitcoin",
+        "capabilities": {
+          "address": {
+            "status": "available",
+            "addressSchemes": [
+              "bitcoin-p2wpkh",
+              "bitcoin-p2pkh",
+              "bitcoin-p2sh-p2wpkh",
+              "bitcoin-p2tr"
+            ],
+            "derivationSchemes": [
+              "bip84",
+              "bip44",
+              "bip49",
+              "bip86",
+              "imported"
+            ],
+            "supportsRotation": true,
+            "supportsChange": true
+          },
+          "signing": {
+            "status": "available",
+            "transactionFormats": [
+              "psbt-v0"
+            ],
+            "messageFormats": [
+              "bip322"
+            ]
+          },
+          "transaction": {
+            "status": "available",
+            "model": "utxo",
+            "actions": [
+              "native-transfer"
+            ]
+          }
+        }
+      }
+    ],
+    "bundledAssetDefinitions": [
+      {
+        "chainId": "bip122:05a60a92d99d85997cce3b87616c089f",
+        "namespace": "slip44",
+        "reference": "133",
+        "kind": "native",
+        "metadata": {
+          "name": "Zcash",
+          "symbol": "ZEC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:11155111",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:11155111",
+        "namespace": "erc20",
+        "reference": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:421614",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:421614",
+        "namespace": "erc20",
+        "reference": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:97",
+        "namespace": "slip44",
+        "reference": "714",
+        "kind": "native",
+        "metadata": {
+          "name": "Testnet BNB",
+          "symbol": "tBNB",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:84532",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:84532",
+        "namespace": "erc20",
+        "reference": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:80002",
+        "namespace": "slip44",
+        "reference": "966",
+        "kind": "native",
+        "metadata": {
+          "name": "POL",
+          "symbol": "POL",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:80002",
+        "namespace": "erc20",
+        "reference": "0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "bip122:000000000933ea01ad0ee984209779ba",
+        "namespace": "slip44",
+        "reference": "0",
+        "kind": "native",
+        "metadata": {
+          "name": "Bitcoin",
+          "symbol": "BTC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+        "namespace": "slip44",
+        "reference": "501",
+        "kind": "native",
+        "metadata": {
+          "name": "Solana",
+          "symbol": "SOL",
+          "decimals": 9
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "near:testnet",
+        "namespace": "slip44",
+        "reference": "397",
+        "kind": "native",
+        "metadata": {
+          "name": "NEAR",
+          "symbol": "NEAR",
+          "decimals": 24
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ],
+    "bundledEvmAssetDefinitions": [
+      {
+        "chainId": "eip155:11155111",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:11155111",
+        "namespace": "erc20",
+        "reference": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:421614",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:421614",
+        "namespace": "erc20",
+        "reference": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:97",
+        "namespace": "slip44",
+        "reference": "714",
+        "kind": "native",
+        "metadata": {
+          "name": "Testnet BNB",
+          "symbol": "tBNB",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:84532",
+        "namespace": "slip44",
+        "reference": "60",
+        "kind": "native",
+        "metadata": {
+          "name": "Sepolia Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:84532",
+        "namespace": "erc20",
+        "reference": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:80002",
+        "namespace": "slip44",
+        "reference": "966",
+        "kind": "native",
+        "metadata": {
+          "name": "POL",
+          "symbol": "POL",
+          "decimals": 18
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      },
+      {
+        "chainId": "eip155:80002",
+        "namespace": "erc20",
+        "reference": "0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582",
+        "kind": "token",
+        "metadata": {
+          "name": "USD Coin",
+          "symbol": "USDC",
+          "decimals": 6
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ],
+    "bundledBitcoinAssetDefinitions": [
+      {
+        "chainId": "bip122:000000000933ea01ad0ee984209779ba",
+        "namespace": "slip44",
+        "reference": "0",
+        "kind": "native",
+        "metadata": {
+          "name": "Bitcoin",
+          "symbol": "BTC",
+          "decimals": 8
+        },
+        "source": "bundled",
+        "verification": "trusted"
+      }
+    ]
+  },
+  "solanaWaitingChainDefinitions": [
+    {
+      "id": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      "family": "solana",
+      "network": {
+        "kind": "mainnet",
+        "name": "mainnet-beta"
+      },
+      "displayName": "Solana",
+      "featureFlag": "chain.solana",
+      "capabilities": {
+        "address": {
+          "status": "waiting",
+          "addressSchemes": [],
+          "derivationSchemes": [],
+          "supportsRotation": false,
+          "supportsChange": false
+        },
+        "signing": {
+          "status": "waiting",
+          "transactionFormats": [],
+          "messageFormats": []
+        },
+        "transaction": {
+          "status": "waiting",
+          "model": "account",
+          "actions": []
+        }
+      }
+    },
+    {
+      "id": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "family": "solana",
+      "network": {
+        "kind": "devnet",
+        "name": "devnet"
+      },
+      "displayName": "Solana Devnet",
+      "featureFlag": "chain.solana",
+      "capabilities": {
+        "address": {
+          "status": "waiting",
+          "addressSchemes": [],
+          "derivationSchemes": [],
+          "supportsRotation": false,
+          "supportsChange": false
+        },
+        "signing": {
+          "status": "waiting",
+          "transactionFormats": [],
+          "messageFormats": []
+        },
+        "transaction": {
+          "status": "waiting",
+          "model": "account",
+          "actions": []
+        }
+      }
+    },
+    {
+      "id": "solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z",
+      "family": "solana",
+      "network": {
+        "kind": "testnet",
+        "name": "testnet"
+      },
+      "displayName": "Solana Testnet",
+      "featureFlag": "chain.solana",
+      "capabilities": {
+        "address": {
+          "status": "waiting",
+          "addressSchemes": [],
+          "derivationSchemes": [],
+          "supportsRotation": false,
+          "supportsChange": false
+        },
+        "signing": {
+          "status": "waiting",
+          "transactionFormats": [],
+          "messageFormats": []
+        },
+        "transaction": {
+          "status": "waiting",
+          "model": "account",
+          "actions": []
+        }
+      }
+    }
+  ],
+  "nearWaitingChainDefinitions": [
+    {
+      "id": "near:mainnet",
+      "family": "near",
+      "network": {
+        "kind": "mainnet",
+        "name": "mainnet"
+      },
+      "displayName": "NEAR",
+      "featureFlag": "chain.near",
+      "capabilities": {
+        "address": {
+          "status": "waiting",
+          "addressSchemes": [],
+          "derivationSchemes": [],
+          "supportsRotation": false,
+          "supportsChange": false
+        },
+        "signing": {
+          "status": "waiting",
+          "transactionFormats": [],
+          "messageFormats": []
+        },
+        "transaction": {
+          "status": "waiting",
+          "model": "account",
+          "actions": []
+        }
+      }
+    },
+    {
+      "id": "near:testnet",
+      "family": "near",
+      "network": {
+        "kind": "testnet",
+        "name": "testnet"
+      },
+      "displayName": "NEAR Testnet",
+      "featureFlag": "chain.near",
+      "capabilities": {
+        "address": {
+          "status": "waiting",
+          "addressSchemes": [],
+          "derivationSchemes": [],
+          "supportsRotation": false,
+          "supportsChange": false
+        },
+        "signing": {
+          "status": "waiting",
+          "transactionFormats": [],
+          "messageFormats": []
+        },
+        "transaction": {
+          "status": "waiting",
+          "model": "account",
+          "actions": []
+        }
+      }
+    }
+  ],
+  "mainnetStarterPortfolioAssetIds": [
+    "bip122:00040fe8ec8471911baa1db1266ea15d/slip44:133",
+    "eip155:56/slip44:714",
+    "eip155:1/slip44:60",
+    "eip155:56/erc20:0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+    "eip155:56/erc20:0x55d398326f99059ff775485246999027b3197955",
+    "eip155:1/erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "eip155:1/erc20:0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "eip155:42161/slip44:60",
+    "eip155:8453/slip44:60",
+    "eip155:137/erc20:0x7ceb23fd6bc0add59e62ac25578270cff1b9f619"
+  ]
+}

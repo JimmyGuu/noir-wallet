@@ -93,8 +93,12 @@ function createRuntime(overrides = {}) {
     '@/core/zcash/wallet-rpc-errors': { isNu8QuoteCatchUpError },
     '@/lib/async-utils': { waitForSharedPromise },
     '@/infrastructure/chains/rpc-endpoints': { async ensureRpcEndpointPreferencesLoaded() {} },
-    '@/infrastructure/chains/zcash/zcash-chain-tip': {
-      fetchZcashChainTip: overrides.fetchZcashChainTip ?? (async () => 100)
+    '@/infrastructure/chains/zcash': {
+      zcashChainModule: {
+        chainTip: {
+          read: overrides.fetchZcashChainTip ?? (async () => 100)
+        }
+      }
     },
     '@/lib/logger': {
       logger: {

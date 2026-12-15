@@ -13,6 +13,7 @@ import {
 import {
   NEAR_ML_DSA_65_SIGNATURE_BYTES,
   nearImplicitAccountIdFromPublicKey,
+  nearSigningAccountIndex,
   nearTransferSigningWallet,
   readStoredNearImplicitAddress,
   parseNearAccountId,
@@ -23,7 +24,6 @@ import {
 import {
   parseNearAccessKeyChainId,
   resolveNearSigner,
-  type NearAccessKeySigner,
   type NearResolvedSigner
 } from '@/core/chains/near/access-keys'
 import { assertNearMlDsaFullAccessKey } from '@/core/keyring/domain/signing-summary-validation-near'
@@ -40,22 +40,19 @@ import { ed25519 } from '@noble/curves/ed25519'
 import * as utils from 'near-api-js/lib/utils/index.js'
 import { base64ToBytes } from '@/lib/bytes'
 import type { LedgerNearSigningRequest, LedgerNearSigningResponse } from '@/lib/ledger/near'
-import {
-  buildLedgerNearMessage,
-  buildLedgerNearTransaction,
-  ledgerNearSignedTransaction
-} from './ledger-near-summary'
+import { buildLedgerNearTransaction } from '@/infrastructure/chains/near'
+import { buildLedgerNearMessage, ledgerNearSignedTransaction } from './ledger-near-summary'
 import { sha256, decodeBase64 } from './signing-adapter-common'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
-  type LedgerSigningBridge,
-  type LedgerSigningResume
+  type LedgerSigningBridge
 } from './ledger-signing-bridge'
 import type {
+  LedgerSigningResume,
   NearAttachedKeySigningMaterial,
   NearSigningPreparePayload
-} from './signing-adapter-near'
+} from '@/core/keyring/ports'
 import {
   assertExactKeys,
   parseRawNearPeaAccount,
@@ -71,11 +68,6 @@ import {
 } from './background-transport'
 
 const MAXIMUM_SIGNED_TRANSACTION_BYTES = 4 * 1024 * 1024
-
-export type NearTransactionSigningPreparePayload = Extract<
-  NearSigningPreparePayload,
-  { readonly kind: 'near-transaction' }
->
 
 export type NearMessageSigningPreparePayload = Extract<
   NearSigningPreparePayload,
@@ -144,16 +136,7 @@ export interface NearMultichainSigningClientOptions {
   readonly readUnlockPassword?: () => Promise<string>
 }
 
-export function nearSigningAccountIndex(
-  signer: NearAccessKeySigner,
-  walletAccountIndex: number,
-  walletKind: 'software' | 'hardware' | 'private-key'
-): number {
-  if (signer.kind === 'attached-key') return 0
-  if (signer.kind === 'wallet-seed') return signer.accountIndex
-  if (walletKind === 'private-key') return 0
-  return walletAccountIndex
-}
+export { nearSigningAccountIndex }
 
 export function readNearFullAccessKey(
   read: (

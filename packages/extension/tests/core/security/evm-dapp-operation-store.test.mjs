@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { ChromeSessionEvmDAppOperationStore } from '../../../src/background/dapp/evm/evm-dapp-operation-store'
+import { ChromeSessionEvmDAppOperationStore } from '../../../src/infrastructure/chains/evm/dapp/evm-dapp-operation-store'
 
 function storageHarness(initial = {}) {
   const values = { ...initial }

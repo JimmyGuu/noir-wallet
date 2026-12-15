@@ -1,9 +1,11 @@
 import { evmFeatureRuntimePolicy } from '@/background/network/shared/chain-feature-runtime'
-import { hasBackgroundEvmTransferCapability } from '@/background/network/evm/evm-transfer'
 import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { resolveEvmNetworkCatalog } from '@/core/chains/evm-runtime-config'
 import type { RheaSwapTransactionBinding } from '@/core/transactions/domain'
-import { createConfiguredEvmRpcClient } from '@/infrastructure/chains/evm'
+import {
+  createConfiguredEvmRpcClient,
+  hasBackgroundEvmTransferCapability
+} from '@/infrastructure/chains/evm'
 import { readNymRouting } from '@/infrastructure/chains/nym-private-broadcast-preferences'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { RheaSwapEvmTransactionPlan } from '@/services/swap/providers/rhea/model'

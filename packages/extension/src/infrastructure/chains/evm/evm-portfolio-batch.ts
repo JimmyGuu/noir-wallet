@@ -6,7 +6,7 @@ import {
 } from '@/core/chains/chain-endpoint-settings'
 import type { AssetRegistryEntry } from '@/core/chains/registry'
 import type { Network } from '@/types'
-import { getEvmRpcEndpointOptions } from '../managed-rpc-endpoints'
+import { getEvmRpcEndpointOptions } from '../shared/managed-rpc-endpoints'
 import { createEvmRpcClient, EvmRpcError, type EvmContractRpc } from './evm-rpc-client'
 
 const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11'

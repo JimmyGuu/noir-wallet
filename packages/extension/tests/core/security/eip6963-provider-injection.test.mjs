@@ -9,45 +9,43 @@ const { rdns: NOIR_WALLET_RDNS } = JSON.parse(
   readFileSync(new URL('../../../../sdk/package.json', import.meta.url), 'utf8')
 )
 
-const providerSource = readFileSync(
-  new URL('../../../src/content-script/inject-provider.ts', import.meta.url),
-  'utf-8'
-)
-const walletStandardSource = readFileSync(
-  new URL('../../../src/content-script/solana-wallet-standard.ts', import.meta.url),
-  'utf-8'
-)
-const nearConnectWalletSource = readFileSync(
-  new URL('../../../src/content-script/near-connect-wallet.ts', import.meta.url),
-  'utf-8'
-)
-const providerBrandSource = readFileSync(
-  new URL('../../../src/content-script/provider-brand.ts', import.meta.url),
-  'utf-8'
-)
+function readSource(relativePath) {
+  return readFileSync(new URL(relativePath, import.meta.url), 'utf-8')
+}
+
+function stripModuleSyntax(source) {
+  return source
+    .replace(/import\s+type\s+[\s\S]*?from\s+['"][^'"]+['"];?\n?/g, '')
+    .replace(/import[\s\S]*?from\s+['"][^'"]+['"];?\n?/g, '')
+    .replaceAll('export ', '')
+}
+
+const providerSource = readSource('../../../src/content-script/inject-provider.ts')
 const providerIconDataUrl = `data:image/png;base64,${readFileSync(
   new URL('../../../public/icons/icon128.png', import.meta.url)
 ).toString('base64')}`
+const providerChunks = [
+  'provider-brand.ts',
+  'solana-wallet-standard.ts',
+  'near-connect-wallet.ts',
+  'providers/host.ts',
+  'providers/descriptor.ts',
+  'providers/native-account.ts',
+  'providers/evm.ts',
+  'providers/bitcoin.ts',
+  'providers/solana.ts',
+  'providers/near.ts',
+  'providers/zcash.ts',
+  'providers/registry.ts'
+].map(name => stripModuleSyntax(readSource(`../../../src/content-script/${name}`)))
 
-function withoutImport(source, moduleName) {
-  return source.replace(
-    new RegExp(
-      `import[\\s\\S]*?from '${moduleName.replaceAll('.', '\\.').replaceAll('/', '\\/')}'\\n`
-    ),
-    ''
-  )
-}
-
-const executableProviderSource = `${providerBrandSource
-  .replace('import.meta.env.NOIR_PROVIDER_ICON_DATA_URL', JSON.stringify(providerIconDataUrl))
-  .replaceAll(
-    'export ',
-    ''
-  )}\n${withoutImport(walletStandardSource, './provider-brand').replaceAll('export ', '')}\n${withoutImport(nearConnectWalletSource, './provider-brand').replaceAll('export ', '')}\n${withoutImport(withoutImport(withoutImport(providerSource, './solana-wallet-standard'), './near-connect-wallet'), './provider-brand')}`
-  .replace('import.meta.env.NOIR_APP_VERSION', '__APP_VERSION__')
-  .replace('import.meta.env.NOIR_NETWORK_MODE', '__NETWORK_MODE__')
-  .replace('import.meta.env.NOIR_WALLET_RDNS', JSON.stringify(NOIR_WALLET_RDNS))
-  .replace('import.meta.env.NOIR_ENABLED_CHAIN_FEATURE_FLAGS', '__ENABLED_CHAIN_FEATURE_FLAGS__')
+const executableProviderSource =
+  `${providerChunks.join('\n')}\n${stripModuleSyntax(providerSource)}`
+    .replace('import.meta.env.NOIR_PROVIDER_ICON_DATA_URL', JSON.stringify(providerIconDataUrl))
+    .replace('import.meta.env.NOIR_APP_VERSION', '__APP_VERSION__')
+    .replace('import.meta.env.NOIR_NETWORK_MODE', '__NETWORK_MODE__')
+    .replace('import.meta.env.NOIR_WALLET_RDNS', JSON.stringify(NOIR_WALLET_RDNS))
+    .replace('import.meta.env.NOIR_ENABLED_CHAIN_FEATURE_FLAGS', '__ENABLED_CHAIN_FEATURE_FLAGS__')
 const compiledProvider = ts.transpileModule(executableProviderSource, {
   compilerOptions: {
     module: ts.ModuleKind.None,

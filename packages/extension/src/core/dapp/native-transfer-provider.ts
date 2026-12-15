@@ -1,30 +1,9 @@
-export const NATIVE_TRANSFER_DAPP_RUNTIME_METHODS = Object.freeze([
-  'connect',
-  'requestAccounts',
-  'getAccounts',
-  'disconnect'
-] as const)
-
-export const SOLANA_DAPP_RUNTIME_METHODS = Object.freeze([
-  ...NATIVE_TRANSFER_DAPP_RUNTIME_METHODS,
-  'signTransaction',
-  'signAllTransactions',
-  'signAndSendTransaction',
-  'signMessage'
-] as const)
-export const NEAR_DAPP_RUNTIME_METHODS = Object.freeze([
-  ...NATIVE_TRANSFER_DAPP_RUNTIME_METHODS,
-  'getNetwork',
-  'signTransaction',
-  'requestSignTransactions',
-  'signAndSendTransaction',
-  'signAndSendTransactions',
-  'signMessage'
-] as const)
-
-export type NativeTransferDAppRuntimeMethod = (typeof NATIVE_TRANSFER_DAPP_RUNTIME_METHODS)[number]
-export type SolanaDAppRuntimeMethod = (typeof SOLANA_DAPP_RUNTIME_METHODS)[number]
-export type NearDAppRuntimeMethod = (typeof NEAR_DAPP_RUNTIME_METHODS)[number]
+export {
+  NATIVE_TRANSFER_DAPP_RUNTIME_METHODS,
+  type NativeTransferDAppRuntimeMethod
+} from './methods/native-transfer'
+export { SOLANA_DAPP_RUNTIME_METHODS, type SolanaDAppRuntimeMethod } from './methods/solana'
+export { NEAR_DAPP_RUNTIME_METHODS, type NearDAppRuntimeMethod } from './methods/near'
 
 export type NativeTransferProviderErrorCode = 4001 | 4100 | 4200 | 4900 | 4901 | -32602 | -32603
 

@@ -36,7 +36,7 @@ import {
   decideNearSendPage,
   nearPrivatePreparationMatches
 } from '@/popup/services/near-send-receive-page'
-import type { NearPrivateSendAccount } from '@/popup/services/near-send-routing'
+import type { NearPrivateSendAccount } from '@/core/chains/near'
 import {
   getNearSendApprovalError,
   getNearSendPrepareError

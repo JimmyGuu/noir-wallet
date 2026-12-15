@@ -12,7 +12,7 @@ import {
   describeNearPrivateSendRoute,
   parseNearPrivateSendPeaRequest,
   parseNearPublicNearIntentsDeposit
-} from '../../../../src/popup/services/near-send-routing'
+} from '../../../../src/core/chains/near/near-private-send-route.ts'
 
 const deadline = '2026-11-24T06:00:00.000Z'
 const main = 'alice.near'
@@ -307,7 +307,7 @@ describe('NEAR private send routing', () => {
   it('does not reference a second wrap transaction or log a payload', () => {
     const source = readFileSync(
       fileURLToPath(
-        new URL('../../../../src/popup/services/near-send-routing.ts', import.meta.url)
+        new URL('../../../../src/core/chains/near/near-private-send-route.ts', import.meta.url)
       ),
       'utf8'
     )

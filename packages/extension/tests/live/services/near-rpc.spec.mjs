@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 import { getNearNetworkConfigs, NEAR_NETWORKS } from '../../../src/config/networks'
 import { createNearRpcClient } from '../../../src/infrastructure/chains/near/near-rpc-client'
-import { resolveNearRpcEndpointOptions } from '../../../src/infrastructure/chains/managed-rpc-endpoints'
+import { resolveNearRpcEndpointOptions } from '../../../src/infrastructure/chains/shared/managed-rpc-endpoints'
 import {
   fetchRpcRegistry,
   setActiveRpcRegistryDocument

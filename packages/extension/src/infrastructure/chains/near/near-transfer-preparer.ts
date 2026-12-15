@@ -6,7 +6,7 @@ import {
 } from '@/core/chains/near'
 import { parseChainId } from '@/core/chains/registry'
 import type { PreparedSigningCommand } from '@/core/keyring/ports'
-import { buildLedgerNearTransaction } from '@/infrastructure/keyring/multichain/ledger-near-summary'
+import { buildLedgerNearTransaction } from './ledger-near-transaction'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 
 import type { NearGasCostComponents, NearReadRpc } from './near-rpc-types'

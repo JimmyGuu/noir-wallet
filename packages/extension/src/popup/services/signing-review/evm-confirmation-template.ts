@@ -4,11 +4,13 @@ import type {
   EvmTypedDataSummary,
   SigningSummary
 } from '@/core/keyring/domain'
-import { decodeErc20CalldataRequest } from '@/infrastructure/chains/evm/evm-contract-call-classification'
-import { unlimitedSpendingCapRaw } from '@/infrastructure/chains/evm/erc20-approve-amount'
-import { decodeEvmPermitReview } from '@/infrastructure/chains/evm/evm-permit-review'
+import {
+  decodeErc20CalldataRequest,
+  decodeEvmPermitReview,
+  evmTypedDataJsonForDigest,
+  unlimitedSpendingCapRaw
+} from '@/infrastructure/chains/evm'
 import { isDisplayedErc20Symbol } from '@/core/chains/evm/displayed-erc20-metadata'
-import { evmTypedDataJsonForDigest } from '@/infrastructure/chains/evm/evm-typed-data-copy'
 import {
   evmPersonalMessageReview,
   evmTypedDataReview,

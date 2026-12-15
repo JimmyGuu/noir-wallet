@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { BackgroundBitcoinDAppHandler } from '../../../src/background/dapp/bitcoin/bitcoin-dapp-handler'
+import { BackgroundBitcoinDAppHandler } from '../../../src/infrastructure/chains/bitcoin/index.ts'
 import { BITCOIN_NETWORKS } from '../../../src/config/networks'
 import { networks, payments, Psbt, Transaction } from 'bitcoinjs-lib'
 

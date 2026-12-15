@@ -4,10 +4,12 @@ import { parseAccountId, type ChainAccount } from '@/core/accounts/domain'
 import { parseChainId, type AssetRegistry } from '@/core/chains/registry'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import type {
+  LedgerSigningResume,
   PreparedSigningCommand,
   SigningCommandId,
   SigningExecution,
-  SigningResult
+  SigningResult,
+  SolanaTransactionSigningPreparePayload
 } from '@/core/keyring/ports'
 import {
   type NearIntentsTransactionBinding,
@@ -21,13 +23,11 @@ import {
   type TransactionSegmentEvent
 } from '@/core/transactions/domain'
 import type { TransactionRepository } from '@/ports/repositories'
-import type { SolanaTransactionSigningPreparePayload } from '@/infrastructure/keyring/multichain/solana-signing-client'
-import type { LedgerSigningResume } from '@/infrastructure/keyring/multichain/ledger-signing-bridge'
 import {
   hasReachedTransactionStatus,
   persistSignedTransactionGraph,
   transitionPendingTransactionGraph
-} from '../pending-transaction-graph'
+} from '../shared/pending-transaction-graph'
 import {
   type AwaitingApprovalSolanaTransfer,
   type PendingSolanaTransfer,

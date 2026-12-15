@@ -1,6 +1,5 @@
 import { parseNearPublicKey } from '@/core/chains/near'
-import { lookupFastNearAccounts } from '@/infrastructure/chains/near/discovery'
-import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
+import { lookupFastNearAccounts, type NearReadRpc } from '@/infrastructure/chains/near'
 import type { Network } from '@/types'
 
 export const LEDGER_NEAR_BOUND_DEBOUNCE_MS = 200

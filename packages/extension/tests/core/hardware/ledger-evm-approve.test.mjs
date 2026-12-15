@@ -4,7 +4,8 @@ import { it } from 'node:test'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import { encodeFunctionData, keccak256, parseAbi, parseTransaction } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { BackgroundEvmTransferController } from '../../../src/background/network/evm/evm-transfer-controller'
+import { accountContextTransition } from '../../../src/background/account/account-context-transition'
+import { BackgroundEvmTransferController } from '../../../src/infrastructure/chains/evm/wallet/evm-transfer-controller'
 import {
   createAssetRegistry,
   createEvmBitcoinChainRegistry,
@@ -155,7 +156,8 @@ async function fixture() {
     orchestrator,
     loadActiveContext: async () => activeContext,
     resolveExternalSigner: chain => resolver.resolve(chain),
-    readTokenAllowance: async () => '0'
+    readTokenAllowance: async () => '0',
+    runActiveOperation: operation => accountContextTransition.runActiveOperation(operation)
   })
   return {
     controller,

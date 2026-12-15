@@ -1,13 +1,13 @@
 import type { IntentsManagedAsset } from '@/services/clients/near-intents/types'
 import type { EvmNetworkConfig } from '@/config/networks'
-import { getEvmAssetDefinitions } from '@/core/chains/registry/product-chain-definitions'
+import { getEvmAssetDefinitions } from '@/config/chains/evm'
 import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/user-assets'
 import { getBundledInitialProductAssetDefinitions } from '@/core/chains/registry'
 import {
   decodeNearContractId,
   isNearBridgeFungibleContract
 } from '@/core/chains/near/near-portfolio-assets'
-import type { DetectedNearAssetRecord } from '@/infrastructure/chains/near/near-detected-asset-catalog'
+import type { DetectedNearAssetRecord } from '@/infrastructure/chains/near'
 import type { Network } from '@/types'
 
 type ManagedTokenSource = 'bundled' | 'intents' | 'detected' | 'custom'

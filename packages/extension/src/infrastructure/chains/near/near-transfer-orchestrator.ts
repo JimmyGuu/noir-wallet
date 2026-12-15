@@ -4,12 +4,14 @@ import { parseAccountId, type ChainAccount } from '@/core/accounts/domain'
 import { parseChainId, type AssetRegistry } from '@/core/chains/registry'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import type {
+  LedgerSigningResume,
+  NearSigningPreparePayload,
+  NearTransactionSigningPreparePayload,
   PreparedSigningCommand,
   SigningCommandId,
   SigningExecution,
   SigningResult
 } from '@/core/keyring/ports'
-import type { LedgerSigningResume } from '@/infrastructure/keyring/multichain/ledger-signing-bridge'
 import {
   type NearIntentsTransactionBinding,
   parseTransactionEventId,
@@ -22,14 +24,12 @@ import {
   type TransactionSegmentEvent
 } from '@/core/transactions/domain'
 import type { TransactionRepository } from '@/ports/repositories'
-import type { NearTransactionSigningPreparePayload } from '@/infrastructure/keyring/multichain/near-signing-client'
-import type { NearSigningPreparePayload } from '@/infrastructure/keyring/multichain/signing-adapter-near'
 import { nearPublicKeyFromImplicitAccountId } from '@/core/chains/near'
 import {
   hasReachedTransactionStatus,
   persistSignedTransactionGraph,
   transitionPendingTransactionGraph
-} from '../pending-transaction-graph'
+} from '../shared/pending-transaction-graph'
 
 import {
   type AwaitingApprovalNearTransfer,

@@ -22,8 +22,10 @@ import {
 } from '@/core/prices/asset-market-history'
 import type { IntentsProtocolAssetPriceMapping } from '@/services/clients/near-intents/types'
 import { createIntentsWalletAssetCatalog } from '@/services/clients/near-intents/assets/wallet'
-import { ChromeDetectedEvmAssetCatalogRepository } from '@/infrastructure/chains/evm/chrome-detected-evm-asset-catalog'
-import { ChromeUserEvmAssetCatalogRepository } from '@/infrastructure/chains/evm/chrome-user-evm-asset-catalog'
+import {
+  ChromeDetectedEvmAssetCatalogRepository,
+  ChromeUserEvmAssetCatalogRepository
+} from '@/infrastructure/chains/evm'
 import { ChromeSwapTokenCatalogCacheRepository } from '@/infrastructure/persistence/chrome-swap-token-catalog-cache'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { UnsupportedAssetMarketHistoryError } from '@/services/market/history'

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EvmDAppOriginRuntime } from '../../../src/background/dapp/evm/evm-dapp-origin-runtime'
+import { EvmDAppOriginRuntime } from '../../../src/infrastructure/chains/evm/dapp/evm-dapp-origin-runtime'
 import { CurrentDAppEvmNetworkCoordinator } from '../../../src/background/dapp/connections/wallet-dapp-evm-networks'
 
 const first = 'https://first.example'

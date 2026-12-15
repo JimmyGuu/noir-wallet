@@ -3,6 +3,30 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+
+function injectedChainProviders() {
+  const registry = readFileSync(
+    new URL('../../../src/content-script/providers/registry.ts', import.meta.url),
+    'utf8'
+  )
+  return [...registry.matchAll(/from '\.\/([^']+)'/g)].map(match => {
+    const source = readFileSync(
+      new URL(`../../../src/content-script/providers/${match[1]}.ts`, import.meta.url),
+      'utf8'
+    )
+    const chainId = source.match(/chainId: '([^']+)'/)?.[1]
+    const featureFlag = source.match(/featureFlag: (null|'[^']+')/)?.[1]
+    const displayName = source.match(/displayName: '([^']+)'/)?.[1]
+    if (!chainId || !featureFlag || !displayName) {
+      throw new Error(`Missing injected provider fields in ${match[1]}.ts`)
+    }
+    return {
+      chainId,
+      featureFlag: featureFlag === 'null' ? null : featureFlag.slice(1, -1),
+      displayName
+    }
+  })
+}
 import {
   DAPP_RUNTIME_METHODS,
   getOwnExtensionSenderContext,
@@ -17,6 +41,7 @@ const contentScriptSource = readFileSync(
 const executableContentScriptSource = contentScriptSource
   .replace(/import\s*\{[\s\S]*?\}\s*from '@\/lib\/runtime-message-security'\s*/, '')
   .replace(/import\s*\{\s*request\s*\}\s*from '@\/lib\/runtime-request'\s*/, '')
+  .replace(/import\s*\{[\s\S]*?\}\s*from '\.\/providers\/registry'\s*/, '')
 const compiledContentScript = ts.transpileModule(executableContentScriptSource, {
   compilerOptions: {
     module: ts.ModuleKind.None,
@@ -68,6 +93,7 @@ function createBridgeHarness(
     chrome: chromeMock,
     URL,
     DAPP_RUNTIME_METHODS,
+    INJECTED_CHAIN_PROVIDERS: injectedChainProviders(),
     getOwnExtensionSenderContext,
     request: message => chromeMock.runtime.sendMessage(message),
     parseDAppRuntimeRequestMessage: value =>

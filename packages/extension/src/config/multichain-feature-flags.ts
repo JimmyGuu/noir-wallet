@@ -1,23 +1,25 @@
+import { CHAIN_CONFIGS } from './chains'
+import { BITCOIN_CHAIN_FEATURE_FLAG } from './chains/bitcoin'
+import { EVM_CHAIN_FEATURE_FLAG } from './chains/evm'
+import { NEAR_CHAIN_FEATURE_FLAG } from './chains/near'
+import { SOLANA_CHAIN_FEATURE_FLAG } from './chains/solana'
+import { ZCASH_CHAIN_FEATURE_FLAG } from './chains/zcash'
+
+export {
+  BITCOIN_CHAIN_FEATURE_FLAG,
+  EVM_CHAIN_FEATURE_FLAG,
+  NEAR_CHAIN_FEATURE_FLAG,
+  SOLANA_CHAIN_FEATURE_FLAG,
+  ZCASH_CHAIN_FEATURE_FLAG
+}
+
 export type ChainFeatureFlagValue = `chain.${string}`
 
-export const ZCASH_CHAIN_FEATURE_FLAG = 'chain.zcash' as const
-export const EVM_CHAIN_FEATURE_FLAG = 'chain.evm' as const
-export const BITCOIN_CHAIN_FEATURE_FLAG = 'chain.bitcoin' as const
-export const SOLANA_CHAIN_FEATURE_FLAG = 'chain.solana' as const
-export const NEAR_CHAIN_FEATURE_FLAG = 'chain.near' as const
-export const ALL_CHAIN_FEATURE_FLAGS = Object.freeze([
-  ZCASH_CHAIN_FEATURE_FLAG,
-  EVM_CHAIN_FEATURE_FLAG,
-  BITCOIN_CHAIN_FEATURE_FLAG,
-  SOLANA_CHAIN_FEATURE_FLAG,
-  NEAR_CHAIN_FEATURE_FLAG
-] as const)
+export const ALL_CHAIN_FEATURE_FLAGS = Object.freeze(CHAIN_CONFIGS.map(chain => chain.featureFlag))
 
-export const DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS = Object.freeze([
-  ZCASH_CHAIN_FEATURE_FLAG,
-  EVM_CHAIN_FEATURE_FLAG,
-  NEAR_CHAIN_FEATURE_FLAG
-] as const)
+export const DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS = Object.freeze(
+  CHAIN_CONFIGS.filter(chain => chain.defaultEnabled).map(chain => chain.featureFlag)
+)
 
 const CHAIN_FEATURE_FLAG_PATTERN = /^chain\.[a-z0-9][a-z0-9.-]*$/
 

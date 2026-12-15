@@ -16,15 +16,13 @@ import {
   createConfiguredBitcoinEsploraClient
 } from '../chains/bitcoin'
 import {
-  createEvmActivityHistoryBatchReader,
-  createEvmActivityHistoryReader,
-  createConfiguredEvmRpcClient
-} from '../chains/evm'
-import {
   BASE_ACROSS_CHAIN_ID,
-  createBaseAcrossReceiptHistory
-} from '../chains/evm/evm-base-across-receipts'
-import { createNearActivityHistorySource } from '../chains/near'
+  createBaseAcrossReceiptHistory,
+  createConfiguredEvmRpcClient,
+  createEvmActivityHistoryBatchReader,
+  createEvmActivityHistoryReader
+} from '../chains/evm'
+import { nearChainModule } from '../chains/near'
 import {
   createConfiguredSolanaRpcClient,
   createSolanaActivityHistorySource
@@ -83,7 +81,7 @@ export function createConfiguredActivityHistorySources(input: {
     nearNetwork,
     nearHistory:
       enabled.has(NEAR_CHAIN_FEATURE_FLAG) && input.network === 'mainnet'
-        ? createNearActivityHistorySource({ chainId: nearNetwork.chainId })
+        ? nearChainModule.activity.createHistorySource({ chainId: nearNetwork.chainId })
         : undefined
   })
 }

@@ -147,7 +147,7 @@ import { TransactionRecipientRecovery } from './transaction-recipient-recovery'
 import { lookupBlockHeightByTime } from '@/core/zcash/date-block-lookup'
 import { mapWasmAccountAddresses, mergeAccountAddresses } from '@/core/zcash/account-addresses'
 import { fetchBlockTime } from '@/infrastructure/chains/rpc-registry-client'
-import { fetchZcashChainTip } from '@/infrastructure/chains/zcash/zcash-chain-tip'
+import { zcashChainModule } from '@/infrastructure/chains/zcash'
 import { withRetry, isRpcEndpointError } from '@/lib/errors'
 import {
   forwardKeyringRpcToOffscreen,
@@ -959,7 +959,11 @@ export class BackgroundZcashWalletRuntime {
       // Network reads must not occupy the wallet's serialized WASM queue: a
       // stalled endpoint would also block the local summary and account switch.
       options?.knownTip ??
-        fetchZcashChainTip(this.network, getNetworkConfig(this.network), options?.signal),
+        zcashChainModule.chainTip.read(
+          this.network,
+          getNetworkConfig(this.network),
+          options?.signal
+        ),
       core.getWalletSummary({ allowDuringSync: options?.allowDuringSync })
     ])
     options?.signal?.throwIfAborted()
@@ -5463,7 +5467,7 @@ export class BackgroundZcashWalletRuntime {
             await waitForDelayOrAbort(5000, options?.signal)
             if (isAborted?.() || options?.signal?.aborted || backgroundBudgetReached()) break
             try {
-              latestHeight = await fetchZcashChainTip(
+              latestHeight = await zcashChainModule.chainTip.read(
                 syncNetwork,
                 getNetworkConfig(syncNetwork),
                 options?.signal

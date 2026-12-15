@@ -4,8 +4,11 @@ import {
   type NearAccessKeyStoragePort
 } from '@/core/chains/near/access-keys'
 import { getNearNetworkConfig } from '@/config/networks'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
-import { submitNearAccountCreation } from '@/infrastructure/chains/near/account-creation'
+import {
+  createBackgroundNearDAppHandler,
+  createConfiguredNearRpcClient,
+  submitNearAccountCreation
+} from '@/infrastructure/chains/near'
 import { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
@@ -21,7 +24,7 @@ import { withMetadataLock } from '@/lib/wallet-metadata-storage'
 import { isNearNamedAccountId } from '@/core/chains/near/account-name'
 import { startImplicitAfterNamedAbandon } from '@/core/chains/near/mnemonic-create'
 import { credentialSession } from '@/background/wallet/session/credential-session'
-import { createBackgroundNearDAppHandler } from '@/background/dapp/near/near-dapp'
+import { createChainHostPorts } from '../shared/chain-host-ports'
 import {
   NearAccountCreationVaultError,
   selectNearAccountCreationKey
@@ -200,7 +203,10 @@ function productionDeps() {
     keys: keyStore,
     pins: createNearIdentityPinStore(storage, withMetadataLock),
     async notifyAccountsChanged() {
-      await createBackgroundNearDAppHandler().notifyAccountsChanged()
+      await createBackgroundNearDAppHandler(
+        undefined,
+        createChainHostPorts()
+      ).notifyAccountsChanged()
     },
     recordDiagnostic(stage: string) {
       logger.warn(stage)

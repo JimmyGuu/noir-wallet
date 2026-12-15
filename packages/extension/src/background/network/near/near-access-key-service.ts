@@ -30,7 +30,7 @@ import {
 } from '@/core/chains/near/access-keys'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import { validateLedgerNearDerivationPath } from '@/core/wallet/ledger-derivation-path'
-import type { NearAccessKeyExecutionInput } from '@/infrastructure/chains/near/access-keys'
+import type { NearAccessKeyExecutionInput } from '@/infrastructure/chains/near'
 import type { RawEncryptedVault } from '@/infrastructure/keyring/multichain/raw-wallet-engine'
 import {
   NearAttachedKeySlotError,

@@ -11,16 +11,20 @@ import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
 } from '@/core/chains/solana-near-runtime-config'
-import { createConfiguredEvmRpcClient } from '@/infrastructure/chains/evm'
-import { resolvePreferredEvmPortfolioRpc } from '@/infrastructure/chains/evm/evm-portfolio-batch'
+import {
+  createConfiguredEvmRpcClient,
+  resolvePreferredEvmPortfolioRpc
+} from '@/infrastructure/chains/evm'
 import {
   createFastNearAccountTokenClient,
   createConfiguredNearRpcClient,
   readNearPortfolioSource,
   type ReadNearPortfolioSourceInput
 } from '@/infrastructure/chains/near'
-import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near/near-detected-asset-catalog'
-import type { NearSupplementalAssetRegistry } from '@/infrastructure/chains/near/near-supplemental-asset-registry'
+import {
+  ChromeDetectedNearAssetCatalogRepository,
+  type NearSupplementalAssetRegistry
+} from '@/infrastructure/chains/near'
 import {
   createConfiguredSolanaRpcClient,
   readSolanaPortfolioSource,

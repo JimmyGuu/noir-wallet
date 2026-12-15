@@ -24,16 +24,16 @@ import { shouldAutoConnectDApp } from '@/core/dapp/first-party-policy'
 import { DedupPromise } from '@/lib/async-utils'
 import type { Network } from '@/types'
 import { ZCASH_DAPP_RUNTIME_METHODS } from '@/lib/runtime-message-security'
-import type { BackgroundBitcoinDAppHandler } from '../bitcoin/bitcoin-dapp-handler'
+import type { BackgroundBitcoinDAppHandler } from '@/infrastructure/chains/bitcoin'
 import type { DAppHandler } from '../shared/dapp-handler'
 import {
   selectDAppSessionAccounts,
   type DAppSessionAccountProposal,
   type DAppSessionAccountSelection
 } from '@/core/dapp/dapp-session-accounts'
-import type { BackgroundEvmDAppHandler } from '../evm/evm-dapp-handler'
-import type { BackgroundNearDAppHandler } from '../near/near-dapp-handler'
-import type { BackgroundSolanaDAppHandler } from '../solana/solana-dapp-handler'
+import type { BackgroundEvmDAppHandler } from '@/infrastructure/chains/evm'
+import type { BackgroundNearDAppHandler } from '@/infrastructure/chains/near'
+import type { BackgroundSolanaDAppHandler } from '@/infrastructure/chains/solana'
 import type { FirstPartyDAppSessionSnapshot } from './first-party-dapp-session'
 
 export interface MultichainSessionRequest {

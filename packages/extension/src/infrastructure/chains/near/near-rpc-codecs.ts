@@ -1,3 +1,4 @@
+import { encodeNearFunctionArgs } from '@/core/chains/near/dapp-codecs'
 import {
   parseNearAccessKeyListPublicKey,
   parseNearAccountId,
@@ -448,10 +449,4 @@ export function parseNearFungibleTokenRegistration(value: unknown): boolean {
   return true
 }
 
-export function encodeNearFunctionArgs(value: Readonly<Record<string, unknown>>): string {
-  const serialized = JSON.stringify(value)
-  const bytes = new TextEncoder().encode(serialized)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
+export { encodeNearFunctionArgs }

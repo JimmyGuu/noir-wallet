@@ -29,15 +29,15 @@ import {
   type NearMlDsaPublicKeyLookup
 } from '@/core/chains/near/access-keys/nearblocks-public-key'
 import { fetchJsonWithTimeout } from '@/lib/fetch-utils'
-import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
 import {
+  createConfiguredNearRpcClient,
   estimateNearAccessKeyFee,
   nearChainAccessKeysFromList,
   NearAccessKeyExecutor,
+  NearRpcError,
   type NearAccessKeyRpc,
   type NearAccessKeySigner as NearAccessKeyExecutionSigner
-} from '@/infrastructure/chains/near/access-keys'
-import { NearRpcError } from '@/infrastructure/chains/near/near-rpc-types'
+} from '@/infrastructure/chains/near'
 import { credentialLifecycle } from '@/background/credentials/credential-lifecycle'
 import { backgroundZcashWalletRuntime } from '@/background/network/zcash/zcash-wallet-runtime'
 import {

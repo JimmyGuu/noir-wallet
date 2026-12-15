@@ -6,8 +6,7 @@ import {
   type NearMnemonicDerivedKey,
   type NearMnemonicKeyScheme
 } from '@/core/chains/near/mnemonic-create'
-import { discoverNearAccountCandidates } from '@/infrastructure/chains/near/discovery'
-import type { NearReadRpc } from '@/infrastructure/chains/near/near-rpc-types'
+import { discoverNearAccountCandidates, type NearReadRpc } from '@/infrastructure/chains/near'
 
 export async function applyAddedNearAccount(input: {
   readonly plan: NearAddedAccountPlan

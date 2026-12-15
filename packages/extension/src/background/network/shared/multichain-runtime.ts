@@ -43,10 +43,17 @@ import {
   resolveActiveEvmNetworkConfig,
   resolveEvmNetworkCatalog
 } from '@/core/chains/evm-runtime-config'
-import { BackgroundEvmTransactionMonitor } from '../evm/evm-transaction-monitor'
+import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
+import { CHAIN_MODULES } from '@/infrastructure/chains'
+import {
+  BackgroundEvmTransactionMonitor,
+  EvmDAppOriginRuntime,
+  createBackgroundEvmTransferRuntime,
+  hasBackgroundEvmTransferCapability,
+  type BackgroundEvmTransferRouter
+} from '@/infrastructure/chains/evm'
 import { createBackgroundEvmPortfolioCoordinator } from '../evm/evm-balance'
 import type { BalanceStore } from '@/store/balance/background'
-import { ChromeDetectedNearAssetCatalogRepository } from '@/infrastructure/chains/near/near-detected-asset-catalog'
 import { createBackgroundActivityCoordinator } from '../../activity/activity'
 import { discoverZcashTransparentReceipts } from '../zcash/zcash-receive-confirmations'
 import type { ChainAccount } from '@/core/accounts/domain'
@@ -54,11 +61,7 @@ import { getZcashChainId, type AssetDefinitionInput } from '@/core/chains/regist
 import type { UserEvmAssetCoordinator } from '@/infrastructure/chains/evm'
 import type { DetectedEvmAssetCoordinator } from '@/services/tokens/detected-evm-asset-coordinator'
 import type { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import {
-  createBackgroundEvmTransferRuntime,
-  hasBackgroundEvmTransferCapability,
-  type BackgroundEvmTransferRouter
-} from '../evm/evm-transfer'
+import { createChainModuleHost } from './chain-module-host'
 import { applyTokenDisplayPolicy, type TokenDisplayPolicy } from '@/core/portfolio'
 import type {
   resolveBitcoinFeatureRuntimePolicy,
@@ -69,11 +72,17 @@ import { createBackgroundAdditionalReceiveTargetsCoordinator } from '../../recei
 import { createBackgroundAccountNetworksCoordinator } from '../../account/account-networks'
 import { initializeEvmSiteNetworks } from '../../dapp/connections/wallet-dapp-evm-networks'
 import { createBackgroundEvmDAppHandler } from '../../dapp/evm/evm-dapp'
-import { EvmDAppOriginRuntime } from '../../dapp/evm/evm-dapp-origin-runtime'
 import { Eip1193ProviderError } from '@/core/dapp/eip1193'
 import { createBackgroundBitcoinDAppHandler } from '../../dapp/bitcoin/bitcoin-dapp'
-import { createBackgroundSolanaDAppHandler } from '../../dapp/solana/solana-dapp'
-import { createBackgroundNearDAppHandler } from '../../dapp/near/near-dapp'
+import {
+  createBackgroundSolanaDAppHandler,
+  createBackgroundSolanaTransferController
+} from '@/infrastructure/chains/solana'
+import {
+  ChromeDetectedNearAssetCatalogRepository,
+  createBackgroundNearDAppHandler,
+  createBackgroundNearTransferController
+} from '@/infrastructure/chains/near'
 import { BackgroundMultichainSessionDAppHandler } from '../../dapp/connections/multichain-session-dapp-handler'
 import { readFirstPartyDAppSessionSnapshot } from '../../dapp/connections/first-party-dapp-session'
 import type { createDAppChainRouter } from '../../dapp/shared/chain-router'
@@ -81,7 +90,8 @@ import {
   resolveNearRuntimeNetworkConfig,
   resolveSolanaRuntimeNetworkConfig
 } from '@/core/chains/solana-near-runtime-config'
-import { BackgroundBitcoinTransactionMonitor } from '../bitcoin/bitcoin-transaction-monitor'
+import { createBitcoinChainMonitor } from '@/infrastructure/chains/bitcoin'
+import type { ChainMonitor } from '@/core/chains/module'
 import {
   createBackgroundBitcoinTransferController,
   hasBackgroundBitcoinTransferCapability,
@@ -93,9 +103,8 @@ import {
 } from './chain-endpoint-settings'
 import type { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { dappManager } from '@/core/dapp/dapp-manager'
-import { createBackgroundSolanaTransferController } from '../solana/solana-transfer'
+import { createChainHostPorts } from './chain-host-ports'
 import { createBackgroundNativeTransactionMonitor } from './native-transaction-monitor'
-import { createBackgroundNearTransferController } from '../near/near-transfer'
 import type { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chrome-token-visibility'
 import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/user-assets'
 import { createBackgroundUserEvmAssetRuntime } from '../../account/user-evm-assets'
@@ -150,7 +159,7 @@ type NativeTransactionMonitor = ReturnType<typeof createBackgroundNativeTransact
 
 export class BackgroundMultichainRuntime {
   evmTransactionMonitor: BackgroundEvmTransactionMonitor | null = null
-  bitcoinTransactionMonitor: BackgroundBitcoinTransactionMonitor | null = null
+  bitcoinTransactionMonitor: ChainMonitor | null = null
   nearIntentsTransactionMonitor: BackgroundNearIntentsTransactionMonitor | null = null
   solanaTransactionMonitor: NativeTransactionMonitor | null = null
   nearTransactionMonitor: NativeTransactionMonitor | null = null
@@ -311,12 +320,26 @@ export class BackgroundMultichainRuntime {
     }
     await reloadBackgroundBitcoinRuntime(bitcoinRpcUrl, shouldCancelAwaitingApprovals)
 
+    const evmMonitorPorts = createChainHostPorts({
+      readEvmMonitorNetworks: () => catalog
+    })
+    const evmMonitor = createChainModuleHost({
+      modules: CHAIN_MODULES,
+      enabledFlags: readEnabledChainFeatureFlags(),
+      ports: evmMonitorPorts
+    }).monitorFor('evm')
     this.evmTransactionMonitor = this.deps.evmFeatureRuntimePolicy.transactionRecoveryEnabled
-      ? new BackgroundEvmTransactionMonitor(catalog)
+      ? evmMonitor
+        ? (evmMonitor.monitor as BackgroundEvmTransactionMonitor)
+        : new BackgroundEvmTransactionMonitor(catalog, evmMonitorPorts)
       : null
     this.bitcoinTransactionMonitor = this.deps.bitcoinFeatureRuntimePolicy
       .transactionRecoveryEnabled
-      ? new BackgroundBitcoinTransactionMonitor(bitcoinRpcUrl)
+      ? createBitcoinChainMonitor(
+          createChainHostPorts({
+            readChainEndpointSettings: () => settings
+          })
+        )
       : null
     this.evmPortfolioConformanceCoordinator = __MULTICHAIN_CONFORMANCE_RPC_ENABLED__
       ? createBackgroundEvmPortfolioCoordinator(activeEvm)
@@ -420,6 +443,7 @@ export class BackgroundMultichainRuntime {
       this.deps.evmFeatureRuntimePolicy.newOperationsEnabled &&
       hasBackgroundEvmTransferCapability(activeEvm)
         ? createBackgroundEvmTransferRuntime(
+            createChainHostPorts(),
             catalog,
             activeEvm,
             userAssets.definitions,
@@ -470,7 +494,11 @@ export class BackgroundMultichainRuntime {
         ? createBackgroundBitcoinTransferController()
         : null
     this.solanaTransferController = solanaOperationsEnabled
-      ? createBackgroundSolanaTransferController(this.deps.protocolCatalog.assets, settings)
+      ? createBackgroundSolanaTransferController(
+          this.deps.protocolCatalog.assets,
+          settings,
+          createChainHostPorts()
+        )
       : null
     this.rheaSwapSolanaCoordinator =
       solanaOperationsEnabled && this.deps.rheaSwapService
@@ -484,7 +512,11 @@ export class BackgroundMultichainRuntime {
       ? createBackgroundNativeTransactionMonitor('solana', this.solanaTransferController, settings)
       : null
     this.nearTransferController = nearOperationsEnabled
-      ? createBackgroundNearTransferController(this.deps.protocolCatalog.assets, settings)
+      ? createBackgroundNearTransferController(
+          this.deps.protocolCatalog.assets,
+          settings,
+          createChainHostPorts()
+        )
       : null
     this.rheaSwapNearCoordinator =
       nearOperationsEnabled && this.deps.rheaSwapService
@@ -534,9 +566,11 @@ export class BackgroundMultichainRuntime {
       bitcoinRpcUrl
     )
     this.solanaDAppHandler = solanaOperationsEnabled
-      ? createBackgroundSolanaDAppHandler(settings)
+      ? createBackgroundSolanaDAppHandler(settings, createChainHostPorts())
       : null
-    this.nearDAppHandler = nearOperationsEnabled ? createBackgroundNearDAppHandler(settings) : null
+    this.nearDAppHandler = nearOperationsEnabled
+      ? createBackgroundNearDAppHandler(settings, createChainHostPorts())
+      : null
     const solanaScope = solanaOperationsEnabled
       ? resolveSolanaRuntimeNetworkConfig(DEFAULT_NETWORK, settings)
       : undefined
