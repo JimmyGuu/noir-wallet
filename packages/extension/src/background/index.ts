@@ -8,7 +8,11 @@ import {
   trackEvent
 } from '@/background/analytics/reporter'
 import { lookupTokenContractIcon } from './token-contract-icon'
-import { openTokenManager } from './token-manager-window'
+import {
+  handleWalletSurfaceReadyMessage,
+  openTokenManager,
+  openWalletActivity
+} from './wallet-surface'
 import { handleEvmWalletChoiceMessage } from './evm-wallet-choice'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { isNativeHardwareWalletId } from '@/core/wallet/native-hardware-identity'
@@ -330,7 +334,7 @@ import {
   type CurrentDAppEvmNetworkState,
   type EvmDAppNetworkActor
 } from './wallet-dapp-evm-networks'
-import { createBackgroundEvmDAppHandler, registerEvmDAppSendQueueNotification } from './evm-dapp'
+import { createBackgroundEvmDAppHandler } from './evm-dapp'
 import { EvmDAppNetworkSwitchCoordinator } from './evm-dapp-network-switch'
 import { EvmDAppOriginRuntime } from './evm-dapp-origin-runtime'
 import {
@@ -572,6 +576,7 @@ async function readActiveWalletScope() {
   return active ? { ...active, network: DEFAULT_NETWORK } : null
 }
 const activityNotifications = new ActivityNotifications({
+  openActivity: openWalletActivity,
   activeScope: readActiveWalletScope,
   hasUnlockSession: () =>
     walletLockCleanupPending ? Promise.resolve(false) : credentialSession.hasUnlockSession(),
@@ -2536,7 +2541,6 @@ function getZcashAccountScopes(): AccountScope[] {
 // Extension Event Listeners
 // ============================================
 
-registerEvmDAppSendQueueNotification()
 chrome.notifications.onClicked.addListener(id => {
   void activityNotifications.open(id).catch(() => {})
 })
@@ -3164,7 +3168,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
               ...(request.params === undefined ? {} : { params: request.params })
             },
             origin,
-            tabInfo
+            { ...tabInfo, windowId: sender.tab?.windowId }
           )
           if (previousChainId !== null) await notifyEvmSiteChainChanged(origin, previousChainId)
         } else {
@@ -6643,6 +6647,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (handleWalletSurfaceReadyMessage(message, sender)) return false
   if (
     isRuntimeRecord(message) &&
     (message.type === 'GET_KEYSTONE_EVM_DEVICE_SIGNING_REQUEST' ||

@@ -42,6 +42,7 @@ export interface MultichainSessionRequest {
 }
 
 export interface MultichainSessionTabInfo {
+  readonly windowId?: number | undefined
   readonly title?: string
   readonly favIconUrl?: string
   readonly pageUrl?: string
@@ -148,7 +149,7 @@ export interface BackgroundMultichainSessionDAppHandlerOptions {
       enabled: boolean
     }>[]
   >
-  readonly openTokenManager?: () => Promise<void>
+  readonly openTokenManager?: (windowId?: number) => Promise<void>
   readonly analytics?: DAppAnalyticsSink
   readonly network: Network
   readonly evmNetworks: readonly EvmNetworkConfig[]
@@ -415,7 +416,7 @@ export class BackgroundMultichainSessionDAppHandler {
       case 'wallet_getTokenList':
       case 'wallet_openTokenManager':
         parseCaip25NoParams(request.params)
-        return this.handleTokenAccess(origin, request.method === 'wallet_openTokenManager')
+        return this.handleTokenAccess(origin, request.method === 'wallet_openTokenManager', tabInfo)
       case 'wallet_revokeSession':
         parseCaip25NoParams(request.params)
         await this.options.zcash.revokeAllPermissions(origin, 'site')
@@ -437,7 +438,11 @@ export class BackgroundMultichainSessionDAppHandler {
     )
   }
 
-  private async handleTokenAccess(origin: string, openManager: boolean): Promise<unknown> {
+  private async handleTokenAccess(
+    origin: string,
+    openManager: boolean,
+    tabInfo: MultichainSessionTabInfo
+  ): Promise<unknown> {
     const session = await this.getSession(origin)
     const snapshot = await this.options.readFirstPartySnapshot?.()
     const active = snapshot?.activeReference
@@ -476,7 +481,7 @@ export class BackgroundMultichainSessionDAppHandler {
     if (openManager) {
       if (!this.options.openTokenManager)
         throw new Caip25ProviderError(4200, 'Token Manager is unavailable.')
-      await this.options.openTokenManager()
+      await this.options.openTokenManager(tabInfo.windowId)
       return null
     }
     if (!result) throw new Caip25ProviderError(4200, 'Token list is unavailable.')

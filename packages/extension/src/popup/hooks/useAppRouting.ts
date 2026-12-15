@@ -19,7 +19,7 @@ import {
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { getTransactionToastCopy } from '@/lib/transaction-status-copy'
 import { waitForDelayOrAbort, withTimeout } from '@/lib/async-utils'
-import { resolveWalletEntryRoute } from '@/popup/services/home-navigation'
+import { resolveWalletEntryRoute } from '@/lib/wallet-entry'
 import { isShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 
 /**
@@ -52,7 +52,6 @@ export function useAppRouting() {
   const isHardwareTab = useRef(window.location.hash.includes('/hardware/'))
   const keepTabRoute = isHardwareTab.current || isShieldHardwareTab(window.location.search)
   const isActivationDApp = useRef(window.location.hash.includes('from=dapp'))
-  const isUpdatePage = useRef(window.location.hash.includes('/update'))
   const walletEntryRoute = useRef(resolveWalletEntryRoute(window.location.hash))
 
   const routeToUnlock = useCallback(() => {
@@ -228,10 +227,6 @@ export function useAppRouting() {
     try {
       await prepareWalletStoreForUse()
       await loadSettings()
-
-      if (isUpdatePage.current) {
-        return
-      }
 
       const hasRetainedV1Wallet = useWalletStore.getState().wallets.length > 0
       const hasNativeWallet = hasRetainedV1Wallet ? false : await accountNetworksClient.hasWallet()

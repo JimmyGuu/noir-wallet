@@ -12,7 +12,7 @@ export function ExtensionUpdateBanner() {
     <div className="px-4 pb-2">
       <button
         type="button"
-        onClick={() => navigate('/update?from=wallet')}
+        onClick={() => navigate('/update')}
         className="w-full rounded-xl border border-primary/25 bg-primary/10 px-3 py-2.5 text-left hover:bg-primary/15 transition-colors"
       >
         <div className="flex items-center gap-3">
