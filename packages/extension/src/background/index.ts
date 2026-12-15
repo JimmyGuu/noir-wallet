@@ -3662,7 +3662,10 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'SUBMIT_LEDGER_SIGNING_RESPONSE' ||
     message.type === 'CANCEL_LEDGER_SIGNING_REQUEST'
   ) {
-    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign')) {
+    if (
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') &&
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/approval')
+    ) {
       sendResponse({ error: 'Unauthorized Ledger signing sender' })
       return true
     }

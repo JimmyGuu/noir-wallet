@@ -19,6 +19,8 @@ import { buildLedgerNearMessage } from '../../../src/infrastructure/keyring/mult
 const records = new Map()
 const removedListeners = []
 const tabs = []
+const removedTabIds = []
+const tabMessages = []
 const notifications = []
 let nextTabId = 10
 let scopeAllowed = true
@@ -50,7 +52,11 @@ globalThis.chrome = {
       return tab
     },
     async remove(id) {
+      removedTabIds.push(id)
       for (const listener of removedListeners) listener(id)
+    },
+    async sendMessage(tabId, message) {
+      tabMessages.push({ tabId, message })
     },
     onRemoved: {
       addListener(listener) {
@@ -119,6 +125,8 @@ afterEach(async () => {
   await cancelAllLedgerSigning('Test cleanup')
   records.clear()
   tabs.length = 0
+  removedTabIds.length = 0
+  tabMessages.length = 0
   notifications.length = 0
   scopeAllowed = true
   payloadAllowed = true
@@ -535,4 +543,34 @@ it('fails closed after service-worker module reload and clears its stale session
   assert.equal(records.size, 0)
   await cancelAllLedgerSigning('Service worker restarted')
   await assert.rejects(active.promise, /Service worker restarted/)
+})
+
+it('binds an approval host tab and does not open or remove it', async () => {
+  const started = tabs.length
+  const session = await begin({ hostTabId: 42 })
+  for (let attempt = 0; attempt < 50 && tabMessages.length === 0; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  assert.equal(tabs.length, started)
+  assert.equal(session.record.tabId, 42)
+  assert.deepEqual(tabMessages, [
+    {
+      tabId: 42,
+      message: { type: 'LEDGER_INLINE_SIGNING', requestId: session.record.requestId }
+    }
+  ])
+  assert.equal(removedTabIds.includes(42), false)
+  for (const listener of removedListeners) listener(42)
+  await assert.rejects(session.promise, /tab was closed/)
+  assert.equal(removedTabIds.includes(42), false)
+})
+
+it('still opens the Ledger sign tab when the approval host is omitted', async () => {
+  const session = await begin()
+  assert.match(tabs.at(-1).url, /#\/hardware\/ledger-sign\?requestId=/)
+  assert.equal(session.record.tabId, tabs.at(-1).id)
+  assert.equal(
+    tabMessages.some(entry => entry.message?.type === 'LEDGER_INLINE_SIGNING'),
+    false
+  )
 })

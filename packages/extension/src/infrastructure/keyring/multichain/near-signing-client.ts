@@ -46,6 +46,7 @@ import {
   ledgerNearSignedTransaction
 } from './ledger-near-summary'
 import { sha256, decodeBase64 } from './signing-adapter-common'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
@@ -602,11 +603,16 @@ export class NearMultichainSigningClient {
     origin?: string,
     execution?: SigningExecution,
     resume?: LedgerSigningResume<NearSigningPreparePayload>,
-    purpose?: LedgerConfidentialSigningPurpose
+    purpose?: LedgerConfidentialSigningPurpose,
+    hostTabId?: number
   ): Promise<SigningResult> {
-    if (this.confirming.has(commandId))
-      throw new Error('NEAR signing command is already confirming')
+    if (this.confirming.has(commandId)) {
+      const error = new Error('NEAR signing command is already confirming')
+      if (hostTabId !== undefined) await reportLedgerInlineFailure(hostTabId, error)
+      throw error
+    }
     this.confirming.add(commandId)
+    let handedOff = false
     try {
       if (
         !this.ledgerPending.has(commandId) &&
@@ -680,6 +686,7 @@ export class NearMultichainSigningClient {
         }
         await validate()
         const confidentialPurpose = confidentialNearPurpose(purpose)
+        handedOff = true
         const response = await this.options.ledger.requestSignature(pending.request, {
           scope: {
             keyDomainId,
@@ -694,7 +701,8 @@ export class NearMultichainSigningClient {
           ...(signal === undefined ? {} : { signal }),
           ...(confidentialPurpose !== undefined && pending.request.kind === 'near-nep413-message'
             ? { purpose: confidentialPurpose }
-            : {})
+            : {}),
+          ...(hostTabId === undefined ? {} : { hostTabId })
         })
         await validate()
         if (
@@ -748,6 +756,9 @@ export class NearMultichainSigningClient {
         },
         parseSignedNearResult
       )
+    } catch (error) {
+      if (hostTabId !== undefined && !handedOff) await reportLedgerInlineFailure(hostTabId, error)
+      throw error
     } finally {
       this.confirming.delete(commandId)
     }

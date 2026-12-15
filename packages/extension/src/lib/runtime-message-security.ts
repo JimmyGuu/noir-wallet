@@ -141,6 +141,7 @@ export interface DAppApprovalResultMessage {
   readonly selectedIds?: readonly string[]
   readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
   readonly transferPrivacyRevision?: number
+  readonly ledgerInline?: true
 }
 
 export type HardwareSignResultMessage =
@@ -2128,7 +2129,8 @@ export function parseDAppApprovalResultMessage(
     'feeZats',
     'selectedIds',
     'selectedScopes',
-    'transferPrivacyRevision'
+    'transferPrivacyRevision',
+    'ledgerInline'
   ])
   if (
     Object.keys(value).some(key => !allowedKeys.has(key)) ||
@@ -2196,6 +2198,9 @@ export function parseDAppApprovalResultMessage(
     }
     selectedScopes = Object.freeze(parsed)
   }
+  if (value.ledgerInline !== undefined && (value.success !== true || value.ledgerInline !== true)) {
+    throw new Error('Invalid approval result')
+  }
   if (
     value.success === false &&
     (value.marginalFeeZats !== undefined ||
@@ -2204,7 +2209,8 @@ export function parseDAppApprovalResultMessage(
       value.feeZats !== undefined ||
       value.selectedIds !== undefined ||
       value.selectedScopes !== undefined ||
-      value.transferPrivacyRevision !== undefined)
+      value.transferPrivacyRevision !== undefined ||
+      value.ledgerInline !== undefined)
   ) {
     throw new Error('Rejected approval cannot include approval data')
   }
@@ -2225,7 +2231,8 @@ export function parseDAppApprovalResultMessage(
     ...(selectedScopes === undefined ? {} : { selectedScopes }),
     ...(value.transferPrivacyRevision === undefined
       ? {}
-      : { transferPrivacyRevision: value.transferPrivacyRevision as number })
+      : { transferPrivacyRevision: value.transferPrivacyRevision as number }),
+    ...(value.ledgerInline === true ? { ledgerInline: true as const } : {})
   }
 }
 

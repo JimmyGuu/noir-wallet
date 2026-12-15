@@ -70,6 +70,7 @@ import {
 } from './dapp-session-accounts'
 import { toHex, type Hex } from 'viem'
 import { requestLedgerSignature } from './ledger-signing-coordinator'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import {
   digestLedgerPayload,
   ledgerEvmPersonalSummary,
@@ -98,6 +99,7 @@ export interface EvmDAppApprovalPort {
     readonly requestId: string
     readonly selectedIds?: readonly string[]
     readonly transferPrivacyRevision?: number
+    readonly ledgerHostTabId?: number
   }>
   readonly broadcastProviderEvent: (
     origin: string,
@@ -1160,6 +1162,8 @@ export class BackgroundEvmDAppHandler {
       throw new Error('The dApp transaction could not be persisted for approval')
     }
     let submitted = false
+    let ledgerHostTabId: number | undefined
+    let ledgerSigningStarted = false
     let approvalActive = true
     let sendPrivately = false
     let transferPrivacyRevision = 0
@@ -1432,6 +1436,7 @@ export class BackgroundEvmDAppHandler {
       if (!decision.approved) {
         throw new Eip1193ProviderError(4001, 'User rejected the transaction request.')
       }
+      ledgerHostTabId = decision.ledgerHostTabId
       if (privateTransferInput && decision.transferPrivacyRevision !== transferPrivacyRevision) {
         throw new Eip1193ProviderError(-32000, 'The transfer review changed. Review it again.')
       }
@@ -1495,12 +1500,14 @@ export class BackgroundEvmDAppHandler {
         ) {
           throw new Error('Ledger EVM signing request is unavailable')
         }
+        ledgerSigningStarted = true
         const signed = await requestLedgerSignature(external.ledgerRequest, {
           scope: { ...active.context.chainAccount.scope, chainId: this.chainId },
           payloadFingerprint: { algorithm: 'sha256', digestHex: external.payloadFingerprint },
           expiresAt: external.expiresAt,
           origin,
           summary: prepared.review.summary,
+          ...(ledgerHostTabId === undefined ? {} : { hostTabId: ledgerHostTabId }),
           ...(displayTokenMetadata.length > 0 ? { displayTokenMetadata } : {}),
           validate: async () => {
             await this.requireUnchangedExecutionIdentity(origin, active)
@@ -1544,6 +1551,9 @@ export class BackgroundEvmDAppHandler {
       await this.options.onTransactionSubmitted?.().catch(() => {})
       return transactionHash.toLowerCase()
     } catch (error) {
+      if (ledgerHostTabId !== undefined && !ledgerSigningStarted) {
+        await reportLedgerInlineFailure(ledgerHostTabId, error)
+      }
       if (!(typeof error === 'object' && error !== null && Reflect.get(error, 'code') === 4001)) {
         void new IndexedDbTransactionRepository()
           .get(prepared.graph.root.scope, prepared.graph.root.id)
@@ -1794,6 +1804,7 @@ export class BackgroundEvmDAppHandler {
       expiresAt,
       origin,
       summary,
+      ...(decision.ledgerHostTabId === undefined ? {} : { hostTabId: decision.ledgerHostTabId }),
       ...(displayTokenMetadata.length > 0 ? { displayTokenMetadata } : {}),
       validate: async () => {
         await this.requireUnchangedExecutionIdentity(origin, active)

@@ -1,4 +1,5 @@
 import { ANALYTICS_EVENTS } from '../lib/analytics/constants'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { emitDAppEvent, observeDAppRequest, type DAppAnalyticsSink } from './dapp-analytics'
 import { parseNearAnyPublicKey } from '@/core/chains/near'
 import type { KeyDomainId } from '@/core/keyring/domain'
@@ -69,7 +70,11 @@ export interface BackgroundNearDAppHandlerOptions {
     origin: string,
     action: 'nearTransaction' | 'nearMessage',
     data: unknown
-  ) => Promise<{ readonly approved: boolean; readonly requestId: string }>
+  ) => Promise<{
+    readonly approved: boolean
+    readonly requestId: string
+    readonly ledgerHostTabId?: number
+  }>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly signer: Pick<NearMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
   readonly rpc: Pick<NearReadRpc, 'assertExpectedChain' | 'getAccessKey'> & NearCommitBroadcastRpc
@@ -277,16 +282,22 @@ export class BackgroundNearDAppHandler {
           approved = true
           const current = await this.options.loadAuthorizedAccount(origin)
           if (!sameAccount(current, active)) {
-            throw new NativeTransferProviderError(
+            const error = new NativeTransferProviderError(
               4100,
               'The active NEAR account changed. Review the transaction again.'
             )
+            await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+            throw error
           }
           const result = await this.options.signer.confirm(
             active.reference.walletId,
             prepared.commandId,
             undefined,
-            origin
+            origin,
+            undefined,
+            undefined,
+            undefined,
+            decision.ledgerHostTabId
           )
           confirmed = true
           if (result.kind !== 'signed-payload' || result.payload.encoding !== 'base64') {
@@ -412,16 +423,22 @@ export class BackgroundNearDAppHandler {
       const result = await this.options.runActiveOperation(async () => {
         const current = await this.options.loadAuthorizedAccount(origin)
         if (!sameAccount(current, active)) {
-          throw new NativeTransferProviderError(
+          const error = new NativeTransferProviderError(
             4100,
             'The active NEAR account changed. Review the message again.'
           )
+          await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+          throw error
         }
         return this.options.signer.confirm(
           active.reference.walletId,
           prepared.commandId,
           undefined,
-          origin
+          origin,
+          undefined,
+          undefined,
+          undefined,
+          decision.ledgerHostTabId
         )
       })
       confirmed = true

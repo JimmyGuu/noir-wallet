@@ -1,6 +1,15 @@
 import { InlineError } from '@/popup/components/common/InlineError'
 import { LabeledCheckbox } from '@/popup/components/common/LabeledCheckbox'
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  lazy,
+  Suspense,
+  type ReactElement
+} from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/button'
 import {
@@ -55,7 +64,10 @@ import {
   DAppNetworkCard,
   DAppRequestHeader
 } from '@/popup/components/dapp/ApprovalRequestPresentation'
-import { SigningSummaryReview } from '@/popup/components/signing/SigningSummaryReview'
+import {
+  SigningSummaryReview,
+  type SigningSummaryReviewProps
+} from '@/popup/components/signing/SigningSummaryReview'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import {
   canRetryPendingApprovalLoad,
@@ -187,6 +199,12 @@ function ViewingKeyShareConfirmation({
   )
 }
 
+const LedgerDappApproval = lazy(() =>
+  import('@/popup/components/hardware/ledger-approval/LedgerDappApproval').then(module => ({
+    default: module.LedgerDappApproval
+  }))
+)
+
 export function Approval() {
   const { navigate } = useNavigate()
   const [searchParams] = useSearchParams()
@@ -236,6 +254,7 @@ export function Approval() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [canRetryLoad, setCanRetryLoad] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [ledgerSigning, setLedgerSigning] = useState(false)
   const [privacyUpdateError, setPrivacyUpdateError] = useState('')
   const [privacyRetryEnabled, setPrivacyRetryEnabled] = useState<boolean | null>(null)
   const [privacyNow, setPrivacyNow] = useState(Date.now())
@@ -703,10 +722,14 @@ export function Approval() {
     })
   }
 
-  const handleDecision = async (approved: boolean, viewingKeyAcknowledged = false) => {
+  const handleDecision = async (
+    approved: boolean,
+    viewingKeyAcknowledged = false,
+    options?: { readonly ledgerInline?: boolean }
+  ): Promise<boolean> => {
     setCanRetryLoad(false)
-    if (approved && !requestLoaded) return
-    if (approved && viewingKeyReview && !viewingKeyAcknowledged) return
+    if (approved && !requestLoaded) return false
+    if (approved && viewingKeyReview && !viewingKeyAcknowledged) return false
     if (
       approved &&
       (isLoading ||
@@ -714,8 +737,8 @@ export function Approval() {
         !privacyRevisionReady ||
         (sendPrivately && !privateTransferReady))
     )
-      return
-    if (decisionInFlight.current) return
+      return false
+    if (decisionInFlight.current) return false
     decisionInFlight.current = true
     shieldFeeSubscription.current?.abort()
 
@@ -731,7 +754,7 @@ export function Approval() {
         console.error('Failed to send rejection:', err)
       }
       window.close()
-      return
+      return false
     }
 
     setIsLoading(true)
@@ -771,7 +794,7 @@ export function Approval() {
           feeEstimate.retry()
           setIsLoading(false)
           decisionInFlight.current = false
-          return
+          return false
         }
         setResult(
           {
@@ -814,12 +837,13 @@ export function Approval() {
           throw new Error(
             getResponseErrorMessage(response) || 'The approval could not be completed'
           )
-        return
+        return true
       } else {
         const response = (await chrome.runtime.sendMessage({
           type: 'DAPP_APPROVAL_RESULT',
           requestId,
           success: true,
+          ...(options?.ledgerInline ? { ledgerInline: true } : {}),
           ...(hasShieldDepositFee ? { feeZats: readShieldDepositFee(data).feeZats } : {}),
           ...(privacyTransferEligible
             ? { transferPrivacyRevision: data.transferPrivacyRevision }
@@ -829,20 +853,24 @@ export function Approval() {
             : {}),
           ...(isMultichainConnect ? { selectedScopes } : {})
         })) as { success?: boolean; error?: string; review?: unknown } | undefined
-        if (hasShieldDepositFee && fetchedRequestId.current !== requestId) return
+        if (hasShieldDepositFee && fetchedRequestId.current !== requestId) return false
         if (hasShieldDepositFee && response?.review !== undefined) {
           applyShieldFee(readShieldDepositFee(response.review))
         } else if (response?.success !== true) {
           throw new Error(
             getResponseErrorMessage(response) || 'The approval could not be completed'
           )
+        } else if (options?.ledgerInline) {
+          setIsLoading(false)
+          decisionInFlight.current = false
+          return true
         } else {
           window.close()
-          return
+          return true
         }
       }
     } catch (err) {
-      if (hasShieldDepositFee && fetchedRequestId.current !== requestId) return
+      if (hasShieldDepositFee && fetchedRequestId.current !== requestId) return false
       if (resultListenerRef.current) {
         chrome.runtime.onMessage.removeListener(resultListenerRef.current)
         resultListenerRef.current = null
@@ -858,6 +886,7 @@ export function Approval() {
     }
     setIsLoading(false)
     decisionInFlight.current = false
+    return false
   }
 
   if (error) {
@@ -1544,8 +1573,48 @@ export function Approval() {
   )
   const evmDisplayTokenMetadata = readDisplayedErc20MetadataList(data.displayTokenMetadata)
 
+  const renderLedgerOrReview = (review: ReactElement<SigningSummaryReviewProps>) => {
+    if (accountNetworksLoading && storageV2Account === null) {
+      return (
+        <div className="flex h-full items-center p-5">
+          <Skeleton className="h-48 w-full" />
+        </div>
+      )
+    }
+    const account = storageV2Account
+    const source = account?.walletSource
+    if (
+      requestId &&
+      account &&
+      source?.kind === 'hardware' &&
+      source.hardware.vendor === 'ledger'
+    ) {
+      return (
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center p-5">
+              <Skeleton className="h-48 w-full" />
+            </div>
+          }
+        >
+          <LedgerDappApproval
+            review={review.props}
+            walletId={account.walletId}
+            accountId={account.accountId}
+            network={currentNetwork === 'testnet' ? 'testnet' : 'mainnet'}
+            requestId={requestId}
+            onSigningChange={setLedgerSigning}
+            onApprove={() => handleDecision(true, false, { ledgerInline: true })}
+            onReject={() => handleDecision(false)}
+          />
+        </Suspense>
+      )
+    }
+    return review
+  }
+
   if (isEvmMessage && evmMessageSummary) {
-    return (
+    return renderLedgerOrReview(
       <SigningSummaryReview
         summary={evmMessageSummary}
         chainName="EVM"
@@ -1724,7 +1793,7 @@ export function Approval() {
       evmTransactionSummary.fields.maximumFeeWei,
       nativeDecimals
     )
-    return (
+    return renderLedgerOrReview(
       <SigningSummaryReview
         summary={evmTransactionSummary}
         chainName="EVM"
@@ -1747,7 +1816,7 @@ export function Approval() {
           displayTokenMetadata: evmDisplayTokenMetadata
         }}
         siteAmountRaw={typeof data.siteAmountRaw === 'string' ? data.siteAmountRaw : undefined}
-        onEditSpendingCap={handleEvmApprovalAmountChange}
+        onEditSpendingCap={ledgerSigning ? undefined : handleEvmApprovalAmountChange}
         feeControl={
           data.feeEditingAvailable ? (
             <NetworkFeeTierPicker
@@ -1763,7 +1832,7 @@ export function Approval() {
               onTierChange={handleNetworkFeeTierChange}
               onSelectionChange={handleEvmFeeSelectionChange}
               loadTierPreviews={loadEvmFeeTierPreviews}
-              disabled={isLoading}
+              disabled={isLoading || ledgerSigning}
             />
           ) : undefined
         }
@@ -1870,7 +1939,7 @@ export function Approval() {
       bitcoinSigningSummary.schema === 'bitcoin.psbt.v1'
         ? bitcoinSigningSummary.fields.signer
         : bitcoinSigningSummary.fields.address
-    return (
+    return renderLedgerOrReview(
       <SigningSummaryReview
         summary={bitcoinSigningSummary}
         chainName="Bitcoin"
@@ -1889,7 +1958,7 @@ export function Approval() {
               amount={formatBaseUnitDecimalAmount(bitcoinSigningSummary.fields.feeSats, 8)}
               symbol="BTC"
               onTierChange={handleNetworkFeeTierChange}
-              disabled={isLoading}
+              disabled={isLoading || ledgerSigning}
             />
           ) : undefined
         }
@@ -1907,7 +1976,7 @@ export function Approval() {
         : nativeSigningSummary.schema === 'solana.message.v1'
           ? nativeSigningSummary.fields.signer
           : nativeSigningSummary.fields.signerId
-    return (
+    return renderLedgerOrReview(
       <SigningSummaryReview
         summary={nativeSigningSummary}
         chainName={solana ? 'Solana' : 'NEAR'}
