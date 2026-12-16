@@ -9,9 +9,11 @@ const AUTO_CONNECT_DAPP_ORIGINS: ReadonlySet<string> = new Set([
 const HOSTED_WORKBENCH_ORIGIN = 'https://noir-workbench.pages.dev'
 
 // Task PEA workbench methods create addresses and sign without per-transaction prompts inside a
-// task authorization, so they stay limited to the official workbench origins.
+// task authorization, so they stay limited to the official workbench origins and the Dashboard.
+// The Dashboard is served only from www: the bare zknoir.com redirects there.
 const WORKBENCH_DAPP_ORIGINS: ReadonlySet<string> = new Set([
   'https://app.zknoir.com',
+  'https://www.zknoir.com',
   'https://noirdevelop.refburrow.top',
   HOSTED_WORKBENCH_ORIGIN
 ])

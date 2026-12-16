@@ -233,6 +233,18 @@ test('every build serves the hosted workbench, and only development builds a loc
   }
   assert.equal(isWorkbenchOrigin('https://noir-workbench.pages.dev'), true)
   assert.equal(isWorkbenchOrigin('https://app.zknoir.com'), true)
+  // The Dashboard, in release builds too: its exact origin only.
+  assert.equal(isWorkbenchOrigin('https://www.zknoir.com'), true)
+  for (const origin of [
+    'https://zknoir.com',
+    'http://www.zknoir.com',
+    'https://www.zknoir.com:8443',
+    'https://beta.www.zknoir.com',
+    'https://dashboard.zknoir.com',
+    'https://www.zknoir.com.evil.com'
+  ]) {
+    assert.equal(isWorkbenchOrigin(origin), false)
+  }
   // Preview deployments get their own subdomain and are not the workbench.
   assert.equal(isWorkbenchOrigin('https://f28e0764.noir-workbench.pages.dev'), false)
   assert.equal(isWorkbenchOrigin('http://noir-workbench.pages.dev'), false)
