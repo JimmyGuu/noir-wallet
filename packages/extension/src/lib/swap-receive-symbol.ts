@@ -134,3 +134,21 @@ export function collapseNearWrapReceiveTokens<T extends SwapReceiveSymbolToken>(
   if (drop.size === 0) return tokens
   return tokens.filter((_, index) => !drop.has(index))
 }
+
+/** Swap lists keep native NEAR and wNEAR. Cross-chain receive still collapses them. */
+export function presentSwapReceiveTokens<T extends SwapReceiveSymbolToken>(
+  tokens: readonly T[],
+  mode: 'swap' | 'cross-chain-receive',
+  selected?: T | null
+): readonly T[] {
+  return mode === 'cross-chain-receive' ? collapseNearWrapReceiveTokens(tokens, selected) : tokens
+}
+
+/** Swap titles use the catalog symbol. Cross-chain receive still says NEAR for wrap.near. */
+export function presentSwapReceiveSymbol(
+  token: SwapReceiveSymbolToken | null | undefined,
+  mode: 'swap' | 'cross-chain-receive'
+): string {
+  if (mode === 'cross-chain-receive') return formatSwapReceiveSymbol(token)
+  return formatSymbol(token?.symbol)
+}

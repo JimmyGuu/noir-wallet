@@ -323,6 +323,12 @@ const isRheaSwapQuoteRequest: RuntimeFieldValidator = value => {
 }
 const isRheaSwapQuoteHandle: RuntimeFieldValidator = value =>
   typeof value === 'string' && /^rhea-quote:[0-9A-Za-z:_-]{1,128}$/.test(value)
+const isNearWrapExchangeId: RuntimeFieldValidator = value =>
+  typeof value === 'string' && /^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(value)
+const isNearWrapExchangeKind: RuntimeFieldValidator = value =>
+  value === 'direct-wrap' || value === 'direct-unwrap'
+const isNearWrapAmount: RuntimeFieldValidator = value =>
+  typeof value === 'string' && /^[1-9][0-9]{0,38}$/.test(value)
 const isNearRuntimeAccountId: RuntimeFieldValidator = value => {
   try {
     parseNearAccountId(value)
@@ -881,6 +887,20 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
   },
   CANCEL_RHEA_SWAP_NEAR: { required: { quoteHandle: isRheaSwapQuoteHandle } },
+  PREPARE_NEAR_WRAP_EXCHANGE: {
+    required: {
+      sender: isNearRuntimeAccountId,
+      kind: isNearWrapExchangeKind,
+      amountYocto: isNearWrapAmount
+    }
+  },
+  CONFIRM_NEAR_WRAP_EXCHANGE: {
+    required: { exchangeId: isNearWrapExchangeId, payloadFingerprint: isEvmPayloadFingerprint }
+  },
+  CANCEL_NEAR_WRAP_EXCHANGE: { required: { exchangeId: isNearWrapExchangeId } },
+  READ_NEAR_WRAP_EXCHANGE_SPENDABLE: {
+    required: { sender: isNearRuntimeAccountId, kind: isNearWrapExchangeKind }
+  },
   RECORD_RHEA_SWAP_SUBMISSION: {
     required: { quoteHandle: isRheaSwapQuoteHandle, sourceHash: isRheaSwapSourceHash }
   },
@@ -1494,6 +1514,10 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     READ_RHEA_SWAP_NEAR_NETWORK_FEE: ['extension-page'],
     CONFIRM_RHEA_SWAP_NEAR: ['extension-page'],
     CANCEL_RHEA_SWAP_NEAR: ['extension-page'],
+    PREPARE_NEAR_WRAP_EXCHANGE: ['extension-page'],
+    CONFIRM_NEAR_WRAP_EXCHANGE: ['extension-page'],
+    CANCEL_NEAR_WRAP_EXCHANGE: ['extension-page'],
+    READ_NEAR_WRAP_EXCHANGE_SPENDABLE: ['extension-page'],
     RECORD_RHEA_SWAP_SUBMISSION: ['extension-page'],
     REPORT_RHEA_SWAP_SUBMISSION: ['extension-page'],
     START_RHEA_SWAP_MONITOR: ['extension-page'],

@@ -91,3 +91,17 @@ export {
   type NearWalletRuntimeError,
   type NearWalletRuntimeErrorCode
 } from './runtime-contract'
+export {
+  isNativeNearHolding,
+  isWrappedNearHolding,
+  resolveNearSwapSettlement,
+  type NearSwapSettlement,
+  type NearSwapSettlementToken
+} from './near-swap-settlement'
+export {
+  buildNearDirectUnwrapExchange,
+  buildNearDirectWrapExchange,
+  guardNearDirectUnwrap,
+  type NearWrapExchangeAction,
+  type NearWrapExchangePlan
+} from './near-wrap-exchange'

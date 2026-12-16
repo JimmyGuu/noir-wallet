@@ -4,6 +4,7 @@ import {
   createSwapTokenPreferenceScope,
   filterTokenPickerRows,
   findSavedSwapToken,
+  isSameSwapHolding,
   resolveSharedSwapPair,
   resolveSwapTokenSelection,
   selectSwapCatalogCandidates
@@ -297,5 +298,31 @@ test.describe('account-scoped Swap token selection', () => {
         enabledChains: [ethereumChain]
       })
     ).toMatchObject({ tokenIn: ETH, tokenOut: ETH_USDC })
+  })
+
+  test('matches the saved wNEAR holding when native NEAR shares the asset id', () => {
+    const native = { ...NEAR, isNative: true, contractAddress: null }
+    const wrapped = { ...WNEAR, isNative: false, contractAddress: 'wrap.near' }
+    expect(findSavedSwapToken([native, wrapped], native.assetId, false)).toEqual(wrapped)
+    expect(findSavedSwapToken([native, wrapped], native.assetId, true)).toEqual(native)
+    expect(findSavedSwapToken([native, wrapped], native.assetId)).toEqual(native)
+    expect(isSameSwapHolding(native, wrapped)).toBe(false)
+    expect(
+      resolveSwapTokenSelection({
+        tokens: [native, wrapped],
+        sourceTokens: [native, wrapped],
+        sameChainDestinationTokens: [native, wrapped],
+        walletSourceTokens: [native],
+        savedSelection: {
+          tokenInId: native.assetId,
+          tokenInNative: true,
+          tokenOutId: wrapped.assetId,
+          tokenOutNative: false
+        },
+        preserveSavedSelection: true,
+        allowUnownedDefaultSource: true,
+        enabledChains: [{ id: 'near:mainnet', family: 'near', network: { kind: 'mainnet' } }]
+      })
+    ).toMatchObject({ tokenIn: native, tokenOut: wrapped })
   })
 })

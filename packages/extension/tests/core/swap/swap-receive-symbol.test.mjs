@@ -3,6 +3,8 @@ import { it } from 'node:test'
 import {
   collapseNearWrapReceiveTokens,
   formatSwapReceiveSymbol,
+  presentSwapReceiveSymbol,
+  presentSwapReceiveTokens,
   swapReceiveTokenSearchFields
 } from '../../../src/lib/swap-receive-symbol.ts'
 import {
@@ -86,4 +88,13 @@ it('keeps one NEAR receive row and leaves the From catalog pair intact', () => {
     destinations.filter(token => token.assetId === 'nep141:wrap.near').map(token => token.isNative),
     [true, false]
   )
+})
+
+it('keeps native NEAR and wNEAR as separate swap rows and leaves the wNEAR title', () => {
+  const rows = [nativeNear, wrappedNear, usdc]
+  assert.deepEqual(presentSwapReceiveTokens(rows, 'swap'), rows)
+  assert.equal(presentSwapReceiveSymbol(wrappedNear, 'swap'), 'wNEAR')
+  assert.equal(presentSwapReceiveSymbol(nativeNear, 'swap'), 'NEAR')
+  assert.deepEqual(presentSwapReceiveTokens(rows, 'cross-chain-receive'), [wrappedNear, usdc])
+  assert.equal(presentSwapReceiveSymbol(wrappedNear, 'cross-chain-receive'), 'NEAR')
 })

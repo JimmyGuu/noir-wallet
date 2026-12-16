@@ -271,10 +271,29 @@ export function prependRheaSwapNearWrap(
     }
   }
   if (existingDeposit !== null) {
-    if (existingDeposit < required) {
-      throw new Error('RHEA Swap NEAR existing wrap deposit is insufficient')
+    if (existingDeposit >= required) return input.transactions
+    const [wrapTransaction, ...rest] = input.transactions
+    const [wrapAction, ...extraActions] = wrapTransaction?.actions ?? []
+    if (
+      !wrapTransaction ||
+      !wrapAction ||
+      extraActions.length > 0 ||
+      wrapAction.type !== 'functionCall'
+    ) {
+      throw new Error('RHEA Swap NEAR existing wrap action is invalid')
     }
-    return input.transactions
+    return Object.freeze([
+      Object.freeze({
+        ...wrapTransaction,
+        actions: Object.freeze([
+          Object.freeze({
+            ...wrapAction,
+            deposit: required.toString()
+          })
+        ])
+      }),
+      ...rest
+    ])
   }
   if (required === 0n) return input.transactions
   if (input.transactions.length >= 16) {

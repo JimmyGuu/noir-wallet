@@ -3,19 +3,23 @@ import { persist } from 'zustand/middleware'
 import { createChromeStorageAdapter } from '@/lib/chrome-storage-adapter'
 import type { AddressType } from '@/types'
 import type { RheaSwapQuoteMode } from '@/core/services/rhea-swap'
+import {
+  inferSavedWrapNative,
+  normalizeSavedSwapTokenSelection,
+  type SavedSwapTokenSelection
+} from './saved-swap-selection'
+
+export {
+  inferSavedWrapNative,
+  normalizeSavedSwapTokenSelection,
+  type SavedSwapTokenSelection
+} from './saved-swap-selection'
 
 const MAX_RECENT_ADDRESSES = 5
 export const SWAP_PREFERENCES_STORAGE_KEY = 'swap_preferences'
 export type SwapQuoteSettings = Pick<SwapPreferences, 'slippage' | 'quoteMode'>
 
-export interface SavedSwapTokenSelection {
-  readonly tokenInId: string | null
-  readonly tokenOutId: string | null
-  readonly tokenInSymbol?: string
-  readonly tokenOutSymbol?: string
-}
-
-type SwapTokenChoice = Readonly<{ assetId: string; symbol: string }>
+type SwapTokenChoice = Readonly<{ assetId: string; symbol: string; isNative?: boolean }>
 type PersistedSwapPreferences = Pick<
   SwapPreferences,
   | 'slippage'
@@ -73,22 +77,38 @@ export const useSwapPreferences = create<SwapPreferences>()(
       setAddressType: type => set({ addressType: type }),
       setSavedTokenSelection: (scope, selection) => {
         if (!scope) return
+        const normalized = normalizeSavedSwapTokenSelection(selection)
         set(state => ({
-          tokenSelections: { ...state.tokenSelections, [scope]: selection }
+          tokenSelections: { ...state.tokenSelections, [scope]: normalized }
         }))
       },
       setSavedSwapToken: (scope, side, token) => {
         if (!scope) return
+        const native = inferSavedWrapNative(token.assetId, token.symbol, token.isNative)
         set(state => {
           const previous = state.tokenSelections[scope] ?? { tokenInId: null, tokenOutId: null }
           const selection =
             side === 'in'
-              ? { ...previous, tokenInId: token.assetId, tokenInSymbol: token.symbol }
-              : { ...previous, tokenOutId: token.assetId, tokenOutSymbol: token.symbol }
+              ? {
+                  ...previous,
+                  tokenInId: token.assetId,
+                  tokenInSymbol: token.symbol,
+                  ...(native === undefined
+                    ? { tokenInNative: undefined }
+                    : { tokenInNative: native })
+                }
+              : {
+                  ...previous,
+                  tokenOutId: token.assetId,
+                  tokenOutSymbol: token.symbol,
+                  ...(native === undefined
+                    ? { tokenOutNative: undefined }
+                    : { tokenOutNative: native })
+                }
           return {
             tokenSelections: {
               ...state.tokenSelections,
-              [scope]: selection
+              [scope]: normalizeSavedSwapTokenSelection(selection)
             }
           }
         })
@@ -112,21 +132,30 @@ export const useSwapPreferences = create<SwapPreferences>()(
     {
       name: SWAP_PREFERENCES_STORAGE_KEY,
       storage: createChromeStorageAdapter('local') as any,
-      version: 1,
+      version: 2,
       onRehydrateStorage: state => {
         tokenSelectionsAtHydrationStart = state.tokenSelections
       },
       merge: (persisted, current) => {
         if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return current
         const restored = { ...current, ...persisted }
+        const normalizeSelections = (selections: SwapPreferences['tokenSelections'] | undefined) =>
+          Object.fromEntries(
+            Object.entries(selections ?? {}).map(([scope, selection]) => [
+              scope,
+              normalizeSavedSwapTokenSelection(selection)
+            ])
+          )
         const beforeRead = tokenSelectionsAtHydrationStart
-        if (!beforeRead || beforeRead === current.tokenSelections) return restored
+        if (!beforeRead || beforeRead === current.tokenSelections) {
+          return { ...restored, tokenSelections: normalizeSelections(restored.tokenSelections) }
+        }
 
         const tokenSelections = { ...restored.tokenSelections }
         for (const [scope, selection] of Object.entries(current.tokenSelections)) {
           if (beforeRead[scope] !== selection) tokenSelections[scope] = selection
         }
-        return { ...restored, tokenSelections }
+        return { ...restored, tokenSelections: normalizeSelections(tokenSelections) }
       },
       migrate: persisted => {
         const previous = persisted as PersistedSwapPreferences
@@ -141,7 +170,15 @@ export const useSwapPreferences = create<SwapPreferences>()(
             tokenSelections[shared] ??= selection
           }
         }
-        return { ...previous, tokenSelections }
+        return {
+          ...previous,
+          tokenSelections: Object.fromEntries(
+            Object.entries(tokenSelections).map(([scope, selection]) => [
+              scope,
+              normalizeSavedSwapTokenSelection(selection)
+            ])
+          )
+        }
       },
       partialize: (state: SwapPreferences) => ({
         slippage: state.slippage,

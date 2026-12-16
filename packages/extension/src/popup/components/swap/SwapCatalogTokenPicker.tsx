@@ -50,6 +50,7 @@ export interface SwapCatalogTokenPickerProps {
   zcashFundingSource?: FundingSource
   catalogLoading?: boolean
   excludeAssetId?: string
+  excludeToken?: (token: SwapToken) => boolean
   emptyMessage?: string
   unavailableNetworks?: readonly Readonly<{ id: string; label: string; iconChain: string }>[]
   availableNetworks?: readonly TokenSelectorNetwork[]
@@ -72,6 +73,7 @@ export function SwapCatalogTokenPicker({
   zcashFundingSource,
   catalogLoading = false,
   excludeAssetId,
+  excludeToken,
   emptyMessage = 'No tokens found',
   unavailableNetworks = [],
   availableNetworks,
@@ -157,7 +159,8 @@ export function SwapCatalogTokenPicker({
           searching
         }).filter(token => {
           if (!availableTokenKeys.has(tokenKey(token))) return false
-          if (token.assetId === excludeAssetId) return false
+          if (excludeToken?.(token) || (!excludeToken && token.assetId === excludeAssetId))
+            return false
           if (effectiveBlockchain !== 'all' && token.blockchain !== effectiveBlockchain)
             return false
           if (!searching) return true
@@ -194,6 +197,7 @@ export function SwapCatalogTokenPicker({
     tokens,
     defaultTokens,
     excludeAssetId,
+    excludeToken,
     effectiveBlockchain,
     deferredSearch,
     availableTokenKeys,

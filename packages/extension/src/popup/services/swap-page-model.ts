@@ -18,6 +18,10 @@ import {
   type RheaSwapToken
 } from '@/core/services/rhea-swap'
 import { createInitialProductChainRegistry } from '@/core/chains/registry'
+import {
+  resolveNearSwapSettlement,
+  type NearSwapSettlement
+} from '@/core/chains/near/near-swap-settlement'
 import { safeBig } from '@/lib/big'
 import {
   formatBaseUnitAmount,
@@ -786,6 +790,33 @@ function matchesNearConfidentialFundingDestination(
   )
 }
 
+export function resolveDisplayedNearSwapSettlement(
+  tokenIn: RheaSwapToken | null,
+  tokenOut: RheaSwapToken | null
+): NearSwapSettlement | null {
+  if (!tokenIn || !tokenOut) return null
+  return resolveNearSwapSettlement(
+    {
+      chain: tokenIn.rheaChainId,
+      assetId: tokenIn.assetId,
+      rheaAddress: tokenIn.rheaAddress,
+      contractAddress: tokenIn.contractAddress ?? null,
+      isNative: tokenIn.isNative,
+      symbol: tokenIn.symbol,
+      decimals: tokenIn.decimals
+    },
+    {
+      chain: tokenOut.rheaChainId,
+      assetId: tokenOut.assetId,
+      rheaAddress: tokenOut.rheaAddress,
+      contractAddress: tokenOut.contractAddress ?? null,
+      isNative: tokenOut.isNative,
+      symbol: tokenOut.symbol,
+      decimals: tokenOut.decimals
+    }
+  )
+}
+
 export function buildLiveSwapQuoteRequest(input: {
   readonly tokenIn: RheaSwapToken | null
   readonly tokenOut: RheaSwapToken | null
@@ -847,13 +878,17 @@ export function buildLiveSwapQuoteRequest(input: {
     return Object.freeze({
       scopeKey: JSON.stringify([
         input.tokenIn.assetId,
+        input.tokenIn.isNative,
         input.tokenOut.assetId,
+        input.tokenOut.isNative,
         input.zcashFundingSource ?? null,
         { ...request, amountIn: undefined }
       ]),
       key: JSON.stringify([
         input.tokenIn.assetId,
+        input.tokenIn.isNative,
         input.tokenOut.assetId,
+        input.tokenOut.isNative,
         input.zcashFundingSource ?? null,
         request
       ]),

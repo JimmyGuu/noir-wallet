@@ -7,7 +7,7 @@ import { isSwapAssetOnEnabledChain } from '@/popup/services/swap-catalog-loading
 import {
   resolveSavedWalletSwapToken,
   resolveSwapTokenSelection,
-  isSameSwapAsset
+  matchesSavedSwapHolding
 } from '@/popup/services/swap-token-selection'
 import { useManagedTokenCatalog } from './useManagedTokenCatalog'
 import type { useSwapState } from './useSwapState'
@@ -111,18 +111,25 @@ export function useRestoreSwapPair({
     const tokenOut =
       candidate &&
       (!savedSelection?.tokenOutId ||
-        isSameSwapAsset(candidate.assetId, savedSelection.tokenOutId)) &&
+        matchesSavedSwapHolding(
+          candidate,
+          savedSelection.tokenOutId,
+          savedSelection.tokenOutNative
+        )) &&
       isDestinationEligible(candidate, tokenIn)
         ? candidate
         : null
     if (destinationTokensLoading && (!savedSelection?.tokenOutId || !candidate)) {
-      if (currentSource?.assetId !== tokenIn.assetId) setProvisionalTokenIn(tokenIn)
+      if (currentSource?.assetId !== tokenIn.assetId || currentSource.isNative !== tokenIn.isNative)
+        setProvisionalTokenIn(tokenIn)
       return
     }
     if (
       currentSource?.assetId !== tokenIn.assetId ||
+      currentSource?.isNative !== tokenIn.isNative ||
       currentSource?.isDisplaySeed !== tokenIn.isDisplaySeed ||
       currentDestination?.assetId !== tokenOut?.assetId ||
+      currentDestination?.isNative !== tokenOut?.isNative ||
       currentDestination?.isDisplaySeed !== tokenOut?.isDisplaySeed ||
       currentDestination?.rheaAddress !== tokenOut?.rheaAddress
     ) {

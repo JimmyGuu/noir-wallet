@@ -7,8 +7,10 @@ import {
 import {
   getSavedSwapDestinationAssetId,
   resolveSwapTokenSelection,
+  shouldClearSameSwapAssetPair,
   shouldWaitForSwapDestination
 } from '../../../src/popup/services/swap-token-selection.ts'
+import { normalizeSavedSwapTokenSelection } from '../../../src/store/saved-swap-selection.ts'
 import {
   buildWalletSwapSourceBalances,
   swapTokenBalanceKey
@@ -372,4 +374,45 @@ it('treats source and destination ZEC entries with different icons as the same a
     }),
     { tokenIn: zec, tokenOut: null }
   )
+})
+
+it('restores saved wNEAR instead of the native NEAR row with the same asset id', () => {
+  const native = {
+    ...wnear,
+    symbol: 'NEAR',
+    isNative: true,
+    contractAddress: null,
+    sources: []
+  }
+  const wrapped = {
+    ...wnear,
+    isNative: false,
+    contractAddress: 'wrap.near',
+    sources: []
+  }
+  const saved = normalizeSavedSwapTokenSelection({
+    tokenInId: native.assetId,
+    tokenInSymbol: 'NEAR',
+    tokenOutId: wrapped.assetId,
+    tokenOutSymbol: 'wNEAR'
+  })
+  assert.equal(saved.tokenInNative, true)
+  assert.equal(saved.tokenOutNative, false)
+  assert.equal(getSavedSwapDestinationAssetId(saved), wrapped.assetId)
+  assert.equal(shouldClearSameSwapAssetPair(native, wrapped, false), false)
+  assert.equal(shouldClearSameSwapAssetPair(native, native, false), true)
+  const resolved = resolveSwapTokenSelection({
+    tokens: [native, wrapped],
+    sourceTokens: [native, wrapped],
+    sameChainDestinationTokens: [native, wrapped],
+    crossChainDestinationTokens: [],
+    walletSourceTokens: [native, wrapped],
+    savedSelection: saved,
+    preserveSavedSelection: true,
+    allowUnownedDefaultSource: true,
+    enabledChains: [nearChain]
+  })
+  assert.equal(resolved.tokenIn.isNative, true)
+  assert.equal(resolved.tokenOut?.symbol, 'wNEAR')
+  assert.equal(resolved.tokenOut?.isNative, false)
 })

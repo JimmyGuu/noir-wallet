@@ -26,7 +26,8 @@ import type { Network } from '@/types'
 import {
   getSavedSwapDestinationAssetId,
   getSwapDestinationTokens,
-  resolveSwapApprovalTokenPair
+  resolveSwapApprovalTokenPair,
+  shouldClearSameSwapAssetPair
 } from '@/popup/services/swap-token-selection'
 import { rheaSwapClient } from '@/popup/services/rhea-swap-client'
 import { useAssetPrices } from './useAssetPrices'
@@ -169,13 +170,7 @@ export function useSwapState(
   }, [preferenceScope])
 
   useEffect(() => {
-    if (
-      preferenceScope &&
-      tokenIn &&
-      tokenOut &&
-      tokenIn.assetId === tokenOut.assetId &&
-      !(allowSameZecAssetPair && isZecToken(tokenIn) && tokenOut.sources.includes('near-intents'))
-    ) {
+    if (preferenceScope && shouldClearSameSwapAssetPair(tokenIn, tokenOut, allowSameZecAssetPair)) {
       setTokenOut(null)
     }
   }, [allowSameZecAssetPair, preferenceScope, tokenIn, tokenOut])
@@ -198,7 +193,8 @@ export function useSwapState(
         selection.tokenIn,
         selection.tokenOut?.blockchain === selection.tokenIn?.blockchain ? selection.tokenOut : null
       ].filter((token): token is RheaSwapToken => token != null)
-      const identity = (token: RheaSwapToken) => `${token.rheaChainId}:${token.rheaAddress}`
+      const identity = (token: RheaSwapToken) =>
+        `${token.rheaChainId}:${token.rheaAddress}:${token.isNative ? 'native' : 'token'}`
       const selectedByAddress = new Map(selected.map(token => [identity(token), token]))
       const refreshed = incoming.map(token => {
         const retained = selectedByAddress.get(identity(token))
@@ -595,7 +591,9 @@ export function useSwapState(
             tokenInId: pair.tokenIn.assetId,
             tokenOutId: pair.tokenOut.assetId,
             tokenInSymbol: pair.tokenIn.symbol,
-            tokenOutSymbol: pair.tokenOut.symbol
+            tokenOutSymbol: pair.tokenOut.symbol,
+            tokenInNative: pair.tokenIn.isNative,
+            tokenOutNative: pair.tokenOut.isNative
           })
 
         setAmountIn('')
@@ -704,8 +702,10 @@ export function useSwapState(
         setSavedTokenSelection(current.preferenceScope, {
           tokenInId: current.tokenIn.assetId,
           tokenInSymbol: current.tokenIn.symbol,
+          tokenInNative: current.tokenIn.isNative,
           tokenOutId: token.assetId,
-          tokenOutSymbol: token.symbol
+          tokenOutSymbol: token.symbol,
+          tokenOutNative: token.isNative
         })
       } else if (current.preferenceScope) {
         setSavedSwapToken(current.preferenceScope, 'out', token)

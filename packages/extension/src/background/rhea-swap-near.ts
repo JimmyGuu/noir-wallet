@@ -4,7 +4,9 @@ import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runti
 import { parseAccountId } from '@/core/accounts/domain'
 import {
   buildNearConfidentialFungibleDepositActions,
+  buildNearDirectWrapExchange,
   buildNearIntentsDepositActions,
+  guardNearDirectUnwrap,
   nearConfidentialDepositContractId,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
@@ -14,7 +16,8 @@ import {
   parseNearBase58,
   supportsNearPrivateExecution,
   WRAP_NEAR_CONTRACT_ID,
-  type NearIntentsDepositAction
+  type NearIntentsDepositAction,
+  type NearWrapExchangePlan
 } from '@/core/chains/near'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import { parseSigningCommandId, type SigningCommandId } from '@/core/keyring/ports'
@@ -230,6 +233,31 @@ type PendingNearExecution = Readonly<{
   planFingerprint?: string
 }>
 
+type PendingNearWrapExchange = Readonly<{
+  schemaVersion: 1
+  quoteHandle: string
+  kind: 'direct-wrap' | 'direct-unwrap'
+  amountYocto: string
+  chainId: string
+  sender: string
+  scope: TransactionAccountScope
+  commands: readonly PendingNearCommand[]
+  signedTransactions: readonly PendingNearSignedTransaction[]
+  payloadFingerprint: string
+  actionFingerprint: string
+  expiresAt: number
+}>
+
+function isDirectWrapKind(value: unknown): value is PendingNearWrapExchange['kind'] {
+  return value === 'direct-wrap' || value === 'direct-unwrap'
+}
+
+function parseDirectAmount(value: unknown): string {
+  const amount = readString(value, 'NEAR wrap amount', 40)
+  if (!/^[1-9][0-9]*$/.test(amount)) throw new Error('NEAR wrap amount is invalid')
+  return amount
+}
+
 function parseCanonicalBase64(value: unknown, label: string): string {
   const parsed = readString(value, label, Math.ceil((MAXIMUM_SIGNED_TRANSACTION_BYTES * 4) / 3) + 4)
   if (
@@ -417,6 +445,7 @@ export interface RheaSwapNearCoordinatorOptions {
   > &
     Pick<NearCommitBroadcastRpc, 'broadcastSignedTransactionAndWait'>
   readonly pending: RheaSwapPendingStore<PendingNearExecution>
+  readonly directPending?: RheaSwapPendingStore<PendingNearWrapExchange>
   readonly repository: Pick<TransactionRepository, 'create' | 'get' | 'applySegmentEvent'>
   readonly loadContext: () => Promise<ActiveNearTransferContext | null>
   readonly deriveNearPea?: (
@@ -438,6 +467,8 @@ export async function handleRheaSwapNearMessage(
         | RheaSwapNearTransactionBatchReview
         | { holdRaw: string }
         | { networkFeeRaw: string }
+        | { spendableRaw: string }
+        | { exchangeId: string; sourceHash: string }
     }
   | { success: true }
 > {
@@ -467,9 +498,167 @@ export async function handleRheaSwapNearMessage(
     case 'CANCEL_RHEA_SWAP_NEAR':
       await coordinator.cancel(quoteHandle)
       return { success: true }
+    case 'PREPARE_NEAR_WRAP_EXCHANGE':
+      return {
+        result: await coordinator.prepareDirectExchange(
+          message.sender,
+          message.kind,
+          message.amountYocto
+        )
+      }
+    case 'CONFIRM_NEAR_WRAP_EXCHANGE':
+      return {
+        result: await coordinator.confirmDirectExchange(
+          message.exchangeId,
+          message.payloadFingerprint
+        )
+      }
+    case 'CANCEL_NEAR_WRAP_EXCHANGE':
+      await coordinator.cancelDirectExchange(message.exchangeId)
+      return { success: true }
+    case 'READ_NEAR_WRAP_EXCHANGE_SPENDABLE':
+      return {
+        result: {
+          spendableRaw: await coordinator.readDirectExchangeSpendable(message.sender, message.kind)
+        }
+      }
     default:
       throw new Error('Invalid RHEA Swap NEAR message')
   }
+}
+
+function wrapExchangeTransactions(
+  sender: string,
+  plan: NearWrapExchangePlan
+): readonly NearWrapTransaction[] {
+  return Object.freeze([
+    Object.freeze({
+      signerId: sender,
+      receiverId: plan.receiverId,
+      actions: Object.freeze(
+        plan.actions.map(action =>
+          Object.freeze({
+            type: 'functionCall' as const,
+            methodName: action.methodName,
+            args: action.args,
+            gas: action.gas,
+            deposit: action.depositYocto
+          })
+        )
+      )
+    })
+  ])
+}
+
+function parseDirectPending(value: unknown): PendingNearWrapExchange {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Stored NEAR wrap exchange is invalid')
+  }
+  const record = value as Record<string, unknown>
+  const required = [
+    'schemaVersion',
+    'quoteHandle',
+    'kind',
+    'amountYocto',
+    'chainId',
+    'sender',
+    'scope',
+    'commands',
+    'signedTransactions',
+    'payloadFingerprint',
+    'actionFingerprint',
+    'expiresAt'
+  ]
+  if (
+    record.schemaVersion !== 1 ||
+    Object.keys(record).length !== required.length ||
+    required.some(key => !Object.prototype.hasOwnProperty.call(record, key)) ||
+    !isDirectWrapKind(record.kind) ||
+    !record.scope ||
+    typeof record.scope !== 'object' ||
+    Array.isArray(record.scope) ||
+    !Array.isArray(record.commands) ||
+    record.commands.length === 0 ||
+    record.commands.length > 16 ||
+    !Array.isArray(record.signedTransactions) ||
+    record.signedTransactions.length > record.commands.length ||
+    !Number.isSafeInteger(record.expiresAt) ||
+    (record.expiresAt as number) <= 0
+  ) {
+    throw new Error('Stored NEAR wrap exchange fields are invalid')
+  }
+  const scope = record.scope as Record<string, unknown>
+  if (
+    Object.keys(scope).length !== 2 ||
+    !Object.prototype.hasOwnProperty.call(scope, 'keyDomainId') ||
+    !Object.prototype.hasOwnProperty.call(scope, 'accountId')
+  ) {
+    throw new Error('Stored NEAR wrap exchange scope is invalid')
+  }
+  const chainId = readString(record.chainId, 'Stored NEAR wrap exchange chain', 64)
+  if (!chainId.startsWith('near:')) throw new Error('Stored NEAR wrap exchange chain is invalid')
+  const fingerprint = (candidate: unknown, label: string) => {
+    const parsed = readString(candidate, label, 64)
+    if (!/^[0-9a-f]{64}$/.test(parsed)) throw new Error(`${label} is invalid`)
+    return parsed
+  }
+  return Object.freeze({
+    schemaVersion: 1,
+    quoteHandle: readString(record.quoteHandle, 'NEAR wrap exchange', 160),
+    kind: record.kind,
+    amountYocto: parseDirectAmount(record.amountYocto),
+    chainId,
+    sender: parseNearAccountId(record.sender, 'Stored NEAR wrap exchange sender'),
+    scope: Object.freeze({
+      keyDomainId: parseKeyDomainId(scope.keyDomainId),
+      accountId: parseAccountId(scope.accountId)
+    }),
+    commands: Object.freeze(
+      record.commands.map((command, index): PendingNearCommand => {
+        if (!command || typeof command !== 'object' || Array.isArray(command)) {
+          throw new Error(`Stored NEAR wrap exchange command ${index} is invalid`)
+        }
+        const fields = command as Record<string, unknown>
+        if (Object.keys(fields).length !== 2) {
+          throw new Error(`Stored NEAR wrap exchange command ${index} is invalid`)
+        }
+        return Object.freeze({
+          commandId: parseSigningCommandId(
+            readString(fields.commandId, `Stored NEAR wrap exchange command ${index}`, 128)
+          ),
+          payloadFingerprint: fingerprint(
+            fields.payloadFingerprint,
+            `Stored NEAR wrap exchange command fingerprint ${index}`
+          )
+        })
+      })
+    ),
+    signedTransactions: Object.freeze(
+      record.signedTransactions.map((signed, index): PendingNearSignedTransaction => {
+        if (!signed || typeof signed !== 'object' || Array.isArray(signed)) {
+          throw new Error(`Stored NEAR wrap exchange transaction ${index} is invalid`)
+        }
+        const fields = signed as Record<string, unknown>
+        if (Object.keys(fields).length !== 2) {
+          throw new Error(`Stored NEAR wrap exchange transaction ${index} is invalid`)
+        }
+        return Object.freeze({
+          transaction: parseCanonicalBase64(
+            fields.transaction,
+            `Stored NEAR wrap exchange transaction ${index}`
+          ),
+          sourceHash: parseNearBase58(
+            fields.sourceHash,
+            32,
+            `Stored NEAR wrap exchange transaction hash ${index}`
+          )
+        })
+      })
+    ),
+    payloadFingerprint: fingerprint(record.payloadFingerprint, 'NEAR wrap exchange fingerprint'),
+    actionFingerprint: fingerprint(record.actionFingerprint, 'NEAR wrap exchange actions'),
+    expiresAt: record.expiresAt as number
+  })
 }
 
 export class RheaSwapNearCoordinator {
@@ -536,7 +725,7 @@ export class RheaSwapNearCoordinator {
         plan.tokenIn
       )
     ) {
-      requests = await this.nativeNearWrapBatch(plan, sender, originalRequests)
+      requests = await this.nativeNearWrapBatch(plan, sender, originalRequests, true)
       await this.assertNativeNearBalance(sender, requests)
     } else if (binding.origin.assetId === NEAR_MAINNET_WRAPPED_ASSET_ID) {
       const balance = await this.options.rpc.getFungibleTokenBalance('wrap.near', sender)
@@ -553,6 +742,63 @@ export class RheaSwapNearCoordinator {
       }
       requests = spent.transactions
     }
+    const signed = await this.prepareNearSigningBatch(identity, requests)
+    const pending = parsePending({
+      schemaVersion: 1,
+      quoteHandle: plan.quoteHandle,
+      executionId: plan.executionId,
+      chainId: context.chainAccount.scope.chainId,
+      sender,
+      scope: {
+        keyDomainId: context.chainAccount.scope.keyDomainId,
+        accountId: context.chainAccount.scope.accountId
+      },
+      commands: signed.commands,
+      signedTransactions: [],
+      payloadFingerprint: signed.payloadFingerprint,
+      expiresAt: Math.min(binding.expiresAt, signed.expiresAt),
+      graphSuffix: this.createId(),
+      graphCreatedAt: this.now(),
+      binding,
+      ...(context.keyDomainSource.kind === 'hardware'
+        ? { planFingerprint: await fingerprintBatch([JSON.stringify(plan.transactions)]) }
+        : {})
+    })
+    try {
+      await this.options.pending.put(pending)
+    } catch (error) {
+      await this.cancelPreparedCommands(identity, signed.prepared)
+      throw error
+    }
+    return Object.freeze({
+      quoteHandle: plan.quoteHandle,
+      executionId: plan.executionId,
+      chainId: pending.chainId,
+      sender,
+      summaries: signed.summaries,
+      payloadFingerprint: pending.payloadFingerprint,
+      expiresAt: pending.expiresAt,
+      networkFeeYocto: signed.networkFeeYocto
+    })
+  }
+
+  private async prepareNearSigningBatch(
+    identity: {
+      readonly context: ActiveNearTransferContext
+      readonly sender: string
+      readonly publicKey: string
+      readonly kind: 'near-transaction' | 'pea-near-transaction'
+    },
+    requests: readonly NearWrapTransaction[]
+  ): Promise<{
+    readonly prepared: readonly Awaited<ReturnType<NearMultichainSigningClient['prepare']>>[]
+    readonly commands: readonly PendingNearCommand[]
+    readonly summaries: RheaSwapNearTransactionBatchReview['summaries']
+    readonly payloadFingerprint: string
+    readonly expiresAt: number
+    readonly networkFeeYocto: string
+  }> {
+    const { context, sender } = identity
     const [accessKey, gasPriceRaw, costs] = await Promise.all([
       this.options.rpc.getAccessKey(sender, identity.publicKey),
       this.options.rpc.getGasPrice(),
@@ -623,62 +869,38 @@ export class RheaSwapNearCoordinator {
         prepared.push(command)
       }
     } catch (error) {
-      await Promise.all(
-        prepared.map(command =>
-          this.options.signer
-            .cancel(context.chainAccount.scope.keyDomainId, command.commandId)
-            .catch(() => {})
-        )
-      )
+      await this.cancelPreparedCommands(identity, prepared)
       throw error
     }
     const fingerprints = prepared.map(command => command.payloadFingerprint.digestHex)
-    const pending = parsePending({
-      schemaVersion: 1,
-      quoteHandle: plan.quoteHandle,
-      executionId: plan.executionId,
-      chainId: context.chainAccount.scope.chainId,
-      sender,
-      scope: {
-        keyDomainId: context.chainAccount.scope.keyDomainId,
-        accountId: context.chainAccount.scope.accountId
-      },
-      commands: prepared.map(command => ({
-        commandId: command.commandId,
-        payloadFingerprint: command.payloadFingerprint.digestHex
-      })),
-      signedTransactions: [],
-      payloadFingerprint: await fingerprintBatch(fingerprints),
-      expiresAt: Math.min(binding.expiresAt, ...prepared.map(command => command.expiresAt)),
-      graphSuffix: this.createId(),
-      graphCreatedAt: this.now(),
-      binding,
-      ...(context.keyDomainSource.kind === 'hardware'
-        ? { planFingerprint: await fingerprintBatch([JSON.stringify(plan.transactions)]) }
-        : {})
-    })
-    try {
-      await this.options.pending.put(pending)
-    } catch (error) {
-      await Promise.all(
-        prepared.map(command =>
-          this.options.signer
-            .cancel(context.chainAccount.scope.keyDomainId, command.commandId)
-            .catch(() => {})
-        )
-      )
-      throw error
-    }
     return Object.freeze({
-      quoteHandle: plan.quoteHandle,
-      executionId: plan.executionId,
-      chainId: pending.chainId,
-      sender,
+      prepared,
+      commands: Object.freeze(
+        prepared.map(command =>
+          Object.freeze({
+            commandId: command.commandId,
+            payloadFingerprint: command.payloadFingerprint.digestHex
+          })
+        )
+      ),
       summaries: Object.freeze(prepared.map(command => command.summary)),
-      payloadFingerprint: pending.payloadFingerprint,
-      expiresAt: pending.expiresAt,
+      payloadFingerprint: await fingerprintBatch(fingerprints),
+      expiresAt: Math.min(...prepared.map(command => command.expiresAt)),
       networkFeeYocto
     })
+  }
+
+  private async cancelPreparedCommands(
+    identity: { readonly context: ActiveNearTransferContext },
+    prepared: readonly { readonly commandId: SigningCommandId }[]
+  ): Promise<void> {
+    await Promise.all(
+      prepared.map(command =>
+        this.options.signer
+          .cancel(identity.context.chainAccount.scope.keyDomainId, command.commandId)
+          .catch(() => {})
+      )
+    )
   }
 
   async confirm(quoteHandle: string, fingerprint: string): Promise<RheaSwapSignedOrderResult> {
@@ -739,7 +961,8 @@ export class RheaSwapNearCoordinator {
                     actions: transaction.actions
                   }))
                 }
-              ])
+              ]),
+              true
             ))
           await this.assertNativeNearBalance(sender, requests)
         } catch (error) {
@@ -1231,7 +1454,8 @@ export class RheaSwapNearCoordinator {
   private async nativeNearWrapBatch(
     plan: RheaSwapNearTransactionBatchPlan,
     sender: string,
-    transactions: readonly NearWrapTransaction[]
+    transactions: readonly NearWrapTransaction[],
+    fullAmount: boolean
   ): Promise<readonly NearWrapTransaction[]> {
     const [balance, registered] = await Promise.all([
       this.options.rpc.getFungibleTokenBalance('wrap.near', sender),
@@ -1244,11 +1468,12 @@ export class RheaSwapNearCoordinator {
     ) {
       throw new Error('RHEA Swap NEAR wrapped balance does not match the signer')
     }
-    // The PEA pays its own wrap.near registration inside near_deposit. Do not fund it from Main.
+    // A native NEAR swap wraps the full amount. Existing wNEAR stays in the account.
+    // The signer pays wrap.near registration inside near_deposit. Do not fund it from another account.
     return prependRheaSwapNearWrap({
       transactions,
       amountIn: plan.amountIn,
-      wrappedBalanceRaw: balance.amountRaw,
+      wrappedBalanceRaw: fullAmount ? '0' : balance.amountRaw,
       registered
     })
   }
@@ -1343,7 +1568,12 @@ export class RheaSwapNearCoordinator {
     ])
     await this.options.rpc.assertExpectedChain()
     const transactions = isNearNativeHoldToken(plan.tokenIn)
-      ? await this.nativeNearWrapBatch(plan, sender, parsed)
+      ? await this.nativeNearWrapBatch(
+          plan,
+          sender,
+          parsed,
+          quote.request.tokenIn?.isNative === true
+        )
       : parsed
     const [gasPriceRaw, costs] = await Promise.all([
       this.options.rpc.getGasPrice(),
@@ -1355,6 +1585,292 @@ export class RheaSwapNearCoordinator {
       costs,
       await this.nearSigningExtraGas(sender)
     )
+  }
+
+  private requireDirectPending(): RheaSwapPendingStore<PendingNearWrapExchange> {
+    const store = this.options.directPending
+    if (!store) throw new Error('NEAR wrap exchange is unavailable')
+    return store
+  }
+
+  private async readWrapAccount(sender: string): Promise<{
+    readonly amountRaw: string
+    readonly registered: boolean
+  }> {
+    const [balance, registered] = await Promise.all([
+      this.options.rpc.getFungibleTokenBalance('wrap.near', sender),
+      this.options.rpc.isFungibleTokenAccountRegistered('wrap.near', sender)
+    ])
+    if (
+      balance.contractId !== 'wrap.near' ||
+      balance.accountId !== sender ||
+      !/^(?:0|[1-9][0-9]*)$/.test(balance.amountRaw) ||
+      typeof registered !== 'boolean'
+    ) {
+      throw new Error('RHEA Swap NEAR wrapped balance does not match the signer')
+    }
+    return Object.freeze({ amountRaw: balance.amountRaw, registered })
+  }
+
+  private async buildDirectExchange(
+    sender: string,
+    kind: PendingNearWrapExchange['kind'],
+    amountYocto: bigint
+  ): Promise<{
+    readonly plan: NearWrapExchangePlan
+    readonly requests: readonly NearWrapTransaction[]
+  }> {
+    await this.options.rpc.assertExpectedChain()
+    const account = await this.readWrapAccount(sender)
+    const plan =
+      kind === 'direct-wrap'
+        ? buildNearDirectWrapExchange({
+            signerId: sender,
+            amountYocto,
+            signerRegistered: account.registered
+          })
+        : guardNearDirectUnwrap({
+            amountYocto,
+            wrappedBalanceYocto: BigInt(account.amountRaw)
+          })
+    const requests = wrapExchangeTransactions(sender, plan)
+    await this.assertNativeNearBalance(sender, requests)
+    return Object.freeze({ plan, requests })
+  }
+
+  async prepareDirectExchange(
+    senderValue: unknown,
+    kindValue: unknown,
+    amountValue: unknown
+  ): Promise<RheaSwapNearTransactionBatchReview> {
+    if (!isDirectWrapKind(kindValue)) throw new Error('NEAR wrap exchange is invalid')
+    const amountYocto = BigInt(parseDirectAmount(amountValue))
+    const store = this.requireDirectPending()
+    const requested = parseNearAccountId(senderValue, 'NEAR wrap sender')
+    const identity = await this.resolveSigningIdentity(requested)
+    if (identity.sender !== requested) {
+      throw new Error('NEAR wrap exchange signer does not match the active account')
+    }
+    const { plan, requests } = await this.buildDirectExchange(
+      identity.sender,
+      kindValue,
+      amountYocto
+    )
+    const signed = await this.prepareNearSigningBatch(identity, requests)
+    const exchangeId = `near-wrap:${this.createId()}`
+    const pending = parseDirectPending({
+      schemaVersion: 1,
+      quoteHandle: exchangeId,
+      kind: kindValue,
+      amountYocto: amountYocto.toString(),
+      chainId: identity.context.chainAccount.scope.chainId,
+      sender: identity.sender,
+      scope: {
+        keyDomainId: identity.context.chainAccount.scope.keyDomainId,
+        accountId: identity.context.chainAccount.scope.accountId
+      },
+      commands: signed.commands,
+      signedTransactions: [],
+      payloadFingerprint: signed.payloadFingerprint,
+      actionFingerprint: await fingerprintBatch([JSON.stringify(plan.actions)]),
+      expiresAt: signed.expiresAt
+    })
+    try {
+      await store.put(pending)
+    } catch (error) {
+      await this.cancelPreparedCommands(identity, signed.prepared)
+      throw error
+    }
+    return Object.freeze({
+      quoteHandle: exchangeId,
+      executionId: exchangeId,
+      chainId: pending.chainId,
+      sender: identity.sender,
+      summaries: signed.summaries,
+      payloadFingerprint: pending.payloadFingerprint,
+      expiresAt: pending.expiresAt,
+      networkFeeYocto: signed.networkFeeYocto
+    })
+  }
+
+  async confirmDirectExchange(
+    exchangeIdValue: unknown,
+    fingerprintValue: unknown
+  ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> {
+    const exchangeId = readString(exchangeIdValue, 'NEAR wrap exchange', 160)
+    if (!/^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(exchangeId)) {
+      throw new Error('NEAR wrap exchange is invalid')
+    }
+    const fingerprint = readString(fingerprintValue, 'NEAR wrap exchange fingerprint', 64)
+    if (this.confirming.has(exchangeId)) {
+      throw new Error('NEAR wrap exchange confirmation is already in progress')
+    }
+    this.confirming.add(exchangeId)
+    try {
+      return await this.confirmDirectExchangeOnce(exchangeId, fingerprint)
+    } finally {
+      this.confirming.delete(exchangeId)
+    }
+  }
+
+  private async confirmDirectExchangeOnce(
+    exchangeId: string,
+    fingerprint: string
+  ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> {
+    const store = this.requireDirectPending()
+    const loaded = await store.get(exchangeId)
+    if (
+      !loaded ||
+      loaded.payloadFingerprint !== fingerprint ||
+      !/^[0-9a-f]{64}$/.test(fingerprint) ||
+      (loaded.expiresAt <= this.now() && loaded.signedTransactions.length === 0)
+    ) {
+      throw new Error('NEAR wrap exchange review is unavailable or expired')
+    }
+    let pending = loaded
+    const { context, sender } = await this.resolveSigningIdentity(pending.sender)
+    if (
+      sender !== pending.sender ||
+      context.chainAccount.scope.chainId !== pending.chainId ||
+      context.chainAccount.scope.keyDomainId !== pending.scope.keyDomainId ||
+      context.chainAccount.scope.accountId !== pending.scope.accountId
+    ) {
+      throw new Error('The active Account changed before NEAR wrap signing')
+    }
+    const built = await this.buildDirectExchange(sender, pending.kind, BigInt(pending.amountYocto))
+    const actionFingerprint = await fingerprintBatch([JSON.stringify(built.plan.actions)])
+    if (actionFingerprint !== pending.actionFingerprint) {
+      if (pending.signedTransactions.length === 0) {
+        await Promise.all(
+          pending.commands.map(command =>
+            this.options.signer.cancel(pending.scope.keyDomainId, command.commandId).catch(() => {})
+          )
+        )
+        await store.delete(exchangeId)
+      }
+      throw new Error('NEAR wrap exchange changed. Review again.')
+    }
+    if (pending.signedTransactions.length < pending.commands.length) {
+      for (
+        let index = pending.signedTransactions.length;
+        index < pending.commands.length;
+        index += 1
+      ) {
+        const command = pending.commands[index]
+        if (!command) throw new Error('NEAR wrap exchange signed transaction batch is incomplete')
+        const signed = await this.options.signer.confirm(
+          pending.scope.keyDomainId,
+          command.commandId
+        )
+        if (
+          signed.kind !== 'signed-payload' ||
+          signed.payload.encoding !== 'base64' ||
+          !signed.transactionId
+        ) {
+          throw new Error(
+            `NEAR wrap exchange signer returned an invalid transaction at index ${index}`
+          )
+        }
+        pending = parseDirectPending({
+          ...pending,
+          signedTransactions: [
+            ...pending.signedTransactions,
+            { transaction: signed.payload.value, sourceHash: signed.transactionId }
+          ]
+        })
+        await store.put(pending)
+      }
+    }
+    for (const signed of pending.signedTransactions) {
+      try {
+        const result = await this.options.rpc.broadcastSignedTransactionAndWait(signed.transaction)
+        assertNearCommitSucceeded(result, signed.sourceHash)
+      } catch (error) {
+        if (error instanceof NearSwapCommitError) {
+          await store.delete(exchangeId)
+          throw error
+        }
+        const observed = await this.options.rpc
+          .getTransactionStatus(signed.sourceHash, sender)
+          .catch(() => null)
+        const status = observed?.status
+        if (status === 'final' || status === 'executed') continue
+        if (status === 'confirming' && !isRetryableNearBroadcastError(error)) continue
+        if (!isRetryableNearBroadcastError(error)) {
+          await store.delete(exchangeId)
+          throw error
+        }
+        await this.options.scheduleMonitoring().catch(() => {})
+        throw new Error('NEAR wrap exchange is signed and waiting to broadcast')
+      }
+    }
+    const sourceHash = pending.signedTransactions[pending.signedTransactions.length - 1]?.sourceHash
+    if (!sourceHash) throw new Error('NEAR wrap exchange signed transaction batch is incomplete')
+    await store.delete(exchangeId)
+    return Object.freeze({ exchangeId, sourceHash })
+  }
+
+  async cancelDirectExchange(exchangeIdValue: unknown): Promise<void> {
+    const store = this.options.directPending
+    if (!store) return
+    const exchangeId = readString(exchangeIdValue, 'NEAR wrap exchange', 160)
+    const pending = await store.get(exchangeId)
+    if (!pending || pending.signedTransactions.length > 0) return
+    await Promise.all(
+      pending.commands.map(command =>
+        this.options.signer.cancel(pending.scope.keyDomainId, command.commandId).catch(() => {})
+      )
+    )
+    await store.delete(exchangeId)
+  }
+
+  async readDirectExchangeSpendable(senderValue: unknown, kindValue: unknown): Promise<string> {
+    if (!isDirectWrapKind(kindValue)) throw new Error('NEAR wrap exchange is invalid')
+    const requested = parseNearAccountId(senderValue, 'NEAR wrap sender')
+    const identity = await this.resolveSigningIdentity(requested)
+    if (identity.sender !== requested) {
+      throw new Error('NEAR wrap exchange signer does not match the active account')
+    }
+    const account = await this.readWrapAccount(identity.sender)
+    if (kindValue === 'direct-unwrap') return account.amountRaw
+    const probe = buildNearDirectWrapExchange({
+      signerId: identity.sender,
+      amountYocto: 1n,
+      signerRegistered: account.registered
+    })
+    const requests = wrapExchangeTransactions(identity.sender, probe)
+    const [native, gasPrice, costs] = await Promise.all([
+      this.options.rpc.getAccount(identity.sender),
+      this.options.rpc.getGasPrice(),
+      this.options.rpc.getNativeTransferCostConfig()
+    ])
+    if (
+      !native ||
+      native.accountId !== identity.sender ||
+      !/^(?:0|[1-9][0-9]*)$/.test(native.amountRaw) ||
+      !/^(?:0|[1-9][0-9]*)$/.test(gasPrice) ||
+      !/^(?:0|[1-9][0-9]*)$/.test(costs.minGasPurchasePriceRaw)
+    ) {
+      throw new Error('RHEA Swap NEAR account balance is unavailable')
+    }
+    const spot = BigInt(gasPrice)
+    const minimum = BigInt(costs.minGasPurchasePriceRaw)
+    const required = nearSwapNativeRequiredYocto(
+      requests,
+      spot > minimum ? spot : minimum,
+      identity.sender,
+      costs,
+      await this.nearSigningExtraGas(identity.sender)
+    )
+    const overhead =
+      required -
+      1n +
+      nearAccountStorageReserveYocto(
+        BigInt(native.storageUsage),
+        BigInt(costs.storageAmountPerByteRaw)
+      )
+    const balance = BigInt(native.amountRaw)
+    return (balance > overhead ? balance - overhead : 0n).toString()
   }
 
   private async assertNativeNearBalance(
@@ -1410,6 +1926,7 @@ export function createBackgroundRheaSwapNearCoordinator(
     deriveNearPea: (keyDomainId, accountIndex) => signer.deriveNearPea(keyDomainId, accountIndex),
     rpc,
     pending: new ChromeSessionRheaSwapPendingStore('near', parsePending),
+    directPending: new ChromeSessionRheaSwapPendingStore('nearWrap', parseDirectPending),
     repository: new IndexedDbTransactionRepository(),
     loadContext: () => loadActiveNearTransferContext(storage, network.chainId),
     scheduleMonitoring: async () => {

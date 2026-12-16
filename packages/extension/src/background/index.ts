@@ -4840,7 +4840,11 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD' ||
     message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE' ||
     message.type === 'CONFIRM_RHEA_SWAP_NEAR' ||
-    message.type === 'CANCEL_RHEA_SWAP_NEAR'
+    message.type === 'CANCEL_RHEA_SWAP_NEAR' ||
+    message.type === 'PREPARE_NEAR_WRAP_EXCHANGE' ||
+    message.type === 'CONFIRM_NEAR_WRAP_EXCHANGE' ||
+    message.type === 'CANCEL_NEAR_WRAP_EXCHANGE' ||
+    message.type === 'READ_NEAR_WRAP_EXCHANGE_SPENDABLE'
   if (
     message.type === 'GET_RHEA_SWAP_TOKENS' ||
     message.type === 'QUOTE_RHEA_SWAP' ||

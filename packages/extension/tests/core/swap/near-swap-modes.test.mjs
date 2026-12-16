@@ -862,6 +862,13 @@ test('keeps the public NEAR wrap as a separate near_deposit batch', () => {
       }
     ]
   })
+  const fullAmount = prependRheaSwapNearWrap({
+    transactions: wrapped.slice(1),
+    amountIn: '1000',
+    wrappedBalanceRaw: '0',
+    registered: false
+  })
+  expect(fullAmount[0].actions[0].deposit).toBe((1000n + STORAGE_DEPOSIT).toString())
   expect(wrapped[1].receiverId).toBe('router.near')
 })
 
@@ -885,7 +892,7 @@ test('public NEAR execution still signs the Main account wrap with near-transact
         type: 'functionCall',
         methodName: 'near_deposit',
         gas: '50000000000000',
-        depositYocto: (600n + STORAGE_DEPOSIT).toString()
+        depositYocto: (1000n + STORAGE_DEPOSIT).toString()
       }
     ]
   })

@@ -643,7 +643,7 @@ test('native NEAR prepends the wrapped shortfall and registration deposit before
       methodName: 'near_deposit',
       args: 'e30=',
       gas: '50000000000000',
-      depositYocto: '1250000000000000000600'
+      depositYocto: '1250000000000000001000'
     }
   ])
   expect(harness.preparedTransactions.map(transaction => transaction.nonce)).toEqual([
@@ -789,7 +789,7 @@ test('reports the NEAR balance rejection and does not submit the swap', async ()
   expect(graph.root.status).toBe('failed')
 })
 
-test('native NEAR wraps only the amount missing from the wrapped balance', async () => {
+test('native NEAR wraps the full amount even when wNEAR is already held', async () => {
   const harness = createHarness({
     rpc: {
       async getFungibleTokenBalance() {
@@ -801,7 +801,7 @@ test('native NEAR wraps only the amount missing from the wrapped balance', async
   expect(review.summaries).toHaveLength(3)
   expect(harness.preparedTransactions[0]).toMatchObject({
     receiverId: 'wrap.near',
-    actions: [{ methodName: 'near_deposit', gas: '50000000000000', depositYocto: '600' }]
+    actions: [{ methodName: 'near_deposit', gas: '50000000000000', depositYocto: '1000' }]
   })
 })
 test('unrelated NEAR FT skips wNEAR funding and mismatched wrap bindings fail before signing', async () => {
@@ -921,7 +921,7 @@ test('native NEAR records the final swap hash after broadcasting the wrap', asyn
   )
 })
 
-test('native NEAR uses sufficient existing wNEAR without another deposit', async () => {
+test('native NEAR deposits the full amount when existing wNEAR already covers it', async () => {
   const harness = createHarness({
     rpc: {
       async getFungibleTokenBalance() {
@@ -931,9 +931,14 @@ test('native NEAR uses sufficient existing wNEAR without another deposit', async
   })
   await harness.coordinator.prepare(binding(true).quoteHandle, binding(true))
   expect(harness.preparedTransactions.map(transaction => transaction.receiverId)).toEqual([
+    'wrap.near',
     'router.near',
     'recipient.near'
   ])
+  expect(harness.preparedTransactions[0].actions[0]).toMatchObject({
+    methodName: 'near_deposit',
+    depositYocto: '1000'
+  })
 })
 
 function nearActionCost(gas = '0') {
@@ -1092,14 +1097,74 @@ test('native NEAR accepts a sufficient first backend wrap without duplicating it
   ])
 })
 
-test('native NEAR fails closed on insufficient or ambiguous existing wraps', async () => {
-  for (const { deposit, args, receiverId, position, gas = '50000000000000', registered = true } of [
-    { deposit: '999', args: {}, receiverId: 'wrap.near', position: 'first' },
+test('native NEAR replaces a short well-formed wrap and rejects an ambiguous one', async () => {
+  const short = plan()
+  short.transactions.unshift({
+    signerId: sender,
+    receiverId: 'wrap.near',
+    actions: [
+      {
+        type: 'FunctionCall',
+        params: { methodName: 'near_deposit', args: {}, gas: '50000000000000', deposit: '999' }
+      }
+    ]
+  })
+  const replacement = createHarness({
+    rpc: {
+      async getFungibleTokenBalance() {
+        return { contractId: 'wrap.near', accountId: sender, amountRaw: '0' }
+      }
+    },
+    service: {
+      async readNearTransactionBatchPlan() {
+        return short
+      }
+    }
+  })
+  await replacement.coordinator.prepare(binding(true).quoteHandle, binding(true))
+  expect(replacement.preparedTransactions[0].actions[0]).toMatchObject({
+    methodName: 'near_deposit',
+    depositYocto: '1000'
+  })
+  expect(replacement.calls).toContain('prepare:0')
+
+  const unregisteredPlan = plan()
+  unregisteredPlan.transactions.unshift({
+    signerId: sender,
+    receiverId: 'wrap.near',
+    actions: [
+      {
+        type: 'FunctionCall',
+        params: { methodName: 'near_deposit', args: {}, gas: '50000000000000', deposit: '1000' }
+      }
+    ]
+  })
+  const unregistered = createHarness({
+    rpc: {
+      async getFungibleTokenBalance() {
+        return { contractId: 'wrap.near', accountId: sender, amountRaw: '0' }
+      },
+      async isFungibleTokenAccountRegistered() {
+        return false
+      }
+    },
+    service: {
+      async readNearTransactionBatchPlan() {
+        return unregisteredPlan
+      }
+    }
+  })
+  await unregistered.coordinator.prepare(binding(true).quoteHandle, binding(true))
+  expect(unregistered.preparedTransactions[0].actions[0]).toMatchObject({
+    methodName: 'near_deposit',
+    depositYocto: '1250000000000000001000'
+  })
+
+  for (const { deposit, args, receiverId, position, gas = '50000000000000' } of [
     { deposit: '1000', args: { unexpected: true }, receiverId: 'wrap.near', position: 'first' },
     { deposit: '1000', args: {}, receiverId: 'other.near', position: 'first' },
     { deposit: '1000', args: {}, receiverId: 'wrap.near', position: 'last' },
-    { deposit: '1000', args: {}, receiverId: 'wrap.near', position: 'first', gas: '1' },
-    { deposit: '1000', args: {}, receiverId: 'wrap.near', position: 'first', registered: false }
+    { deposit: '1000', args: {}, receiverId: 'wrap.near', position: 'first', gas: '1' }
   ]) {
     const wrappedPlan = plan()
     const transaction = {
@@ -1120,7 +1185,7 @@ test('native NEAR fails closed on insufficient or ambiguous existing wraps', asy
           return { contractId: 'wrap.near', accountId: sender, amountRaw: '0' }
         },
         async isFungibleTokenAccountRegistered() {
-          return registered
+          return true
         }
       },
       service: {

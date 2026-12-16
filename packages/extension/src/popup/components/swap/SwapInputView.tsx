@@ -101,6 +101,8 @@ interface SwapInputViewProps {
   tokenOutAssetId?: string
   tokenInSymbol?: string
   tokenOutSymbol?: string
+  /** Public swap shows the catalog symbol. Cross-chain receive still labels wrap.near as NEAR. */
+  catalogSymbols?: boolean
   isZecSource: boolean
   isZecDestination: boolean
   requiresRecipientAddress: boolean
@@ -558,6 +560,7 @@ export function SwapInputView({
   tokenOutAssetId,
   tokenInSymbol,
   tokenOutSymbol,
+  catalogSymbols = false,
   isZecSource,
   isZecDestination,
   requiresRecipientAddress,
@@ -643,6 +646,10 @@ export function SwapInputView({
       : undefined
   const hasQuoteDetails = Boolean(estimatedOut) && rate !== '...' && rate !== '0'
   const quoteNotice = getSwapQuoteNotice(quoteError)
+  const outputSymbol = (token: SwapToken | null | undefined, fallbackSymbol?: string) =>
+    catalogSymbols
+      ? formatSymbol(token?.symbol ?? fallbackSymbol)
+      : formatSwapReceiveSymbol(token ?? { symbol: fallbackSymbol, assetId: tokenOutAssetId })
   const nearBalanceShortage = quoteError ? readNearBalanceShortage(quoteError) : null
   const providerNetworkFeeLabel =
     isZecSource && networkFee !== undefined ? `${formatFeeAmount(networkFee)} ZEC` : null
@@ -709,11 +716,7 @@ export function SwapInputView({
             token={tokenOut}
             fallbackAssetId={tokenOutAssetId}
             fallbackSymbol={tokenOutSymbol}
-            displaySymbol={
-              formatSwapReceiveSymbol(
-                tokenOut ?? { symbol: tokenOutSymbol, assetId: tokenOutAssetId }
-              ) || undefined
-            }
+            displaySymbol={outputSymbol(tokenOut, tokenOutSymbol) || undefined}
             zcashFundingSource={
               isZecDestination && !destinationIsConfidential ? addressType : undefined
             }
@@ -778,7 +781,7 @@ export function SwapInputView({
             providerName={providerName}
             routerName={routerName}
             outputAmount={estimatedOut}
-            outputSymbol={formatSwapReceiveSymbol(tokenOut)}
+            outputSymbol={outputSymbol(tokenOut)}
             isBestPrice={providerIsBestPrice}
             action={
               providerAlternatives.length > 0 ? (
@@ -855,10 +858,10 @@ export function SwapInputView({
               <span className="shrink-0 text-muted">Rate</span>
               <span
                 className="min-w-0 truncate text-right"
-                title={`1 ${formatSymbol(tokenIn?.symbol)} = ${rate} ${formatSwapReceiveSymbol(tokenOut)}`}
+                title={`1 ${formatSymbol(tokenIn?.symbol)} = ${rate} ${outputSymbol(tokenOut)}`}
               >
                 1 {formatSymbol(tokenIn?.symbol) || '—'} = {formatTokenQuantity(rate)}{' '}
-                {formatSwapReceiveSymbol(tokenOut) || '—'}
+                {outputSymbol(tokenOut) || '—'}
               </span>
             </div>
             {networkFee && isZecSource && !showProviderCard && (
@@ -1042,9 +1045,9 @@ export function SwapInputView({
                   )}
                   <span
                     className="ml-auto min-w-0 truncate text-right text-sm font-medium"
-                    title={`${estimatedOut} ${formatSwapReceiveSymbol(tokenOut)}`}
+                    title={`${estimatedOut} ${outputSymbol(tokenOut)}`}
                   >
-                    {formatTokenQuantity(estimatedOut)} {formatSwapReceiveSymbol(tokenOut)}
+                    {formatTokenQuantity(estimatedOut)} {outputSymbol(tokenOut)}
                   </span>
                 </div>
                 {providerFees}
@@ -1082,7 +1085,7 @@ export function SwapInputView({
                           formatBaseUnitDecimalAmount(route.estimatedOut, tokenOut.decimals)
                         )
                       : '—'}{' '}
-                    {formatSwapReceiveSymbol(tokenOut)}
+                    {outputSymbol(tokenOut)}
                   </span>
                 </span>
               </button>

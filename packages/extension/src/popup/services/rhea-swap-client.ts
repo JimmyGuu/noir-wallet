@@ -189,16 +189,47 @@ function tokenCatalogKey(input: {
 }
 
 function presentFromCatalog(
-  direction: 'from' | 'cross-chain-to',
+  _direction: 'from' | 'cross-chain-to',
   result: RheaSwapCatalogResult
 ): RheaSwapCatalogResult {
-  if (direction !== 'from') return result
   const tokens = withNearNativeCatalogToken(result.tokens)
   if (tokens === result.tokens) return result
   return Object.freeze({
     tokens: Object.freeze(tokens),
     failedChainIds: result.failedChainIds
   })
+}
+
+function parseNearWrapExchangeResult(value: unknown): {
+  readonly exchangeId: string
+  readonly sourceHash: string
+} {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('NEAR wrap exchange result is invalid')
+  }
+  const exchangeId = Reflect.get(value, 'exchangeId')
+  const sourceHash = Reflect.get(value, 'sourceHash')
+  if (
+    typeof exchangeId !== 'string' ||
+    !/^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(exchangeId) ||
+    typeof sourceHash !== 'string' ||
+    sourceHash.length === 0 ||
+    sourceHash.length > 128
+  ) {
+    throw new Error('NEAR wrap exchange result is invalid')
+  }
+  return Object.freeze({ exchangeId, sourceHash })
+}
+
+function parseNearWrapSpendable(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('NEAR wrap spendable balance is invalid')
+  }
+  const spendableRaw = Reflect.get(value, 'spendableRaw')
+  if (typeof spendableRaw !== 'string' || !/^(?:0|[1-9][0-9]*)$/.test(spendableRaw)) {
+    throw new Error('NEAR wrap spendable balance is invalid')
+  }
+  return spendableRaw
 }
 
 function parseNearDirectNativeHold(value: unknown): string {
@@ -498,6 +529,33 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         { type: 'CANCEL_RHEA_SWAP_NEAR', quoteHandle },
         'Could not cancel the NEAR transactions.'
       ),
+    prepareNearWrapExchange: async (input: {
+      readonly sender: string
+      readonly kind: 'direct-wrap' | 'direct-unwrap'
+      readonly amountYocto: string
+    }): Promise<RheaSwapNearTransactionBatchReview> =>
+      request(
+        { type: 'PREPARE_NEAR_WRAP_EXCHANGE', ...input },
+        parseRheaSwapNearTransactionBatchReview
+      ),
+    confirmNearWrapExchange: async (
+      exchangeId: string,
+      payloadFingerprint: string
+    ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> =>
+      request(
+        { type: 'CONFIRM_NEAR_WRAP_EXCHANGE', exchangeId, payloadFingerprint },
+        parseNearWrapExchangeResult
+      ),
+    cancelNearWrapExchange: (exchangeId: string): Promise<void> =>
+      requireSuccess(
+        { type: 'CANCEL_NEAR_WRAP_EXCHANGE', exchangeId },
+        'Could not cancel the NEAR wrap.'
+      ),
+    readNearWrapExchangeSpendable: async (
+      sender: string,
+      kind: 'direct-wrap' | 'direct-unwrap'
+    ): Promise<string> =>
+      request({ type: 'READ_NEAR_WRAP_EXCHANGE_SPENDABLE', sender, kind }, parseNearWrapSpendable),
     recordTransactionSubmission: async (
       quoteHandle: string,
       sourceHash: string
