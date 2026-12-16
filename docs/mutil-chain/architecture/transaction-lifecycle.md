@@ -107,8 +107,7 @@ The Popup reads only the current account through trusted `GET_ACTIVITY`. Content
 
 | Chain / network            | History source                                                                                 |
 | -------------------------- | ---------------------------------------------------------------------------------------------- |
-| EVM supported by Ankr      | History Worker → Ankr Advanced API                                                             |
-| Arbitrum Sepolia           | Configured Blockscout directly                                                                 |
+| Enabled EVM chains         | Worker if listed by `GET /v1/history/capabilities`, otherwise Blockscout where configured      |
 | Bitcoin Mainnet / Testnet3 | Configured Esplora directly, with custom RPC, network checks, and managed endpoint failover    |
 | Solana Mainnet / Devnet    | Configured Solana RPC directly, with custom RPC, network checks, and managed endpoint failover |
 | NEAR Mainnet               | FastNear transfers indexer directly                                                            |
@@ -121,7 +120,7 @@ EVM history and sync cursors are partitioned by `KeyDomainId + AccountId + chain
 
 Zero-value ERC-20 Transfer events do not create asset-movement rows in supplemental EVM history. This filtering applies to fresh indexer results and persisted RPC cache reads. Nonzero transfers, approvals, contract calls, native-asset transfers, and authoritative local wallet records remain eligible for Activity.
 
-Supported EVM chains query the History Worker's root path with POST JSON-RPC. Each address refresh calls `ankr_getTransactionsByAddress` with a string address and `ankr_getTokenTransfers` with an address array; both pass an explicit `blockchain` array. Split results by chain before caching. If a truncated shared first page contains no records for one chain, make a bounded single-chain follow-up. An explicit Load more request may increase `historyPageCount` from 1 through 10. Deeper requests fetch the selected chain and address from the first page, following independent native-transaction and token-transfer cursors up to that depth. Regular incremental refreshes and failures retain previously loaded older rows. Incomplete pagination, partial failures, and outages cannot clear the current address cache. Full history links remain available for a selected chain. Unsupported chains use their configured indexer.
+Proxy-backed EVM chains query `POST /v1/history` separately for `transactions` and `transfers` using one address and an explicit `chainIds` array. The Worker translates provider formats; the extension treats cursors as opaque and splits results by chain before caching. If a truncated shared first page contains no records for one chain, make a bounded single-chain follow-up. An explicit Load more request may increase `historyPageCount` from 1 through 10. Deeper requests fetch the selected chain and address from the first page, following independent native-transaction and token-transfer cursors up to that depth. Regular incremental refreshes and failures retain previously loaded older rows. Incomplete pagination, partial failures, and outages cannot clear the current address cache. Full history links remain available for a selected chain. Unsupported chains use their configured indexer.
 
 Old beta RPC History caches are cleared and fetched again, including `activity_history_cache_v2:*` Chrome local keys, obsolete IndexedDB schema or mode partitions, mixed-EVM projections, and EVM items without Account scope or chainId in their IDs. Wallet credentials, Zcash WASM data, and authoritative local transactions remain. Account deletion and Wallet Reset clear both supplemental caches and legacy Chrome keys.
 

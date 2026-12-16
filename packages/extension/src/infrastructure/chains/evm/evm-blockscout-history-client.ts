@@ -23,7 +23,6 @@ interface EvmBlockscoutHistoryClientConfig {
   readonly chainId: string
   readonly apiUrl: string
   readonly nativeAssetId: string
-  readonly readFinalizedBlockNumber: (signal?: AbortSignal) => Promise<string>
   readonly timeoutMs?: number
   readonly maximumResponseBytes?: number
 }
@@ -214,9 +213,6 @@ export function createEvmBlockscoutHistoryClient(
   const nativeAssetId = parseAssetId(config.nativeAssetId)
   if (nativeAssetId.chainId !== chain.id || nativeAssetId.namespace !== 'slip44') {
     throw new Error('EVM history native asset does not match its chain')
-  }
-  if (typeof config.readFinalizedBlockNumber !== 'function') {
-    throw new Error('Invalid EVM finalized block source')
   }
   const timeoutMs = config.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const maximumResponseBytes = config.maximumResponseBytes ?? DEFAULT_MAXIMUM_RESPONSE_BYTES
