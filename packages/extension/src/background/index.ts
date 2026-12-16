@@ -4977,6 +4977,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         ? message.debugRequestId
         : undefined
     const operationStartedAt = performance.now()
+    console.log('message type', message)
     const operation =
       message.type === 'ESTIMATE_EVM_TRANSFER_FEE'
         ? evmTransferRouter.estimateTransferFee(

@@ -372,7 +372,11 @@ export function SendRouteInfoCard({
   readonly networkFeeNotice?: TransactionNoticeContent | null
   readonly time?: ReactNode
   readonly extra?: ReactNode
-  readonly estimatedReceive?: { readonly value: string; readonly symbol: string }
+  readonly estimatedReceive?: {
+    readonly value: string
+    readonly symbol: string
+    readonly payAtMost?: boolean
+  }
 }) {
   const { t } = useTranslation()
   return (
@@ -405,7 +409,9 @@ export function SendRouteInfoCard({
       {extra}
       {estimatedReceive && (
         <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
-          <span className="text-muted">Est. receive</span>
+          <span className="text-muted">
+            {estimatedReceive.payAtMost ? t('send.youPayAtMost') : t('send.estimatedReceive')}
+          </span>
           <AmountDisplay value={estimatedReceive.value} symbol={estimatedReceive.symbol} />
         </div>
       )}

@@ -117,6 +117,8 @@ export const sendMessages = {
   maximumTotal: ['Maximum total', '최대 총액', '最高總額'],
   provider: ['Provider', '제공업체', '服務提供者'],
   estimatedTime: ['Est. time', '예상 시간', '預估時間'],
+  estimatedReceive: ['Est. receive', '예상 수령', '預估收到'],
+  youPayAtMost: ['You pay at most', '최대 지불액', '您最多支付'],
   addMemo: ['Add a private memo', '비공개 메모 추가', '新增私人備註'],
   loadingTokens: ['Loading tokens', '토큰 불러오는 중', '正在載入代幣'],
   loadingAsset: ['Loading asset', '자산 불러오는 중', '正在載入資產'],

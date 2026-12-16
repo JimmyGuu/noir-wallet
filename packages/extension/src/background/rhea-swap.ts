@@ -20,7 +20,7 @@ import {
   isPrivateQuotePurpose,
   isRheaQuoteFundingScopeValid,
   parseRheaSwapQuoteRequest,
-  rheaSwapReferral,
+  rheaSwapQuoteReferral,
   toRheaSwapProtocolRequest,
   type RheaSwapQuoteScope,
   type RheaSwapToken
@@ -226,7 +226,7 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
   const request = parseStoredRequest(value.request)
   const privateSwapScope = parseStoredQuoteScope(value.privateSwapScope, request.fromChain)
   const referral = request.extensions?.referral
-  const expectedReferral = rheaSwapReferral(privateSwapScope?.purpose)
+  const expectedReferral = rheaSwapQuoteReferral(privateSwapScope?.purpose, request)
   if (referral !== expectedReferral && referral !== NOIR_SWAP_REFERRAL) {
     throw new Error('Stored RHEA Swap referral does not match its route')
   }

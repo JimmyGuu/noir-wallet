@@ -236,8 +236,12 @@ export class PublicConfidentialTransfer {
     signal?: AbortSignal
   ) {
     const referral = request.extensions?.referral
+    // Cover keeps confidentiality and the same-chain referral. The public exact-output
+    // shortcut is only for quotes that omit confidentiality and settle as noir_swap.
     const publicExactOutput =
-      request.swapType === 'EXACT_OUTPUT' && request.fromChain !== request.toChain
+      request.swapType === 'EXACT_OUTPUT' &&
+      request.fromChain !== request.toChain &&
+      request.confidentiality !== 'basic'
     if (
       (!isNoirPublicConfidentialTransferReferral(referral) && referral !== NOIR_SWAP_REFERRAL) ||
       (request.confidentiality !== 'basic' && !publicExactOutput) ||

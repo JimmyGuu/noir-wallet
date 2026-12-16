@@ -66,7 +66,12 @@ export function ConfidentialFeeCoverage({
   const optionRefs = useRef<Partial<Record<ConfidentialFeeCoverageMode, HTMLButtonElement>>>({})
   const covered = displayText(coveredAmount)
   const quotedDeducted = displayText(deductedAmount)
-  const deducted = quotedDeducted ?? covered
+  const retainedDeducted = useRef<{ entered: string | null; amount: string } | null>(null)
+  if (quotedDeducted) retainedDeducted.current = { entered: covered, amount: quotedDeducted }
+  const previousDeducted =
+    retainedDeducted.current?.entered === covered ? retainedDeducted.current.amount : null
+  const deducted =
+    value === 'cover' ? (quotedDeducted ?? previousDeducted) : (quotedDeducted ?? covered)
   const asset = displayText(symbol)
 
   function select(next: ConfidentialFeeCoverageMode) {
@@ -102,7 +107,8 @@ export function ConfidentialFeeCoverage({
         {OPTIONS.map(option => {
           const selected = value === option.mode
           const amount = option.mode === 'cover' ? covered : deducted
-          const approximate = option.mode === 'deduct' && !quotedDeducted && Boolean(amount)
+          const approximate =
+            option.mode === 'deduct' && value !== 'cover' && !quotedDeducted && Boolean(amount)
           return (
             <button
               key={option.mode}

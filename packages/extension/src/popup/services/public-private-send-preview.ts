@@ -235,11 +235,24 @@ type PublicPrivateSendScope = Readonly<{
   network: Network
   assetId: string
 }>
+type PublicPrivacySwapType = 'EXACT_INPUT' | 'EXACT_OUTPUT'
+
+export function readPublicPrivacySwapType(
+  searchParams: URLSearchParams
+): PublicPrivacySwapType | undefined | null {
+  const values = searchParams.getAll('swapType')
+  if (values.length === 0) return undefined
+  return values.length === 1 && (values[0] === 'EXACT_INPUT' || values[0] === 'EXACT_OUTPUT')
+    ? values[0]
+    : null
+}
+
 type PublicPrivateSendDraft = Readonly<{
   recipient: string
   amount: string
   maximum: boolean
   sendPrivately: true
+  swapType?: PublicPrivacySwapType
 }> &
   Readonly<PublicPrivateFunding>
 
@@ -328,7 +341,9 @@ function parseScopedPublicPrivacyDraft(
   )
   const isZec = scope.assetId === ZEC_ZCASH_ASSET
   const from = isZec && privacyKey === 'sendPrivately' ? searchParams.getAll('from') : []
+  const swapType = readPublicPrivacySwapType(searchParams)
   if (
+    swapType === null ||
     !funding ||
     searchParams.getAll('fundingSource').length > 1 ||
     searchParams.getAll('sourceAddress').length > 1 ||
@@ -351,7 +366,8 @@ function parseScopedPublicPrivacyDraft(
     recipient,
     amount,
     maximum: searchParams.get('maximum') === '1',
-    sendPrivately: true as const
+    sendPrivately: true as const,
+    ...(swapType === undefined ? {} : { swapType })
   })
 }
 

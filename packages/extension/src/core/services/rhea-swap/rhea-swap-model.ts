@@ -109,6 +109,21 @@ export function rheaSwapReferral(purpose?: PrivateQuotePurpose): string {
   return NOIR_SWAP_REFERRAL
 }
 
+/** Referral persisted on a quote. Cross-chain cover matches same-chain Public Send. */
+export function rheaSwapQuoteReferral(
+  purpose: PrivateQuotePurpose | undefined,
+  request: Pick<RheaSwapQuoteRequest, 'confidentiality' | 'swapType'>
+): string {
+  if (
+    purpose === 'public-cross-chain-send' &&
+    request.confidentiality === 'basic' &&
+    request.swapType === 'EXACT_OUTPUT'
+  ) {
+    return NOIR_PRIVATELY_REFERRAL
+  }
+  return rheaSwapReferral(purpose)
+}
+
 export function rheaFeePurpose(purpose?: PrivateQuotePurpose): RheaFeePurpose {
   return !purpose || purpose === 'wallet-swap' || purpose === 'private-swap' ? 'swap' : 'send'
 }
@@ -902,7 +917,7 @@ export function toRheaSwapProtocolRequest(
     ...quoteFields,
     tokenIn: toRheaSwapProtocolAsset(value.tokenIn),
     tokenOut: toRheaSwapProtocolAsset(value.tokenOut),
-    extensions: Object.freeze({ referral: rheaSwapReferral(purpose) }),
+    extensions: Object.freeze({ referral: rheaSwapQuoteReferral(purpose, value) }),
     quoteWaitingTimeMs: fast ? 2_000 : 6_000,
     sameChainTimeoutMs: fast ? 1_000 : 1_500,
     crossChainTimeoutMs: fast ? 2_000 : 6_000

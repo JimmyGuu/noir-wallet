@@ -46,7 +46,7 @@ export function useZcashPrivateSendPreview({
     sender &&
     recipient &&
     safeBig(amount || '0').gt(0) &&
-    safeBig(amount || '0').lte(available)
+    (swapType === 'EXACT_OUTPUT' || safeBig(amount || '0').lte(available))
       ? JSON.stringify([
           scopeKey,
           fundingSource,
@@ -100,7 +100,11 @@ export function useZcashPrivateSendPreview({
             return
           }
           quoteHandle = quote.quoteHandle
-          if (!isRheaSwapQuoteFresh(quote) || quote.recipient !== recipient)
+          if (
+            !isRheaSwapQuoteFresh(quote) ||
+            quote.recipient !== recipient ||
+            (swapType === 'EXACT_OUTPUT' && !quote.amountIn)
+          )
             throw new Error('Quote expired. Try again.')
           setPreview({ key, quote, amountRaw: request.amount })
           expiryTimer = window.setTimeout(

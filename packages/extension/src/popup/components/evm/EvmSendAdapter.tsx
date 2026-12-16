@@ -102,6 +102,7 @@ function getEvmSendFields(state: EvmSendTransferState, t: Translator): SendFormA
     state.coverDebitExceedsBalance ||
     (state.domainAvailableRaw !== null &&
       state.amountRaw !== null &&
+      !(sendPrivately && state.feeCoverage === 'cover') &&
       BigInt(state.amountRaw) > BigInt(state.availableRaw))
   return {
     amount: {
@@ -137,7 +138,6 @@ function getEvmSendFields(state: EvmSendTransferState, t: Translator): SendFormA
         !state.sourceAddress ||
         BigInt(state.availableRaw) <= 0n ||
         (asset.asset.kind === 'native' && !state.validRecipient) ||
-        (sendPrivately && state.feeCoverage === 'cover') ||
         maximum.loading,
       onClick: state.selectMaximum
     },
@@ -426,7 +426,6 @@ function EvmSendRouteDetails({
           showProvider={false}
           value={state.feeCoverage}
           onValueChange={state.changeFeeCoverage}
-          disabled={!state.amount}
           coveredAmount={coverageAmounts.coveredAmount}
           deductedAmount={coverageAmounts.deductedAmount}
           symbol={asset.metadata.symbol}
@@ -474,7 +473,16 @@ function EvmSendRouteDetails({
           }
           estimatedReceive={
             privatePreviewReady && privatePreview
-              ? { value: privatePreview.estimatedReceive, symbol: asset.metadata.symbol }
+              ? state.feeCoverage === 'cover' && privatePreview.quote.amountIn
+                ? {
+                    value: formatBaseUnitDecimalAmount(
+                      privatePreview.quote.amountIn,
+                      asset.metadata.decimals
+                    ),
+                    symbol: asset.metadata.symbol,
+                    payAtMost: true
+                  }
+                : { value: privatePreview.estimatedReceive, symbol: asset.metadata.symbol }
               : undefined
           }
         />

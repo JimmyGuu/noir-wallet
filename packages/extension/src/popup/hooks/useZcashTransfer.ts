@@ -11,7 +11,8 @@ import { useZcashPrivateSendPreview } from '@/popup/hooks/useZcashPrivateSendPre
 import {
   confidentialFeeCoverageAmounts,
   feeCoverageSwapType,
-  quotedDebitRaw
+  quotedDebitRaw,
+  swapTypeFeeCoverage
 } from '@/popup/services/near-confidential-send'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
@@ -740,10 +741,12 @@ export function useZcashTransfer({
   const coverDebitExceedsBalance = Boolean(
     sendPrivately &&
     feeCoverage === 'cover' &&
-    privateDebitRaw &&
+    privatePreviewReady &&
+    privateRoute?.quote.amountIn &&
     availableRaw !== null &&
-    BigInt(privateDebitRaw) > BigInt(availableRaw)
+    BigInt(privateRoute.quote.amountIn) > BigInt(availableRaw)
   )
+  const effectiveAmountError = sendPrivately && feeCoverage === 'cover' ? null : amountError
   const amountErrorCopy =
     (coverDebitExceedsBalance ? formatInsufficientBalance('ZEC') : undefined) ??
     texFundingError ??
@@ -756,15 +759,15 @@ export function useZcashTransfer({
           balance,
           feeReady ? feeAdjustedAvailable : shieldableBalance
         )
-      : texRecipient && (amountError === 'insufficient' || amountError === 'fee')
+      : texRecipient && (effectiveAmountError === 'insufficient' || effectiveAmountError === 'fee')
         ? formatInsufficientBalance('transparent ZEC')
-        : getFundingAmountErrorCopy(amountError)) ??
+        : getFundingAmountErrorCopy(effectiveAmountError)) ??
     (estimateInsufficient ? feeErrorMessage : undefined)
   const reviewInsufficient =
     Boolean(texFundingError) ||
     estimateInsufficient ||
     (isNu8 && amountErrorCopy !== undefined) ||
-    amountError !== null ||
+    effectiveAmountError !== null ||
     coverDebitExceedsBalance ||
     (isTransparentToShieldMove && amountErrorCopy !== undefined)
   const isValidAmount =
@@ -864,6 +867,7 @@ export function useZcashTransfer({
     if (draft.maximum && draft.fundingSource !== 'bonsai') restoreDraftMaximum(draft.amount)
     else clearMaximum()
     setPrivateSendScope(privacyScope)
+    setFeeCoverage(swapTypeFeeCoverage(draft.swapType))
   }, [
     location.search,
     currentWalletId,
@@ -1413,11 +1417,11 @@ export function useZcashTransfer({
                 (nativeMaxFallback && safeBig(effectiveMaxStr).lte(0)) ||
                 (exactMaximum !== null && safeBig(exactMaximum).lte(0))
               : safeBig(effectiveMaxStr).lte(0)) ||
-        (sendPrivately && feeCoverage === 'cover') ||
         (isSelfMove
           ? (!isConfidentialMove && !effectiveToAddress) || moveUnavailable
           : !paymentRecipient || zns.loading),
       onClick: () => {
+        if (sendPrivately && feeCoverage === 'cover') setFeeCoverage('deduct')
         selectMaximum()
         if (usesNu8Transfer) {
           setAmount('')
@@ -1456,8 +1460,7 @@ export function useZcashTransfer({
                 : null,
             exactInput: feeCoverage === 'deduct'
           }),
-          symbol: 'ZEC' as const,
-          disabled: !amount
+          symbol: 'ZEC' as const
         }
       : null,
     depositErrors: [
@@ -1499,10 +1502,16 @@ export function useZcashTransfer({
         : null,
       time: isConfidentialMove || sendPrivately ? undefined : estimateZcashSendTime(),
       estimatedReceive: privateRoute
-        ? {
-            value: formatBaseUnitDecimalAmount(privateRoute.quote.estimatedOut, ZEC_DECIMALS),
-            symbol: 'ZEC'
-          }
+        ? sendPrivately && feeCoverage === 'cover' && privateRoute.quote.amountIn
+          ? {
+              value: formatBaseUnitDecimalAmount(privateRoute.quote.amountIn, ZEC_DECIMALS),
+              symbol: 'ZEC',
+              payAtMost: true
+            }
+          : {
+              value: formatBaseUnitDecimalAmount(privateRoute.quote.estimatedOut, ZEC_DECIMALS),
+              symbol: 'ZEC'
+            }
         : isConfidentialMove && moveQuoteReady && moveQuote
           ? {
               value: formatBaseUnitDecimalAmount(moveQuote.review.expectedOutputRaw, ZEC_DECIMALS),

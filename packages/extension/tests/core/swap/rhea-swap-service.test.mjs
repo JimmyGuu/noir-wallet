@@ -30,6 +30,7 @@ import {
   assertPrivateQuoteRoute,
   parseRheaSwapQuoteRequest,
   resolveNewRheaQuoteFundingSource,
+  rheaSwapQuoteReferral,
   toRheaSwapProtocolRequest,
   toRheaSwapToken
 } from '../../../src/core/services/rhea-swap/index.ts'
@@ -1095,6 +1096,101 @@ test('Private Swap quote remains bound to the same Account and its managed desti
 test('RHEA Swap quote sends the Noir Swap referral', () => {
   const request = toRheaSwapProtocolRequest(parseRheaSwapQuoteRequest(quoteRequest))
   expect(serializeQuoteRequest(request)).toMatchObject({ referral: 'noir_swap' })
+})
+
+test('public cross-chain cover quotes through 1click with the same-chain cover body', async () => {
+  const usdcAddress = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+  const arbitrumAddress = '0xaf88d065e77c8cc2239327c5edb3a432268e5831'
+  const usdc = { assetId: `nep141:base-${usdcAddress}.omft.near`, symbol: 'USDC', decimals: 6 }
+  const arbitrumUsdc = {
+    assetId: `nep141:arb-${arbitrumAddress}.omft.near`,
+    symbol: 'USDC',
+    decimals: 6
+  }
+  const asset = { chain: '8453', address: usdcAddress, symbol: 'USDC', decimals: 6 }
+  const request = {
+    fromChain: '8453',
+    toChain: '42161',
+    tokenIn: asset,
+    tokenOut: { ...asset, chain: '42161', address: arbitrumAddress },
+    amountIn: '1000000',
+    slippageBps: 50,
+    sender: '0x1111111111111111111111111111111111111111',
+    recipient: '0x2222222222222222222222222222222222222222',
+    confidentiality: 'basic',
+    swapType: 'EXACT_OUTPUT'
+  }
+  const protocol = toRheaSwapProtocolRequest(
+    parseRheaSwapQuoteRequest(request),
+    'public-cross-chain-send'
+  )
+  expect(protocol.extensions?.referral).toBe('noir_privately')
+  expect(rheaSwapQuoteReferral('public-cross-chain-send', protocol)).toBe(protocol.extensions?.referral)
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    expect(url).toBe('https://api.rhea.finance/proxy/1click/quote')
+    expect(new Headers(init.headers).get('Authentication')).toBe('Bearer send-jwt')
+    const body = JSON.parse(init.body)
+    expect(body).toMatchObject({
+      dry: true,
+      swapType: 'EXACT_OUTPUT',
+      confidentiality: 'basic',
+      referral: 'noir_privately',
+      depositType: 'ORIGIN_CHAIN',
+      refundType: 'ORIGIN_CHAIN',
+      recipientType: 'DESTINATION_CHAIN',
+      originAsset: usdc.assetId,
+      destinationAsset: arbitrumUsdc.assetId,
+      amount: request.amountIn,
+      recipient: request.recipient,
+      refundTo: request.sender
+    })
+    expect(body.settlement).toBeUndefined()
+    return Response.json({
+      correlationId: 'public-cross-chain-cover',
+      quoteRequest: { ...body, appFees: [{ recipient: 'noir_swap.near', fee: 2 }] },
+      quote: {
+        amountIn: '1005000',
+        minAmountIn: '1005000',
+        amountOut: request.amountIn,
+        minAmountOut: request.amountIn,
+        deadline: body.deadline
+      }
+    })
+  }
+  try {
+    const adapter = new PublicConfidentialTransfer(
+      new ConfidentialFundingApi(
+        {
+          oneClickApiUrl: 'https://example.test/1click',
+          oneClickDirectApiUrl: 'https://example.test/1click',
+          rheaSwapApiUrl: 'https://example.test'
+        },
+        '',
+        { send: 'send-jwt', swap: 'swap-jwt' }
+      ),
+      async () => null,
+      async () => [usdc, arbitrumUsdc]
+    )
+    const client = new RheaSwapCatalogClient({
+      baseUrl: 'https://example.test',
+      accessTokens: { send: 'send-jwt', swap: 'swap-jwt' },
+      publicConfidentialTransfer: adapter
+    })
+    const service = new RheaSwapService(client, new MemoryRheaSwapQuoteSessionStore())
+    const quote = await service.quote(request, undefined, {
+      walletId: 'wallet',
+      accountId: 'account',
+      purpose: 'public-cross-chain-send'
+    })
+    expect(quote).toMatchObject({
+      amountIn: '1005000',
+      estimatedOut: request.amountIn,
+      router: 'nearintents'
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('ZEC payouts preserve provider routes for valid addresses on the active network', async () => {
