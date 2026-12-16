@@ -754,6 +754,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   GET_LEDGER_SIGNING_REQUEST: { required: { requestId: isShortString } },
   SUBMIT_LEDGER_SIGNING_RESPONSE: { required: { requestId: isShortString, response: isRecord } },
   CANCEL_LEDGER_SIGNING_REQUEST: { required: { requestId: isShortString } },
+  OPEN_LEDGER_SIGNING_TAB: { required: { requestId: isShortString } },
   GET_HARDWARE_TRANSFER_VENDOR: {
     required: {
       transactionId: isShortString,
@@ -1445,6 +1446,7 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     GET_LEDGER_SIGNING_REQUEST: ['extension-page'],
     SUBMIT_LEDGER_SIGNING_RESPONSE: ['extension-page'],
     CANCEL_LEDGER_SIGNING_REQUEST: ['extension-page'],
+    OPEN_LEDGER_SIGNING_TAB: ['extension-page'],
     GET_HARDWARE_TRANSFER_VENDOR: ['extension-page'],
     GET_WALLET_SESSION_STATE: ['extension-page'],
     CHECK_WALLET_AUTO_LOCK: ['extension-page'],

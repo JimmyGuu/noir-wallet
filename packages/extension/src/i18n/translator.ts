@@ -1,4 +1,5 @@
 import { WALLET_LOCALES, type WalletLocale } from './locale'
+import { ledgerApprovalMessages } from './messages/ledger-approval'
 import { nearAccessKeyMessages } from './messages/near-access-key'
 import { onboardingMessages } from './messages/onboarding'
 import { portfolioMessages } from './messages/portfolio'
@@ -13,6 +14,7 @@ type MessageValues = Readonly<Record<string, string | number>>
 
 const catalogs = {
   common: commonMessages,
+  ledgerApproval: ledgerApprovalMessages,
   nearAccessKey: nearAccessKeyMessages,
   onboarding: onboardingMessages,
   portfolio: portfolioMessages,

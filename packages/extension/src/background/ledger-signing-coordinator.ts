@@ -39,6 +39,11 @@ interface WaitingRequest {
 }
 const waiting = new Map<string, WaitingRequest>()
 const storageKey = (id: string) => `ledger_signing_${id}`
+function ledgerSignTabUrl(requestId: string): string {
+  return chrome.runtime.getURL(
+    `index.html#/hardware/ledger-sign?requestId=${encodeURIComponent(requestId)}`
+  )
+}
 let validateScope: (scope: LedgerSigningBinding['scope']) => Promise<void> = async () => {
   throw new Error('Ledger signing runtime is not ready')
 }
@@ -199,11 +204,7 @@ export async function requestLedgerSignature(
       })
       delivered = true
     } else {
-      const tab = await chrome.tabs.create({
-        url: chrome.runtime.getURL(
-          `index.html#/hardware/ledger-sign?requestId=${encodeURIComponent(signingId)}`
-        )
-      })
+      const tab = await chrome.tabs.create({ url: ledgerSignTabUrl(signingId) })
       if (tab.id === undefined) throw new Error('Unable to open Ledger signing tab')
       if (!waiting.has(signingId)) {
         await chrome.tabs.remove(tab.id)
@@ -225,6 +226,36 @@ export async function requestLedgerSignature(
   if (!result) throw new Error('Unable to open Ledger signing tab')
   return result
 }
+
+export async function openLedgerSigningTab(
+  requestId: unknown,
+  approvalTabId: number | undefined
+): Promise<void> {
+  if (typeof requestId !== 'string') throw new Error('Invalid Ledger request')
+  const item = waiting.get(requestId)
+  if (!item) throw new Error('Ledger signing was interrupted. Review this action again.')
+  if (
+    approvalTabId === undefined ||
+    item.record.tabId === undefined ||
+    item.record.tabId !== approvalTabId
+  ) {
+    throw new Error('Ledger signing tab does not match request')
+  }
+  if (item.submitting) throw new Error('Ledger signing is already being submitted')
+  const tab = await chrome.tabs.create({ url: ledgerSignTabUrl(requestId) })
+  if (tab.id === undefined) throw new Error('Unable to open Ledger signing tab')
+  if (waiting.get(requestId) !== item || item.record.tabId !== approvalTabId || item.submitting) {
+    await chrome.tabs.remove(tab.id)
+    throw new Error('Ledger signing was interrupted. Review this action again.')
+  }
+  item.record = Object.freeze({ ...item.record, tabId: tab.id })
+  await chrome.storage.session.set({ [storageKey(requestId)]: item.record })
+  if (waiting.get(requestId) !== item) {
+    await chrome.tabs.remove(tab.id)
+    throw new Error('Ledger signing was interrupted. Review this action again.')
+  }
+}
+
 export async function getLedgerSigningRequest(
   requestId: unknown,
   tabId: number | undefined

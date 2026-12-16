@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { afterEach, it } from 'node:test'
 import {
   cancelAllLedgerSigning,
+  cancelLedgerSigning,
   configureLedgerSigningCoordinator,
   getLedgerSigningRequest,
+  openLedgerSigningTab,
   registerLedgerSigningTabLifecycle,
   requestLedgerSignature,
   submitLedgerSigningResponse
@@ -573,4 +575,112 @@ it('still opens the Ledger sign tab when the approval host is omitted', async ()
     tabMessages.some(entry => entry.message?.type === 'LEDGER_INLINE_SIGNING'),
     false
   )
+})
+
+it('moves an approval request onto the Ledger sign tab and cancels only that tab', async () => {
+  const session = await begin({ hostTabId: 42 })
+  for (let attempt = 0; attempt < 50 && tabMessages.length === 0; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  const inlineBefore = tabMessages.filter(
+    entry => entry.message?.type === 'LEDGER_INLINE_SIGNING'
+  ).length
+  assert.equal(inlineBefore, 1)
+  const opened = tabs.length
+  await openLedgerSigningTab(session.record.requestId, 42)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(tabs.length, opened + 1)
+  const signTab = tabs.at(-1)
+  assert.equal(
+    signTab.url,
+    `chrome-extension://wallet/index.html#/hardware/ledger-sign?requestId=${encodeURIComponent(session.record.requestId)}`
+  )
+  assert.equal(
+    tabMessages.filter(entry => entry.message?.type === 'LEDGER_INLINE_SIGNING').length,
+    inlineBefore
+  )
+  assert.equal(
+    notifications.some(entry => entry?.type === 'LEDGER_SIGNING_CANCELLED'),
+    false
+  )
+  assert.equal(records.get(`ledger_signing_${session.record.requestId}`).tabId, signTab.id)
+  assert.equal(
+    (await getLedgerSigningRequest(session.record.requestId, signTab.id)).requestId,
+    session.record.requestId
+  )
+  await assert.rejects(getLedgerSigningRequest(session.record.requestId, 42), /tab does not match/)
+  let settled = false
+  session.promise.then(
+    () => {
+      settled = true
+    },
+    () => {
+      settled = true
+    }
+  )
+  for (const listener of removedListeners) listener(42)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(settled, false)
+  for (const listener of removedListeners) listener(signTab.id)
+  await assert.rejects(session.promise, /tab was closed/)
+})
+
+it('rejects a retarget from another tab without opening a sign tab', async () => {
+  const session = await begin({ hostTabId: 42 })
+  const opened = tabs.length
+  await assert.rejects(openLedgerSigningTab(session.record.requestId, 7), /tab does not match/)
+  await assert.rejects(
+    openLedgerSigningTab(session.record.requestId, undefined),
+    /tab does not match/
+  )
+  assert.equal(tabs.length, opened)
+  assert.equal(records.get(`ledger_signing_${session.record.requestId}`).tabId, 42)
+})
+
+it('does not open a sign tab while the approval response is being submitted', async () => {
+  const session = await begin({ hostTabId: 42 })
+  let releaseRemoval
+  const removalEntered = new Promise(resolve => {
+    removalStarted = resolve
+  })
+  removalGate = new Promise(resolve => {
+    releaseRemoval = resolve
+  })
+  try {
+    const submission = submitLedgerSigningResponse(
+      session.record.requestId,
+      { signatureHex: 'signed' },
+      42
+    )
+    await removalEntered
+    const opened = tabs.length
+    await assert.rejects(
+      openLedgerSigningTab(session.record.requestId, 42),
+      /already being submitted/
+    )
+    assert.equal(tabs.length, opened)
+    releaseRemoval()
+    await submission
+    assert.deepEqual(await session.promise, { signatureHex: 'signed' })
+  } finally {
+    releaseRemoval?.()
+    removalGate = null
+    removalStarted = null
+  }
+})
+
+it('removes the new sign tab when the request disappears during retarget', async () => {
+  const session = await begin({ hostTabId: 42 })
+  const original = chrome.tabs.create
+  chrome.tabs.create = async input => {
+    await cancelLedgerSigning(session.record.requestId, 'Request disappeared')
+    return original(input)
+  }
+  try {
+    await assert.rejects(openLedgerSigningTab(session.record.requestId, 42), /interrupted/)
+    await assert.rejects(session.promise, /disappeared/)
+    assert.equal(removedTabIds.includes(tabs.at(-1).id), true)
+  } finally {
+    chrome.tabs.create = original
+  }
 })

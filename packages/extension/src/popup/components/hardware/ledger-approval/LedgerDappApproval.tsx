@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation, type Translator } from '@/i18n'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { Button } from '@/popup/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/popup/components/ui/dialog'
@@ -10,7 +11,10 @@ import { useSettingsStore } from '@/store/settings-store'
 import {
   initialLedgerApprovalState,
   ledgerApprovalAppName,
+  ledgerApprovalChooserRequested,
+  ledgerApprovalHandoff,
   ledgerApprovalView,
+  ledgerConnectSheetCopy,
   reduceLedgerApproval,
   type LedgerApprovalBlock,
   type LedgerApprovalRead,
@@ -21,37 +25,32 @@ type LedgerApprovalDevice = typeof import('@/popup/services/ledger-approval-devi
 
 const POLL_MS = 3000
 
-type LedgerTransport = 'usb' | 'bluetooth'
+const APPROVAL_TRANSPORT = 'usb'
 
 export function LedgerDappApproval({
   review,
   walletId,
-  accountId,
   network,
   requestId: approvalRequestId,
   onSigningChange,
   onApprove,
+  onApproveExternal,
   onReject
 }: {
   readonly review: SigningSummaryReviewProps
   readonly walletId: string
-  readonly accountId: string
   readonly network: 'mainnet' | 'testnet'
   readonly requestId: string
   readonly onSigningChange?: (signing: boolean) => void
   readonly onApprove: () => Promise<boolean>
+  readonly onApproveExternal: (onFailure: (message: string) => void) => Promise<boolean>
   readonly onReject: () => Promise<boolean>
 }) {
   const expectedApp = ledgerApprovalAppName(review.summary.schema, network)
-  const remembered = useSettingsStore(state => state.ledgerSigningTransportByWallet[walletId])
-  const [transport, setTransport] = useState<LedgerTransport>(
-    remembered === 'bluetooth' ? 'bluetooth' : 'usb'
-  )
   const [state, setState] = useState<LedgerApprovalState>(initialLedgerApprovalState)
   const [sheetBusy, setSheetBusy] = useState(false)
   const [inlineError, setInlineError] = useState<string | null>(null)
   const stateRef = useRef(state)
-  const transportRef = useRef(transport)
   const deviceRef =
     useRef<Awaited<ReturnType<LedgerApprovalDevice['probeLedgerApprovalDevice']>>['device']>(
       undefined
@@ -60,13 +59,18 @@ export function LedgerDappApproval({
   const signingRequestId = useRef<string | null>(null)
   const signingStarted = useRef(false)
   const signingFlight = useRef(false)
+  const handoffFlight = useRef(false)
   const closing = useRef(false)
   const onApproveRef = useRef(onApprove)
+  const onApproveExternalRef = useRef(onApproveExternal)
   const onRejectRef = useRef(onReject)
   const onSigningChangeRef = useRef(onSigningChange)
+  const { t } = useTranslation()
+  const tRef = useRef(t)
   const lifetime = useRef<AbortController>(new AbortController())
-  transportRef.current = transport
+  tRef.current = t
   onApproveRef.current = onApprove
+  onApproveExternalRef.current = onApproveExternal
   onRejectRef.current = onReject
   onSigningChangeRef.current = onSigningChange
 
@@ -100,7 +104,9 @@ export function LedgerDappApproval({
       if (type === 'LEDGER_INLINE_FAILED') {
         const text = Reflect.get(message, 'message')
         setInlineError(
-          typeof text === 'string' && text.trim() ? text : 'Ledger signing could not start'
+          typeof text === 'string' && text.trim()
+            ? text
+            : tRef.current('ledgerApproval.signingCouldNotStart')
         )
         dispatch({ type: 'approve-cancelled' })
         return
@@ -118,15 +124,16 @@ export function LedgerDappApproval({
           window.close()
           return
         }
-        setInlineError('Ledger signing was cancelled. Review this action again.')
+        setInlineError(tRef.current('ledgerApproval.signingCancelled'))
         dispatch({ type: 'approve-cancelled' })
       }
     }
     chrome.runtime.onMessage.addListener(listener)
-    void readDevice(false).then(result => {
+    void (async () => {
+      const result = await readDevice(false)
       if (!result || lifetime.current.signal.aborted) return
       dispatch({ type: 'read', cause: 'mount', read: result.read })
-    })
+    })()
     const poll = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return
       const phase = stateRef.current.phase
@@ -137,19 +144,29 @@ export function LedgerDappApproval({
         dispatch({ type: 'read', cause: 'poll', read: result.read })
       })
     }, POLL_MS)
-    const hid = (navigator as Navigator & { hid?: EventTarget }).hid
-    const onConnect = () => {
-      if (stateRef.current.phase !== 'connect') return
-      dispatch({ type: 'hid-connect' })
+    const followUsbRead = () => {
+      if (stateRef.current.phase === 'signing' || stateRef.current.phase === 'rechecking') return
       void readDevice(false).then(result => {
         if (!result || lifetime.current.signal.aborted) return
+        if (stateRef.current.phase === 'signing' || stateRef.current.phase === 'rechecking') return
         dispatch({ type: 'read', cause: 'post-plug', read: result.read })
       })
+    }
+    const hid = (navigator as Navigator & { hid?: EventTarget }).hid
+    const onConnect = () => {
+      // The read selects the sheet. hid-connect would clear it before the probe returns.
+      followUsbRead()
     }
     const onDisconnect = () => {
       lifetime.current.abort()
       lifetime.current = new AbortController()
-      dispatch({ type: 'hid-disconnect' })
+      if (stateRef.current.phase === 'signing') {
+        // Aborting the sign returns no outcome. This event opens the connect sheet
+        // in place of the review footer.
+        dispatch({ type: 'hid-disconnect' })
+        return
+      }
+      followUsbRead()
     }
     hid?.addEventListener('connect', onConnect)
     hid?.addEventListener('disconnect', onDisconnect)
@@ -180,16 +197,13 @@ export function LedgerDappApproval({
       const api = await deviceApi()
       if (options?.skipWhenBusy && (await api.ledgerApprovalSessionBusy())) return null
       const result = await api.probeLedgerApprovalDevice({
-        transport: transportRef.current,
+        transport: APPROVAL_TRANSPORT,
         expectedApp,
         signal,
         requestChooser
       })
       if (signal.aborted) return null
       if (result.device) deviceRef.current = result.device
-      if (result.read.status !== 'disconnected' && result.read.status !== 'needs-permission') {
-        useSettingsStore.getState().setLedgerSigningTransport(walletId, transportRef.current)
-      }
       return result
     } catch {
       return signal.aborted ? null : { read: { status: 'disconnected' } }
@@ -204,7 +218,7 @@ export function LedgerDappApproval({
     try {
       const result = await api.signLedgerApprovalPayload({
         requestId: signingRequest,
-        transport: transportRef.current,
+        transport: APPROVAL_TRANSPORT,
         device: deviceRef.current,
         expectedApp,
         signal
@@ -217,6 +231,7 @@ export function LedgerDappApproval({
       const client = await import('@/popup/services/ledger-signing-client')
       const view = await client.loadLedgerSigningView({ requestId: signingRequest })
       await client.submitLedgerSigningView(view, result.response)
+      useSettingsStore.getState().setLedgerSigningTransport(walletId, APPROVAL_TRANSPORT)
       window.close()
     } catch (error) {
       if (signal.aborted) return
@@ -268,10 +283,16 @@ export function LedgerDappApproval({
 
   async function continueConnect(): Promise<void> {
     const current = stateRef.current
-    const needsChooser = current.phase === 'connect' && current.read.status === 'needs-permission'
+    const needsPermission =
+      current.phase === 'connect' && current.read.status === 'needs-permission'
     setSheetBusy(true)
     try {
-      const result = await readDevice(needsChooser)
+      const result = await readDevice(
+        ledgerApprovalChooserRequested({
+          phase: current.phase,
+          needsPermission
+        })
+      )
       if (!result) return
       dispatch({ type: 'read', cause: 'continue', read: result.read })
     } finally {
@@ -302,33 +323,76 @@ export function LedgerDappApproval({
     try {
       const api = await deviceApi()
       const read = await api.openLedgerApprovalApp({
-        transport: transportRef.current,
+        transport: APPROVAL_TRANSPORT,
         device: deviceRef.current,
         expectedApp,
         signal: lifetime.current.signal
       })
-      if (read.status === 'ready') {
-        useSettingsStore.getState().setLedgerSigningTransport(walletId, transportRef.current)
-      }
       dispatch({ type: 'read', cause: 'retry', read })
     } finally {
       setSheetBusy(false)
     }
   }
 
-  async function startOver(): Promise<void> {
-    const { openHardwareConnectTab } = await import('@/lib/hardware-tab')
-    openHardwareConnectTab('ledger', { walletId, accountId })
-    const signingRequest = signingRequestId.current
-    if (approvalSent.current && signingRequest) {
-      closing.current = true
-      await chrome.runtime
-        .sendMessage({ type: 'CANCEL_LEDGER_SIGNING_REQUEST', requestId: signingRequest })
-        .catch(() => {})
-      window.close()
-      return
+  async function handoffToSignTab(): Promise<void> {
+    if (handoffFlight.current) return
+    handoffFlight.current = true
+    setSheetBusy(true)
+    try {
+      const decision = ledgerApprovalHandoff({
+        approved: approvalSent.current,
+        requestId: signingRequestId.current
+      })
+      if (decision.kind === 'pending') {
+        setInlineError(tRef.current('ledgerApproval.signingCouldNotStart'))
+        return
+      }
+      if (decision.kind === 'external') {
+        // handleDecision closes the window when the external approval succeeds.
+        let failure: string | null = null
+        const accepted = await onApproveExternalRef.current(message => {
+          failure = message
+        })
+        if (!accepted && failure) setInlineError(failure)
+        else if (!accepted) setInlineError(tRef.current('ledgerApproval.signingCouldNotStart'))
+        return
+      }
+      lifetime.current.abort()
+      try {
+        const response: unknown = await chrome.runtime.sendMessage({
+          type: 'OPEN_LEDGER_SIGNING_TAB',
+          requestId: decision.requestId
+        })
+        const reported =
+          response && typeof response === 'object' ? Reflect.get(response, 'error') : undefined
+        const accepted =
+          !!response &&
+          typeof response === 'object' &&
+          !reported &&
+          Reflect.get(response, 'result') != null
+        if (!accepted) {
+          // Later probes need a live signal after the failed handoff stays on this sheet.
+          lifetime.current = new AbortController()
+          setInlineError(
+            typeof reported === 'string' && reported.trim()
+              ? reported
+              : tRef.current('ledgerApproval.signingCouldNotStart')
+          )
+          return
+        }
+        window.close()
+      } catch (error) {
+        lifetime.current = new AbortController()
+        setInlineError(
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : tRef.current('ledgerApproval.signingCouldNotStart')
+        )
+      }
+    } finally {
+      handoffFlight.current = false
+      setSheetBusy(false)
     }
-    await onRejectRef.current()
   }
 
   async function reject(): Promise<void> {
@@ -344,16 +408,17 @@ export function LedgerDappApproval({
     await onRejectRef.current()
   }
 
-  const notice = inlineError ? (
-    <>
-      {review.notice}
-      <p className="text-sm text-destructive" role="alert">
-        {inlineError}
-      </p>
-    </>
-  ) : (
-    review.notice
-  )
+  const notice =
+    inlineError && state.sheet === null ? (
+      <>
+        {review.notice}
+        <p className="text-sm text-destructive" role="alert">
+          {inlineError}
+        </p>
+      </>
+    ) : (
+      review.notice
+    )
 
   return (
     <>
@@ -361,24 +426,25 @@ export function LedgerDappApproval({
         {...review}
         notice={notice}
         isSubmitting={false}
-        confirmLabel={presentation.primary === 'connect' ? 'Connect Ledger' : undefined}
+        confirmLabel={
+          presentation.primary === 'connect' ? t('ledgerApproval.connectLedger') : undefined
+        }
         confirmLoading={presentation.loading}
-        footerNote={presentation.signing ? 'Review and confirm on your Ledger' : undefined}
+        footerNote={presentation.signing ? t('ledgerApproval.reviewOnDevice') : undefined}
         onConfirm={() => void onPrimary()}
         onReject={() => void reject()}
       />
       <LedgerApprovalSheet
         state={state}
         expectedApp={expectedApp}
-        transport={transport}
         busy={sheetBusy}
         onContinue={() => void continueConnect()}
         onRetry={() => void retryConnection()}
         onSignAgain={() => void signAgain()}
         onOpenApp={() => void openExpectedApp()}
-        onStartOver={() => void startOver()}
+        onHandoff={() => void handoffToSignTab()}
         onReject={() => void reject()}
-        onToggleTransport={() => setTransport(current => (current === 'usb' ? 'bluetooth' : 'usb'))}
+        error={inlineError}
       />
     </>
   )
@@ -387,43 +453,74 @@ export function LedgerDappApproval({
 function LedgerApprovalSheet({
   state,
   expectedApp,
-  transport,
   busy,
   onContinue,
   onRetry,
   onSignAgain,
   onOpenApp,
-  onStartOver,
+  onHandoff,
   onReject,
-  onToggleTransport
+  error
 }: {
   readonly state: LedgerApprovalState
   readonly expectedApp: string
-  readonly transport: LedgerTransport
   readonly busy: boolean
   readonly onContinue: () => void
   readonly onRetry: () => void
   readonly onSignAgain: () => void
   readonly onOpenApp: () => void
-  readonly onStartOver: () => void
+  readonly onHandoff: () => void
   readonly onReject: () => void
-  readonly onToggleTransport: () => void
+  readonly error: string | null
 }) {
+  const { t } = useTranslation()
   const sheet = state.sheet
   if (!sheet) return null
-  const copy = sheetCopy(state, expectedApp, transport)
   const primary =
     sheet === 'connect'
-      ? { label: 'Continue', action: onContinue }
+      ? { label: t('ledgerApproval.continue'), action: onContinue }
       : sheet === 'blind-signing'
-        ? { label: 'Reconnect and try again', action: onSignAgain }
+        ? { label: t('ledgerApproval.reconnect'), action: onSignAgain }
         : sheet === 'locked'
-          ? { label: 'Reconnect and try again', action: onRetry }
-          : blockedPrimary(state.phase === 'blocked' ? state.block : null, expectedApp, {
+          ? { label: t('ledgerApproval.reconnect'), action: onRetry }
+          : blockedPrimary(state.phase === 'blocked' ? state.block : null, expectedApp, t, {
               onOpenApp,
-              onStartOver,
+              onHandoff,
               onRetry
             })
+  let title: string
+  let description: ReactNode
+  if (sheet === 'connect') {
+    const connectCopy = ledgerConnectSheetCopy()
+    title = t(connectCopy.title)
+    description = (
+      <DialogDescription asChild>
+        <div className="flex flex-col gap-2">
+          <p>{t(connectCopy.intro)}</p>
+          <ul className="list-disc space-y-2 pl-5">
+            {connectCopy.tips.map(tip => (
+              <li key={tip}>{t(tip)}</li>
+            ))}
+            <li>
+              <Button
+                type="button"
+                variant="link"
+                className="h-auto px-0"
+                onClick={onHandoff}
+                disabled={busy}
+              >
+                {t(connectCopy.handoff)}
+              </Button>
+            </li>
+          </ul>
+        </div>
+      </DialogDescription>
+    )
+  } else {
+    const copy = sheetCopy(state, expectedApp, t)
+    title = copy.title
+    description = <DialogDescription>{copy.body}</DialogDescription>
+  }
   return (
     <Dialog open onOpenChange={() => {}}>
       <DialogContent
@@ -433,24 +530,19 @@ function LedgerApprovalSheet({
         onPointerDownOutside={event => event.preventDefault()}
         onInteractOutside={event => event.preventDefault()}
       >
-        <DialogTitle>{copy.title}</DialogTitle>
-        <DialogDescription>{copy.body}</DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        {description}
+        {error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
         <div className="flex flex-col gap-2">
-          {sheet === 'connect' ? (
-            <>
-              <Button variant="link" onClick={onStartOver} disabled={busy}>
-                Start over
-              </Button>
-              <Button variant="link" onClick={onToggleTransport} disabled={busy}>
-                {transport === 'usb' ? 'Use Bluetooth instead' : 'Use USB instead'}
-              </Button>
-            </>
-          ) : null}
           <Button onClick={primary.action} isLoading={busy}>
             {primary.label}
           </Button>
           <Button variant="ghost" onClick={onReject}>
-            Reject
+            {t('ledgerApproval.reject')}
           </Button>
         </div>
       </DialogContent>
@@ -461,73 +553,65 @@ function LedgerApprovalSheet({
 function sheetCopy(
   state: LedgerApprovalState,
   expectedApp: string,
-  transport: LedgerTransport
+  t: Translator
 ): { readonly title: string; readonly body: string } {
-  if (state.sheet === 'connect') {
-    return {
-      title: 'Connect your Ledger',
-      body:
-        transport === 'bluetooth'
-          ? 'Turn your Ledger on and keep it nearby. Restart it if it does not appear.'
-          : 'Use the cable, try another USB port, or restart the device.'
-    }
-  }
   if (state.sheet === 'locked') {
     return {
-      title: 'Unlock your Ledger',
-      body: 'Unlock your Ledger with its PIN, then try again.'
+      title: t('ledgerApproval.unlockTitle'),
+      body: t('ledgerApproval.unlockBody')
     }
   }
   if (state.sheet === 'blind-signing') {
     return {
-      title: 'Turn on blind signing',
-      body: `The ${expectedApp} app is open. Turn on blind signing in that app's settings.`
+      title: t('ledgerApproval.blindTitle'),
+      body: t('ledgerApproval.blindBody', { app: expectedApp })
     }
   }
-  return blockedCopy(state.phase === 'blocked' ? state.block : null, expectedApp)
+  return blockedCopy(state.phase === 'blocked' ? state.block : null, expectedApp, t)
 }
 
 function blockedCopy(
   block: LedgerApprovalBlock | null,
-  expectedApp: string
+  expectedApp: string,
+  t: Translator
 ): { readonly title: string; readonly body: string } {
   switch (block?.kind) {
     case 'wrong-app':
       return {
-        title: `Open the ${block.expectedApp} app`,
-        body: `Open the ${block.expectedApp} app on your Ledger.`
+        title: t('ledgerApproval.openAppTitle', { app: block.expectedApp }),
+        body: t('ledgerApproval.openAppBody', { app: block.expectedApp })
       }
     case 'app-missing':
       return {
-        title: `Install the ${block.expectedApp} app`,
-        body: `The ${block.expectedApp} app is not installed. Install it in Ledger Wallet.`
+        title: t('ledgerApproval.installTitle', { app: block.expectedApp }),
+        body: t('ledgerApproval.installBody', { app: block.expectedApp })
       }
     case 'busy':
       return {
-        title: 'Ledger is busy',
-        body: 'Quit Ledger Wallet on this computer, then try again.'
+        title: t('ledgerApproval.busyTitle'),
+        body: t('ledgerApproval.busyBody')
       }
     case 'multiple-devices':
       return {
-        title: 'One Ledger at a time',
-        body: 'Leave one Ledger connected, then try again.'
+        title: t('ledgerApproval.multipleTitle'),
+        body: t('ledgerApproval.multipleBody')
       }
     case 'account-mismatch':
       return {
-        title: 'Wrong Ledger account',
-        body: 'This Ledger is not the account being approved.'
+        title: t('ledgerApproval.mismatchTitle'),
+        body: t('ledgerApproval.mismatchBody')
       }
     case 'invalid-data':
       return {
-        title: 'Ledger rejected the data',
-        body: 'The data was rejected, or the Ethereum app needs an update.'
+        title: t('ledgerApproval.invalidDataTitle'),
+        body: t('ledgerApproval.invalidDataBody')
       }
     case 'failed':
-      return { title: 'Ledger signing failed', body: block.message }
+      return { title: t('ledgerApproval.failedTitle'), body: block.message }
     default:
       return {
-        title: 'Ledger needs attention',
-        body: `Open the ${expectedApp} app on your Ledger.`
+        title: t('ledgerApproval.attentionTitle'),
+        body: t('ledgerApproval.attentionBody', { app: expectedApp })
       }
   }
 }
@@ -535,17 +619,21 @@ function blockedCopy(
 function blockedPrimary(
   block: LedgerApprovalBlock | null,
   expectedApp: string,
+  t: Translator,
   actions: {
     readonly onOpenApp: () => void
-    readonly onStartOver: () => void
+    readonly onHandoff: () => void
     readonly onRetry: () => void
   }
 ): { readonly label: string; readonly action: () => void } {
   if (block?.kind === 'wrong-app') {
-    return { label: `Open the ${block.expectedApp || expectedApp} app`, action: actions.onOpenApp }
+    return {
+      label: t('ledgerApproval.openAppAction', { app: block.expectedApp || expectedApp }),
+      action: actions.onOpenApp
+    }
   }
   if (block?.kind === 'app-missing' || block?.kind === 'account-mismatch') {
-    return { label: 'Start over', action: actions.onStartOver }
+    return { label: t('ledgerApproval.signWithLedger'), action: actions.onHandoff }
   }
-  return { label: 'Reconnect and try again', action: actions.onRetry }
+  return { label: t('ledgerApproval.reconnect'), action: actions.onRetry }
 }

@@ -91,6 +91,49 @@ export function ledgerApprovalAppName(schema: string, network: 'mainnet' | 'test
   return 'Ethereum'
 }
 
+export type LedgerApprovalHandoff =
+  | { readonly kind: 'external' }
+  | { readonly kind: 'retarget'; readonly requestId: string }
+  | { readonly kind: 'pending' }
+
+export function ledgerApprovalHandoff(input: {
+  readonly approved: boolean
+  readonly requestId: string | null
+}): LedgerApprovalHandoff {
+  if (!input.approved) return { kind: 'external' }
+  if (input.requestId) return { kind: 'retarget', requestId: input.requestId }
+  return { kind: 'pending' }
+}
+
+export function ledgerConnectSheetCopy(): {
+  readonly title: 'ledgerApproval.connectTitle'
+  readonly intro: 'ledgerApproval.connectIntro'
+  readonly tips: readonly [
+    'ledgerApproval.connectUsb',
+    'ledgerApproval.connectRetryCable',
+    'ledgerApproval.connectRestart'
+  ]
+  readonly handoff: 'ledgerApproval.cantConnect'
+} {
+  return {
+    title: 'ledgerApproval.connectTitle',
+    intro: 'ledgerApproval.connectIntro',
+    tips: [
+      'ledgerApproval.connectUsb',
+      'ledgerApproval.connectRetryCable',
+      'ledgerApproval.connectRestart'
+    ],
+    handoff: 'ledgerApproval.cantConnect'
+  }
+}
+
+export function ledgerApprovalChooserRequested(input: {
+  readonly phase: LedgerApprovalState['phase']
+  readonly needsPermission: boolean
+}): boolean {
+  return input.phase === 'connect' && input.needsPermission
+}
+
 export function initialLedgerApprovalState(): LedgerApprovalState {
   return { phase: 'idle', read: { status: 'disconnected' }, sheet: null }
 }
@@ -234,16 +277,24 @@ function applySignOutcome(outcome: LedgerSignOutcome): LedgerApprovalState {
   }
 }
 
-function stickySheet(state: LedgerApprovalState): boolean {
-  return (
-    state.phase === 'locked' ||
-    state.phase === 'blind-signing' ||
-    state.phase === 'blocked' ||
-    state.phase === 'connect' ||
+// A sign can report busy, the wrong app, or a missing app. Those results are
+// device sheets, and the next USB read replaces them.
+const SIGN_OUTCOME_BLOCKS: ReadonlySet<LedgerApprovalBlock['kind']> = new Set([
+  'account-mismatch',
+  'invalid-data',
+  'failed'
+])
+
+function usbReadReplaces(state: LedgerApprovalState): boolean {
+  if (
     state.phase === 'signing' ||
     state.phase === 'rechecking' ||
-    state.phase === 'post-plug'
-  )
+    state.phase === 'blind-signing'
+  ) {
+    return false
+  }
+  if (state.phase === 'blocked') return !SIGN_OUTCOME_BLOCKS.has(state.block.kind)
+  return true
 }
 
 export function reduceLedgerApproval(
@@ -279,18 +330,9 @@ export function reduceLedgerApproval(
       }
       return state
     case 'read':
-      if (event.cause === 'mount' || event.cause === 'poll') {
-        if (stickySheet(state)) return state
-        if (event.read.status === 'ready') return { phase: 'ready', sheet: null }
-        return { phase: 'idle', read: event.read, sheet: null }
-      }
-      if (event.cause === 'post-plug') {
-        if (event.read.status === 'locked') return { phase: 'locked', sheet: 'locked' }
-        if (event.read.status === 'ready') return { phase: 'ready', sheet: null }
-        if (event.read.status === 'disconnected' || event.read.status === 'needs-permission') {
-          return { phase: 'connect', read: event.read, sheet: 'connect' }
-        }
-        return { phase: 'idle', read: event.read, sheet: null }
+      if (event.cause === 'mount' || event.cause === 'poll' || event.cause === 'post-plug') {
+        if (!usbReadReplaces(state)) return state
+        return settleRead(event.read)
       }
       if (event.cause === 'confirm') {
         if (state.phase !== 'rechecking') return state

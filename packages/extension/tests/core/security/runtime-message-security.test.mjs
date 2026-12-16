@@ -2337,4 +2337,40 @@ test.describe('Runtime message security', () => {
       })
     ).toThrow(/schema/i)
   })
+
+  test('admits an approval-page request to open the Ledger sign tab', () => {
+    const message = { type: 'OPEN_LEDGER_SIGNING_TAB', requestId: 'request-1' }
+    const approvalSender = {
+      id: extensionId,
+      origin: `chrome-extension://${extensionId}`,
+      url: `chrome-extension://${extensionId}/index.html`,
+      frameId: 0,
+      tab: {
+        id: 4,
+        windowId: 8,
+        url: `chrome-extension://${extensionId}/index.html#/approval?requestId=approval-1`
+      }
+    }
+    const signSender = {
+      ...approvalSender,
+      tab: {
+        ...approvalSender.tab,
+        url: `chrome-extension://${extensionId}/index.html#/hardware/ledger-sign?requestId=request-1`
+      }
+    }
+    expect(parseTrustedExtensionRuntimeMessage(message)).toEqual(message)
+    expect(() => parseTrustedExtensionRuntimeMessage({ type: 'OPEN_LEDGER_SIGNING_TAB' })).toThrow(
+      /schema/i
+    )
+    expect(() => parseTrustedExtensionRuntimeMessage({ ...message, tabId: 4 })).toThrow(/schema/i)
+    expect(() => parseTrustedExtensionRuntimeMessage({ ...message, requestId: '' })).toThrow(
+      /schema/i
+    )
+    expect(isTrustedRuntimeMessageSender(message.type, approvalSender, extensionId)).toBe(true)
+    expect(isOwnExtensionRouteSender(approvalSender, extensionId, '/approval')).toBe(true)
+    expect(isOwnExtensionRouteSender(signSender, extensionId, '/approval')).toBe(false)
+    expect(isOwnExtensionRouteSender(approvalSender, extensionId, '/hardware/ledger-sign')).toBe(
+      false
+    )
+  })
 })

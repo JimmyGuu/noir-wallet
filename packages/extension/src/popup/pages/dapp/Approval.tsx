@@ -725,7 +725,10 @@ export function Approval() {
   const handleDecision = async (
     approved: boolean,
     viewingKeyAcknowledged = false,
-    options?: { readonly ledgerInline?: boolean }
+    options?: {
+      readonly ledgerInline?: boolean
+      readonly onFailure?: (message: string) => void
+    }
   ): Promise<boolean> => {
     setCanRetryLoad(false)
     if (approved && !requestLoaded) return false
@@ -881,7 +884,9 @@ export function Approval() {
         toast.error(classifyError(err).userMessage)
       } else {
         console.error('Failed to send decision:', err)
-        setError(classifyError(err).userMessage)
+        const message = classifyError(err).userMessage
+        if (options?.onFailure) options.onFailure(message)
+        else setError(message)
       }
     }
     setIsLoading(false)
@@ -1600,11 +1605,11 @@ export function Approval() {
           <LedgerDappApproval
             review={review.props}
             walletId={account.walletId}
-            accountId={account.accountId}
             network={currentNetwork === 'testnet' ? 'testnet' : 'mainnet'}
             requestId={requestId}
             onSigningChange={setLedgerSigning}
             onApprove={() => handleDecision(true, false, { ledgerInline: true })}
+            onApproveExternal={onFailure => handleDecision(true, false, { onFailure })}
             onReject={() => handleDecision(false)}
           />
         </Suspense>
