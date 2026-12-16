@@ -3,8 +3,9 @@ import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-set
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import {
   decodeNearContractId,
-  isNearFungibleContractId,
-  NEAR_MAINNET_CHAIN_ID
+  isNearBridgeFungibleContract,
+  NEAR_MAINNET_CHAIN_ID,
+  nearOperationProtocolAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import type { UserEvmAssetCandidate, UserEvmAssetRecord } from '@/core/chains/user-assets'
 import type { AssetDisplayMetadata } from '@/core/chains/domain'
@@ -145,6 +146,7 @@ export function toWalletNearQuoteToken(input: {
   readonly chainId: string
   readonly reference: string
   readonly metadata: AssetDisplayMetadata
+  readonly catalogProtocolAssetId?: string | null
 }): RheaSwapToken | null {
   const chain = RHEA_SWAP_CHAIN_CATALOG.find(
     candidate => candidate.walletFamily === 'near' && candidate.apiChainId === 'near'
@@ -165,9 +167,14 @@ export function toWalletNearQuoteToken(input: {
   } catch {
     return null
   }
-  if (!isNearFungibleContractId(contractId)) return null
+  const protocolAssetId = nearOperationProtocolAssetId({
+    contractId,
+    catalogProtocolAssetId: input.catalogProtocolAssetId
+  })
+  if (!protocolAssetId) return null
+  const bridge = isNearBridgeFungibleContract(contractId)
   return Object.freeze({
-    assetId: `nep141:${contractId}`,
+    assetId: protocolAssetId,
     blockchain: chain.blockchain,
     contractAddress: contractId,
     decimals: input.metadata.decimals,
@@ -177,7 +184,7 @@ export function toWalletNearQuoteToken(input: {
     symbol: input.metadata.symbol,
     rheaChainId: chain.apiChainId,
     tokenListChainId: chain.tokenListChainId,
-    rheaAddress: contractId,
+    rheaAddress: bridge ? protocolAssetId : contractId,
     isNative: false,
     sources: Object.freeze([])
   })

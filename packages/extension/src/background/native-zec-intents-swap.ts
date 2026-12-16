@@ -4,7 +4,7 @@ import { getZcashChainId, parseAssetId, parseChainId } from '@/core/chains/regis
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import { parseNearAccountId } from '@/core/chains/near'
-import { nearConfidentialPortfolioAssetId } from '@/core/chains/near/near-portfolio-assets'
+import { nearOperationWalletAssetId } from '@/core/chains/near/near-portfolio-assets'
 import { parseSolanaPublicKey } from '@/core/chains/solana'
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
@@ -661,8 +661,7 @@ export class NativeZecIntentsSwapCoordinator {
         input.network === 'mainnet' &&
         blockchain === 'near' &&
         readEnabledChainFeatureFlags().includes(NEAR_CHAIN_FEATURE_FLAG) &&
-        nearConfidentialPortfolioAssetId(input.destination.protocolAssetId) ===
-          input.destination.assetId
+        nearOperationWalletAssetId(input.destination.protocolAssetId) === input.destination.assetId
       if (
         !token ||
         isDeprecatedIntentsToken(token) ||

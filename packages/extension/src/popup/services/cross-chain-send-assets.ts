@@ -7,10 +7,13 @@ import {
 import { parseSolanaPublicKey } from '@/core/chains/solana'
 import { parseNearAccountId } from '@/core/chains/near'
 import {
+  isNearBridgeFungibleContract,
   isNearFungibleContractId,
   NEAR_MAINNET_CHAIN_ID,
   NEAR_MAINNET_NATIVE_ASSET_ID,
-  nearFungibleAssetId
+  nearFungibleAssetId,
+  nearOperationProtocolAssetId,
+  parseNearChainBridgeProtocolAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import {
   resolveEvmFeatureRuntimePolicy,
@@ -215,7 +218,23 @@ export function getCrossChainSendTokenGroup(token: RheaSwapToken): CrossChainSen
 export function getCrossChainSendWalletAssetId(token: RheaSwapToken): string | null {
   if (token.rheaChainId === 'near') {
     if (token.isNative) return NEAR_MAINNET_NATIVE_ASSET_ID
+    const bridgeProtocolAssetId = [token.assetId, token.rheaAddress].find(
+      candidate => parseNearChainBridgeProtocolAssetId(candidate) !== null
+    )
+    const bridgeContract = bridgeProtocolAssetId
+      ? parseNearChainBridgeProtocolAssetId(bridgeProtocolAssetId)
+      : null
+    if (
+      bridgeContract &&
+      nearOperationProtocolAssetId({
+        contractId: bridgeContract,
+        catalogProtocolAssetId: bridgeProtocolAssetId
+      }) === bridgeProtocolAssetId
+    ) {
+      return nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, bridgeContract)
+    }
     const contractId = token.contractAddress ?? token.rheaAddress
+    if (isNearBridgeFungibleContract(contractId)) return null
     return isNearFungibleContractId(contractId)
       ? nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, contractId)
       : null

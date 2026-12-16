@@ -30,7 +30,9 @@ import {
   NEAR_MAINNET_CHAIN_ID,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
-  nearFungibleAssetId
+  nearFungibleAssetId,
+  nearOperationProtocolAssetId,
+  parseNearChainBridgeProtocolAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import { createInitialProductChainRegistry, getZcashChainId } from '@/core/chains/registry'
 import {
@@ -509,15 +511,32 @@ function getNearPrivateWithdrawAsset(token: AssetRef) {
     })
     return group ? { group, namespace: 'slip44' as const, id: NEAR_MAINNET_NATIVE_ASSET_ID } : null
   }
-  if (!isNearFungibleContractId(address)) return null
+  const bridgeContract = parseNearChainBridgeProtocolAssetId(address)
+  const contractId = bridgeContract ?? address
+  if (bridgeContract) {
+    if (
+      nearOperationProtocolAssetId({
+        contractId: bridgeContract,
+        catalogProtocolAssetId: address
+      }) !== address
+    ) {
+      return null
+    }
+  } else if (!isNearFungibleContractId(contractId)) {
+    return null
+  }
   const asset = {
     chainId: NEAR_MAINNET_CHAIN_ID,
     namespace: 'nep141' as const,
-    reference: address
+    reference: contractId
   }
   const group = getPrivateCrossChainTransferAssetGroup(asset)
   return group
-    ? { group, namespace: asset.namespace, id: nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, address) }
+    ? {
+        group,
+        namespace: asset.namespace,
+        id: nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, contractId)
+      }
     : null
 }
 

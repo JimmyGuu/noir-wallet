@@ -1,5 +1,8 @@
 import { parseNearAccountId } from './identifiers'
-import { isNearFungibleContractId } from './near-portfolio-assets'
+import {
+  nearOperationProtocolAssetId,
+  parseNearChainBridgeProtocolAssetId
+} from './near-portfolio-assets'
 
 const MAXIMUM_U128 = 340_282_366_920_938_463_463_374_607_431_768_211_455n
 const MAXIMUM_MEMO_LENGTH = 2_048
@@ -178,9 +181,26 @@ export function buildNearIntentsDepositActions(
 
 export interface BuildNearConfidentialFungibleDepositActionsInput {
   readonly contractId: string
+  /** Quote origin. Omitted origins use `nep141:{contract}`, which rejects bridge contracts. */
+  readonly originAssetId?: string
   readonly depositAddress: string
   readonly amountRaw: bigint
   readonly recipientRegistered: boolean
+}
+
+/** Contract a NEAR fungible deposit may transfer for this quote origin. Bare omft ids return null. */
+export function nearConfidentialDepositContractId(protocolAssetId: string): string | null {
+  const bridgeContract = parseNearChainBridgeProtocolAssetId(protocolAssetId)
+  const contractId =
+    bridgeContract ??
+    (protocolAssetId.startsWith('nep141:') ? protocolAssetId.slice('nep141:'.length) : null)
+  if (!contractId) return null
+  return nearOperationProtocolAssetId({
+    contractId,
+    catalogProtocolAssetId: protocolAssetId
+  }) === protocolAssetId
+    ? contractId
+    : null
 }
 
 export interface NearConfidentialFungibleDepositPlan {
@@ -196,7 +216,11 @@ export function buildNearConfidentialFungibleDepositActions(
   input: BuildNearConfidentialFungibleDepositActionsInput
 ): NearConfidentialFungibleDepositPlan {
   const contractId = parseNearAccountId(input.contractId, 'NEAR fungible token contract ID')
-  if (contractId === WRAP_NEAR_CONTRACT_ID || !isNearFungibleContractId(contractId)) {
+  const originAssetId = input.originAssetId ?? `nep141:${contractId}`
+  if (
+    contractId === WRAP_NEAR_CONTRACT_ID ||
+    nearConfidentialDepositContractId(originAssetId) !== contractId
+  ) {
     throw new Error('NEAR confidential fungible deposit requires a NEAR fungible token')
   }
   const depositAddress = parseNearAccountId(input.depositAddress, 'NEAR fungible deposit address')

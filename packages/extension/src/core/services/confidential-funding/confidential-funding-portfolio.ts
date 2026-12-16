@@ -7,7 +7,8 @@ import type { AssetRegistry, AssetRegistryEntry } from '@/core/chains/registry'
 import { getZcashChainId } from '@/core/chains/registry'
 import {
   NEAR_WRAPPED_PROTOCOL_ASSET_ID,
-  nearConfidentialPortfolioAssetId
+  nearConfidentialPortfolioAssetId,
+  nearOperationWalletAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import type { SwapToken } from '@/core/services/intents-api'
 import { isDeprecatedIntentsToken } from '@/core/services/intents-evm-assets'
@@ -69,7 +70,7 @@ function withNearConfidentialMappings(
   const extra: ConfidentialPortfolioAssetMapping[] = []
   for (const protocolAssetId of protocolAssetIds) {
     if (usedProtocolIds.has(protocolAssetId)) continue
-    const assetId = nearConfidentialPortfolioAssetId(protocolAssetId)
+    const assetId = nearOperationWalletAssetId(protocolAssetId)
     if (!assetId || usedAssetIds.has(assetId) || !hasAsset(assetId)) continue
     usedProtocolIds.add(protocolAssetId)
     usedAssetIds.add(assetId)

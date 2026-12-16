@@ -141,6 +141,7 @@ import {
   getShieldTransferChainIds,
   hasShieldTransferStarted,
   isClusterTransferRoute,
+  isNearIncognitoCatalogAsset,
   isUnsignedShieldTerminal,
   isShieldTransferRoute,
   listNearShieldPickerAssets,
@@ -1016,7 +1017,9 @@ function DepositWithdrawForm({
       const near =
         chain?.chain.family === 'near' &&
         nearMoveChainIds.includes(chain.chain.id) &&
-        chain.chain.capabilities.transaction.status === 'available'
+        chain.chain.capabilities.transaction.status === 'available' &&
+        catalogReady &&
+        isNearIncognitoCatalogAsset(asset, managedAssets, catalogTokens, currentNetwork)
       return evm || near ? [{ asset, chain }] : []
     })
     const fallbackAssets =
@@ -1047,7 +1050,10 @@ function DepositWithdrawForm({
     shieldEntry,
     intent,
     fixedDirection,
-    currentNetwork
+    currentNetwork,
+    catalogReady,
+    managedAssets,
+    catalogTokens
   ])
   const defaultAssetId = useMemo(
     () =>
@@ -1310,12 +1316,23 @@ function DepositWithdrawForm({
   const requestedAssetKnown =
     portfolio?.assets.some(asset => asset.asset.id === selectedAssetId) ||
     portfolio?.confidential?.assets.some(asset => asset.assetId === selectedAssetId)
+  const requestedNearMoveUnsupported = Boolean(
+    catalogReady &&
+    selectedAssetId &&
+    portfolio?.assets.some(
+      asset =>
+        asset.asset.id === selectedAssetId &&
+        asset.asset.chainId.startsWith('near:') &&
+        !isNearIncognitoCatalogAsset(asset, managedAssets, catalogTokens, currentNetwork)
+    )
+  )
   const requestedAssetUnavailable = Boolean(
     portfolioSettled &&
     portfolio &&
     activeAccount &&
     selectedAssetId &&
-    (!requestedChain ||
+    (requestedNearMoveUnsupported ||
+      !requestedChain ||
       (requestedChain.status === 'ready' &&
         (!moveChainIds.includes(requestedChain.chain.id) ||
           requestedChain.chain.capabilities.transaction.status !== 'available' ||
@@ -1639,10 +1656,19 @@ function DepositWithdrawForm({
             assets,
             catalogAssets: shieldAssets,
             eligibleChainIds: privateTransferChainIds,
-            chains: privateTransferChains
+            chains: privateTransferChains,
+            catalogProtocolAssetIds: catalogTokens.map(token => token.assetId)
           })
         : [],
-    [supportedPair, selected, assets, shieldAssets, privateTransferChainIds, privateTransferChains]
+    [
+      supportedPair,
+      selected,
+      assets,
+      shieldAssets,
+      privateTransferChainIds,
+      privateTransferChains,
+      catalogTokens
+    ]
   )
   const privateTransferDestination = supportedPair
     ? destinationAssetId
@@ -1838,7 +1864,11 @@ function DepositWithdrawForm({
       toWalletEvmQuoteToken(selected.asset)) ||
     (nearPublicPrivate &&
       selected &&
-      nearDirectQuoteAsset(selected.asset.asset) &&
+      managedAsset &&
+      nearDirectQuoteAsset({
+        ...selected.asset.asset,
+        catalogProtocolAssetId: managedAsset?.protocolAssetId
+      }) &&
       (!crossChainPrivateTransfer ||
         (privateTransferDestination &&
           privateTransferDestination.chain.chain.id !== selected.chain.chain.id &&
@@ -2274,7 +2304,8 @@ function DepositWithdrawForm({
             recipient: nearMove.recipient,
             peaAccountId: nearMove.peaAccountId,
             amount: currentAmount,
-            maximum: maxSelected
+            maximum: maxSelected,
+            catalogProtocolAssetId: managedAsset?.protocolAssetId
           }),
           { state: { activityDomain } }
         )
@@ -2289,13 +2320,15 @@ function DepositWithdrawForm({
               sourceAssetId: selected.asset.asset.id,
               destinationAssetId: nearDepositDestination.asset.asset.id,
               amount: currentAmount,
-              maximum: maxSelected
+              maximum: maxSelected,
+              catalogProtocolAssetId: managedAsset?.protocolAssetId
             })
           : buildPrivateDepositReviewPath({
               sourceAssetId: selected.asset.asset.id,
               destinationAssetId: privateTransferDestination!.asset.asset.id,
               amount: currentAmount,
-              maximum: maxSelected
+              maximum: maxSelected,
+              catalogProtocolAssetId: managedAsset?.protocolAssetId
             })
         : crossChainPrivateTransfer
           ? buildCrossChainPrivateWithdrawReviewPath({

@@ -6,7 +6,7 @@ import {
 } from '@/core/chains/near'
 import {
   decodeNearContractId,
-  isNearFungibleContractId,
+  isNearPortfolioContractId,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   nearFungibleAssetId
 } from '@/core/chains/near/near-portfolio-assets'
@@ -14,6 +14,7 @@ import { parseAssetId, parseChainId } from '@/core/chains/registry'
 import {
   buildNearConfidentialFungibleDepositActions,
   buildNearIntentsDepositActions,
+  nearConfidentialDepositContractId,
   nearIntentsDepositMaximumYocto,
   NEAR_FT_TRANSFER_DEPOSIT_YOCTO,
   NEAR_FT_TRANSFER_GAS,
@@ -56,6 +57,8 @@ export interface PrepareNearConfidentialFungibleDepositInput {
   readonly publicKey: string
   readonly depositAddress: string
   readonly amountRaw: string
+  /** Quote origin. Omitted origins use `nep141:{contract}`, which rejects bridge contracts. */
+  readonly originAssetId?: string
   readonly rpc: PrepareNearIntentsDepositInput['rpc']
   readonly signal?: AbortSignal
 }
@@ -564,7 +567,7 @@ export function parsePreparedNearIntentsDeposit(value: unknown): PreparedNearInt
   })
 }
 
-function fungibleContractId(assetId: string, chainId: string): string {
+function fungibleContractId(assetId: string, chainId: string, originAssetId?: string): string {
   const asset = parseAssetId(assetId)
   if (asset.chainId !== chainId || asset.namespace !== 'nep141') {
     throw new Error('NEAR confidential fungible deposit asset must be a NEP-141 token')
@@ -573,10 +576,12 @@ function fungibleContractId(assetId: string, chainId: string): string {
     asset.reference.replace(/%5F/gi, '_'),
     'NEAR fungible token contract ID'
   )
+  const origin = originAssetId ?? `nep141:${contractId}`
   if (
     contractId === WRAP_NEAR_CONTRACT_ID ||
-    !isNearFungibleContractId(contractId) ||
-    asset.id !== nearFungibleAssetId(chainId, contractId)
+    !isNearPortfolioContractId(contractId) ||
+    asset.id !== nearFungibleAssetId(chainId, contractId) ||
+    nearConfidentialDepositContractId(origin) !== contractId
   ) {
     throw new Error('NEAR confidential fungible deposit requires a NEAR fungible token')
   }
@@ -584,7 +589,8 @@ function fungibleContractId(assetId: string, chainId: string): string {
 }
 
 function classifyConfidentialDepositAsset(
-  assetId: string
+  assetId: string,
+  originAssetId?: string
 ):
   | Readonly<{ kind: 'wrap'; wrapShortfall: boolean }>
   | Readonly<{ kind: 'fungible'; contractId: string }> {
@@ -604,7 +610,7 @@ function classifyConfidentialDepositAsset(
   }
   return Object.freeze({
     kind: 'fungible' as const,
-    contractId: fungibleContractId(assetId, MAINNET_CHAIN_ID)
+    contractId: fungibleContractId(assetId, MAINNET_CHAIN_ID, originAssetId)
   })
 }
 
@@ -618,6 +624,7 @@ export async function estimateNearConfidentialDepositNetworkFee(input: {
   readonly signerId: string
   readonly depositAddress: string
   readonly amountRaw: string
+  readonly originAssetId?: string
   readonly publicKey?: string
   readonly rpc: Pick<
     NearReadRpc,
@@ -634,7 +641,7 @@ export async function estimateNearConfidentialDepositNetworkFee(input: {
   if (chainId.id !== MAINNET_CHAIN_ID) {
     throw new Error('NEAR confidential deposit network fee requires NEAR mainnet')
   }
-  const asset = classifyConfidentialDepositAsset(input.assetId)
+  const asset = classifyConfidentialDepositAsset(input.assetId, input.originAssetId)
   const signerId = parseNearAccountId(input.signerId, 'NEAR signer account ID')
   const depositAddress = parseNearAccountId(input.depositAddress, 'NEAR deposit address')
   const amount = parseUnsigned(input.amountRaw, MAXIMUM_U128, 'NEAR deposit amount')
@@ -683,6 +690,7 @@ export async function estimateNearConfidentialDepositNetworkFee(input: {
   ])
   const plan = buildNearConfidentialFungibleDepositActions({
     contractId: asset.contractId,
+    ...(input.originAssetId === undefined ? {} : { originAssetId: input.originAssetId }),
     depositAddress,
     amountRaw: amount,
     recipientRegistered
@@ -704,7 +712,7 @@ export async function prepareNearConfidentialFungibleDeposit(
     throw new Error('NEAR confidential fungible deposit requires NEAR mainnet')
   }
   const accountIndex = parseAccountIndex(input.accountIndex)
-  const contractId = fungibleContractId(input.assetId, chainId.id)
+  const contractId = fungibleContractId(input.assetId, chainId.id, input.originAssetId)
   const assetId = nearFungibleAssetId(chainId.id, contractId)
   const signerId = parseNearAccountId(input.signerId, 'NEAR signer account ID')
   const depositAddress = parseNearAccountId(input.depositAddress, 'NEAR fungible deposit address')
@@ -747,6 +755,7 @@ export async function prepareNearConfidentialFungibleDeposit(
   }
   const plan = buildNearConfidentialFungibleDepositActions({
     contractId,
+    ...(input.originAssetId === undefined ? {} : { originAssetId: input.originAssetId }),
     depositAddress,
     amountRaw: amount,
     recipientRegistered

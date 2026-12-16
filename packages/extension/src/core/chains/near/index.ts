@@ -5,16 +5,19 @@ export {
 export {
   isNearBridgeFungibleContract,
   isNearFungibleContractId,
+  isNearPortfolioContractId,
   isNearWrappedProtocolAsset,
   nearConfidentialPortfolioAssetId,
+  nearOperationProtocolAssetId,
+  nearOperationWalletAssetId,
   nearProtocolAssetIdFromWalletAsset,
   nearFungibleAssetId,
   nearPortfolioPrivateAccountId,
+  parseNearChainBridgeProtocolAssetId,
   selectNearPortfolioTokens,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
   NEAR_PORTFOLIO_INVENTORY_LIMIT,
-  NEAR_PORTFOLIO_TOKEN_LIMIT,
   NEAR_WRAPPED_PROTOCOL_ASSET_ID,
   type NearPortfolioPrivateExecution,
   type NearPortfolioTokenCandidate
@@ -51,6 +54,7 @@ export {
 export {
   buildNearConfidentialFungibleDepositActions,
   buildNearIntentsDepositActions,
+  nearConfidentialDepositContractId,
   nearIntentsDepositMaximumYocto,
   nearIntentsDepositStorageFeeYocto,
   NEAR_FT_TRANSFER_DEPOSIT_YOCTO,

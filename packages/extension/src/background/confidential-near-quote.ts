@@ -1,5 +1,5 @@
 import { isAddress } from 'viem'
-import { nearConfidentialPortfolioAssetId } from '@/core/chains/near/near-portfolio-assets'
+import { nearOperationWalletAssetId } from '@/core/chains/near/near-portfolio-assets'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import type { OneClickViewer } from '@/core/services/near-intents/one-click-order'
 
@@ -12,9 +12,9 @@ export function isNearConfidentialProtocolAsset(assetId: string): boolean {
   return assetId === NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID
 }
 
-/** Real NEAR-chain nep141 ids. Bridge omft and omdep assets stay on their origin chain. */
+/** NEAR-chain nep141 ids and catalog `1cs_v1:near:` ids. Bare omft and omdep ids stay on their origin chain. */
 export function isNearChainConfidentialProtocolAsset(assetId: string): boolean {
-  return nearConfidentialPortfolioAssetId(assetId) !== null
+  return nearOperationWalletAssetId(assetId) !== null
 }
 
 export function assertNearConfidentialDepositAddress(value: string): string {

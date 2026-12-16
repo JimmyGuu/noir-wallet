@@ -3,13 +3,11 @@ import type { AssetRegistry, AssetRegistryEntry } from '@/core/chains/registry'
 import { parseAssetDisplayMetadata } from '@/core/chains/registry'
 import {
   decodeNearContractId,
-  isNearBridgeFungibleContract,
-  isNearFungibleContractId,
+  isNearPortfolioContractId,
   nearFungibleAssetId,
   nearPortfolioPrivateAccountId,
   selectNearPortfolioTokens,
   NEAR_PORTFOLIO_INVENTORY_LIMIT,
-  NEAR_PORTFOLIO_TOKEN_LIMIT,
   type NearPortfolioPrivateExecution,
   type NearPortfolioTokenCandidate
 } from '@/core/chains/near/near-portfolio-assets'
@@ -109,7 +107,7 @@ function registeredToken(
   if (entry.asset.kind !== 'token' || entry.asset.namespace !== 'nep141') return null
   if (entry.asset.chainId !== chainId) return null
   const contractId = decodeNearContractId(entry.asset.reference)
-  if (!isNearFungibleContractId(contractId)) return null
+  if (!isNearPortfolioContractId(contractId)) return null
   return tokenCandidate(chainId, contractId, entry.metadata, entry.source === 'discovered')
 }
 
@@ -126,6 +124,26 @@ async function readInventory(
     if (signal?.aborted) throw error
     return []
   }
+}
+
+const NEAR_METADATA_CONCURRENCY = 4
+
+async function mapWithConcurrency<T>(
+  values: readonly T[],
+  mapper: (value: T) => Promise<void>
+): Promise<void> {
+  let nextIndex = 0
+  const workers = Array.from(
+    { length: Math.min(NEAR_METADATA_CONCURRENCY, values.length) },
+    async () => {
+      while (nextIndex < values.length) {
+        const index = nextIndex
+        nextIndex += 1
+        await mapper(values[index]!)
+      }
+    }
+  )
+  await Promise.all(workers)
 }
 
 function nonZeroHolding(row: NearIndexedFungibleTokenBalance): boolean {
@@ -256,27 +274,47 @@ export async function readNearPortfolioSource(
       ? await readInventory(input.tokenInventory, privateAccountId, input.signal)
       : []
     const inventories = [...mainInventory, ...peaInventory].slice(0, NEAR_PORTFOLIO_INVENTORY_LIMIT)
-    const holdings: NearPortfolioTokenCandidate[] = []
+    const plans: Array<{
+      contractId: string
+      known: NearPortfolioTokenCandidate | null
+    }> = []
     const seenHoldings = new Set<string>()
     for (const row of inventories) {
-      if (holdings.length >= NEAR_PORTFOLIO_TOKEN_LIMIT) break
       if (!nonZeroHolding(row) || seenHoldings.has(row.contractId)) continue
-      if (
-        isNearBridgeFungibleContract(row.contractId) ||
-        !isNearFungibleContractId(row.contractId)
-      ) {
+      if (!isNearPortfolioContractId(row.contractId)) continue
+      seenHoldings.add(row.contractId)
+      plans.push({
+        contractId: row.contractId,
+        known: byContract.get(row.contractId) ?? null
+      })
+    }
+    const metadataByContract = new Map<
+      string,
+      Readonly<{ name: string; symbol: string; decimals: number; iconUrl?: string }> | null
+    >()
+    await mapWithConcurrency(
+      plans.filter(plan => !plan.known || (plan.known.discovered && !plan.known.iconUrl)),
+      async plan => {
+        metadataByContract.set(
+          plan.contractId,
+          await readHoldingMetadata(input.rpc, plan.contractId, input.signal)
+        )
+      }
+    )
+    const holdings: NearPortfolioTokenCandidate[] = []
+    for (const plan of plans) {
+      const known = plan.known
+      if (known && !(known.discovered && !known.iconUrl)) {
+        holdings.push(known)
         continue
       }
-      seenHoldings.add(row.contractId)
-      const known = byContract.get(row.contractId)
+      const metadata = metadataByContract.get(plan.contractId) ?? null
       if (known) {
-        if (known.discovered && !known.iconUrl) {
-          const metadata = await readHoldingMetadata(input.rpc, row.contractId, input.signal)
-          if (metadata?.iconUrl) {
-            holdings.push(
-              tokenCandidate(
+        holdings.push(
+          metadata?.iconUrl
+            ? tokenCandidate(
                 chainId,
-                row.contractId,
+                plan.contractId,
                 {
                   name: known.name,
                   symbol: known.symbol,
@@ -285,28 +323,22 @@ export async function readNearPortfolioSource(
                 },
                 true
               )
-            )
-            continue
-          }
-        }
-        holdings.push(known)
+            : known
+        )
         continue
       }
-      const metadata = await readHoldingMetadata(input.rpc, row.contractId, input.signal)
       if (!metadata) continue
-      holdings.push(tokenCandidate(chainId, row.contractId, metadata, true))
+      holdings.push(tokenCandidate(chainId, plan.contractId, metadata, true))
     }
+    const inventoryPresent = input.tokenInventory !== undefined
     const selected = selectNearPortfolioTokens({
       userEnabled,
       holdings,
-      bundled,
-      registered: registered.filter(token => {
-        const entry = input.assets.inspect(token.assetId)
-        return entry?.source !== 'bundled'
-      })
+      bundled: inventoryPresent ? [] : bundled,
+      registered: inventoryPresent
+        ? []
+        : registered.filter(token => input.assets.inspect(token.assetId)?.source !== 'bundled')
     })
-    const detected = selected.filter(token => token.discovered)
-    if (detected.length > 0) await input.onDetectedTokens?.(detected)
     const trustedTokens: readonly NearFungibleTokenDefinition[] = selected.map(token =>
       Object.freeze({
         contractId: token.contractId,
@@ -323,7 +355,17 @@ export async function readNearPortfolioSource(
         trustedTokens,
         ...(input.tokenInventory === undefined
           ? {}
-          : { tokenInventory: { getFungibleTokenBalances: async () => rows } }),
+          : {
+              tokenInventory: {
+                getFungibleTokenBalances: async () =>
+                  rows.filter(
+                    row =>
+                      row.amountRaw === null ||
+                      (typeof row.amountRaw === 'string' &&
+                        /^(?:0|[1-9][0-9]*)$/.test(row.amountRaw))
+                  )
+              }
+            }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
         ...(input.now === undefined ? {} : { now: input.now })
       })
@@ -342,6 +384,13 @@ export async function readNearPortfolioSource(
     const nativeSpendable = (
       BigInt(main.native.amountRaw) + BigInt(pea?.native.amountRaw ?? '0')
     ).toString()
+    const visible = selected.filter(token => {
+      if (enabled.has(token.assetId)) return true
+      const amount = (mainTokens.get(token.assetId) ?? 0n) + (peaTokens.get(token.assetId) ?? 0n)
+      return amount > 0n
+    })
+    const detected = visible.filter(token => token.discovered)
+    if (detected.length > 0) await input.onDetectedTokens?.(detected)
     return Object.freeze({
       chainAccount: input.chainAccount,
       status: 'ready',
@@ -352,7 +401,7 @@ export async function readNearPortfolioSource(
           spendableRaw: nativeSpendable,
           availableRaw: nativeSpendable
         }),
-        ...selected.map(token => {
+        ...visible.map(token => {
           const mainAmount = mainTokens.get(token.assetId) ?? 0n
           const privateAmount = peaTokens.get(token.assetId) ?? 0n
           const balance = splitRaw(mainAmount, privateAmount, updatedAt)

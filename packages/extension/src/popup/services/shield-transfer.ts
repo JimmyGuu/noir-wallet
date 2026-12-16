@@ -30,6 +30,7 @@ import type {
 } from '@/core/services/confidential-funding'
 import { getConfidentialAvailableForAsset } from '@/core/services/confidential-funding'
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
+import { nearWrappedClusterAsset } from '@/core/chains/near/near-incognito-move'
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import {
@@ -38,8 +39,13 @@ import {
 } from '@/background/confidential-near-quote'
 import {
   decodeNearContractId,
+  isNearBridgeFungibleContract,
   isNearWrappedProtocolAsset,
-  nearConfidentialPortfolioAssetId
+  NEAR_MAINNET_CHAIN_ID,
+  nearConfidentialPortfolioAssetId,
+  nearFungibleAssetId,
+  nearOperationProtocolAssetId,
+  nearOperationWalletAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import type { TransferDomain } from './private-balance-transfer'
 import type { TokenPickerBalance } from './token-selector-visibility'
@@ -376,7 +382,7 @@ function nearShieldFundingAsset(
     if (seen.has(token.assetId) || isDeprecatedIntentsToken(token) || token.blockchain !== 'near') {
       continue
     }
-    const assetId = nearConfidentialPortfolioAssetId(token.assetId)
+    const assetId = nearOperationWalletAssetId(token.assetId)
     if (!assetId || assetId === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID) continue
     const managed = {
       assetId,
@@ -540,19 +546,28 @@ export function resolveShieldManagedAsset(
     asset.asset.chainId === 'near:mainnet' &&
     asset.asset.kind === 'token'
   ) {
-    const protocolAssetId = `nep141:${decodeNearContractId(asset.asset.reference)}`
-    if (nearConfidentialPortfolioAssetId(protocolAssetId) !== asset.asset.id) return null
-    const token = tokens.find(
-      item =>
-        item.assetId === protocolAssetId &&
-        item.decimals === asset.metadata.decimals &&
-        !isDeprecatedIntentsToken(item)
-    )
+    const contractId = decodeNearContractId(asset.asset.reference)
+    if (asset.asset.id !== nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, contractId)) return null
+    const token = tokens.find(item => {
+      if (item.decimals !== asset.metadata.decimals || isDeprecatedIntentsToken(item)) return false
+      return (
+        nearOperationProtocolAssetId({
+          contractId,
+          catalogProtocolAssetId: item.assetId
+        }) === item.assetId && nearOperationWalletAssetId(item.assetId) === asset.asset.id
+      )
+    })
     if (!token) return null
+    if (
+      !isNearBridgeFungibleContract(contractId) &&
+      nearConfidentialPortfolioAssetId(token.assetId) !== asset.asset.id
+    ) {
+      return null
+    }
     return Object.freeze({
       assetId: asset.asset.id,
       chainId: asset.asset.chainId,
-      protocolAssetId,
+      protocolAssetId: token.assetId,
       blockchain: token.blockchain
     })
   }
@@ -573,6 +588,26 @@ export function resolveShieldManagedAsset(
     protocolAssetId: mapping.protocolAssetId,
     blockchain: token.blockchain
   })
+}
+
+/** 1Click row required before a NEAR holding can move between Public and Incognito. */
+export function isNearIncognitoCatalogAsset(
+  asset: PortfolioAssetView,
+  managed: readonly IntentsManagedAsset[],
+  tokens: readonly SwapToken[],
+  network: Network
+): boolean {
+  if (resolveShieldManagedAsset(asset, managed, tokens, network)) return true
+  return (
+    nearWrappedClusterAsset(
+      {
+        id: asset.asset.id,
+        chainId: asset.asset.chainId,
+        decimals: asset.metadata.decimals
+      },
+      tokens
+    ) !== null
+  )
 }
 
 type NearShieldPickerAsset = Readonly<{
@@ -656,7 +691,7 @@ function isValidShieldFundingAsset(item: ShieldFundingAsset): boolean {
 
 // wrap.near maps to native NEAR. A wNEAR token id does not match, so it stays a cluster move.
 function isNearDirectShieldAsset(assetId: string, protocolAssetId: string): boolean {
-  return nearConfidentialPortfolioAssetId(protocolAssetId) === assetId
+  return nearOperationWalletAssetId(protocolAssetId) === assetId
 }
 
 function isNearDirectShieldRoute(

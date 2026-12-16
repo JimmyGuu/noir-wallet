@@ -11,11 +11,16 @@ import {
   getZcashChainId
 } from '../../../../src/core/chains/registry/index.ts'
 import {
+  nearConfidentialPortfolioAssetId,
   nearFungibleAssetId,
+  nearOperationProtocolAssetId,
   nearPortfolioPrivateAccountId,
   nearProtocolAssetIdFromWalletAsset,
+  parseNearChainBridgeProtocolAssetId,
   selectNearPortfolioTokens
 } from '../../../../src/core/chains/near/near-portfolio-assets.ts'
+import { resolveRheaSwapCanonicalAssetId } from '../../../../src/core/services/rhea-swap/rhea-swap-asset-identity.ts'
+import { readNearBalances } from '../../../../src/infrastructure/chains/near/near-balance-reader.ts'
 import {
   embeddedConfidentialRaw,
   selectDomainBalanceRaw
@@ -98,7 +103,7 @@ test('keeps the NEAR detected catalog separate from the EVM catalog', () => {
   )
 })
 
-test('truncates NEAR token reads to 64 after user-enabled holdings and bundled defaults', async () => {
+test('reads every non-zero NEAR portfolio token, including bridge contracts, past 64', async () => {
   const contracts = Array.from(
     { length: 70 },
     (_, index) => `t${String(index).padStart(2, '0')}.near`
@@ -142,7 +147,7 @@ test('truncates NEAR token reads to 64 after user-enabled holdings and bundled d
         return {
           contractId,
           accountId: requestedAccountId,
-          amountRaw: '1',
+          amountRaw: contractId === contracts[0] || contractId === contracts[69] ? '0' : '1',
           blockHash,
           blockHeight: 40
         }
@@ -152,14 +157,20 @@ test('truncates NEAR token reads to 64 after user-enabled holdings and bundled d
     now: () => 1_700_000_000_000
   })
 
-  const kept = [contracts[69], ...contracts.slice(0, 63)]
   expect(snapshot.status).toBe('ready')
-  expect(called).toEqual(kept)
-  expect(snapshot.balances.map(balance => balance.assetId)).toEqual([
-    `${nearChainId}/slip44:397`,
-    ...kept.map(contractId => nearFungibleAssetId(nearChainId, contractId))
-  ])
-  expect(snapshot.balances.some(balance => balance.assetId.includes('omft'))).toBe(false)
+  expect(called.length).toBeGreaterThan(64)
+  expect(called).toEqual(expect.arrayContaining(['usdc.omft.near', contracts[64], contracts[69]]))
+  const assetIds = snapshot.balances.map(balance => balance.assetId)
+  expect(assetIds[0]).toBe(`${nearChainId}/slip44:397`)
+  expect(assetIds).toEqual(
+    expect.arrayContaining([
+      nearFungibleAssetId(nearChainId, contracts[69]),
+      nearFungibleAssetId(nearChainId, contracts[64]),
+      nearFungibleAssetId(nearChainId, 'usdc.omft.near')
+    ])
+  )
+  expect(assetIds).not.toContain(nearFungibleAssetId(nearChainId, contracts[0]))
+  expect(nearProtocolAssetIdFromWalletAsset('near:mainnet/nep141:usdc.omft.near')).toBeNull()
   const native = snapshot.balances[0]
   expect(native).toMatchObject({
     totalRaw: '120',
@@ -172,13 +183,14 @@ test('truncates NEAR token reads to 64 after user-enabled holdings and bundled d
   })
 })
 
-test('ignores FastNear rows past the 2048 inventory cap and bridge contracts', async () => {
+test('keeps non-zero holdings inside the 2048 inventory slice, including bridge contracts', async () => {
   const rows = Array.from({ length: 2_049 }, (_, index) => ({
     contractId: `z${String(index).padStart(4, '0')}.near`,
     amountRaw: '0',
     lastUpdateBlockHeight: 1
   }))
   rows[0] = { contractId: 'usdc.omft.near', amountRaw: '9', lastUpdateBlockHeight: 1 }
+  rows[1] = { contractId: 'aurora', amountRaw: '', lastUpdateBlockHeight: 1 }
   rows[2_047] = { contractId: 'kept.near', amountRaw: '5', lastUpdateBlockHeight: 2 }
   rows[2_048] = { contractId: 'dropped.near', amountRaw: '7', lastUpdateBlockHeight: 3 }
   const metadataCalls = []
@@ -200,8 +212,17 @@ test('ignores FastNear rows past the 2048 inventory cap and bridge contracts', a
     now: () => 1_700_000_000_000
   })
   expect(snapshot.status).toBe('ready')
-  expect(metadataCalls).toEqual(['kept.near'])
-  expect(detected.map(token => token.contractId)).toEqual(['kept.near'])
+  expect(metadataCalls).toHaveLength(2)
+  expect(metadataCalls).toEqual(expect.arrayContaining(['usdc.omft.near', 'kept.near']))
+  expect(metadataCalls).not.toContain('dropped.near')
+  expect(metadataCalls).not.toContain('aurora')
+  expect(detected.map(token => token.contractId)).toEqual(['usdc.omft.near', 'kept.near'])
+  expect(snapshot.balances.map(balance => balance.assetId)).toEqual([
+    `${nearChainId}/slip44:397`,
+    nearFungibleAssetId(nearChainId, 'usdc.omft.near'),
+    nearFungibleAssetId(nearChainId, 'kept.near')
+  ])
+  expect(nearProtocolAssetIdFromWalletAsset('near:mainnet/nep141:usdc.omft.near')).toBeNull()
 })
 
 test('merges NEAR Main and PEA balances and treats a missing PEA account as zero', async () => {
@@ -374,8 +395,10 @@ test('keeps an indexed PEA USDT balance when both implicit accounts are missing'
     confidentialRaw: '0'
   })
   expect(
-    snapshot.balances.find(balance => balance.assetId === nearFungibleAssetId(nearChainId, 'extra.near'))
-  ).toMatchObject({ totalRaw: '0', privateOnchainRaw: '0' })
+    snapshot.balances.find(
+      balance => balance.assetId === nearFungibleAssetId(nearChainId, 'extra.near')
+    )
+  ).toBeUndefined()
 })
 
 test('does not read a PEA balance for hardware accounts', async () => {
@@ -491,6 +514,88 @@ test('maps a NEAR wallet asset id to the Intents protocol id', () => {
   )
   expect(nearProtocolAssetIdFromWalletAsset('near:mainnet/nep141:usdc.omft.near')).toBeNull()
   expect(nearProtocolAssetIdFromWalletAsset('eip155:1/erc20:0xabc')).toBeNull()
+  expect(nearConfidentialPortfolioAssetId('nep141:zec.omft.near')).toBeNull()
+  expect(parseNearChainBridgeProtocolAssetId('nep141:zec.omft.near')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('nep141:zec.omft.near')).toBe(
+    'bip122:00040fe8ec8471911baa1db1266ea15d/slip44:133'
+  )
+  expect(resolveRheaSwapCanonicalAssetId('nep141:zec.omft.near')).not.toBe(
+    'near:mainnet/nep141:zec.omft.near'
+  )
+  expect(resolveRheaSwapCanonicalAssetId('nep141:not-listed.omft.near')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('nep141:not-listed.omdep.near')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('1cs_v1:eth:nep141:zec.omft.near')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('1cs_v1:zcash:nep141:zec.omft.near')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('1cs_v1:near:nep141:zec.omft.near', 'testnet')).toBeNull()
+  expect(resolveRheaSwapCanonicalAssetId('1cs_v1:near:nep141:zec.omft.near')).toBe(
+    'near:mainnet/nep141:zec.omft.near'
+  )
+  expect(resolveRheaSwapCanonicalAssetId('1cs_v1:near:nep141:foo_bar.omft.near')).toBe(
+    'near:mainnet/nep141:foo%5Fbar.omft.near'
+  )
+  expect(
+    nearOperationProtocolAssetId({
+      contractId: 'zec.omft.near',
+      catalogProtocolAssetId: '1cs_v1:near:nep141:zec.omft.near'
+    })
+  ).toBe('1cs_v1:near:nep141:zec.omft.near')
+  expect(
+    nearOperationProtocolAssetId({
+      contractId: 'zec.omft.near',
+      catalogProtocolAssetId: '1cs_v1:near:nep141:eth.omft.near'
+    })
+  ).toBeNull()
+  expect(nearOperationProtocolAssetId({ contractId: 'zec.omft.near' })).toBeNull()
+  expect(
+    nearOperationProtocolAssetId({
+      contractId: 'usdt.tether-token.near',
+      catalogProtocolAssetId: '1cs_v1:near:nep141:usdt.tether-token.near'
+    })
+  ).toBe('nep141:usdt.tether-token.near')
+})
+
+test('accepts more than 64 NEAR fungible token definitions', async () => {
+  const trustedTokens = Array.from({ length: 65 }, (_, index) => ({
+    contractId: `t${String(index).padStart(2, '0')}.near`,
+    symbol: 'T',
+    decimals: 6
+  }))
+  const rpc = {
+    assertExpectedChain: async () => {},
+    getAccount: async () => accountView(mainAddress, '1', '0'),
+    getFinalBlock: async () => ({
+      hash: blockHash,
+      height: 1,
+      timestampNanosec: '1',
+      gasPriceRaw: '1'
+    }),
+    getFungibleTokenBalance: async (contractId, accountId) => ({
+      contractId,
+      accountId,
+      amountRaw: '1',
+      blockHash,
+      blockHeight: 1
+    })
+  }
+  const read = await readNearBalances({
+    chainId: nearChainId,
+    accountId: mainAddress,
+    rpc,
+    trustedTokens
+  })
+  expect(read.tokens).toHaveLength(65)
+  await expect(
+    readNearBalances({
+      chainId: nearChainId,
+      accountId: mainAddress,
+      rpc,
+      trustedTokens: Array.from({ length: 2_049 }, (_, index) => ({
+        contractId: `c${String(index).padStart(4, '0')}.near`,
+        symbol: 'T',
+        decimals: 6
+      }))
+    })
+  ).rejects.toThrow('NEAR fungible token list exceeds the supported limit')
 })
 
 test('keeps https ft_metadata icons and drops data and ipfs icons', async () => {
@@ -702,7 +807,7 @@ test('shows a newly found https icon on an already registered NEAR token', () =>
   expect(assets.inspect(assetId)?.metadata.iconUrl).toBe('https://cdn.example/iconless.png')
 })
 
-test('selects NEAR tokens in user, holding, bundled order and drops bridge contracts', () => {
+test('selects NEAR tokens in user, holding, bundled order and keeps bridge contracts', () => {
   const token = (contractId, discovered = false) => ({
     contractId,
     assetId: nearFungibleAssetId(nearChainId, contractId),
@@ -720,7 +825,18 @@ test('selects NEAR tokens in user, holding, bundled order and drops bridge contr
   })
   expect(selected.map(entry => entry.contractId)).toEqual([
     'b69.near',
+    'usdc.omft.near',
     'hold.near',
-    ...Array.from({ length: 62 }, (_, index) => `b${index}.near`)
+    ...Array.from({ length: 69 }, (_, index) => `b${index}.near`),
+    'late.near'
   ])
+  expect(
+    selectNearPortfolioTokens({
+      userEnabled: [bundled[69], token('usdc.omft.near')],
+      holdings: [token('hold.near', true)],
+      bundled,
+      registered: [token('late.near')],
+      limit: 3
+    }).map(entry => entry.contractId)
+  ).toEqual(['b69.near', 'usdc.omft.near', 'hold.near'])
 })

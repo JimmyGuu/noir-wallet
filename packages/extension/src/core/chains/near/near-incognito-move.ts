@@ -9,11 +9,14 @@ import {
 import { parseNearAccountId } from './identifiers'
 import {
   decodeNearContractId,
+  isNearBridgeFungibleContract,
   NEAR_MAINNET_CHAIN_ID,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
   NEAR_WRAPPED_PROTOCOL_ASSET_ID,
-  nearConfidentialPortfolioAssetId
+  nearConfidentialPortfolioAssetId,
+  nearFungibleAssetId,
+  nearOperationProtocolAssetId
 } from './near-portfolio-assets'
 
 export const NEAR_MOVE_UNAVAILABLE = 'NEAR Move is unavailable.'
@@ -136,11 +139,34 @@ export function nearIncognitoPeaRequestJson(accountIndex: number): string {
   return JSON.stringify({ version: 2, family: 'near', parent: { accountIndex } })
 }
 
+/** Catalog `1cs_v1:near:` id for a bridge contract. Other contracts do not need one. */
+export function nearQuoteCatalogProtocolAssetId(
+  contractId: string,
+  candidates: readonly string[]
+): string | null {
+  if (!isNearBridgeFungibleContract(contractId)) return null
+  let match: string | null = null
+  for (const candidate of candidates) {
+    if (
+      nearOperationProtocolAssetId({
+        contractId,
+        catalogProtocolAssetId: candidate
+      }) !== candidate
+    ) {
+      continue
+    }
+    if (match !== null && match !== candidate) return null
+    match = candidate
+  }
+  return match
+}
+
 export function nearDirectQuoteAsset(asset: {
   readonly id: string
   readonly chainId: string
   readonly kind: string
   readonly reference?: string
+  readonly catalogProtocolAssetId?: string | null
 }): Readonly<{ protocolAssetId: string; address: string; native: boolean }> | null {
   if (asset.chainId !== NEAR_MAINNET_CHAIN_ID) return null
   if (asset.kind === 'native' || asset.id === NEAR_MAINNET_NATIVE_ASSET_ID) {
@@ -152,20 +178,31 @@ export function nearDirectQuoteAsset(asset: {
   }
   if (asset.kind !== 'token' || !asset.reference) return null
   const contractId = decodeNearContractId(asset.reference)
-  const protocolAssetId = `nep141:${contractId}`
+  if (asset.id !== nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, contractId)) return null
   // nearConfidentialPortfolioAssetId maps wrap.near onto native NEAR, so wNEAR must match its own id.
   if (contractId === 'wrap.near') {
-    if (asset.id !== NEAR_MAINNET_WRAPPED_ASSET_ID) return null
     return Object.freeze({
       protocolAssetId: NATIVE_QUOTE_PROTOCOL_ASSET_ID,
       address: NATIVE_QUOTE_ADDRESS,
       native: false
     })
   }
-  if (nearConfidentialPortfolioAssetId(protocolAssetId) !== asset.id) return null
+  const protocolAssetId = nearOperationProtocolAssetId({
+    contractId,
+    catalogProtocolAssetId: asset.catalogProtocolAssetId
+  })
+  if (!protocolAssetId) return null
+  if (!isNearBridgeFungibleContract(contractId)) {
+    if (nearConfidentialPortfolioAssetId(protocolAssetId) !== asset.id) return null
+    return Object.freeze({
+      protocolAssetId,
+      address: contractId,
+      native: false
+    })
+  }
   return Object.freeze({
     protocolAssetId,
-    address: protocolAssetId.slice('nep141:'.length),
+    address: protocolAssetId,
     native: false
   })
 }

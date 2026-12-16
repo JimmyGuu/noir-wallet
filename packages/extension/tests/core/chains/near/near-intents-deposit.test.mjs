@@ -732,6 +732,32 @@ test('builds a USDT deposit as ft_transfer without wrapping NEAR', () => {
       recipientRegistered: true
     })
   ).toThrow(/fungible token/)
+  expect(() =>
+    buildNearConfidentialFungibleDepositActions({
+      contractId: 'zec.omft.near',
+      depositAddress,
+      amountRaw: 1n,
+      recipientRegistered: true
+    })
+  ).toThrow(/fungible token/)
+  expect(() =>
+    buildNearConfidentialFungibleDepositActions({
+      contractId: 'zec.omft.near',
+      originAssetId: 'nep141:zec.omft.near',
+      depositAddress,
+      amountRaw: 1n,
+      recipientRegistered: true
+    })
+  ).toThrow(/fungible token/)
+  const bridge = buildNearConfidentialFungibleDepositActions({
+    contractId: 'zec.omft.near',
+    originAssetId: '1cs_v1:near:nep141:zec.omft.near',
+    depositAddress,
+    amountRaw: 1n,
+    recipientRegistered: true
+  })
+  expect(bridge.receiverId).toBe('zec.omft.near')
+  expect(bridge.actions.map(action => action.methodName)).toEqual(['ft_transfer'])
 })
 
 test('prepares a USDT confidential deposit from the token balance', async () => {

@@ -21,7 +21,7 @@ import {
   type AssetDefinitionInput,
   type AssetRegistry
 } from '@/core/chains/registry'
-import { nearConfidentialPortfolioAssetId } from '@/core/chains/near/near-portfolio-assets'
+import { nearOperationWalletAssetId } from '@/core/chains/near/near-portfolio-assets'
 import type { SwapToken } from '@/core/services/intents-api'
 import {
   isDeprecatedIntentsToken,
@@ -260,7 +260,7 @@ function nearConfidentialCatalogDefinitions(
     return []
   }
   return tokens.flatMap(token => {
-    const assetId = nearConfidentialPortfolioAssetId(token.assetId)
+    const assetId = nearOperationWalletAssetId(token.assetId)
     if (
       !assetId ||
       assetId === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID ||
@@ -402,7 +402,7 @@ export function createBackgroundConfidentialFundingCoordinator(
       )
     }
     for (const token of protocolTokens) {
-      const assetId = nearConfidentialPortfolioAssetId(token.assetId)
+      const assetId = nearOperationWalletAssetId(token.assetId)
       if (
         !assetId ||
         assetId === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID ||

@@ -148,7 +148,8 @@ import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-flags'
 import {
   isNearWrappedProtocolAsset,
-  nearConfidentialPortfolioAssetId
+  nearConfidentialPortfolioAssetId,
+  nearOperationWalletAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import {
   assertNearConfidentialDepositAddress,
@@ -487,6 +488,7 @@ export interface ConfidentialFundingCoordinatorOptions {
         readonly recipient: string
         readonly amountRaw: string
         readonly sourceDomain: 'public' | 'private'
+        readonly originAssetId?: string
       }): Promise<string>
     }
     broadcastSignedTransaction(rawTransaction: string): Promise<string>
@@ -883,7 +885,7 @@ function nearCatalogProtocolMapped(assetId: string, protocolAssetId: string): bo
   return (
     readEnabledChainFeatureFlags().includes(NEAR_CHAIN_FEATURE_FLAG) &&
     protocolAssetId !== NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID &&
-    nearConfidentialPortfolioAssetId(protocolAssetId) === assetId
+    nearOperationWalletAssetId(protocolAssetId) === assetId
   )
 }
 
@@ -1310,7 +1312,7 @@ export class ConfidentialFundingCoordinator {
         token.blockchain.trim().toLowerCase() === 'near' &&
         token.decimals === asset.metadata.decimals &&
         source.chainId === 'near:mainnet' &&
-        nearConfidentialPortfolioAssetId(token.assetId) === source.assetId
+        nearOperationWalletAssetId(token.assetId) === source.assetId
       )
     }
     return this.options.assetMappings.some(
@@ -2359,6 +2361,7 @@ export class ConfidentialFundingCoordinator {
         assetId: input.source.assetId,
         recipient: quote.quote.depositAddress,
         amountRaw: input.source.amountRaw,
+        originAssetId: input.source.protocolAssetId,
         sourceDomain: input.sourceDomain
       })
       this.assertSameAccount(identity, await this.options.signer.resolveIdentity(chainId))
@@ -2647,6 +2650,7 @@ export class ConfidentialFundingCoordinator {
       assetId: input.source.assetId,
       recipient: depositQuote.quote.depositAddress,
       amountRaw: input.source.amountRaw,
+      originAssetId: input.source.protocolAssetId,
       ...(input.feeSelection ? { feeSelection: input.feeSelection } : { feeTier: input.feeTier })
     })
 
@@ -2926,6 +2930,7 @@ export class ConfidentialFundingCoordinator {
           assetId: input.source.assetId,
           recipient: quote.quote.depositAddress,
           amountRaw: input.source.amountRaw,
+          originAssetId: input.source.protocolAssetId,
           sourceDomain: input.sourceDomain === 'private' ? 'private' : 'public',
           ...(input.feeSelection
             ? { feeSelection: input.feeSelection }
@@ -3086,6 +3091,7 @@ export class ConfidentialFundingCoordinator {
           assetId: input.source.assetId,
           recipient: depositQuote.quote.depositAddress,
           amountRaw: input.source.amountRaw,
+          originAssetId: input.source.protocolAssetId,
           sourceDomain: input.sourceDomain as 'public' | 'private',
           ...(input.feeSelection
             ? { feeSelection: input.feeSelection }

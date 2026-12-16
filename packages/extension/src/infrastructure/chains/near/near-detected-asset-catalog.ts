@@ -1,9 +1,9 @@
 import { getNearNetworkConfig } from '@/config/networks'
 import { parseAssetDisplayMetadata } from '@/core/chains/registry'
 import {
-  isNearFungibleContractId,
+  isNearPortfolioContractId,
   nearFungibleAssetId,
-  NEAR_PORTFOLIO_TOKEN_LIMIT
+  NEAR_PORTFOLIO_INVENTORY_LIMIT
 } from '@/core/chains/near/near-portfolio-assets'
 import type { Network } from '@/types'
 
@@ -50,7 +50,7 @@ export function parseDetectedNearAssetRecord(
     Object.keys(value).length !== 4 ||
     value.chainId !== chainId ||
     typeof value.contractId !== 'string' ||
-    !isNearFungibleContractId(value.contractId) ||
+    !isNearPortfolioContractId(value.contractId) ||
     typeof value.assetId !== 'string'
   ) {
     throw new Error('Invalid detected NEAR Token')
@@ -94,7 +94,7 @@ export function parseDetectedNearAssetCatalogSnapshot(
     Object.keys(value).length !== 2 ||
     value.version !== CATALOG_VERSION ||
     !Array.isArray(value.assets) ||
-    value.assets.length > NEAR_PORTFOLIO_TOKEN_LIMIT
+    value.assets.length > NEAR_PORTFOLIO_INVENTORY_LIMIT
   ) {
     throw new Error('Invalid detected NEAR Token catalog')
   }
@@ -142,7 +142,7 @@ export class ChromeDetectedNearAssetCatalogRepository {
       const incomingIds = new Set(incoming.map(record => record.assetId))
       const merged = Object.freeze(
         [...existing.assets.filter(record => !incomingIds.has(record.assetId)), ...incoming].slice(
-          -NEAR_PORTFOLIO_TOKEN_LIMIT
+          -NEAR_PORTFOLIO_INVENTORY_LIMIT
         )
       )
       const unchanged =

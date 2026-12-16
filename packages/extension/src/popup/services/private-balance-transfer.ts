@@ -32,15 +32,18 @@ export function buildPrivateDepositReviewPath(input: {
   readonly destinationAssetId: string
   readonly amount: string
   readonly maximum: boolean
+  readonly catalogProtocolAssetId?: string | null
 }): string {
   const source = parseAssetId(input.sourceAssetId)
   const destination = parseAssetId(input.destinationAssetId)
-  const sourceIsNear = Boolean(nearDirectRouteAsset(source.id))
+  const sourceIsNear = Boolean(nearDirectRouteAsset(source.id, input.catalogProtocolAssetId))
   if (!source.chainId.startsWith('eip155:') && !sourceIsNear) {
     throw new Error('Invalid EVM source asset route')
   }
   if (destination.chainId === NEAR_MAINNET_CHAIN_ID) {
-    if (!nearDirectRouteAsset(destination.id)) throw new Error('Invalid NEAR source asset route')
+    if (!nearDirectRouteAsset(destination.id, input.catalogProtocolAssetId)) {
+      throw new Error('Invalid NEAR source asset route')
+    }
     if (!/^\d+(?:\.\d+)?$/.test(input.amount)) throw new Error('Invalid NEAR transfer amount route')
     const query = new URLSearchParams({
       privateDestination: '1',
@@ -70,6 +73,7 @@ export function buildNearPrivateDepositReviewPath(input: {
   readonly destinationAssetId: string
   readonly amount: string
   readonly maximum: boolean
+  readonly catalogProtocolAssetId?: string | null
 }): string {
   const source = parseAssetId(input.sourceAssetId)
   const destination = parseAssetId(input.destinationAssetId)
@@ -78,7 +82,8 @@ export function buildNearPrivateDepositReviewPath(input: {
       id: asset.id,
       chainId: asset.chainId,
       kind: asset.id === NEAR_MAINNET_NATIVE_ASSET_ID ? 'native' : 'token',
-      reference: asset.reference
+      reference: asset.reference,
+      catalogProtocolAssetId: input.catalogProtocolAssetId
     })
   if (
     source.chainId !== NEAR_MAINNET_CHAIN_ID ||
@@ -113,14 +118,15 @@ function canonicalNearRouteAccount(value: string): string | null {
   }
 }
 
-function nearDirectRouteAsset(assetId: string) {
+function nearDirectRouteAsset(assetId: string, catalogProtocolAssetId?: string | null) {
   const asset = parseAssetId(assetId)
   if (asset.chainId !== NEAR_MAINNET_CHAIN_ID) return null
   const quote = nearDirectQuoteAsset({
     id: asset.id,
     chainId: asset.chainId,
     kind: asset.id === NEAR_MAINNET_NATIVE_ASSET_ID ? 'native' : 'token',
-    reference: asset.reference
+    reference: asset.reference,
+    catalogProtocolAssetId
   })
   return quote ? asset : null
 }
@@ -132,9 +138,10 @@ export function buildNearPrivateWithdrawReviewPath(input: {
   readonly peaAccountId: string
   readonly amount: string
   readonly maximum: boolean
+  readonly catalogProtocolAssetId?: string | null
 }): string {
-  const source = nearDirectRouteAsset(input.sourceAssetId)
-  const destination = nearDirectRouteAsset(input.destinationAssetId)
+  const source = nearDirectRouteAsset(input.sourceAssetId, input.catalogProtocolAssetId)
+  const destination = nearDirectRouteAsset(input.destinationAssetId, input.catalogProtocolAssetId)
   if (!source || !destination || source.id !== destination.id) {
     throw new Error('Invalid NEAR source asset route')
   }

@@ -57,7 +57,10 @@ import {
   getPrivateTransferChainIds,
   type BalanceTransferIntent
 } from '@/popup/services/private-balance-transfer'
-import { getShieldTransferChainIds } from '@/popup/services/shield-transfer'
+import {
+  getShieldTransferChainIds,
+  isNearIncognitoCatalogAsset
+} from '@/popup/services/shield-transfer'
 import {
   canAuthorizeNearConfidentialShield,
   nearShieldKeyUnsupported
@@ -112,6 +115,7 @@ import {
 } from '@/popup/services/shield-action-selection'
 import { shieldFundsPath, type ShieldFundsDirection } from '@/popup/services/shield-funds-route'
 import { canSwapNativeShieldZec } from '@/popup/services/shield-swap-zec-sources'
+import { useSwapTokenCatalog } from '@/popup/hooks/useSwapTokenCatalog'
 import type { FundingSource, KeySource } from '@/types/wallet'
 import type { AssetDomain, ShieldProvider } from '@/popup/services/asset-domains'
 import { isPortfolioModelForScope } from '@/core/portfolio/recovery'
@@ -143,6 +147,9 @@ export function AssetDetail() {
   const currentAccountId = useWalletStore(state => state.currentAccountId)
   const currentWallet = useWalletStore(state => state.getCurrentWallet())
   const currentNetwork = useWalletStore(state => state.currentNetwork)
+  const nearCatalogTokens = useSwapTokenCatalog(
+    currentNetwork === 'mainnet' && requestedAsset?.chainId === 'near:mainnet'
+  )
   const {
     activeAccount: storageV2Account,
     loading: accountNetworksLoading,
@@ -437,8 +444,13 @@ export function AssetDetail() {
   }
   // NEAR Incognito cannot call handlePrivateTransfer: that handler returns
   // immediately unless the account can move an EVM balance privately.
+  const nearIncognitoCatalogMove = Boolean(
+    asset &&
+    nearCatalogTokens &&
+    isNearIncognitoCatalogAsset(asset, [], nearCatalogTokens, currentNetwork)
+  )
   const openNearPrivateTransfer = (intent: BalanceTransferIntent) => {
-    if (!asset || !moveAndSwapActions.canDepositWithdrawNear) return
+    if (!asset || !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove) return
     const moveAssetHint = {
       scope: `${currentNetwork}:${effectiveWalletId ?? ''}:${effectiveAccountId ?? ''}:${chainEndpointRuntimeKey}`,
       assetId: asset.asset.id,
@@ -635,13 +647,13 @@ export function AssetDetail() {
           {
             action: 'deposit' as const,
             label: t('portfolio.deposit'),
-            disabled: !moveAndSwapActions.canDepositWithdrawNear,
+            disabled: !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove,
             onClick: () => openNearPrivateTransfer('deposit')
           },
           {
             action: 'withdraw' as const,
             label: t('portfolio.withdraw'),
-            disabled: !moveAndSwapActions.canDepositWithdrawNear,
+            disabled: !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove,
             onClick: () => openNearPrivateTransfer('withdraw')
           }
         ]
@@ -1279,13 +1291,17 @@ export function AssetDetail() {
                     <WalletActionButton
                       icon={<WalletActionIcon action="deposit" />}
                       label={t('portfolio.deposit')}
-                      disabled={!moveAndSwapActions.canDepositWithdrawNear}
+                      disabled={
+                        !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove
+                      }
                       onClick={() => openNearPrivateTransfer('deposit')}
                     />
                     <WalletActionButton
                       icon={<WalletActionIcon action="withdraw" />}
                       label={t('portfolio.withdraw')}
-                      disabled={!moveAndSwapActions.canDepositWithdrawNear}
+                      disabled={
+                        !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove
+                      }
                       onClick={() => openNearPrivateTransfer('withdraw')}
                     />
                     <WalletActionButton

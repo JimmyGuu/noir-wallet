@@ -1,4 +1,8 @@
-import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
+import {
+  decodeNearContractId,
+  NEAR_MAINNET_CHAIN_ID
+} from '@/core/chains/near/near-portfolio-assets'
+import { nearQuoteCatalogProtocolAssetId } from '@/core/chains/near/near-incognito-move'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import type { RheaSwapToken } from '@/core/services/rhea-swap'
 import { readNearSwapBalanceRaw } from '@/popup/services/near-quote-asset-execution'
@@ -61,10 +65,25 @@ export function buildSwapTokenSelectorCatalog(input: {
           input.balanceMode === 'private' ? 'incognito' : 'main'
         )
         if (!hasPositiveRawBalance(raw)) continue
+        const contractId = decodeNearContractId(asset.asset.reference)
+        const catalogProtocolAssetId = nearQuoteCatalogProtocolAssetId(
+          contractId,
+          input.catalogTokens.map(token => token.assetId)
+        )
+        const listed = catalogProtocolAssetId
+          ? input.catalogTokens.find(
+              token => token.assetId === catalogProtocolAssetId && token.rheaChainId === 'near'
+            )
+          : undefined
+        if (listed && configured.has(listed.tokenListChainId)) {
+          defaultRoutes.add(swapTokenAssetRoute(listed))
+          continue
+        }
         const walletToken = toWalletNearQuoteToken({
           chainId: asset.asset.chainId,
           reference: asset.asset.reference,
-          metadata: asset.metadata
+          metadata: asset.metadata,
+          catalogProtocolAssetId
         })
         if (!walletToken || !configured.has(walletToken.tokenListChainId)) continue
         const route = swapTokenAssetRoute(walletToken)
@@ -91,12 +110,20 @@ export function buildSwapTokenSelectorCatalog(input: {
     }
   }
   const managed = input.managedRows.flatMap(asset => {
+    const listed = asset.catalogAsset
+      ? [...byRoute.values()].find(token => token.assetId === asset.catalogAsset?.protocolAssetId)
+      : undefined
+    if (listed && configured.has(listed.tokenListChainId)) {
+      defaultRoutes.add(swapTokenAssetRoute(listed))
+      return []
+    }
     const token =
       toManagedEvmSwapToken(asset) ??
       toWalletNearQuoteToken({
         chainId: asset.chainId,
         reference: asset.reference,
-        metadata: asset.metadata
+        metadata: asset.metadata,
+        catalogProtocolAssetId: asset.catalogAsset?.protocolAssetId
       })
     if (!token || !configured.has(token.tokenListChainId)) return []
     const route = swapTokenAssetRoute(token)

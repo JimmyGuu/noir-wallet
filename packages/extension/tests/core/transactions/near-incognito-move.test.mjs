@@ -272,7 +272,8 @@ test('public-private-send accepts an external NEAR recipient from a public sende
     ['near', 'wrap.near'],
     ['wrap.near', 'near'],
     ['native', 'wrap.near'],
-    ['usdt.tether-token.near', 'usdt.tether-token.near']
+    ['usdt.tether-token.near', 'usdt.tether-token.near'],
+    ['1cs_v1:near:nep141:zec.omft.near', '1cs_v1:near:nep141:zec.omft.near']
   ]) {
     expect(() =>
       assertNearPrivateQuoteRoute(
@@ -512,6 +513,36 @@ test('direct quotes keep native NEAR and wNEAR distinct from other NEP-141 asset
   ).toEqual({
     protocolAssetId: 'nep141:usdt.tether-token.near',
     address: 'usdt.tether-token.near',
+    native: false
+  })
+  expect(
+    nearDirectQuoteAsset({
+      id: 'near:mainnet/nep141:zec.omft.near',
+      chainId: 'near:mainnet',
+      kind: 'token',
+      reference: 'zec.omft.near'
+    })
+  ).toBeNull()
+  expect(
+    nearDirectQuoteAsset({
+      id: 'near:mainnet/nep141:zec.omft.near',
+      chainId: 'near:mainnet',
+      kind: 'token',
+      reference: 'zec.omft.near',
+      catalogProtocolAssetId: 'nep141:zec.omft.near'
+    })
+  ).toBeNull()
+  expect(
+    nearDirectQuoteAsset({
+      id: 'near:mainnet/nep141:zec.omft.near',
+      chainId: 'near:mainnet',
+      kind: 'token',
+      reference: 'zec.omft.near',
+      catalogProtocolAssetId: '1cs_v1:near:nep141:zec.omft.near'
+    })
+  ).toEqual({
+    protocolAssetId: '1cs_v1:near:nep141:zec.omft.near',
+    address: '1cs_v1:near:nep141:zec.omft.near',
     native: false
   })
   expect(

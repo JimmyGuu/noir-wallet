@@ -1,4 +1,5 @@
 import { getNearNetworkConfigs } from '@/config/networks'
+import { NEAR_PORTFOLIO_INVENTORY_LIMIT } from '@/core/chains/near/near-portfolio-assets'
 import { createAssetId, parseChainId } from '@/core/chains/registry'
 
 import type { NearReadRpc } from './near-rpc-types'
@@ -8,7 +9,7 @@ import type {
   NearIndexedFungibleTokenBalance
 } from './near-fastnear-client'
 
-const MAXIMUM_TOKEN_DEFINITIONS = 64
+const MAXIMUM_TOKEN_DEFINITIONS = NEAR_PORTFOLIO_INVENTORY_LIMIT
 const MAXIMUM_CONCURRENT_TOKEN_READS = 4
 
 export interface NearFungibleTokenDefinition {

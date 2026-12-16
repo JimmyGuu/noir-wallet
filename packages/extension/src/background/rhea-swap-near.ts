@@ -5,7 +5,7 @@ import { parseAccountId } from '@/core/accounts/domain'
 import {
   buildNearConfidentialFungibleDepositActions,
   buildNearIntentsDepositActions,
-  isNearFungibleContractId,
+  nearConfidentialDepositContractId,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
   nearAccountStorageReserveYocto,
@@ -1058,14 +1058,8 @@ export class RheaSwapNearCoordinator {
     depositAddress: string,
     amountRaw: string
   ): Promise<Readonly<{ receiverId: string; actions: readonly NearIntentsDepositAction[] }>> {
-    if (!protocolAssetId.startsWith('nep141:')) {
-      throw new Error('Confidential NEAR deposit does not match its quote')
-    }
-    const contractId = parseNearAccountId(
-      protocolAssetId.slice('nep141:'.length),
-      'NEAR fungible token contract ID'
-    )
-    if (contractId === WRAP_NEAR_CONTRACT_ID || !isNearFungibleContractId(contractId)) {
+    const contractId = nearConfidentialDepositContractId(protocolAssetId)
+    if (!contractId || contractId === WRAP_NEAR_CONTRACT_ID) {
       throw new Error('Confidential NEAR deposit does not match its quote')
     }
     const [balance, recipientRegistered] = await Promise.all([
@@ -1085,6 +1079,7 @@ export class RheaSwapNearCoordinator {
     }
     const plan = buildNearConfidentialFungibleDepositActions({
       contractId,
+      originAssetId: protocolAssetId,
       depositAddress,
       amountRaw: BigInt(amountRaw),
       recipientRegistered

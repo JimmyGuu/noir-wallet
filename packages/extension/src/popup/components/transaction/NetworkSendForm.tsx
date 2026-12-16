@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { collectNearDirectoryIncognitoAccountIds } from '@/core/accounts/near-address-role'
 import { parseNearAccountId } from '@/core/chains/near'
@@ -18,6 +18,7 @@ import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account
 import type { AccountNetworksCatalogView } from '@/popup/services/account-networks-client'
 import type { BitcoinTransferSubmission } from '@/popup/services/bitcoin-wallet-client'
 import { projectNearPublicSendAsset } from '@/popup/services/near-quote-asset-execution'
+import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
 import {
   nearWalletClient,
   type NearTransferReview,
@@ -170,7 +171,17 @@ function NearSendBranch({
   const accounts = catalog?.accounts ?? []
   const account = scope ? selectNearSendCatalogAccount({ accounts, ...scope, chainId }) : null
   const accountStatus = account ? 'ready' : loading ? 'loading' : 'error'
-  const mainnetPrivateAsset = isNearPrivateSendAsset(selection.asset.asset)
+  const [catalogAssetIds, setCatalogAssetIds] = useState(() =>
+    swapTokenCatalogClient.getCachedTokens().map(token => token.assetId)
+  )
+  useEffect(
+    () =>
+      swapTokenCatalogClient.subscribeIcons(() => {
+        setCatalogAssetIds(swapTokenCatalogClient.getCachedTokens().map(token => token.assetId))
+      }),
+    []
+  )
+  const mainnetPrivateAsset = isNearPrivateSendAsset(selection.asset.asset, catalogAssetIds)
   const publicNetworks = source === 'incognito' ? [] : destinationNetworks
   const selectPublicNetwork = source === 'incognito' ? undefined : onSelectDestinationNetwork
   if (source === 'incognito' || (sendPrivately && mainnetPrivateAsset)) {

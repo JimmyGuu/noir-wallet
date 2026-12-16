@@ -4,7 +4,7 @@ import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/u
 import { getBundledInitialProductAssetDefinitions } from '@/core/chains/registry'
 import {
   decodeNearContractId,
-  isNearBridgeFungibleContract
+  isNearPortfolioContractId
 } from '@/core/chains/near/near-portfolio-assets'
 import type { DetectedNearAssetRecord } from '@/infrastructure/chains/near/near-detected-asset-catalog'
 import type { IntentsManagedAsset } from '@/core/services/intents-managed-assets'
@@ -85,11 +85,11 @@ export function buildManagedNearTokens(
 
 const TOKEN_ORDER = ['USDC', 'USDT'] as const
 
-/** NEAR Manage Tokens lists chain NEP-141 assets. Native gas and bridge wrappers stay out. */
+/** NEAR Manage Tokens lists chain NEP-141 assets, including omft and omdep contracts. Native gas stays out. */
 function includeManagedCatalogAsset(asset: IntentsManagedAsset): boolean {
   if (!asset.chainId.startsWith('near:')) return true
   if (asset.namespace !== 'nep141') return false
-  return !isNearBridgeFungibleContract(decodeNearContractId(asset.reference))
+  return isNearPortfolioContractId(decodeNearContractId(asset.reference))
 }
 
 export function buildManagedTokenRows(input: {

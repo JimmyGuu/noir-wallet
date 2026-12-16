@@ -93,6 +93,28 @@ describe('NEAR send and receive page decisions', () => {
     assert.equal(eligible('near:mainnet/nep141:bnb.omdep.near', 'token', 'bnb.omdep.near'), false)
     assert.equal(
       isNearPrivateSendAsset({
+        id: 'near:mainnet/nep141:eth.omft.near',
+        chainId: 'near:mainnet',
+        kind: 'token',
+        reference: 'eth.omft.near',
+        catalogProtocolAssetId: '1cs_v1:near:nep141:eth.omft.near'
+      }),
+      true
+    )
+    assert.equal(
+      isNearPrivateSendAsset(
+        {
+          id: 'near:mainnet/nep141:bnb.omdep.near',
+          chainId: 'near:mainnet',
+          kind: 'token',
+          reference: 'bnb.omdep.near'
+        },
+        ['1cs_v1:near:nep141:bnb.omdep.near']
+      ),
+      true
+    )
+    assert.equal(
+      isNearPrivateSendAsset({
         id: 'near:testnet/slip44:397',
         chainId: 'near:testnet',
         kind: 'native',

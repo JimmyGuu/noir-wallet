@@ -1,13 +1,16 @@
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import {
+  decodeNearContractId,
+  isNearPortfolioContractId,
   NEAR_MAINNET_CHAIN_ID,
   NEAR_MAINNET_NATIVE_ASSET_ID,
-  nearProtocolAssetIdFromWalletAsset
+  nearFungibleAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import {
   nearDirectCatalogToken,
-  nearDirectQuoteAsset
+  nearDirectQuoteAsset,
+  nearQuoteCatalogProtocolAssetId
 } from '@/core/chains/near/near-incognito-move'
 import type { FundingSource, Network } from '@/types/wallet'
 import { normalizeZcashTransparentRecipient } from '@/core/zcash/address'
@@ -30,6 +33,18 @@ import {
   buildLiveSwapQuoteRequest,
   isConfidentialSwapDestinationSupported
 } from '@/popup/services/swap-page-model'
+
+function isNearMainnetPortfolioWalletAsset(assetId: string): boolean {
+  if (assetId === NEAR_MAINNET_NATIVE_ASSET_ID) return true
+  const marker = '/nep141:'
+  const split = assetId.indexOf(marker)
+  if (!assetId.startsWith(`${NEAR_MAINNET_CHAIN_ID}/`) || split < 0) return false
+  const contractId = decodeNearContractId(assetId.slice(split + marker.length))
+  return (
+    isNearPortfolioContractId(contractId) &&
+    assetId === nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, contractId)
+  )
+}
 
 function canonicalNearAccountId(value: string): string | null {
   try {
@@ -66,7 +81,19 @@ function resolveNearPublicPrivateSendQuotePair(input: {
   if (input.chainId !== NEAR_MAINNET_CHAIN_ID) return null
   const asset = input.portfolio.assets.find(candidate => candidate.asset.id === input.assetId)
   if (!asset || asset.asset.chainId !== input.chainId) return null
-  const quoteAsset = nearDirectQuoteAsset(asset.asset)
+  const contractId =
+    asset.asset.kind === 'token' && asset.asset.reference
+      ? decodeNearContractId(asset.asset.reference)
+      : ''
+  const quoteAsset = nearDirectQuoteAsset({
+    ...asset.asset,
+    catalogProtocolAssetId: contractId
+      ? nearQuoteCatalogProtocolAssetId(contractId, [
+          ...input.sourceTokens.map(token => token.assetId),
+          ...input.destinationTokens.map(token => token.assetId)
+        ])
+      : null
+  })
   if (!quoteAsset) return null
   const sourceToken = nearDirectCatalogToken(input.sourceTokens, quoteAsset)
   if (!sourceToken || sourceToken.rheaChainId !== 'near') return null
@@ -316,8 +343,7 @@ function normalizePublicPrivateSendRecipient(
     return normalizeZcashTransparentRecipient(recipient, 'mainnet')
   }
   if (assetId.startsWith(`${NEAR_MAINNET_CHAIN_ID}/`)) {
-    return network === 'mainnet' &&
-      (assetId === NEAR_MAINNET_NATIVE_ASSET_ID || nearProtocolAssetIdFromWalletAsset(assetId))
+    return network === 'mainnet' && isNearMainnetPortfolioWalletAsset(assetId)
       ? canonicalNearAccountId(recipient)
       : null
   }

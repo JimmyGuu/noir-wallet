@@ -1,9 +1,11 @@
 import type { PortfolioAssetView, PortfolioChainView } from '@/core/portfolio'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
+import { decodeNearContractId } from '@/core/chains/near/near-portfolio-assets'
 import {
   NEAR_DIRECT_RHEA_TOKEN_LIST_CHAIN_ID,
   nearDirectCatalogToken,
-  nearDirectQuoteAsset
+  nearDirectQuoteAsset,
+  nearQuoteCatalogProtocolAssetId
 } from '@/core/chains/near/near-incognito-move'
 import {
   resolveRheaPrivateTransferToken,
@@ -262,7 +264,19 @@ function resolveCrossChainQuoteToken(
   tokens: readonly RheaSwapToken[]
 ): RheaSwapToken | null {
   if (asset.asset.chainId === 'near:mainnet') {
-    const quoteAsset = nearDirectQuoteAsset(asset.asset)
+    const contractId =
+      asset.asset.kind === 'token' && asset.asset.reference
+        ? decodeNearContractId(asset.asset.reference)
+        : ''
+    const quoteAsset = nearDirectQuoteAsset({
+      ...asset.asset,
+      catalogProtocolAssetId: contractId
+        ? nearQuoteCatalogProtocolAssetId(
+            contractId,
+            tokens.map(token => token.assetId)
+          )
+        : null
+    })
     return quoteAsset ? nearDirectCatalogToken(tokens, quoteAsset) : null
   }
   const wallet = toWalletEvmQuoteToken(asset)
@@ -394,12 +408,24 @@ async function estimateNearDirectTransfer(
   if (input.chain.chain.id !== 'near:mainnet') {
     throw new Error('This network does not support the transfer')
   }
-  const quoteAsset = nearDirectQuoteAsset(input.asset.asset)
-  if (!quoteAsset) throw new Error('This asset is unavailable for the transfer')
   const catalog = await rheaSwapClient
     .listTokens({ direction: 'from', tokenListChainIds: [NEAR_DIRECT_RHEA_TOKEN_LIST_CHAIN_ID] })
     .catch(() => null)
   input.signal.throwIfAborted()
+  const contractId =
+    input.asset.asset.kind === 'token' && input.asset.asset.reference
+      ? decodeNearContractId(input.asset.asset.reference)
+      : ''
+  const quoteAsset = nearDirectQuoteAsset({
+    ...input.asset.asset,
+    catalogProtocolAssetId: contractId
+      ? nearQuoteCatalogProtocolAssetId(
+          contractId,
+          (catalog?.tokens ?? []).map(token => token.assetId)
+        )
+      : null
+  })
+  if (!quoteAsset) throw new Error('This asset is unavailable for the transfer')
   const token = nearDirectCatalogToken(catalog?.tokens ?? [], quoteAsset)
   if (!token) throw new Error('This asset is unavailable for the transfer')
   const asset = {

@@ -47,7 +47,10 @@ export function resolveShieldFormCatalogToken<T extends ShieldCatalogMatch>(
   asset: ShieldFundingAsset | null | undefined
 ): T | null {
   if (!asset) return null
-  const quote = nearDirectQuoteAsset(asset.asset.asset)
+  const quote = nearDirectQuoteAsset({
+    ...asset.asset.asset,
+    catalogProtocolAssetId: asset.managed.protocolAssetId
+  })
   if (quote) {
     const routable = tokens.filter(
       (token): token is T & { readonly rheaAddress: string; readonly rheaChainId: string } =>

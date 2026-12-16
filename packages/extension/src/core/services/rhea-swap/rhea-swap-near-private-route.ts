@@ -1,6 +1,10 @@
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
-import { isNearFungibleContractId } from '@/core/chains/near/near-portfolio-assets'
+import {
+  isNearFungibleContractId,
+  nearOperationProtocolAssetId,
+  parseNearChainBridgeProtocolAssetId
+} from '@/core/chains/near/near-portfolio-assets'
 import { createInitialProductChainRegistry, getZcashChainId } from '@/core/chains/registry'
 import {
   assertNearIncognitoDirectQuote,
@@ -38,6 +42,15 @@ const NEAR_IMPLICIT_ACCOUNT = /^[0-9a-f]{64}$/
 /** Same alias rule as quoteTokenAddress in near-incognito-move. Native quotes share wrap.near. */
 function nearQuoteTokenAddress(address: string): string {
   return address === 'near' || address === 'native' ? 'wrap.near' : address
+}
+
+function isNearPrivateQuoteToken(address: string): boolean {
+  if (isNearFungibleContractId(address)) return true
+  const contractId = parseNearChainBridgeProtocolAssetId(address)
+  return (
+    contractId !== null &&
+    nearOperationProtocolAssetId({ contractId, catalogProtocolAssetId: address }) === address
+  )
 }
 
 function canonicalNearRecipient(value: string | undefined): string | null {
@@ -86,7 +99,7 @@ function assertNearPublicPrivateSendQuote(
     request.fromChain !== 'near' ||
     request.toChain !== 'near' ||
     tokenIn !== tokenOut ||
-    !isNearFungibleContractId(tokenIn) ||
+    !isNearPrivateQuoteToken(tokenIn) ||
     !mains.includes(request.sender) ||
     request.sender === pea ||
     recipient === null ||

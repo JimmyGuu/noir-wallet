@@ -774,7 +774,10 @@ function matchesNearConfidentialFundingDestination(
   if (token.rheaChainId !== 'near') return false
   const destination = resolveWalletOwnedQuoteAsset(token, portfolio, input.receiveTargets)
   if (destination?.family !== 'near') return false
-  const quoteAsset = nearDirectQuoteAsset(destination.asset.asset)
+  const quoteAsset = nearDirectQuoteAsset({
+    ...destination.asset.asset,
+    catalogProtocolAssetId: token.assetId
+  })
   if (!quoteAsset || nearDirectCatalogToken([token], quoteAsset) !== token) return false
   if (!input.destinationAsset) return token.isNative
   return (

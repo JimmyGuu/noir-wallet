@@ -8,7 +8,13 @@ import { getUserEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/ch
 import { getDetectedEvmAssetCatalogStorageKey } from '@/infrastructure/chains/evm/chrome-detected-evm-asset-catalog'
 import { DedupPromise } from '@/lib/async-utils'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { nearProtocolAssetIdFromWalletAsset } from '@/core/chains/near/near-portfolio-assets'
+import {
+  decodeNearContractId,
+  isNearBridgeFungibleContract,
+  isNearPortfolioContractId,
+  nearProtocolAssetIdFromWalletAsset,
+  parseNearChainBridgeProtocolAssetId
+} from '@/core/chains/near/near-portfolio-assets'
 import { userEvmAssetsClient } from './user-evm-assets-client'
 
 const cache = new ChromeSwapTokenCatalogCacheRepository()
@@ -114,7 +120,18 @@ function catalogIcon(assetId: string | undefined): string | undefined {
   const direct = catalogIcons.get(assetId)
   if (direct) return direct
   const protocolAssetId = nearProtocolAssetIdFromWalletAsset(assetId)
-  return protocolAssetId ? catalogIcons.get(protocolAssetId) : undefined
+  if (protocolAssetId) return catalogIcons.get(protocolAssetId)
+  const marker = '/nep141:'
+  const split = assetId.indexOf(marker)
+  if (!assetId.startsWith('near:') || split < 0) return undefined
+  const contractId = decodeNearContractId(assetId.slice(split + marker.length))
+  if (!isNearPortfolioContractId(contractId) || !isNearBridgeFungibleContract(contractId)) {
+    return undefined
+  }
+  const bridgeProtocolAssetId = `1cs_v1:near:nep141:${contractId}`
+  return parseNearChainBridgeProtocolAssetId(bridgeProtocolAssetId) === contractId
+    ? catalogIcons.get(bridgeProtocolAssetId)
+    : undefined
 }
 
 export const swapTokenCatalogClient = Object.freeze({

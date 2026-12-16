@@ -12,7 +12,11 @@ import {
   getCrossChainSendDestinationAssetId,
   getPrivateCrossChainTransferAssetGroup
 } from '@/core/chains/cross-chain-asset-group'
-import { nearDirectQuoteAsset } from '@/core/chains/near/near-incognito-move'
+import {
+  nearDirectQuoteAsset,
+  nearQuoteCatalogProtocolAssetId
+} from '@/core/chains/near/near-incognito-move'
+import { decodeNearContractId } from '@/core/chains/near/near-portfolio-assets'
 import { parseAssetId } from '@/core/chains/registry'
 import { toWalletEvmQuoteToken } from './token-address-discovery'
 
@@ -22,8 +26,21 @@ type ShieldBalance = Readonly<{ tokenId: string; available: string }>
 type BalanceTransferAssetPickerRow = BalanceTransferAsset &
   Readonly<{ sourceRaw: string; valueUsd: string | null }>
 
-function isPrivateTransferQuoteAsset(item: BalanceTransferAsset): boolean {
-  return Boolean(toWalletEvmQuoteToken(item.asset) || nearDirectQuoteAsset(item.asset.asset))
+function isPrivateTransferQuoteAsset(
+  item: BalanceTransferAsset,
+  catalogProtocolAssetIds: readonly string[] = []
+): boolean {
+  const reference = item.asset.asset.kind === 'token' ? item.asset.asset.reference : ''
+  const contractId = reference ? decodeNearContractId(reference) : ''
+  return Boolean(
+    toWalletEvmQuoteToken(item.asset) ||
+    nearDirectQuoteAsset({
+      ...item.asset.asset,
+      catalogProtocolAssetId: contractId
+        ? nearQuoteCatalogProtocolAssetId(contractId, catalogProtocolAssetIds)
+        : null
+    })
+  )
 }
 
 function isPrivateTransferChain(chain: PortfolioChainView): boolean {
@@ -36,7 +53,8 @@ function isPrivateTransferChain(chain: PortfolioChainView): boolean {
 function syntheticPrivateDestination(
   assetId: string,
   chain: PortfolioChainView,
-  source: BalanceTransferAsset
+  source: BalanceTransferAsset,
+  catalogProtocolAssetIds: readonly string[]
 ): BalanceTransferAsset | null {
   let parsed: ReturnType<typeof parseAssetId>
   try {
@@ -70,7 +88,7 @@ function syntheticPrivateDestination(
     updatedAt: 0
   }
   const row = { asset, chain }
-  return isPrivateTransferQuoteAsset(row) ? row : null
+  return isPrivateTransferQuoteAsset(row, catalogProtocolAssetIds) ? row : null
 }
 
 export function listPrivateTransferDestinationAssets(input: {
@@ -79,12 +97,14 @@ export function listPrivateTransferDestinationAssets(input: {
   readonly catalogAssets?: readonly BalanceTransferAsset[]
   readonly eligibleChainIds: readonly string[]
   readonly chains?: readonly PortfolioChainView[]
+  readonly catalogProtocolAssetIds?: readonly string[]
 }): readonly BalanceTransferAsset[] {
+  const catalogProtocolAssetIds = input.catalogProtocolAssetIds ?? []
   const sourceChainId = input.source.chain.chain.id
   if (
     input.source.asset.asset.chainId !== sourceChainId ||
     !isPrivateTransferChain(input.source.chain) ||
-    !isPrivateTransferQuoteAsset(input.source)
+    !isPrivateTransferQuoteAsset(input.source, catalogProtocolAssetIds)
   ) {
     return []
   }
@@ -105,7 +125,7 @@ export function listPrivateTransferDestinationAssets(input: {
     item.chain.chain.id === chainId &&
     item.asset.asset.chainId === chainId &&
     isPrivateTransferChain(item.chain) &&
-    isPrivateTransferQuoteAsset(item)
+    isPrivateTransferQuoteAsset(item, catalogProtocolAssetIds)
   for (const chainId of input.eligibleChainIds) {
     if (chainId === sourceChainId || !eligible.has(chainId) || !sourceGroup) continue
     const destinationId = getCrossChainSendDestinationAssetId(chainId, sourceGroup)
@@ -117,7 +137,12 @@ export function listPrivateTransferDestinationAssets(input: {
       }
       const chain = chainById.get(chainId)
       if (!chain || !isPrivateTransferChain(chain)) continue
-      const synthetic = syntheticPrivateDestination(destinationId, chain, input.source)
+      const synthetic = syntheticPrivateDestination(
+        destinationId,
+        chain,
+        input.source,
+        catalogProtocolAssetIds
+      )
       if (synthetic) result.push(synthetic)
       continue
     }

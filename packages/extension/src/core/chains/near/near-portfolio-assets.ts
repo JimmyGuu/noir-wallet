@@ -3,10 +3,10 @@ import {
   type NearPrivateExecutionWalletSource
 } from './execution-capability'
 
-export const NEAR_PORTFOLIO_TOKEN_LIMIT = 64
 export const NEAR_PORTFOLIO_INVENTORY_LIMIT = 2_048
 export const NEAR_MAINNET_CHAIN_ID = 'near:mainnet'
 export const NEAR_MAINNET_NATIVE_ASSET_ID = `${NEAR_MAINNET_CHAIN_ID}/slip44:397`
+const NEAR_CHAIN_BRIDGE_PROTOCOL_PREFIX = '1cs_v1:near:nep141:'
 
 const NEAR_CONTRACT_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/
 
@@ -36,16 +36,63 @@ export function isNearWrappedProtocolAsset(assetId: string, protocolAssetId: str
   )
 }
 
-export function isNearFungibleContractId(contractId: string): boolean {
-  return (
-    contractId.length >= 2 &&
-    contractId.length <= 64 &&
-    NEAR_CONTRACT_PATTERN.test(contractId) &&
-    !isNearBridgeFungibleContract(contractId)
-  )
+/** NEAR account id that can appear in the fungible portfolio, including bridge contracts. */
+export function isNearPortfolioContractId(contractId: string): boolean {
+  return contractId.length >= 2 && contractId.length <= 64 && NEAR_CONTRACT_PATTERN.test(contractId)
 }
 
-/** Intents id for a NEAR wallet asset. Catalog icons are keyed by this id, not the wallet id. */
+export function isNearFungibleContractId(contractId: string): boolean {
+  return isNearPortfolioContractId(contractId) && !isNearBridgeFungibleContract(contractId)
+}
+
+/**
+ * Contract id for a NEAR-chain 1Click fungible id.
+ * Bare `nep141:` ids and every other chain stay unparsed.
+ */
+export function parseNearChainBridgeProtocolAssetId(protocolAssetId: string): string | null {
+  if (!protocolAssetId.startsWith(NEAR_CHAIN_BRIDGE_PROTOCOL_PREFIX)) return null
+  const contractId = protocolAssetId.slice(NEAR_CHAIN_BRIDGE_PROTOCOL_PREFIX.length)
+  return isNearPortfolioContractId(contractId) ? contractId : null
+}
+
+/**
+ * Protocol id used for a NEAR quote, shield, deposit, or withdraw.
+ * A bridge contract uses the catalog `1cs_v1:near:` id only when that id names the same contract.
+ */
+export function nearOperationProtocolAssetId(input: {
+  readonly contractId: string
+  readonly catalogProtocolAssetId?: string | null
+}): string | null {
+  if (!isNearPortfolioContractId(input.contractId)) return null
+  if (!isNearBridgeFungibleContract(input.contractId)) return `nep141:${input.contractId}`
+  if (!input.catalogProtocolAssetId) return null
+  return parseNearChainBridgeProtocolAssetId(input.catalogProtocolAssetId) === input.contractId
+    ? input.catalogProtocolAssetId
+    : null
+}
+
+/**
+ * NEAR wallet asset for an operation protocol id.
+ * Bare `nep141:*.omft.near` and `nep141:*.omdep.near` stay unmapped.
+ */
+export function nearOperationWalletAssetId(protocolAssetId: string): string | null {
+  const bridgeContract = parseNearChainBridgeProtocolAssetId(protocolAssetId)
+  if (bridgeContract) {
+    if (
+      !isNearBridgeFungibleContract(bridgeContract) ||
+      nearOperationProtocolAssetId({
+        contractId: bridgeContract,
+        catalogProtocolAssetId: protocolAssetId
+      }) !== protocolAssetId
+    ) {
+      return null
+    }
+    return nearFungibleAssetId(NEAR_MAINNET_CHAIN_ID, bridgeContract)
+  }
+  return nearConfidentialPortfolioAssetId(protocolAssetId)
+}
+
+/** Intents id for a NEAR wallet asset that is not a bridge contract. Catalog icons for those assets use this id. */
 export function nearProtocolAssetIdFromWalletAsset(assetId: string): string | null {
   const marker = '/nep141:'
   const split = assetId.indexOf(marker)
@@ -55,7 +102,7 @@ export function nearProtocolAssetIdFromWalletAsset(assetId: string): string | nu
   return `nep141:${contractId}`
 }
 
-/** Intents `nep141:` id for a NEAR chain asset. Bridge omft and omdep assets are not chain holdings. */
+/** Intents `nep141:` id for a NEAR chain asset. Bridge omft and omdep contracts stay on their origin protocol id. */
 export function nearConfidentialPortfolioAssetId(protocolAssetId: string): string | null {
   if (!protocolAssetId.startsWith('nep141:')) return null
   const contractId = protocolAssetId.slice('nep141:'.length)
@@ -111,7 +158,7 @@ function acceptToken(
   limit: number
 ): boolean {
   if (selected.length >= limit) return false
-  if (seen.has(token.contractId) || isNearBridgeFungibleContract(token.contractId)) return true
+  if (seen.has(token.contractId) || !isNearPortfolioContractId(token.contractId)) return true
   seen.add(token.contractId)
   selected.push(token)
   return true
@@ -119,7 +166,7 @@ function acceptToken(
 
 /**
  * Token definitions passed to the balance reader.
- * Priority: user-enabled, FastNear non-zero holdings, bundled defaults, then other registered tokens.
+ * Priority: user-enabled, then non-zero holdings, then bundled and registered tokens.
  */
 export function selectNearPortfolioTokens(input: {
   readonly userEnabled: readonly NearPortfolioTokenCandidate[]
@@ -128,7 +175,7 @@ export function selectNearPortfolioTokens(input: {
   readonly registered: readonly NearPortfolioTokenCandidate[]
   readonly limit?: number
 }): readonly NearPortfolioTokenCandidate[] {
-  const limit = input.limit ?? NEAR_PORTFOLIO_TOKEN_LIMIT
+  const limit = input.limit ?? NEAR_PORTFOLIO_INVENTORY_LIMIT
   const selected: NearPortfolioTokenCandidate[] = []
   const seen = new Set<string>()
   for (const group of [input.userEnabled, input.holdings, input.bundled, input.registered]) {

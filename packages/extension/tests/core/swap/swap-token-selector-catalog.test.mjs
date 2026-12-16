@@ -190,6 +190,42 @@ test('All lists funded NEAR tokens and managed NEAR tokens, and the NEAR chip ke
   ).toContain('near:META:false:nep141:meta-token.near')
 })
 
+test('All lists a funded NEAR omft holding only under its 1cs catalog id', () => {
+  const nearZec = catalogToken({
+    assetId: '1cs_v1:near:nep141:zec.omft.near',
+    blockchain: 'near',
+    contractAddress: 'zec.omft.near',
+    decimals: 8,
+    symbol: 'ZEC',
+    rheaChainId: 'near',
+    tokenListChainId: 900001,
+    rheaAddress: 'zec.omft.near'
+  })
+  const result = buildSwapTokenSelectorCatalog({
+    catalogTokens: [nearZec],
+    chainIds: CHAIN_IDS,
+    balanceMode: 'main',
+    managedRows: [],
+    portfolio: {
+      assets: [
+        holding(
+          {
+            id: 'near:mainnet/nep141:zec.omft.near',
+            chainId: 'near:mainnet',
+            namespace: 'nep141',
+            reference: 'zec.omft.near',
+            kind: 'token'
+          },
+          { name: 'Zcash', symbol: 'ZEC', decimals: 8 },
+          balance('17777')
+        )
+      ]
+    }
+  })
+  expect(allRows(result)).toContain('near:ZEC:false:1cs_v1:near:nep141:zec.omft.near')
+  expect(result.tokens.some(token => token.assetId === 'nep141:zec.omft.near')).toBe(false)
+})
+
 test('All keeps the catalog NEAR row when that token is already loaded', () => {
   const catalogUsdt = catalogToken({
     assetId: 'nep141:usdt.tether-token.near',

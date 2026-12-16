@@ -9,6 +9,8 @@ import { getEvmRouteAssetIdentity } from '@/core/chains/cross-chain-asset-group'
 import {
   buildNearConfidentialFungibleDepositActions,
   isNearFungibleContractId,
+  nearOperationProtocolAssetId,
+  parseNearChainBridgeProtocolAssetId,
   NEAR_FT_TRANSFER_DEPOSIT_YOCTO,
   NEAR_FT_TRANSFER_GAS,
   NEAR_STORAGE_DEPOSIT_GAS,
@@ -64,6 +66,18 @@ function nearDepositContractId(address: string): string {
   if (address === 'near' || address === 'native' || address === WRAP_NEAR_CONTRACT_ID) {
     return WRAP_NEAR_CONTRACT_ID
   }
+  const bridgeContract = parseNearChainBridgeProtocolAssetId(address)
+  if (bridgeContract) {
+    if (
+      nearOperationProtocolAssetId({
+        contractId: bridgeContract,
+        catalogProtocolAssetId: address
+      }) !== address
+    ) {
+      throw new Error('Confidential transfer asset is unavailable')
+    }
+    return bridgeContract
+  }
   const contractId = parseNearAccountId(address, 'Confidential NEAR token')
   if (!isNearFungibleContractId(contractId)) {
     throw new Error('Confidential transfer asset is unavailable')
@@ -73,6 +87,7 @@ function nearDepositContractId(address: string): string {
 
 function nearProtocolAssetId(address: string): string | null {
   try {
+    if (parseNearChainBridgeProtocolAssetId(address)) return address
     return `nep141:${nearDepositContractId(address)}`
   } catch {
     return null
@@ -133,7 +148,8 @@ function nearBatchAction(action: NearIntentsDepositAction) {
 function conservativeNearDepositActions(
   contractId: string,
   depositAddress: string,
-  amount: string
+  amount: string,
+  originAssetId?: string
 ): readonly NearIntentsDepositAction[] {
   if (contractId === WRAP_NEAR_CONTRACT_ID) {
     return [
@@ -153,6 +169,7 @@ function conservativeNearDepositActions(
   }
   return buildNearConfidentialFungibleDepositActions({
     contractId,
+    ...(originAssetId === undefined ? {} : { originAssetId }),
     depositAddress,
     amountRaw: BigInt(amount),
     recipientRegistered: false
@@ -421,12 +438,16 @@ export class PublicConfidentialTransfer {
       )
     }
     const contractId = nearDepositContractId(token.address)
+    const originAssetId = nearProtocolAssetId(token.address) ?? undefined
     return [
       {
         receiverId: contractId,
-        actions: conservativeNearDepositActions(contractId, accepted.depositAddress, amount).map(
-          nearBatchAction
-        )
+        actions: conservativeNearDepositActions(
+          contractId,
+          accepted.depositAddress,
+          amount,
+          originAssetId
+        ).map(nearBatchAction)
       }
     ]
   }

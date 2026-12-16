@@ -1,5 +1,9 @@
 import { parseNearAccountId } from '@/core/chains/near'
-import { nearDirectQuoteAsset } from '@/core/chains/near/near-incognito-move'
+import {
+  nearDirectQuoteAsset,
+  nearQuoteCatalogProtocolAssetId
+} from '@/core/chains/near/near-incognito-move'
+import { decodeNearContractId } from '@/core/chains/near/near-portfolio-assets'
 import { resolveNearAddressRole } from '@/core/accounts/near-address-role'
 import { resolveEffectiveAccountNetworks } from '@/popup/lib/effective-active-account'
 import type { AccountNetworksView } from '@/popup/services/account-networks-client'
@@ -113,13 +117,25 @@ export function createNearPrivateSendDeadline(now: number): string | null {
   return Number.isNaN(Date.parse(deadline)) ? null : deadline
 }
 
-export function isNearPrivateSendAsset(asset: {
-  readonly id: string
-  readonly chainId: string
-  readonly kind: string
-  readonly reference?: string
-}): boolean {
-  return nearDirectQuoteAsset(asset) !== null
+export function isNearPrivateSendAsset(
+  asset: {
+    readonly id: string
+    readonly chainId: string
+    readonly kind: string
+    readonly reference?: string
+    readonly catalogProtocolAssetId?: string | null
+  },
+  catalogProtocolAssetIds: readonly string[] = []
+): boolean {
+  const contractId = asset.reference ? decodeNearContractId(asset.reference) : ''
+  return (
+    nearDirectQuoteAsset({
+      ...asset,
+      catalogProtocolAssetId:
+        asset.catalogProtocolAssetId ??
+        (contractId ? nearQuoteCatalogProtocolAssetId(contractId, catalogProtocolAssetIds) : null)
+    }) !== null
+  )
 }
 
 export function readNearSendAccount(input: {

@@ -1,9 +1,13 @@
 import type { ChainId } from '@/core/chains/domain'
 import { parseAssetId, parseChainId, type AssetRegistry } from '@/core/chains/registry'
-import { nearPublicKeyFromImplicitAccountId, WRAP_NEAR_CONTRACT_ID } from '@/core/chains/near'
+import {
+  nearConfidentialDepositContractId,
+  nearPublicKeyFromImplicitAccountId,
+  WRAP_NEAR_CONTRACT_ID
+} from '@/core/chains/near'
 import {
   decodeNearContractId,
-  isNearFungibleContractId,
+  isNearPortfolioContractId,
   NEAR_MAINNET_NATIVE_ASSET_ID
 } from '@/core/chains/near/near-portfolio-assets'
 import type { NetworkFeeTier } from '@/core/transactions/domain'
@@ -40,6 +44,8 @@ export interface ConfidentialDepositPrepareInput {
   readonly feeSelection?: EvmFeeSelection
   // Absent for legacy private funding, which signs from the Main address.
   readonly sourceDomain?: 'public' | 'private'
+  /** Quote origin. Bridge deposits require the catalog `1cs_v1:near:` id. */
+  readonly originAssetId?: string
 }
 
 export interface ConfidentialDepositConfirmation {
@@ -190,7 +196,8 @@ export class EvmConfidentialDepositAdapter implements ConfidentialDepositAdapter
 }
 
 function nearShieldDepositAsset(
-  assetId: string
+  assetId: string,
+  originAssetId?: string
 ):
   | Readonly<{ kind: 'wrap'; wrapShortfall: boolean }>
   | Readonly<{ kind: 'fungible'; assetId: string; contractId: string }> {
@@ -213,7 +220,11 @@ function nearShieldDepositAsset(
     throw new Error('NEAR Shield deposit asset is not supported')
   }
   const contractId = decodeNearContractId(asset.reference)
-  if (!isNearFungibleContractId(contractId)) {
+  const origin = originAssetId ?? `nep141:${contractId}`
+  if (
+    !isNearPortfolioContractId(contractId) ||
+    nearConfidentialDepositContractId(origin) !== contractId
+  ) {
     throw new Error('NEAR Shield deposit asset is not supported')
   }
   return { kind: 'fungible', assetId: asset.id, contractId }
@@ -264,7 +275,7 @@ export class NearConfidentialDepositAdapter implements ConfidentialDepositAdapte
     }
     const depositAddress = assertNearConfidentialDepositAddress(input.recipient)
     const signer = await this.resolveShieldSigner(input.identity, input.sourceDomain)
-    const asset = nearShieldDepositAsset(input.assetId)
+    const asset = nearShieldDepositAsset(input.assetId, input.originAssetId)
     const prepared = await this.prepareShieldDeposit(input, {
       accountIndex: signer.accountIndex,
       signerId: signer.signerId,
@@ -293,6 +304,7 @@ export class NearConfidentialDepositAdapter implements ConfidentialDepositAdapte
     readonly recipient: string
     readonly amountRaw: string
     readonly sourceDomain: 'public' | 'private'
+    readonly originAssetId?: string
   }): Promise<string> {
     if (parseChainId(input.chainId).id !== 'near:mainnet') {
       throw new Error('NEAR Shield deposit requires NEAR mainnet')
@@ -305,6 +317,7 @@ export class NearConfidentialDepositAdapter implements ConfidentialDepositAdapte
       signerId: signer.signerId,
       depositAddress,
       amountRaw: input.amountRaw,
+      ...(input.originAssetId === undefined ? {} : { originAssetId: input.originAssetId }),
       publicKey: signer.publicKey,
       rpc: this.rpc
     })
@@ -375,6 +388,7 @@ export class NearConfidentialDepositAdapter implements ConfidentialDepositAdapte
       publicKey: binding.publicKey,
       depositAddress: binding.depositAddress,
       amountRaw: input.amountRaw,
+      ...(input.originAssetId === undefined ? {} : { originAssetId: input.originAssetId }),
       rpc: this.rpc
     })
     if (
