@@ -142,6 +142,7 @@ interface DAppApprovalDecision {
   selectedIds?: string[]
   selectedScopes?: Readonly<Record<string, readonly string[]>>
   transferPrivacyRevision?: number
+  ledgerHostTabId?: number
 }
 
 const CONNECT_APPROVAL_ACTIONS = new Set([
@@ -2089,6 +2090,7 @@ export class DAppHandler {
     readonly selectedIds?: readonly string[]
     readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
     readonly transferPrivacyRevision?: number
+    readonly ledgerHostTabId?: number
   }> {
     const result = await this.requestUserApprovalWithId(origin, action, data, options)
     return Object.freeze({
@@ -2102,7 +2104,8 @@ export class DAppHandler {
         : { selectedScopes: Object.freeze({ ...result.selectedScopes }) }),
       ...(result.transferPrivacyRevision === undefined
         ? {}
-        : { transferPrivacyRevision: result.transferPrivacyRevision })
+        : { transferPrivacyRevision: result.transferPrivacyRevision }),
+      ...(result.ledgerHostTabId === undefined ? {} : { ledgerHostTabId: result.ledgerHostTabId })
     })
   }
 
@@ -2346,6 +2349,7 @@ export class DAppHandler {
               selectedIds?: string[]
               selectedScopes?: Readonly<Record<string, readonly string[]>>
               transferPrivacyRevision?: number
+              ledgerHostTabId?: number
             },
             failure?: Error
           ) => {
@@ -2376,7 +2380,8 @@ export class DAppHandler {
               feeZats: extras?.feeZats,
               selectedIds: extras?.selectedIds,
               selectedScopes: extras?.selectedScopes,
-              transferPrivacyRevision: extras?.transferPrivacyRevision
+              transferPrivacyRevision: extras?.transferPrivacyRevision,
+              ledgerHostTabId: extras?.ledgerHostTabId
             })
           }
 
@@ -2606,6 +2611,11 @@ export class DAppHandler {
               sendResponse({ success: true })
               return false
             }
+            const ledgerHostTabId = result.ledgerInline ? sender.tab?.id : undefined
+            if (result.ledgerInline && ledgerHostTabId === undefined) {
+              sendResponse({ error: 'Ledger approval tab is unavailable' })
+              return false
+            }
             if (shieldDeposit && result.feeZats === undefined) {
               sendResponse({ error: 'Missing reviewed network fee' })
               return false
@@ -2634,7 +2644,8 @@ export class DAppHandler {
                   feeZats: result.feeZats,
                   selectedIds: result.selectedIds ? [...result.selectedIds] : undefined,
                   selectedScopes: result.selectedScopes,
-                  transferPrivacyRevision: result.transferPrivacyRevision
+                  transferPrivacyRevision: result.transferPrivacyRevision,
+                  ...(ledgerHostTabId === undefined ? {} : { ledgerHostTabId })
                 })
                 sendResponse({ success: true })
               })

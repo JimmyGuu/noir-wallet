@@ -1,4 +1,5 @@
 import { ANALYTICS_EVENTS } from '../lib/analytics/constants'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { emitDAppEvent, observeDAppRequest, type DAppAnalyticsSink } from './dapp-analytics'
 import type { KeyDomainId } from '@/core/keyring/domain'
 import {
@@ -68,7 +69,11 @@ export interface BackgroundSolanaDAppHandlerOptions {
     origin: string,
     action: 'solanaTransaction' | 'solanaMessage',
     data: unknown
-  ) => Promise<{ readonly approved: boolean; readonly requestId: string }>
+  ) => Promise<{
+    readonly approved: boolean
+    readonly requestId: string
+    readonly ledgerHostTabId?: number
+  }>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly signer: Pick<SolanaMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
   readonly rpc: Pick<SolanaBroadcastRpc, 'broadcastSignedTransaction'> &
@@ -314,16 +319,21 @@ export class BackgroundSolanaDAppHandler {
           current.context.chainAccount.id !== active.context.chainAccount.id ||
           current.address !== active.address
         ) {
-          throw new NativeTransferProviderError(
+          const error = new NativeTransferProviderError(
             4100,
             'The active Solana account changed. Review the transaction again.'
           )
+          await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+          throw error
         }
         return this.options.signer.confirm(
           active.reference.walletId,
           prepared.commandId,
           undefined,
-          origin
+          origin,
+          undefined,
+          undefined,
+          decision.ledgerHostTabId
         )
       })
       confirmed = true

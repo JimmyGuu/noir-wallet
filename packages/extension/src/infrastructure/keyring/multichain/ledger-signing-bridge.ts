@@ -29,6 +29,7 @@ export interface LedgerSigningBinding {
   readonly summary: SigningSummary
   readonly validate: () => Promise<void>
   readonly signal?: AbortSignal
+  readonly hostTabId?: number
 }
 
 export interface LedgerSigningBridge<Request, Response> {

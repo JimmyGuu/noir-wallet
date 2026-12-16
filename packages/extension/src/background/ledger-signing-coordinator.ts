@@ -14,6 +14,7 @@ import type {
   LedgerDeviceSigningResponse,
   LedgerPendingSigning
 } from '@/core/keyring/protocol/ledger-signing'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 
 export interface LedgerSigningBinding {
   readonly scope: LedgerPendingSigning['scope']
@@ -25,6 +26,7 @@ export interface LedgerSigningBinding {
   readonly displayTokenMetadata?: readonly DisplayedErc20Metadata[]
   readonly validate: () => Promise<void>
   readonly signal?: AbortSignal
+  readonly hostTabId?: number
 }
 interface WaitingRequest {
   record: LedgerPendingSigning
@@ -37,6 +39,11 @@ interface WaitingRequest {
 }
 const waiting = new Map<string, WaitingRequest>()
 const storageKey = (id: string) => `ledger_signing_${id}`
+function ledgerSignTabUrl(requestId: string): string {
+  return chrome.runtime.getURL(
+    `index.html#/hardware/ledger-sign?requestId=${encodeURIComponent(requestId)}`
+  )
+}
 let validateScope: (scope: LedgerSigningBinding['scope']) => Promise<void> = async () => {
   throw new Error('Ledger signing runtime is not ready')
 }
@@ -112,85 +119,143 @@ export async function requestLedgerSignature(
   request: LedgerDeviceSigningRequest,
   binding: LedgerSigningBinding
 ): Promise<LedgerDeviceSigningResponse> {
-  if (
-    !Number.isSafeInteger(binding.expiresAt) ||
-    binding.expiresAt <= Date.now() ||
-    binding.expiresAt > Date.now() + 10 * 60_000
-  )
-    throw new Error('Invalid Ledger request expiry')
-  await validateScope(binding.scope)
-  await binding.validate()
-  binding.signal?.throwIfAborted()
-  const requestId = crypto.randomUUID()
-  const evmRequest =
-    request.kind === 'transaction' ||
-    request.kind === 'personal-sign' ||
-    request.kind === 'typed-data'
-  // Display metadata is not part of the signed request, so it stays out of requestDigest.
-  const displayTokenMetadata =
-    evmRequest && binding.displayTokenMetadata && binding.displayTokenMetadata.length > 0
-      ? binding.displayTokenMetadata
-      : undefined
-  const record: LedgerPendingSigning = Object.freeze({
-    requestId,
-    request,
-    scope: binding.scope,
-    payloadFingerprint: binding.payloadFingerprint,
-    expiresAt: binding.expiresAt,
-    ...(binding.origin ? { origin: binding.origin } : {}),
-    ...(binding.purpose ? { purpose: binding.purpose } : {}),
-    summary: parseSigningSummary(binding.summary, {
-      ...SCHEMA_EXPECTATIONS[binding.summary.schema],
-      chainId: parseChainId(binding.scope.chainId).id
-    }),
-    ...(displayTokenMetadata ? { displayTokenMetadata } : {}),
-    requestDigest: await digest(request)
-  })
-  binding.signal?.throwIfAborted()
-  let resolve!: (response: LedgerDeviceSigningResponse) => void
-  let reject!: (error: Error) => void
-  const result = new Promise<LedgerDeviceSigningResponse>((done, fail) => {
-    resolve = done
-    reject = fail
-  })
-  // Attach a handler before asynchronous tab creation can fail or cancellation can fire.
-  void result.catch(() => {})
-  const abort = () => {
-    void cancelLedgerSigning(requestId)
-  }
-  const timer = setTimeout(() => {
-    void cancelLedgerSigning(requestId, 'Ledger request expired. Review this action again.')
-  }, binding.expiresAt - Date.now())
-  const item: WaitingRequest = { record, submitting: false, binding, resolve, reject, timer, abort }
-  waiting.set(requestId, item)
-  binding.signal?.addEventListener('abort', abort, { once: true })
-  if (binding.signal?.aborted) abort()
+  const hostTabId = binding.hostTabId
+  let delivered = false
+  let requestId: string | undefined
+  let result: Promise<LedgerDeviceSigningResponse> | undefined
   try {
-    await chrome.storage.session.set({ [storageKey(requestId)]: record })
-    if (!waiting.has(requestId)) {
-      await chrome.storage.session.remove(storageKey(requestId)).catch(() => {})
-      return result
+    if (hostTabId !== undefined && (!Number.isSafeInteger(hostTabId) || hostTabId < 0)) {
+      throw new Error('Invalid Ledger approval tab')
     }
-    const tab = await chrome.tabs.create({
-      url: chrome.runtime.getURL(
-        `index.html#/hardware/ledger-sign?requestId=${encodeURIComponent(requestId)}`
-      )
-    })
-    if (tab.id === undefined) throw new Error('Unable to open Ledger signing tab')
-    if (!waiting.has(requestId)) {
-      await chrome.tabs.remove(tab.id)
-      return result
-    }
-    item.record = Object.freeze({ ...record, tabId: tab.id })
-    await chrome.storage.session.set({ [storageKey(requestId)]: item.record })
-  } catch (error) {
-    await cancelLedgerSigning(
-      requestId,
-      error instanceof Error ? error.message : 'Unable to open Ledger signing tab'
+    if (
+      !Number.isSafeInteger(binding.expiresAt) ||
+      binding.expiresAt <= Date.now() ||
+      binding.expiresAt > Date.now() + 10 * 60_000
     )
+      throw new Error('Invalid Ledger request expiry')
+    await validateScope(binding.scope)
+    await binding.validate()
+    binding.signal?.throwIfAborted()
+    const signingId = crypto.randomUUID()
+    requestId = signingId
+    const evmRequest =
+      request.kind === 'transaction' ||
+      request.kind === 'personal-sign' ||
+      request.kind === 'typed-data'
+    // Display metadata is not part of the signed request, so it stays out of requestDigest.
+    const displayTokenMetadata =
+      evmRequest && binding.displayTokenMetadata && binding.displayTokenMetadata.length > 0
+        ? binding.displayTokenMetadata
+        : undefined
+    const record: LedgerPendingSigning = Object.freeze({
+      requestId: signingId,
+      request,
+      scope: binding.scope,
+      payloadFingerprint: binding.payloadFingerprint,
+      expiresAt: binding.expiresAt,
+      ...(binding.origin ? { origin: binding.origin } : {}),
+      ...(binding.purpose ? { purpose: binding.purpose } : {}),
+      summary: parseSigningSummary(binding.summary, {
+        ...SCHEMA_EXPECTATIONS[binding.summary.schema],
+        chainId: parseChainId(binding.scope.chainId).id
+      }),
+      ...(displayTokenMetadata ? { displayTokenMetadata } : {}),
+      requestDigest: await digest(request)
+    })
+    binding.signal?.throwIfAborted()
+    let resolve!: (response: LedgerDeviceSigningResponse) => void
+    let reject!: (error: Error) => void
+    result = new Promise<LedgerDeviceSigningResponse>((done, fail) => {
+      resolve = done
+      reject = fail
+    })
+    // Attach a handler before asynchronous tab creation can fail or cancellation can fire.
+    void result.catch(() => {})
+    const abort = () => {
+      void cancelLedgerSigning(signingId)
+    }
+    const timer = setTimeout(() => {
+      void cancelLedgerSigning(signingId, 'Ledger request expired. Review this action again.')
+    }, binding.expiresAt - Date.now())
+    const item: WaitingRequest = {
+      record,
+      submitting: false,
+      binding,
+      resolve,
+      reject,
+      timer,
+      abort
+    }
+    waiting.set(signingId, item)
+    binding.signal?.addEventListener('abort', abort, { once: true })
+    if (binding.signal?.aborted) abort()
+    await chrome.storage.session.set({ [storageKey(signingId)]: record })
+    if (!waiting.has(signingId)) {
+      await chrome.storage.session.remove(storageKey(signingId)).catch(() => {})
+      return result
+    }
+    if (hostTabId !== undefined) {
+      item.record = Object.freeze({ ...record, tabId: hostTabId })
+      await chrome.storage.session.set({ [storageKey(signingId)]: item.record })
+      if (!waiting.has(signingId)) return result
+      await chrome.tabs.sendMessage(hostTabId, {
+        type: 'LEDGER_INLINE_SIGNING',
+        requestId: signingId
+      })
+      delivered = true
+    } else {
+      const tab = await chrome.tabs.create({ url: ledgerSignTabUrl(signingId) })
+      if (tab.id === undefined) throw new Error('Unable to open Ledger signing tab')
+      if (!waiting.has(signingId)) {
+        await chrome.tabs.remove(tab.id)
+        return result
+      }
+      item.record = Object.freeze({ ...record, tabId: tab.id })
+      await chrome.storage.session.set({ [storageKey(signingId)]: item.record })
+    }
+  } catch (error) {
+    if (requestId && waiting.has(requestId)) {
+      await cancelLedgerSigning(
+        requestId,
+        error instanceof Error ? error.message : 'Unable to open Ledger signing tab'
+      )
+    }
+    if (hostTabId !== undefined && !delivered) await reportLedgerInlineFailure(hostTabId, error)
+    if (!result) throw error
   }
+  if (!result) throw new Error('Unable to open Ledger signing tab')
   return result
 }
+
+export async function openLedgerSigningTab(
+  requestId: unknown,
+  approvalTabId: number | undefined
+): Promise<void> {
+  if (typeof requestId !== 'string') throw new Error('Invalid Ledger request')
+  const item = waiting.get(requestId)
+  if (!item) throw new Error('Ledger signing was interrupted. Review this action again.')
+  if (
+    approvalTabId === undefined ||
+    item.record.tabId === undefined ||
+    item.record.tabId !== approvalTabId
+  ) {
+    throw new Error('Ledger signing tab does not match request')
+  }
+  if (item.submitting) throw new Error('Ledger signing is already being submitted')
+  const tab = await chrome.tabs.create({ url: ledgerSignTabUrl(requestId) })
+  if (tab.id === undefined) throw new Error('Unable to open Ledger signing tab')
+  if (waiting.get(requestId) !== item || item.record.tabId !== approvalTabId || item.submitting) {
+    await chrome.tabs.remove(tab.id)
+    throw new Error('Ledger signing was interrupted. Review this action again.')
+  }
+  item.record = Object.freeze({ ...item.record, tabId: tab.id })
+  await chrome.storage.session.set({ [storageKey(requestId)]: item.record })
+  if (waiting.get(requestId) !== item) {
+    await chrome.tabs.remove(tab.id)
+    throw new Error('Ledger signing was interrupted. Review this action again.')
+  }
+}
+
 export async function getLedgerSigningRequest(
   requestId: unknown,
   tabId: number | undefined

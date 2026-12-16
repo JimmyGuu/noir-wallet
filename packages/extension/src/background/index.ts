@@ -501,7 +501,8 @@ import {
   getLedgerSigningRequest,
   submitLedgerSigningResponse,
   cancelLedgerSigning,
-  cancelAllLedgerSigning
+  cancelAllLedgerSigning,
+  openLedgerSigningTab
 } from './ledger-signing-coordinator'
 import {
   cancelAllKeystoneEvmSigning,
@@ -3643,6 +3644,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       'GET_LEDGER_SIGNING_REQUEST',
       'SUBMIT_LEDGER_SIGNING_RESPONSE',
       'CANCEL_LEDGER_SIGNING_REQUEST',
+      'OPEN_LEDGER_SIGNING_TAB',
       'GET_LEDGER_PROVISIONING_CREDENTIAL',
       'GET_HARDWARE_TRANSFER_VENDOR'
     ].includes(message.type)
@@ -3658,12 +3660,29 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       return true
     }
   }
+  if (message.type === 'OPEN_LEDGER_SIGNING_TAB') {
+    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/approval')) {
+      sendResponse({ error: 'Unauthorized Ledger signing sender' })
+      return true
+    }
+    void openLedgerSigningTab(message.requestId, sender.tab?.id)
+      .then(() => sendResponse({ result: true }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Ledger signing failed'
+        })
+      )
+    return true
+  }
   if (
     message.type === 'GET_LEDGER_SIGNING_REQUEST' ||
     message.type === 'SUBMIT_LEDGER_SIGNING_RESPONSE' ||
     message.type === 'CANCEL_LEDGER_SIGNING_REQUEST'
   ) {
-    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign')) {
+    if (
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') &&
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/approval')
+    ) {
       sendResponse({ error: 'Unauthorized Ledger signing sender' })
       return true
     }

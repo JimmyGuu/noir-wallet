@@ -141,6 +141,7 @@ export interface DAppApprovalResultMessage {
   readonly selectedIds?: readonly string[]
   readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
   readonly transferPrivacyRevision?: number
+  readonly ledgerInline?: true
 }
 
 export type HardwareSignResultMessage =
@@ -753,6 +754,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   GET_LEDGER_SIGNING_REQUEST: { required: { requestId: isShortString } },
   SUBMIT_LEDGER_SIGNING_RESPONSE: { required: { requestId: isShortString, response: isRecord } },
   CANCEL_LEDGER_SIGNING_REQUEST: { required: { requestId: isShortString } },
+  OPEN_LEDGER_SIGNING_TAB: { required: { requestId: isShortString } },
   GET_HARDWARE_TRANSFER_VENDOR: {
     required: {
       transactionId: isShortString,
@@ -1444,6 +1446,7 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     GET_LEDGER_SIGNING_REQUEST: ['extension-page'],
     SUBMIT_LEDGER_SIGNING_RESPONSE: ['extension-page'],
     CANCEL_LEDGER_SIGNING_REQUEST: ['extension-page'],
+    OPEN_LEDGER_SIGNING_TAB: ['extension-page'],
     GET_HARDWARE_TRANSFER_VENDOR: ['extension-page'],
     GET_WALLET_SESSION_STATE: ['extension-page'],
     CHECK_WALLET_AUTO_LOCK: ['extension-page'],
@@ -2128,7 +2131,8 @@ export function parseDAppApprovalResultMessage(
     'feeZats',
     'selectedIds',
     'selectedScopes',
-    'transferPrivacyRevision'
+    'transferPrivacyRevision',
+    'ledgerInline'
   ])
   if (
     Object.keys(value).some(key => !allowedKeys.has(key)) ||
@@ -2196,6 +2200,9 @@ export function parseDAppApprovalResultMessage(
     }
     selectedScopes = Object.freeze(parsed)
   }
+  if (value.ledgerInline !== undefined && (value.success !== true || value.ledgerInline !== true)) {
+    throw new Error('Invalid approval result')
+  }
   if (
     value.success === false &&
     (value.marginalFeeZats !== undefined ||
@@ -2204,7 +2211,8 @@ export function parseDAppApprovalResultMessage(
       value.feeZats !== undefined ||
       value.selectedIds !== undefined ||
       value.selectedScopes !== undefined ||
-      value.transferPrivacyRevision !== undefined)
+      value.transferPrivacyRevision !== undefined ||
+      value.ledgerInline !== undefined)
   ) {
     throw new Error('Rejected approval cannot include approval data')
   }
@@ -2225,7 +2233,8 @@ export function parseDAppApprovalResultMessage(
     ...(selectedScopes === undefined ? {} : { selectedScopes }),
     ...(value.transferPrivacyRevision === undefined
       ? {}
-      : { transferPrivacyRevision: value.transferPrivacyRevision as number })
+      : { transferPrivacyRevision: value.transferPrivacyRevision as number }),
+    ...(value.ledgerInline === true ? { ledgerInline: true as const } : {})
   }
 }
 
