@@ -1,7 +1,7 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
-import { getEvmAnkrHistoryBlockchain } from '@/config/networks'
 import type { ActivityItem, ActivityScope } from '@/core/activity'
 import { parseAssetId } from '@/core/chains/registry'
+import { DedupPromise } from '@/lib/async-utils'
 import {
   FetchResponseTooLargeError,
   FetchTimeoutError,
@@ -13,6 +13,7 @@ import {
   indexedTokenMetadata,
   indexedTransferLogIndex,
   EVM_ACTIVITY_ITEM_LIMIT,
+  EVM_HISTORY_LIMIT,
   type EvmConfirmedReplacement,
   type FindEvmConfirmedReplacementInput,
   type IndexedTokenTransfer,
@@ -21,15 +22,28 @@ import {
 import { EvmRpcError } from './evm-rpc-client'
 
 const MAXIMUM_RESPONSE_BYTES = 8 * 1024 * 1024
-const TX_PAGE_SIZE = 200
-const TOKEN_PAGE_SIZE = 2_000
 const UINT256_LIMIT = 1n << 256n
-export interface EvmAnkrHistoryChain {
+const PAGE_LIMITS = { transactions: 200, transfers: 2_000 }
+const CAPABILITIES_TTL_MS = 5 * 60_000
+const CAPABILITIES_RETRY_MS = 60_000
+const CAPABILITIES_MAX_AGE_MS = 60 * 60_000
+
+type HistoryKind = keyof typeof PAGE_LIMITS
+
+interface HistoryQuery {
+  readonly kind: HistoryKind
+  readonly chainIds: readonly string[]
+  readonly address: string
+  readonly fromBlock?: number
+  readonly cursor?: string
+}
+
+export interface EvmHistoryChain {
   readonly chainId: string
   readonly nativeAssetId: string
 }
 
-export interface EvmAnkrHistoryTarget {
+export interface EvmHistoryTarget {
   readonly chainId: string
   readonly scope: ActivityScope
   readonly address: string
@@ -37,7 +51,7 @@ export interface EvmAnkrHistoryTarget {
   readonly historyPageCount?: number
 }
 
-export type EvmAnkrHistoryResult =
+export type EvmHistoryResult =
   | {
       readonly items: readonly ActivityItem[]
       readonly partial: boolean
@@ -47,11 +61,11 @@ export type EvmAnkrHistoryResult =
   | { readonly incomplete: true; readonly retrySingleChain: boolean }
   | { readonly error: unknown }
 
-export interface EvmAnkrHistoryClient {
+export interface EvmHistoryClient {
   readonly readAddressActivities: (
-    targets: readonly EvmAnkrHistoryTarget[],
+    targets: readonly EvmHistoryTarget[],
     signal?: AbortSignal
-  ) => Promise<ReadonlyMap<string, EvmAnkrHistoryResult>>
+  ) => Promise<ReadonlyMap<string, EvmHistoryResult>>
   readonly findConfirmedReplacement: (
     chainId: string,
     input: FindEvmConfirmedReplacementInput
@@ -59,7 +73,7 @@ export interface EvmAnkrHistoryClient {
 }
 
 function invalid(label: string): never {
-  throw new EvmRpcError('invalid-response', `Invalid Ankr ${label}`)
+  throw new EvmRpcError('invalid-response', `Invalid EVM ${label}`)
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -77,105 +91,89 @@ function hash(value: unknown, label: string): string {
   return value.toLowerCase()
 }
 
-function quantity(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/.test(value)) {
-    invalid(label)
-  }
-  const parsed = BigInt(value)
-  if (parsed >= UINT256_LIMIT) invalid(label)
-  return parsed.toString(10)
-}
-
 function safeNumber(value: unknown, label: string): number {
-  const parsed = Number(quantity(value, label))
-  if (!Number.isSafeInteger(parsed)) invalid(label)
-  return parsed
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) invalid(label)
+  return value
 }
 
-function tokenInteger(value: unknown, label: string): string {
+function quantity(value: unknown, label: string): string {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]{0,77})$/.test(value)) invalid(label)
   if (BigInt(value) >= UINT256_LIMIT) invalid(label)
   return value
 }
 
-function timestamp(value: number, label: string): number {
-  const milliseconds = value * 1_000
-  if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) invalid(label)
-  return milliseconds
-}
-
-function parseTransaction(value: unknown): IndexedTransaction {
-  const tx = record(value, 'transaction')
-  if (tx.status !== '0x0' && tx.status !== '0x1') invalid('transaction status')
+function parseTransaction(tx: Record<string, unknown>): IndexedTransaction {
+  if (typeof tx.failed !== 'boolean') invalid('transaction status')
   if (typeof tx.input !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(tx.input)) {
     invalid('transaction input')
   }
-  const recipient = tx.to === null || tx.to === '' ? undefined : address(tx.to, 'recipient')
+  const recipient = tx.to === undefined ? undefined : address(tx.to, 'recipient')
   return Object.freeze({
-    transactionHash: hash(tx.hash, 'transaction hash'),
+    transactionHash: hash(tx.transactionHash, 'transaction hash'),
     blockHash: hash(tx.blockHash, 'block hash'),
-    blockHeight: safeNumber(tx.blockNumber, 'block number'),
+    blockHeight: safeNumber(tx.blockHeight, 'block height'),
     confirmations: 0,
     from: address(tx.from, 'sender'),
     ...(recipient ? { to: recipient } : {}),
-    valueRaw: quantity(tx.value, 'transaction value'),
-    gasPriceRaw: quantity(tx.gasPrice, 'gas price'),
+    valueRaw: quantity(tx.valueRaw, 'transaction value'),
+    gasPriceRaw: quantity(tx.gasPriceRaw, 'gas price'),
     gasUsed: quantity(tx.gasUsed, 'gas used'),
     nonce: quantity(tx.nonce, 'nonce'),
-    timestamp: timestamp(safeNumber(tx.timestamp, 'timestamp'), 'timestamp'),
-    failed: tx.status === '0x0',
+    timestamp: safeNumber(tx.timestamp, 'timestamp'),
+    failed: tx.failed,
     input: tx.input.toLowerCase()
   })
 }
 
-function parseTransfer(value: unknown, chainId: string): IndexedTokenTransfer | null {
-  const transfer = record(value, 'token transfer')
-  if (typeof transfer.tokenType === 'string' && transfer.tokenType.toUpperCase() !== 'ERC20') {
-    return null
-  }
+function parseTransfer(transfer: Record<string, unknown>, chainId: string): IndexedTokenTransfer {
   const contract = address(transfer.contractAddress, 'token contract')
-  if (!Number.isSafeInteger(transfer.blockHeight) || (transfer.blockHeight as number) < 0) {
-    invalid('token block height')
-  }
-  if (!Number.isSafeInteger(transfer.timestamp) || (transfer.timestamp as number) < 0) {
-    invalid('token timestamp')
-  }
-  const metadata = indexedTokenMetadata(transfer.tokenSymbol, transfer.tokenDecimals)
+  const metadata = indexedTokenMetadata(transfer.symbol, transfer.decimals)
   const logIndex = indexedTransferLogIndex(transfer.logIndex)
   return Object.freeze({
     transactionHash: hash(transfer.transactionHash, 'token transaction hash'),
-    blockHeight: transfer.blockHeight as number,
+    blockHeight: safeNumber(transfer.blockHeight, 'token block height'),
     confirmations: 0,
-    from: address(transfer.fromAddress, 'token sender'),
-    to: address(transfer.toAddress, 'token recipient'),
-    amountRaw: tokenInteger(transfer.valueRawInteger, 'token amount'),
+    from: address(transfer.from, 'token sender'),
+    to: address(transfer.to, 'token recipient'),
+    amountRaw: quantity(transfer.amountRaw, 'token amount'),
     ...(logIndex === undefined ? {} : { logIndex }),
-    timestamp: timestamp(transfer.timestamp as number, 'token timestamp'),
+    timestamp: safeNumber(transfer.timestamp, 'token timestamp'),
     assetId: parseAssetId(`${chainId}/erc20:${contract}`).id,
     ...(metadata && { metadata })
   })
 }
 
-function parsePage(
-  value: unknown,
-  field: 'transactions' | 'transfers',
-  limit: number
-): {
-  readonly items: readonly unknown[]
-  readonly partial: boolean
-  readonly nextPageToken?: string
-} {
-  const result = record(value, 'result')
-  if (!Array.isArray(result[field]) || result[field].length > limit) invalid(field)
-  const next = result.nextPageToken
-  if (next !== undefined && (typeof next !== 'string' || next.length === 0 || next.length > 512)) {
-    invalid('page token')
+function parsePage(value: unknown, query: HistoryQuery) {
+  const result = record(value, 'history page')
+  if (
+    result.version !== 1 ||
+    !Array.isArray(result.items) ||
+    result.items.length > PAGE_LIMITS[query.kind]
+  ) {
+    invalid('history page')
   }
-  return Object.freeze({
-    items: result[field] as unknown[],
-    partial: !!next,
-    ...(next ? { nextPageToken: next as string } : {})
+  const nextCursor = result.nextCursor
+  if (
+    nextCursor !== undefined &&
+    (typeof nextCursor !== 'string' || !nextCursor || nextCursor.length > 1024)
+  ) {
+    invalid('history cursor')
+  }
+  const failures = result.failedChainIds === undefined ? [] : result.failedChainIds
+  if (
+    !Array.isArray(failures) ||
+    failures.length > query.chainIds.length ||
+    failures.some(chainId => !query.chainIds.includes(chainId))
+  ) {
+    invalid('history failure list')
+  }
+  const items = result.items.map(value => {
+    const item = record(value, 'history item')
+    if (typeof item.chainId !== 'string' || !query.chainIds.includes(item.chainId))
+      invalid('history chain')
+    return item
   })
+  return { items, nextCursor, failedChainIds: new Set<string>(failures) }
 }
 
 function parseOrigin(value: string): string {
@@ -195,27 +193,71 @@ function parseOrigin(value: string): string {
   return url.toString()
 }
 
-export function createEvmAnkrHistoryClient(
+function isHistoryChainId(value: unknown): value is string {
+  return typeof value === 'string' && /^eip155:[1-9]\d*$/.test(value)
+}
+
+export function createEvmHistoryCapabilities(
+  origin: string,
+  fetcher?: typeof fetch,
+  now: () => number = Date.now
+) {
+  const endpoint = new URL('/v1/history/capabilities', parseOrigin(origin))
+  const pending = new DedupPromise<ReadonlySet<string>>()
+  let supported: ReadonlySet<string> = new Set()
+  let refreshAt = 0
+  let expiresAt = 0
+
+  return async (): Promise<ReadonlySet<string>> => {
+    if (now() < refreshAt) return supported
+    return pending.run(async () => {
+      try {
+        const response = await fetchWithTimeout(endpoint, {
+          ...jsonRequestInit({
+            credentials: 'omit',
+            redirect: 'error',
+            referrerPolicy: 'no-referrer'
+          }),
+          timeoutMs: 3_000,
+          maxBytes: 16 * 1024,
+          fetcher
+        })
+        const { version, chainIds } = record(await response.json(), 'history capabilities')
+        if (
+          version !== 1 ||
+          !Array.isArray(chainIds) ||
+          !chainIds.every(isHistoryChainId) ||
+          new Set(chainIds).size !== chainIds.length
+        )
+          invalid('history capabilities')
+        supported = new Set(chainIds)
+        refreshAt = now() + CAPABILITIES_TTL_MS
+        expiresAt = now() + CAPABILITIES_MAX_AGE_MS
+      } catch {
+        const failedAt = now()
+        if (failedAt >= expiresAt) supported = new Set()
+        refreshAt = failedAt + CAPABILITIES_RETRY_MS
+        if (supported.size) refreshAt = Math.min(refreshAt, expiresAt)
+      }
+      return supported
+    })
+  }
+}
+
+export function createEvmHistoryClient(
   originValue: string,
-  chains: readonly EvmAnkrHistoryChain[],
+  chains: readonly EvmHistoryChain[],
   fetchImplementation?: typeof fetch
-): EvmAnkrHistoryClient {
-  const origin = parseOrigin(originValue)
+): EvmHistoryClient {
+  const endpoint = new URL('/v1/history', parseOrigin(originValue))
   const byChainId = new Map(chains.map(chain => [chain.chainId, chain] as const))
-  if (
-    byChainId.size !== chains.length ||
-    chains.some(chain => !getEvmAnkrHistoryBlockchain(chain.chainId))
-  ) {
-    throw new Error('Invalid Ankr history chain inventory')
+  if (byChainId.size !== chains.length || chains.some(chain => !isHistoryChainId(chain.chainId))) {
+    throw new Error('Invalid EVM history chain inventory')
   }
 
-  async function request(
-    method: 'ankr_getTransactionsByAddress' | 'ankr_getTokenTransfers',
-    params: Record<string, unknown>,
-    signal?: AbortSignal
-  ): Promise<unknown> {
+  async function request(query: HistoryQuery, signal?: AbortSignal) {
     try {
-      const response = await fetchWithTimeout(origin, {
+      const response = await fetchWithTimeout(endpoint, {
         ...jsonRequestInit(
           {
             method: 'POST',
@@ -225,7 +267,7 @@ export function createEvmAnkrHistoryClient(
             referrerPolicy: 'no-referrer',
             signal
           },
-          { jsonrpc: '2.0', id: 1, method, params }
+          query
         ),
         timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
         maxBytes: MAXIMUM_RESPONSE_BYTES,
@@ -235,6 +277,9 @@ export function createEvmAnkrHistoryClient(
       if (!response.ok) {
         if (response.status === 429)
           throw new EvmRpcError('rate-limited', 'EVM history rate limit exceeded')
+        if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+          throw new EvmRpcError('invalid-response', 'EVM history request was rejected')
+        }
         throw new EvmRpcError('network-unavailable', 'EVM history endpoint is unavailable')
       }
       let decoded: unknown
@@ -243,18 +288,7 @@ export function createEvmAnkrHistoryClient(
       } catch {
         invalid('JSON response')
       }
-      const envelope = record(decoded, 'JSON-RPC response')
-      if (envelope.jsonrpc !== '2.0' || envelope.id !== 1) invalid('JSON-RPC response')
-      if ('error' in envelope) {
-        const error = record(envelope.error, 'JSON-RPC error')
-        if (!Number.isSafeInteger(error.code)) invalid('JSON-RPC error code')
-        if (error.code === -32000) {
-          throw new EvmRpcError('network-unavailable', 'EVM history upstream is unavailable')
-        }
-        throw new EvmRpcError('invalid-response', 'EVM history upstream rejected the request')
-      }
-      if (!('result' in envelope)) invalid('JSON-RPC result')
-      return envelope.result
+      return parsePage(decoded, query)
     } catch (error) {
       if (error instanceof EvmRpcError) throw error
       if (signal?.aborted || error instanceof FetchTimeoutError) {
@@ -271,13 +305,13 @@ export function createEvmAnkrHistoryClient(
   }
 
   async function readAddressActivities(
-    targets: readonly EvmAnkrHistoryTarget[],
+    targets: readonly EvmHistoryTarget[],
     signal?: AbortSignal
-  ): Promise<ReadonlyMap<string, EvmAnkrHistoryResult>> {
+  ): Promise<ReadonlyMap<string, EvmHistoryResult>> {
     if (targets.length === 0) return new Map()
-    const requested = new Map(targets.map(target => [target.chainId, target] as const))
-    if (requested.size !== targets.length || targets.length > 16)
-      throw new Error('Invalid Ankr history batch')
+    const chainIds = targets.map(target => target.chainId)
+    if (new Set(chainIds).size !== targets.length || targets.length > 16)
+      throw new Error('Invalid EVM history batch')
     const firstAddress = address(targets[0].address, 'wallet address')
     const historyPageCount = targets[0].historyPageCount ?? 1
     if (
@@ -286,83 +320,51 @@ export function createEvmAnkrHistoryClient(
       historyPageCount > 10 ||
       (historyPageCount > 1 && targets.length !== 1)
     ) {
-      throw new Error('Invalid Ankr history page count')
+      throw new Error('Invalid EVM history page count')
     }
     for (const target of targets) {
       if (
         !byChainId.has(target.chainId) ||
         address(target.address, 'wallet address') !== firstAddress
       ) {
-        throw new Error('Ankr history batch must share one address and configured chains')
+        throw new Error('EVM history batch must share one address and configured chains')
       }
       if (
         target.fromBlock !== undefined &&
         (!Number.isSafeInteger(target.fromBlock) || target.fromBlock < 0)
       ) {
-        throw new Error('Invalid Ankr history start block')
+        throw new Error('Invalid EVM history start block')
       }
       if ((target.historyPageCount ?? 1) !== historyPageCount) {
-        throw new Error('Ankr history batch must share one page count')
+        throw new Error('EVM history batch must share one page count')
       }
     }
-    const blockchains = targets.map(target => getEvmAnkrHistoryBlockchain(target.chainId)!)
     const fromBlock = targets.every(target => target.fromBlock !== undefined)
       ? Math.min(...targets.map(target => target.fromBlock as number))
       : undefined
-    const common = {
-      blockchain: blockchains,
-      descOrder: true,
-      ...(fromBlock === undefined ? {} : { fromBlock })
-    }
-    async function readPages(
-      method: 'ankr_getTransactionsByAddress' | 'ankr_getTokenTransfers',
-      field: 'transactions' | 'transfers',
-      pageSize: number,
-      requestedAddress: string | string[]
-    ): Promise<{
-      readonly items: readonly unknown[]
-      readonly partial: boolean
-      readonly failed: boolean
-    }> {
-      const items: unknown[] = []
-      const seenTokens = new Set<string>()
-      let pageToken: string | undefined
-      for (let page = 0; page < historyPageCount; page++) {
-        let result: ReturnType<typeof parsePage>
-        try {
-          result = parsePage(
-            await request(
-              method,
-              {
-                ...common,
-                address: requestedAddress,
-                pageSize,
-                ...(pageToken ? { pageToken } : {})
-              },
-              signal
-            ),
-            field,
-            pageSize
-          )
-        } catch (error) {
-          if (page === 0) throw error
-          return { items, partial: true, failed: true }
-        }
+    async function readPages(kind: HistoryKind) {
+      const items: Record<string, unknown>[] = []
+      const seenCursors = new Set<string>()
+      let cursor: string | undefined
+      for (let page = 1; ; page++) {
+        const result = await request(
+          { kind, chainIds, address: firstAddress, fromBlock, cursor },
+          signal
+        )
         items.push(...result.items)
-        pageToken = result.nextPageToken
-        if (!pageToken) return { items, partial: false, failed: false }
-        if (seenTokens.has(pageToken)) {
-          throw new EvmRpcError('invalid-response', 'Ankr history repeated a page token')
+        cursor = result.nextCursor
+        if (cursor && seenCursors.has(cursor)) invalid('repeated history cursor')
+        if (!cursor || page >= historyPageCount || result.failedChainIds.size > 0) {
+          return { items, partial: !!cursor, failedChainIds: result.failedChainIds }
         }
-        seenTokens.add(pageToken)
+        seenCursors.add(cursor)
       }
-      return { items, partial: true, failed: false }
     }
     const [native, tokens] = await Promise.allSettled([
-      readPages('ankr_getTransactionsByAddress', 'transactions', TX_PAGE_SIZE, firstAddress),
-      readPages('ankr_getTokenTransfers', 'transfers', TOKEN_PAGE_SIZE, [firstAddress])
+      readPages('transactions'),
+      readPages('transfers')
     ])
-    const output = new Map<string, EvmAnkrHistoryResult>()
+    const output = new Map<string, EvmHistoryResult>()
     if (signal?.aborted) {
       for (const target of targets) {
         output.set(target.chainId, {
@@ -375,40 +377,16 @@ export function createEvmAnkrHistoryClient(
       for (const target of targets) output.set(target.chainId, { error: native.reason })
       return output
     }
-    if (historyPageCount > 1) {
-      const failure =
-        native.status === 'rejected'
-          ? native.reason
-          : tokens.status === 'rejected'
-            ? tokens.reason
-            : native.value.failed || tokens.value.failed
-              ? new EvmRpcError('network-unavailable', 'EVM history page is unavailable')
-              : null
-      if (failure) {
-        output.set(targets[0].chainId, { error: failure })
-        return output
-      }
-    }
-    const expected = new Set(blockchains)
-    for (const page of [native, tokens]) {
-      if (page.status !== 'fulfilled') continue
+    for (const branch of [native, tokens]) {
       if (
-        page.value.items.some(
-          item => !expected.has(record(item, 'history item').blockchain as string)
-        )
+        branch.status === 'rejected' &&
+        (historyPageCount > 1 || branch.reason?.code === 'invalid-response')
       ) {
-        for (const target of targets)
-          output.set(target.chainId, {
-            error: new EvmRpcError('invalid-response', 'Ankr returned another blockchain')
-          })
+        for (const target of targets) output.set(target.chainId, { error: branch.reason })
         return output
       }
     }
-    const branchFailed =
-      native.status === 'rejected' ||
-      tokens.status === 'rejected' ||
-      (native.status === 'fulfilled' && native.value.failed) ||
-      (tokens.status === 'fulfilled' && tokens.value.failed)
+    const branchFailed = native.status === 'rejected' || tokens.status === 'rejected'
     const pageTruncated =
       (native.status === 'fulfilled' && native.value.partial) ||
       (tokens.status === 'fulfilled' && tokens.value.partial)
@@ -423,20 +401,25 @@ export function createEvmAnkrHistoryClient(
     const partial = branchFailed || pageTruncated
     for (const target of targets) {
       const chain = byChainId.get(target.chainId)!
-      const blockchain = getEvmAnkrHistoryBlockchain(target.chainId)!
       try {
+        if (
+          [native, tokens].some(
+            branch =>
+              branch.status === 'fulfilled' && branch.value.failedChainIds.has(target.chainId)
+          )
+        )
+          invalid('chain history')
         const normalTransactions =
           native.status === 'fulfilled'
             ? native.value.items
-                .filter(item => record(item, 'transaction').blockchain === blockchain)
+                .filter(item => item.chainId === target.chainId)
                 .map(parseTransaction)
             : []
         const tokenTransfers =
           tokens.status === 'fulfilled'
             ? tokens.value.items
-                .filter(item => record(item, 'token transfer').blockchain === blockchain)
+                .filter(item => item.chainId === target.chainId)
                 .map(item => parseTransfer(item, chain.chainId))
-                .filter((item): item is IndexedTokenTransfer => item !== null)
             : []
         const items = mapEvmIndexedActivity({
           request: target,
@@ -460,7 +443,7 @@ export function createEvmAnkrHistoryClient(
             hasMore:
               historyPageCount > 1 && items.length >= EVM_ACTIVITY_ITEM_LIMIT
                 ? false
-                : pageTruncated || branchFailed || items.length >= 200
+                : partial || items.length >= EVM_HISTORY_LIMIT
           })
         }
       } catch (error) {
@@ -474,29 +457,17 @@ export function createEvmAnkrHistoryClient(
     chainId: string,
     input: FindEvmConfirmedReplacementInput
   ): Promise<EvmConfirmedReplacement | null> {
-    const blockchain = getEvmAnkrHistoryBlockchain(chainId)
-    if (!byChainId.has(chainId) || !blockchain) throw new Error('Unsupported Ankr history chain')
+    if (!byChainId.has(chainId)) throw new Error('Unsupported EVM history chain')
     const sender = address(input.sender, 'replacement sender')
     const excluded = hash(input.excludedTransactionHash, 'replacement transaction hash')
-    const nonce = tokenInteger(input.nonce, 'replacement nonce')
-    const page = parsePage(
-      await request(
-        'ankr_getTransactionsByAddress',
-        {
-          blockchain: [blockchain],
-          address: sender,
-          pageSize: TX_PAGE_SIZE,
-          descOrder: true
-        },
-        input.signal
-      ),
-      'transactions',
-      TX_PAGE_SIZE
+    const nonce = quantity(input.nonce, 'replacement nonce')
+    const page = await request(
+      { kind: 'transactions', chainIds: [chainId], address: sender },
+      input.signal
     )
+    if (page.failedChainIds.has(chainId)) invalid('replacement history')
     for (const item of page.items) {
-      const raw = record(item, 'replacement transaction')
-      if (raw.blockchain !== blockchain) invalid('replacement blockchain')
-      const tx = parseTransaction(raw)
+      const tx = parseTransaction(item)
       if (tx.from === sender && tx.nonce === nonce && tx.transactionHash !== excluded) {
         return Object.freeze({
           transactionHash: tx.transactionHash,

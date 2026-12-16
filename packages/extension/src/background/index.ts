@@ -1846,10 +1846,7 @@ function refreshIntentsProtocolAssets(force = false): Promise<void> {
     })
     intentsProtocolCatalogKey = key
     const model = await balanceStore.readCachedActive()
-    if (model) {
-      void refreshDetectedEvmAssetsForActiveAccount(model.scope).catch(() => {})
-      void notifyBalanceChanged(model.scope)
-    }
+    if (model) void notifyBalanceChanged(model.scope)
   }
   const operation = (async () => {
     const input = { direction: 'from' as const, tokenListChainIds: getPortfolioSwapChainIds() }

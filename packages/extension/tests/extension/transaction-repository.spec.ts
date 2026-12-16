@@ -384,14 +384,9 @@ test('reads unified Activity through the real MV3 service worker', async ({
 }) => {
   await waitForBackgroundWalletInitialization(popup)
   await context.route('https://history-proxy.zknoir.com/**', async route => {
-    const request = route.request().postDataJSON() as { id: number }
+    const capabilities = new URL(route.request().url()).pathname === '/v1/history/capabilities'
     await route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: request.id,
-        result: { transactions: [], transfers: [] }
-      })
+      json: capabilities ? { version: 1, chainIds: ['eip155:1'] } : { version: 1, items: [] }
     })
   })
   await popup.goto(
@@ -477,40 +472,47 @@ test('detects a new external receipt with the wallet tab closed', async ({
   const baselineKey =
     'activity-notifications:["mainnet","key-domain:portfolio","account:portfolio"]'
   const incoming = (timestamp: number, character: string) => ({
-    blockchain: 'eth',
-    hash: `0x${character.repeat(64)}`,
+    chainId: 'eip155:1',
+    transactionHash: `0x${character.repeat(64)}`,
     blockHash: `0x${'b'.repeat(64)}`,
-    blockNumber: '0x64',
+    blockHeight: 100,
     from: `0x${'2'.repeat(40)}`,
     to: `0x${'1'.repeat(40)}`,
-    value: '0x16345785d8a0000',
-    gasPrice: '0x2',
-    gasUsed: '0x5208',
-    nonce: '0x1',
-    timestamp: `0x${Math.floor(timestamp / 1000).toString(16)}`,
-    status: '0x1',
+    valueRaw: '100000000000000000',
+    gasPriceRaw: '2',
+    gasUsed: '21000',
+    nonce: '1',
+    timestamp,
+    failed: false,
     input: '0x'
   })
   const transactions = [incoming(Date.now() - 86_400_000, 'a')]
   let historyAvailable = false
+  const requestedChains: string[][] = []
   await context.route('https://history-proxy.zknoir.com/**', async route => {
-    if (!historyAvailable) {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/v1/history/capabilities') {
+      await route.fulfill({
+        json: { version: 1, chainIds: ['eip155:1', 'eip155:11155111', 'eip155:999999'] }
+      })
+      return
+    }
+    if (!historyAvailable || path !== '/v1/history') {
       await route.fulfill({ status: 503 })
       return
     }
     const request = route.request().postDataJSON() as {
-      id: number
-      method: string
-      params?: { blockchain?: string[] }
+      kind: string
+      chainIds: string[]
     }
+    requestedChains.push(request.chainIds)
     await route.fulfill({
       json: {
-        jsonrpc: '2.0',
-        id: request.id,
-        result:
-          request.method === 'ankr_getTransactionsByAddress'
-            ? { transactions: request.params?.blockchain?.includes('eth') ? transactions : [] }
-            : { transfers: [] }
+        version: 1,
+        items:
+          request.kind === 'transactions' && request.chainIds.includes('eip155:1')
+            ? transactions
+            : []
       }
     })
   })
@@ -570,6 +572,8 @@ test('detects a new external receipt with the wallet tab closed', async ({
       { timeout: 35_000 }
     )
     .toEqual(expect.any(Number))
+  expect(requestedChains.length).toBeGreaterThan(0)
+  for (const chainIds of requestedChains) expect(chainIds).toEqual(['eip155:1'])
   expect(await getActivityNotifications(popup)).toEqual([])
   await popup.evaluate(() =>
     window.transactionRepositoryIntegration!.expireProductionActivityHistory()
