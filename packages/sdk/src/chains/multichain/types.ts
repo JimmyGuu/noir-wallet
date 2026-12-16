@@ -241,6 +241,12 @@ export interface NoirFundTaskFromShieldParams {
    * and approves the contracts it trades bnbZEC with. It swaps back to BNB before it returns.
    */
   pay?: 'zec'
+  /**
+   * A BSC task Shield funds from its ZEC instead of its BNB. `totalRaw` is then zatoshi (8
+   * decimals), at least 0.002 ZEC per address. Shield swaps it into BNB through NEAR Intents on the
+   * way, so each address still receives BNB, and the return lands back in Shield as ZEC.
+   */
+  source?: 'zec'
 }
 
 /**
@@ -279,7 +285,10 @@ export interface NoirSwapOnTaskResult {
 export interface NoirTaskFundingLeg {
   legIndex: number
   address: string
+  /** In the task's coin; for a task funded from Shield ZEC, the BNB its quote expects to land. */
   plannedRaw: string
+  /** A task funded from Shield ZEC: the ZEC leaving Shield for this address. */
+  sourceRaw?: string
   /**
    * `cancelled`: it never left Shield, because the task ended or this address returned first.
    * `none`: a task Noir Wallet found on chain, funded before this device knew of it.
@@ -312,8 +321,12 @@ export interface NoirTaskFundingLeg {
   }
   unwind: 'idle' | 'active' | 'depositing' | 'swept' | 'retired' | 'blocked'
   blockedReason?: string
-  /** Credited back to Shield from this leg so far. */
+  /**
+   * Credited back to Shield from this leg so far. For a task funded from Shield ZEC, the BNB that
+   * settled into Shield, and `sourceReturnedRaw` the ZEC it became.
+   */
   returnedRaw: string
+  sourceReturnedRaw?: string
   /** SOL that has left this leg for Shield but is not credited there yet; absent from older wallets. */
   toShieldRaw?: string
   /** When this leg starts or resumes its return to Shield, while that is still ahead (ms since epoch). */
@@ -363,6 +376,8 @@ export interface NoirTaskFunding {
   decimals: number
   /** The task trades in bnbZEC; `symbol` and the amounts stay BNB, which funding and returns move. */
   pay?: 'zec'
+  /** Funded from Shield ZEC, which the return goes back to; `sourceRaw` amounts are in it. */
+  source?: { symbol: string; decimals: number }
   legs: readonly NoirTaskFundingLeg[]
   friction?: {
     fundedRaw: string
@@ -445,15 +460,13 @@ export interface NoirExportTaskKeysResult {
 }
 
 /**
- * `noir_checkShieldFunding` with `{ taskSequence, totalRaw }`: whether Shield holds what funding a
- * BSC task with `totalRaw` would take. It never opens a window and never gives the balance, only
- * how much is missing. `unknown` while the wallet is locked, for a Solana task, or when Shield
- * cannot be read without signing. `noir_openShieldDeposit` opens the wallet's Shield deposit page
+ * `noir_checkShieldFunding` with `{ taskSequence, totalRaw, source? }`: whether Shield holds what
+ * funding a BSC task with `totalRaw` would take, in BNB, or in ZEC with `source: 'zec'`. It never opens a window and names no amount: neither the
+ * balance nor how much is missing. `unknown` while the wallet is locked, for a Solana task, or when
+ * Shield cannot be read without signing. `noir_openShieldDeposit` opens the wallet's Shield deposit page
  * for BNB and resolves with `{ opened: true }`.
  */
-export type NoirCheckShieldFundingResult =
-  | { status: 'enough' | 'unknown' }
-  | { status: 'short'; symbol: string; decimals: number; shortfallRaw: string }
+export type NoirCheckShieldFundingResult = { status: 'enough' | 'short' | 'unknown' }
 
 /**
  * `noir_returnTaskToShield`. Without `legIndexes` it ends the task: funding still in Shield is

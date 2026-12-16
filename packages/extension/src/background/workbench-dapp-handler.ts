@@ -156,6 +156,9 @@ export interface TaskFundingApprovalData {
   readonly decimals: number
   // Funding a BSC task that trades in bnbZEC: its addresses swap the BNB into it once it arrives.
   readonly pay?: 'zec'
+  // A BSC task Shield funds from its ZEC: symbol and amounts are ZEC, which reaches the addresses
+  // as BNB, and the return lands back in Shield as ZEC.
+  readonly source?: 'zec'
   // Total leaving Shield when funding; omitted when returning, since chain state decides it.
   readonly totalRaw?: string
   readonly spreadMs?: number
@@ -215,6 +218,8 @@ const MAX_SPREAD_MS = 50 * 60_000
 const MIN_FUNDING_LAMPORTS_PER_LEG = 5_000_000n
 // 0.002 BNB: above the deposit service's minimum with room for the leg's own fees.
 const MIN_FUNDING_WEI_PER_LEG = 2_000_000_000_000_000n
+// 0.002 ZEC, when Shield ZEC funds a BSC task.
+const MIN_FUNDING_ZATOSHI_PER_LEG = 200_000n
 
 type TaskChain = 'solana' | 'bsc'
 
@@ -441,7 +446,7 @@ function publicTask(task: TaskPeaTask, loop: TaskFundingLoop | null, origin: str
       ? {
           plannedRaw: loop.legs
             .flatMap(leg => leg.deliveries.filter(delivery => delivery.kind === 'principal'))
-            .reduce((sum, delivery) => sum + BigInt(delivery.amountRaw), 0n)
+            .reduce((sum, delivery) => sum + BigInt(plannedOutput(loop, delivery)), 0n)
             .toString()
         }
       : {}),
@@ -461,6 +466,24 @@ function publicTask(task: TaskPeaTask, loop: TaskFundingLoop | null, origin: str
   })
 }
 
+// What a principal delivery brings a leg, in the principal: its quote when Shield pays in another
+// coin, which the page then sees separately.
+function plannedOutput(
+  loop: TaskFundingLoop,
+  delivery: TaskFundingLoop['legs'][number]['deliveries'][number]
+): string {
+  return loop.shieldAsset ? delivery.expectedOutputRaw : delivery.amountRaw
+}
+
+// The coin that leaves Shield and comes back to it.
+function shieldCoin(loop: TaskFundingLoop) {
+  return loop.shieldAsset ?? loop.principal
+}
+
+function shieldSource(loop: TaskFundingLoop) {
+  return loop.shieldAsset ? { source: 'zec' as const } : {}
+}
+
 // What a page may see of a Shield-funded task: amounts, addresses and transaction ids only.
 function publicFunding(
   view: TaskFundingLoopView,
@@ -478,6 +501,15 @@ function publicFunding(
     symbol: loop.principal.symbol,
     decimals: loop.principal.decimals,
     ...(loop.evmPay ? { pay: loop.evmPay } : {}),
+    // Funded from Shield ZEC: plannedRaw is still in the principal, and sourceRaw is the ZEC.
+    ...(loop.shieldAsset
+      ? {
+          source: Object.freeze({
+            symbol: loop.shieldAsset.symbol,
+            decimals: loop.shieldAsset.decimals
+          })
+        }
+      : {}),
     legs: Object.freeze(
       loop.legs.map(leg => {
         const principal = leg.deliveries.find(item => item.kind === 'principal')
@@ -487,7 +519,8 @@ function publicFunding(
         return Object.freeze({
           legIndex: leg.legIndex,
           address: leg.address,
-          plannedRaw: principal?.amountRaw ?? '0',
+          plannedRaw: principal ? plannedOutput(loop, principal) : '0',
+          ...(loop.shieldAsset && principal ? { sourceRaw: principal.amountRaw } : {}),
           // A task found on chain was funded before this device knew of it.
           delivery: principal?.state ?? 'none',
           receivedRaw: arrived?.receivedRaw ?? null,
@@ -520,9 +553,29 @@ function publicFunding(
           ...(view.zecReady ? { zecReady: view.zecReady.includes(leg.legIndex) } : {}),
           unwind: leg.unwind.state,
           ...(leg.unwind.blockedReason ? { blockedReason: leg.unwind.blockedReason } : {}),
+          // In the principal: a task funded from Shield ZEC counts the BNB that settled into
+          // Shield here, and the ZEC it became in sourceReturnedRaw.
           returnedRaw: leg.unwind.deposits
-            .reduce((sum, deposit) => sum + BigInt(deposit.settledOutputRaw ?? '0'), 0n)
+            .reduce(
+              (sum, deposit) =>
+                sum +
+                BigInt(
+                  loop.shieldAsset
+                    ? deposit.settledOutputRaw
+                      ? deposit.amountRaw
+                      : '0'
+                    : (deposit.settledOutputRaw ?? '0')
+                ),
+              0n
+            )
             .toString(),
+          ...(loop.shieldAsset
+            ? {
+                sourceReturnedRaw: leg.unwind.deposits
+                  .reduce((sum, deposit) => sum + BigInt(deposit.settledOutputRaw ?? '0'), 0n)
+                  .toString()
+              }
+            : {}),
           toShieldRaw: toShieldRaw(leg, holdings.get(leg.legIndex) ?? null),
           ...(returnAfter(leg) !== null ? { returnAfter: returnAfter(leg)! } : {})
         })
@@ -702,7 +755,7 @@ export class WorkbenchDAppHandler {
       assertExactKeys(
         record,
         ['taskSequence'],
-        ['totalLamports', 'totalRaw', 'spreadMs', 'pay'],
+        ['totalLamports', 'totalRaw', 'spreadMs', 'pay', 'source'],
         'params'
       )
       if ((record.totalLamports === undefined) === (record.totalRaw === undefined)) {
@@ -721,7 +774,13 @@ export class WorkbenchDAppHandler {
             ? 0
             : readSafeInteger(record.spreadMs, 'spreadMs', MAX_SPREAD_MS),
         // A BSC task that trades in bnbZEC.
-        pay: record.pay === undefined ? undefined : readLiteral(record.pay, ['zec'] as const, 'pay')
+        pay:
+          record.pay === undefined ? undefined : readLiteral(record.pay, ['zec'] as const, 'pay'),
+        // A BSC task Shield funds from its ZEC; totalRaw is then ZEC.
+        source:
+          record.source === undefined
+            ? undefined
+            : readLiteral(record.source, ['zec'] as const, 'source')
       }
     })
     const funding = this.requireFunding()
@@ -729,15 +788,22 @@ export class WorkbenchDAppHandler {
     const chain = taskChain(task)
     if (chain === 'bsc' && input.lamportsOnly) invalidParams('Fund a BSC task with totalRaw.')
     if (chain !== 'bsc' && input.pay) invalidParams('Only a BSC task trades in ZEC.')
+    if (chain !== 'bsc' && input.source) invalidParams('Only a BSC task is funded from Shield ZEC.')
     if (chain === 'solana' && BigInt(input.totalRaw) > 10n ** 15n) {
       invalidParams('Invalid noir_fundTaskFromShield params.')
     }
-    const minimum = chain === 'bsc' ? MIN_FUNDING_WEI_PER_LEG : MIN_FUNDING_LAMPORTS_PER_LEG
+    const minimum = input.source
+      ? MIN_FUNDING_ZATOSHI_PER_LEG
+      : chain === 'bsc'
+        ? MIN_FUNDING_WEI_PER_LEG
+        : MIN_FUNDING_LAMPORTS_PER_LEG
     if (BigInt(input.totalRaw) < minimum * BigInt(task.legs.length)) {
       invalidParams(
-        chain === 'bsc'
-          ? 'Each task address needs at least 0.002 BNB.'
-          : 'Each task address needs at least 0.005 SOL.'
+        input.source
+          ? 'Each task address needs at least 0.002 ZEC.'
+          : chain === 'bsc'
+            ? 'Each task address needs at least 0.002 BNB.'
+            : 'Each task address needs at least 0.005 SOL.'
       )
     }
     const review = await funding
@@ -751,7 +817,8 @@ export class WorkbenchDAppHandler {
             ? { mode: 'spread', windowMs: input.spreadMs }
             : { mode: 'immediate', windowMs: 0 },
         slippageBps: FUNDING_SLIPPAGE_BPS,
-        ...(input.pay ? { evmPay: input.pay } : {})
+        ...(input.pay ? { evmPay: input.pay } : {}),
+        ...(input.source ? { source: input.source } : {})
       })
       .catch((error: unknown) => {
         if (error instanceof TaskAddressesUsedError) {
@@ -766,9 +833,10 @@ export class WorkbenchDAppHandler {
       taskSequence: task.taskSequence,
       scene: task.scene,
       chainName: chain === 'bsc' ? BSC_CHAIN_NAME : context.solanaChainName,
-      symbol: loop.principal.symbol,
-      decimals: loop.principal.decimals,
+      symbol: shieldCoin(loop).symbol,
+      decimals: shieldCoin(loop).decimals,
       ...(loop.evmPay ? { pay: loop.evmPay } : {}),
+      ...shieldSource(loop),
       totalRaw: loop.legs
         .reduce(
           (sum, leg) =>
@@ -906,8 +974,9 @@ export class WorkbenchDAppHandler {
       taskSequence: task.taskSequence,
       scene: task.scene,
       chainName: taskFundingFamily(loop) === 'evm' ? BSC_CHAIN_NAME : context.solanaChainName,
-      symbol: loop.principal.symbol,
-      decimals: loop.principal.decimals,
+      symbol: shieldCoin(loop).symbol,
+      decimals: shieldCoin(loop).decimals,
+      ...shieldSource(loop),
       legs: Object.freeze(
         returning.map(leg => Object.freeze({ legIndex: leg.legIndex, address: leg.address }))
       ),
@@ -944,8 +1013,9 @@ export class WorkbenchDAppHandler {
         taskSequence: task.taskSequence,
         scene: task.scene,
         chainName: taskFundingFamily(loop) === 'evm' ? BSC_CHAIN_NAME : context.solanaChainName,
-        symbol: loop.principal.symbol,
-        decimals: loop.principal.decimals,
+        symbol: shieldCoin(loop).symbol,
+        decimals: shieldCoin(loop).decimals,
+        ...shieldSource(loop),
         totalRaw: leaving.reduce((sum, item) => sum + BigInt(item.amountRaw), 0n).toString(),
         ...(loop.release.mode === 'spread' ? { spreadMs: loop.release.windowMs } : {}),
         ...(pauseAfterMs === undefined ? {} : { pauseAfterMs }),
@@ -1002,8 +1072,9 @@ export class WorkbenchDAppHandler {
         taskSequence: task.taskSequence,
         scene: task.scene,
         chainName: taskFundingFamily(loop) === 'evm' ? BSC_CHAIN_NAME : context.solanaChainName,
-        symbol: loop.principal.symbol,
-        decimals: loop.principal.decimals,
+        symbol: shieldCoin(loop).symbol,
+        decimals: shieldCoin(loop).decimals,
+        ...shieldSource(loop),
         legs: Object.freeze(
           starting.map(leg => Object.freeze({ legIndex: leg.legIndex, address: leg.address }))
         ),
@@ -1034,18 +1105,22 @@ export class WorkbenchDAppHandler {
   // A progress read: the account and its connection come from wallet metadata and the task from
   // storage, so it works while the wallet is locked and opens no window.
   /**
-   * Whether Shield holds what a BSC task's funding round would take. The page learns only the
-   * shortfall, never the balance; a locked wallet, or a Shield it cannot read without signing,
-   * answers unknown.
+   * Whether Shield holds what a BSC task's funding round would take. The page learns only enough
+   * or short, never an amount, which would give away the balance; a locked wallet, or a Shield it
+   * cannot read without signing, answers unknown.
    */
   private async checkShieldFunding(params: unknown, origin: string) {
     const account = await this.requireAccount()
     await this.requireConnected(origin, account.scope)
     const input = parseParams(params, 'noir_checkShieldFunding params', record => {
-      assertExactKeys(record, ['taskSequence', 'totalRaw'], [], 'params')
+      assertExactKeys(record, ['taskSequence', 'totalRaw'], ['source'], 'params')
       return {
         taskSequence: readTaskSequence(record),
-        totalRaw: readUnsignedDecimal(record.totalRaw, 'totalRaw', 10n ** 21n)
+        totalRaw: readUnsignedDecimal(record.totalRaw, 'totalRaw', 10n ** 21n),
+        source:
+          record.source === undefined
+            ? undefined
+            : readLiteral(record.source, ['zec'] as const, 'source')
       }
     })
     const task = await this.findTask(account.scope, input.taskSequence)
@@ -1055,17 +1130,11 @@ export class WorkbenchDAppHandler {
     const check = await this.requireFunding().checkShieldFunding(
       account.scope,
       'bnb',
-      input.totalRaw
+      input.totalRaw,
+      input.source
     )
     if (!check) return { status: 'unknown' }
-    return check.shortfallRaw === '0'
-      ? { status: 'enough' }
-      : {
-          status: 'short',
-          symbol: check.symbol,
-          decimals: check.decimals,
-          shortfallRaw: check.shortfallRaw
-        }
+    return { status: check.enough ? 'enough' : 'short' }
   }
 
   private async openShieldDeposit(params: unknown) {

@@ -73,7 +73,14 @@ export function computeTaskFundingFriction(
   loop: TaskFundingLoop,
   targetOneWayBps = TASK_FUNDING_ONE_WAY_TARGET_BPS
 ): TaskFundingFriction | null {
-  if (loop.stage !== 'closed' || loop.principal.mint !== null || loop.gas !== null) return null
+  // A loop whose Shield coin differs from its principal moves two coins; their losses do not add.
+  if (
+    loop.stage !== 'closed' ||
+    loop.principal.mint !== null ||
+    loop.gas !== null ||
+    loop.shieldAsset !== undefined
+  )
+    return null
   let funded = 0n
   let received = 0n
   let swept = 0n

@@ -1023,6 +1023,19 @@ export class ConfidentialFundingCoordinator {
       (input.requestId !== undefined && !isBoundedLabel(input.requestId, 160))
     )
       throw new Error('External Shield deposit request is invalid')
+    const destination = input.destination
+    if (
+      destination &&
+      (minimumMode ||
+        destination.protocolAssetId === input.source.protocolAssetId ||
+        !this.options.assets.get(destination.assetId) ||
+        !this.options.assetMappings.some(
+          mapping =>
+            mapping.assetId === destination.assetId &&
+            mapping.protocolAssetId === destination.protocolAssetId
+        ))
+    )
+      throw new Error('External Shield deposit destination is invalid')
     const catalog = this.options.getProtocolTokens?.() ?? this.options.protocolTokens
     const token = catalog?.find(item => item.assetId === input.source.protocolAssetId)
     if (catalog) {
@@ -1099,6 +1112,7 @@ export class ConfidentialFundingCoordinator {
           : existing.amountMode === 'minimum' ||
             existing.source.amountRaw !== requestedAmountRaw) ||
         existing.refundAddress !== input.refundAddress ||
+        existing.destinationProtocolAssetId !== destination?.protocolAssetId ||
         existing.slippageBps !== slippageBps ||
         existing.signerId !== identity.address
       ) {
@@ -1113,6 +1127,7 @@ export class ConfidentialFundingCoordinator {
         : await this.externalEvmRefundViewer(input, identity)
     const route = externalShieldDepositQuoteRoute({
       protocolAssetId: input.source.protocolAssetId,
+      ...(destination ? { destinationProtocolAssetId: destination.protocolAssetId } : {}),
       signerId: identity.address,
       refundAddress: input.refundAddress,
       slippageBps
@@ -1202,7 +1217,8 @@ export class ConfidentialFundingCoordinator {
       keyDomainId: input.keyDomainId,
       accountId: input.accountId,
       source: Object.freeze({ ...input.source, amountRaw }),
-      destinationAssetId: input.source.assetId,
+      destinationAssetId: destination?.assetId ?? input.source.assetId,
+      ...(destination ? { destinationProtocolAssetId: destination.protocolAssetId } : {}),
       sourceSymbol: token?.symbol ?? asset.metadata.symbol,
       sourceDecimals: asset.metadata.decimals,
       signerId: identity.address,
@@ -1604,7 +1620,9 @@ export class ConfidentialFundingCoordinator {
         .refreshPortfolio?.({
           keyDomainId: record.keyDomainId,
           accountId: record.accountId,
-          chainIds: [record.source.chainId],
+          chainIds: [
+            ...new Set([record.source.chainId, parseAssetId(record.destinationAssetId).chainId])
+          ],
           domain: 'confidential',
           balanceUpdated: true
         })

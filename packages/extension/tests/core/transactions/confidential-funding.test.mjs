@@ -1071,6 +1071,62 @@ test.describe('confidential funding safety rules', () => {
     await expect(
       coordinator.createExternalDeposit({ ...minimumRequest, slippageBps: 200 })
     ).rejects.toThrow('request ID was reused')
+    // A deposit may land in Shield as another asset, such as a task's BNB coming back as ZEC.
+    const zec = {
+      assetId: 'bip122:00040fe8ec8471911baa1db1266ea15d/slip44:133',
+      protocolAssetId: 'nep141:zec.omft.near'
+    }
+    await expect(
+      coordinator.createExternalDeposit({ ...request, requestId: 'to-zec', destination: zec })
+    ).rejects.toThrow('destination is invalid')
+    const crossAsset = new ConfidentialFundingCoordinator({
+      ...coordinatorOptions,
+      assetMappings: [...coordinatorOptions.assetMappings, zec],
+      createId: () => 'external-zec'
+    })
+    for (const refused of [
+      { ...minimumRequest, requestId: 'to-zec', destination: zec },
+      {
+        ...request,
+        requestId: 'to-zec',
+        destination: { assetId: source.assetId, protocolAssetId: source.protocolAssetId }
+      }
+    ]) {
+      await expect(crossAsset.createExternalDeposit(refused)).rejects.toThrow(
+        'destination is invalid'
+      )
+    }
+    // The stub quotes expire at 60 seconds.
+    const clock = now
+    now = 1_000
+    const quotedBefore = quotedDepositAddress
+    quotedDepositAddress = '0x6666666666666666666666666666666666666666'
+    const toZec = await crossAsset.createExternalDeposit({
+      ...request,
+      requestId: 'to-zec',
+      destination: zec
+    })
+    expect(toZec).toMatchObject({
+      source: { assetId: source.assetId, protocolAssetId: source.protocolAssetId },
+      destinationAssetId: zec.assetId,
+      destinationProtocolAssetId: zec.protocolAssetId,
+      quote: {
+        quoteRequest: {
+          originAsset: source.protocolAssetId,
+          destinationAsset: zec.protocolAssetId
+        }
+      }
+    })
+    // Its history names ZEC as what arrives, so a settled amount in ZEC is accepted.
+    expect(createExternalShieldDepositGraph(toZec).root.intent.counterAmount.assetId).toBe(
+      zec.assetId
+    )
+    await expect(
+      crossAsset.createExternalDeposit({ ...request, requestId: 'to-zec' })
+    ).rejects.toThrow('request ID was reused')
+    records.delete(toZec.depositId)
+    now = clock
+    quotedDepositAddress = quotedBefore
     const deletionRace = {
       ...created,
       depositId: 'deletion-race',

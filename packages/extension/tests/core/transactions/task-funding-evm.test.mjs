@@ -62,6 +62,15 @@ const BNB = Object.freeze({
   decimals: 18,
   mint: null
 })
+const ZCASH = 'bip122:00040fe8ec8471911baa1db1266ea15d'
+const SHIELD_ZEC = Object.freeze({
+  assetId: `${ZCASH}/slip44:133`,
+  protocolAssetId: 'nep141:zec.omft.near',
+  chainName: 'zec',
+  symbol: 'ZEC',
+  decimals: 8,
+  mint: null
+})
 const SCOPE = Object.freeze({
   network: 'mainnet',
   keyDomainId: 'key-domain:task-funding-evm-test',
@@ -187,6 +196,7 @@ function fakeBsc() {
   const port = {
     chainId: BSC,
     nativeAsset: () => BNB,
+    shieldZecAsset: () => SHIELD_ZEC,
     getBalance: async (address, block) =>
       (block === undefined
         ? (state.balances.get(address) ?? 0n)
@@ -1002,6 +1012,117 @@ test('a BSC task leg is funded from Shield, sweeps its whole balance back and re
   expect(bsc.state.signed[1].transaction.to).toBe(deposits.get('deposit:1').depositAddress)
 })
 
+test('a BSC task funded from Shield ZEC receives BNB and goes back to Shield as ZEC', async () => {
+  const now = { value: 5_000_000 }
+  const tasks = evmTasks(2)
+  const bsc = fakeBsc()
+  const base = bscShield(now)
+  const { plans, deposits, withdrawInputs, depositInputs } = base
+  // About 1.43 BNB per ZEC: zatoshi to wei, never a round amount.
+  const bnbFor = zatoshi => BigInt(zatoshi) * 14_300_000_007n
+  const zecBalance = { value: '5000000' }
+  const shield = {
+    ...base.shield,
+    refreshBalances: async () => [
+      { tokenId: BNB.protocolAssetId, available: '0' },
+      { tokenId: SHIELD_ZEC.protocolAssetId, available: zecBalance.value }
+    ],
+    preview: async input => {
+      withdrawInputs.push(input)
+      const out = bnbFor(input.source.amountRaw)
+      return {
+        amountOutRaw: out.toString(),
+        minimumOutputRaw: ((out * 99n) / 100n).toString(),
+        expiresAt: now.value + 600_000
+      }
+    }
+  }
+  const runner = service({ tasks, bsc, now, shield })
+
+  await expect(runner.checkShieldFunding(SCOPE, 'bnb', '3000000', 'zec')).resolves.toEqual({
+    enough: true
+  })
+  await expect(runner.checkShieldFunding(SCOPE, 'bnb', '6000000', 'zec')).resolves.toEqual({
+    enough: false
+  })
+  zecBalance.value = '2000000'
+  await expect(
+    runner.createReview({
+      legCount: 2,
+      principal: 'bnb',
+      source: 'zec',
+      totalRaw: '3000000',
+      release: { mode: 'immediate', windowMs: 0 },
+      slippageBps: 100
+    })
+  ).rejects.toThrow('Shield does not hold enough ZEC for this round')
+  zecBalance.value = '5000000'
+
+  const review = await runner.createReview({
+    legCount: 2,
+    principal: 'bnb',
+    source: 'zec',
+    totalRaw: '3000000',
+    release: { mode: 'immediate', windowMs: 0 },
+    slippageBps: 100
+  })
+  const loopId = review.loop.loopId
+  expect(review.loop.shieldAsset).toEqual(SHIELD_ZEC)
+  expect(review.loop.principal).toEqual(BNB)
+  // The ZEC split adds up to the total asked for, and each leg expects BNB for its share.
+  const principals = review.loop.legs.map(leg => leg.deliveries[0])
+  expect(principals.reduce((sum, item) => sum + BigInt(item.amountRaw), 0n)).toBe(3_000_000n)
+  for (const item of principals) {
+    expect(item.expectedOutputRaw).toBe(bnbFor(item.amountRaw).toString())
+  }
+  // Shield pays ZEC on Zcash and the task address receives BNB on BSC.
+  for (const input of withdrawInputs) {
+    expect(input.source).toMatchObject({
+      chainId: ZCASH,
+      assetId: SHIELD_ZEC.assetId,
+      protocolAssetId: SHIELD_ZEC.protocolAssetId
+    })
+    expect(input.destination).toEqual({
+      chainId: BSC,
+      chainName: BNB.chainName,
+      assetId: BNB.assetId,
+      protocolAssetId: BNB.protocolAssetId
+    })
+  }
+  // Older loops and other tasks keep their friction; this one moves two coins and has none.
+  expect(review.friction).toBe(null)
+
+  withdrawInputs.length = 0
+  await runner.approve(loopId, review.loop.reviewFingerprint)
+  await runner.tick()
+  let loop = (await runner.get(loopId)).loop
+  expect(loop.legs.map(leg => leg.deliveries[0].state)).toEqual(['submitted', 'submitted'])
+  expect(withdrawInputs.map(input => input.source.chainId)).toEqual([ZCASH, ZCASH])
+  expect(withdrawInputs.map(input => input.source.amountRaw).sort()).toEqual(
+    principals.map(item => item.amountRaw).sort()
+  )
+
+  for (const leg of loop.legs) {
+    const planId = leg.deliveries[0].attempts.at(-1).fundingPlanId
+    const block = bsc.setBalance(leg.address, BigInt(leg.deliveries[0].expectedOutputRaw))
+    const hash = evmHash(`payout:${leg.legIndex}`)
+    bsc.state.receipts.set(hash, { status: 'success', blockNumber: block, feeRaw: '0' })
+    Object.assign(plans.get(planId), { phase: 'ready', withdraws: [{ transactionHash: hash }] })
+  }
+  await runner.tick()
+  loop = (await runner.get(loopId)).loop
+  expect(loop.legs.map(leg => leg.deliveries[0].state)).toEqual(['arrived', 'arrived'])
+
+  // The return deposits the BNB into Shield, landing there as ZEC.
+  await runner.endTask(loopId)
+  for (let pass = 0; pass < 6 && depositInputs.length === 0; pass += 1) await runner.tick()
+  expect(depositInputs[0]).toMatchObject({
+    source: { chainId: BSC, protocolAssetId: BNB.protocolAssetId },
+    destination: { assetId: SHIELD_ZEC.assetId, protocolAssetId: SHIELD_ZEC.protocolAssetId }
+  })
+  expect(deposits.size).toBeGreaterThan(0)
+})
+
 test('a Shield balance short of the round is a refusal the page can show', async () => {
   const now = { value: 5_000_000 }
   const tasks = evmTasks(2)
@@ -1023,7 +1144,8 @@ test('a Shield balance short of the round is a refusal the page can show', async
     slippageBps: 100
   })
   await expect(review).rejects.toBeInstanceOf(TaskRefusedError)
-  await expect(review).rejects.toThrow('Shield needs 0.001 more BNB for this round')
+  // It names no amount, which with the total asked for would give away the balance.
+  await expect(review).rejects.toThrow('Shield does not hold enough BNB for this round')
   expect(tasks.created).toEqual([])
   // The page can ask first, with the session Shield already has: never signing.
   const authorized = []
@@ -1040,14 +1162,10 @@ test('a Shield balance short of the round is a refusal the page can show', async
     }
   })
   await expect(checker.checkShieldFunding(SCOPE, 'bnb', '6000000000000000')).resolves.toEqual({
-    symbol: 'BNB',
-    decimals: 18,
-    shortfallRaw: '1000000000000000'
+    enough: false
   })
   await expect(checker.checkShieldFunding(SCOPE, 'bnb', '5000000000000000')).resolves.toEqual({
-    symbol: 'BNB',
-    decimals: 18,
-    shortfallRaw: '0'
+    enough: true
   })
   expect(authorized).toEqual([false, false])
 })

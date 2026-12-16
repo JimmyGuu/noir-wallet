@@ -28,6 +28,8 @@ interface TaskFundingView {
   readonly decimals: number
   // Funding a BSC task that trades in bnbZEC.
   readonly zec: boolean
+  // A BSC task Shield funds from its ZEC: amounts are ZEC, and the return comes back as ZEC.
+  readonly fromZec: boolean
   readonly totalRaw: string | null
   readonly spreadMs: number
   // How late a step may run before the task pauses, so that continuing it asks again.
@@ -77,6 +79,7 @@ function readView(data: unknown): TaskFundingView | null {
     (data.decimals as number) > 18 ||
     (phase === 'fund' && !isDecimal(data.totalRaw)) ||
     (data.pay !== undefined && (phase !== 'fund' || data.pay !== 'zec')) ||
+    (data.source !== undefined && (data.source !== 'zec' || data.symbol !== 'ZEC')) ||
     (data.spreadMs !== undefined && !Number.isSafeInteger(data.spreadMs)) ||
     (data.pauseAfterMs !== undefined && !Number.isSafeInteger(data.pauseAfterMs)) ||
     (data.approveBy !== undefined && !Number.isSafeInteger(data.approveBy)) ||
@@ -107,6 +110,7 @@ function readView(data: unknown): TaskFundingView | null {
     symbol: data.symbol,
     decimals: data.decimals as number,
     zec: data.pay === 'zec',
+    fromZec: data.source === 'zec',
     totalRaw: phase === 'fund' ? (data.totalRaw as string) : null,
     spreadMs: (data.spreadMs as number | undefined) ?? 0,
     pauseAfterMs: (data.pauseAfterMs as number | undefined) ?? null,
@@ -232,6 +236,13 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
                       Each task address receives its own amount straight from Shield. Your main
                       address never sends to them.
                     </p>
+                    {view.fromZec ? (
+                      <p className="text-muted">
+                        Shield swaps this ZEC into BNB through NEAR Intents on the way, so each task
+                        address receives BNB. When the task returns, its BNB goes back into Shield
+                        as ZEC.
+                      </p>
+                    ) : null}
                     {view.zec ? (
                       <p className="text-muted">
                         This task trades in ZEC: once its BNB arrives, each task address swaps it
@@ -245,9 +256,11 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
                     <p>
                       {view.recovered
                         ? `Noir Wallet found this task on chain and cannot see which tokens another device bought with it. ${view.sellTokens.length > 0 ? 'The tokens below are sold back to BNB first; any other token' : 'No token is sold back: any token'} stays on its address after it retires. All BNB goes back into your Shield balance.`
-                        : view.symbol === 'BNB'
-                          ? 'Every token on these addresses is sold back to BNB, and all BNB goes back into your Shield balance. Each address retires once it is empty on chain.'
-                          : 'Every token on these addresses is sold back to SOL, token accounts close, and all SOL goes back into your Shield balance. Each address retires once it is empty on chain.'}
+                        : view.fromZec
+                          ? 'Every token on these addresses is sold back to BNB, and all BNB goes back into your Shield balance as ZEC, swapped through NEAR Intents. Each address retires once it is empty on chain.'
+                          : taskAddressChain(view) === 'BSC'
+                            ? 'Every token on these addresses is sold back to BNB, and all BNB goes back into your Shield balance. Each address retires once it is empty on chain.'
+                            : 'Every token on these addresses is sold back to SOL, token accounts close, and all SOL goes back into your Shield balance. Each address retires once it is empty on chain.'}
                     </p>
                     {view.sellTokens.length > 0 ? (
                       <Row label="Sold back first">

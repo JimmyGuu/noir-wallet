@@ -225,13 +225,13 @@ test('serves task methods only to the Noir workbench origins', async () => {
   expect(calls).toEqual([])
 })
 
-test('tells the page how much Shield lacks for a BSC round, never its balance', async () => {
-  let shortfallRaw = '3000000000000000'
+test('tells the page only whether Shield holds enough for a BSC round, never an amount', async () => {
+  let enough = false
   const checks = []
   const funding = {
     async checkShieldFunding(scope, principal, totalRaw) {
       checks.push([principal, totalRaw])
-      return shortfallRaw === null ? null : { symbol: 'BNB', decimals: 18, shortfallRaw }
+      return enough === null ? null : { enough }
     }
   }
   const bscTask = { ...TASK, legs: [leg(0, 'evm'), leg(1, 'evm')] }
@@ -244,16 +244,11 @@ test('tells the page how much Shield lacks for a BSC round, never its balance', 
       },
       ORIGIN
     )
-  await expect(check()).resolves.toEqual({
-    status: 'short',
-    symbol: 'BNB',
-    decimals: 18,
-    shortfallRaw: '3000000000000000'
-  })
+  await expect(check()).resolves.toEqual({ status: 'short' })
   expect(checks).toEqual([['bnb', '6000000000000000']])
-  shortfallRaw = '0'
+  enough = true
   await expect(check()).resolves.toEqual({ status: 'enough' })
-  shortfallRaw = null
+  enough = null
   await expect(check()).resolves.toEqual({ status: 'unknown' })
   // A locked wallet is not asked, and opens no window.
   state.unlocked = false
@@ -804,6 +799,7 @@ test('proves task lanes to the relay for the authorized site', async () => {
 })
 
 const SOL_ASSET = { symbol: 'SOL', decimals: 9 }
+const ZEC_ASSET = { symbol: 'ZEC', decimals: 8 }
 
 function fundingLoop(stage, overrides = {}) {
   return {
@@ -851,7 +847,13 @@ function fakeFunding(calls, loop) {
     async createReview(input) {
       calls.push(['createReview', input])
       const review = fundingLoop('review')
-      return { loop: input.evmPay ? { ...review, evmPay: input.evmPay } : review }
+      return {
+        loop: {
+          ...review,
+          ...(input.evmPay ? { evmPay: input.evmPay } : {}),
+          ...(input.source ? { shieldAsset: ZEC_ASSET } : {})
+        }
+      }
     },
     async approve(loopId, fingerprint) {
       calls.push(['approveLoop', loopId, fingerprint])
@@ -1257,6 +1259,97 @@ test('a BSC task is funded in BNB and trades token contracts with 18-decimal amo
   await expect(
     handler.request({ method: 'noir_swapOnTask', params: { ...params, mint: SOLANA_LEG } }, ORIGIN)
   ).rejects.toMatchObject({ code: -32602 })
+})
+
+test('a BSC task is funded from Shield ZEC on request, and the page sees its BNB and its ZEC', async () => {
+  const calls = []
+  const checks = []
+  const funding = {
+    ...fakeFunding(calls, null),
+    async checkShieldFunding(scope, principal, totalRaw, source) {
+      checks.push([principal, totalRaw, source])
+      return { enough: true }
+    }
+  }
+  const { handler, calls: handlerCalls } = createHandler({ task: BSC_TASK, funding })
+  await handler.request(
+    {
+      method: 'noir_fundTaskFromShield',
+      params: { taskSequence: 4, totalRaw: '1000000', source: 'zec' }
+    },
+    ORIGIN
+  )
+  expect(calls.find(call => call[0] === 'createReview')[1]).toMatchObject({
+    principal: 'bnb',
+    totalRaw: '1000000',
+    source: 'zec'
+  })
+  // The window shows the ZEC that leaves Shield.
+  expect(handlerCalls.find(call => call[0] === 'approveFunding')[2]).toMatchObject({
+    symbol: 'ZEC',
+    decimals: 8,
+    source: 'zec',
+    totalRaw: '31000000'
+  })
+  for (const params of [
+    // Under 0.002 ZEC an address.
+    { taskSequence: 4, totalRaw: '300000', source: 'zec' },
+    { taskSequence: 4, totalRaw: '1000000', source: 'btc' }
+  ]) {
+    await expect(
+      handler.request({ method: 'noir_fundTaskFromShield', params }, ORIGIN)
+    ).rejects.toMatchObject({ code: -32602 })
+  }
+  await expect(
+    createHandler({ task: TASK, funding }).handler.request(
+      {
+        method: 'noir_fundTaskFromShield',
+        params: { taskSequence: 4, totalLamports: '100000000', source: 'zec' }
+      },
+      ORIGIN
+    )
+  ).rejects.toMatchObject({ code: -32602, message: expect.stringContaining('Shield ZEC') })
+
+  await expect(
+    handler.request(
+      {
+        method: 'noir_checkShieldFunding',
+        params: { taskSequence: 4, totalRaw: '1000000', source: 'zec' }
+      },
+      ORIGIN
+    )
+  ).resolves.toEqual({ status: 'enough' })
+  expect(checks).toEqual([['bnb', '1000000', 'zec']])
+
+  // Planned amounts stay in BNB, what the quote expects to land; the ZEC rides beside them.
+  const loop = fundingLoop('funding', { shieldAsset: ZEC_ASSET })
+  loop.legs[0].deliveries[0] = {
+    ...loop.legs[0].deliveries[0],
+    amountRaw: '700000',
+    expectedOutputRaw: '10010000000000000'
+  }
+  loop.legs[0].unwind = {
+    state: 'retired',
+    deposits: [
+      {
+        depositId: 'd',
+        amountRaw: '9000000000000000',
+        outcome: 'settled',
+        settledOutputRaw: '620000'
+      }
+    ]
+  }
+  const seen = await createHandler({
+    task: BSC_TASK,
+    funding: fakeFunding([], loop)
+  }).handler.request({ method: 'noir_getTaskFunding', params: { taskSequence: 4 } }, ORIGIN)
+  expect(seen.source).toEqual({ symbol: 'ZEC', decimals: 8 })
+  expect(seen.legs[0]).toMatchObject({
+    plannedRaw: '10010000000000000',
+    sourceRaw: '700000',
+    returnedRaw: '9000000000000000',
+    sourceReturnedRaw: '620000'
+  })
 })
 
 test('a BSC task funded to trade in ZEC is authorized with a bnbZEC budget, and only so', async () => {

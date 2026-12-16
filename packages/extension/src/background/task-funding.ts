@@ -1,6 +1,7 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
-import { parseChainId } from '@/core/chains/registry'
+import { getZcashChainId, parseChainId } from '@/core/chains/registry'
+import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { SOLANA_USDC_MINT } from '@/core/chains/solana'
 import { resolveSolanaRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import { parseKeyDomainId } from '@/core/keyring/domain'
@@ -71,6 +72,26 @@ function resolveBnbAsset(tokens: readonly SwapToken[]): TaskFundingAsset | null 
     : null
 }
 
+// Shield ZEC on Zcash, which a BSC task can be funded from and returned to.
+function resolveShieldZecAsset(tokens: readonly SwapToken[]): TaskFundingAsset | null {
+  const token = tokens.find(
+    candidate =>
+      candidate.assetId === ZEC_ZCASH_ASSET &&
+      ['zec', 'zcash'].includes(candidate.blockchain.trim().toLowerCase()) &&
+      !candidate.contractAddress
+  )
+  return token?.decimals === 8
+    ? Object.freeze({
+        assetId: `${getZcashChainId(DEFAULT_NETWORK)}/slip44:133`,
+        protocolAssetId: token.assetId,
+        chainName: token.blockchain,
+        symbol: 'ZEC',
+        decimals: 8,
+        mint: null
+      })
+    : null
+}
+
 function evmCalldataHex(content: Readonly<{ encoding: string; value: string }>): string {
   if (content.encoding !== 'hex') throw new Error('Task leg calldata is unavailable')
   const value = content.value.toLowerCase()
@@ -85,6 +106,7 @@ function createBscTaskPort(
   return {
     chainId: BSC_CHAIN_ID,
     nativeAsset: () => resolveBnbAsset(getProtocolTokens()),
+    shieldZecAsset: () => resolveShieldZecAsset(getProtocolTokens()),
     ...createEvmJsonRpcReader({
       rpcUrls: __BSC_TASK_RPC_URLS__,
       fetchImpl: (url, init) =>

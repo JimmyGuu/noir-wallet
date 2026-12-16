@@ -192,7 +192,7 @@ export function taskWalletPermissionLeft(
  * land; null when none is on its way.
  */
 export function taskWalletFunding(
-  task: Pick<TaskWalletTask, 'funding' | 'principalDecimals' | 'principalSymbol'>
+  task: Pick<TaskWalletTask, 'funding' | 'principalDecimals' | 'principalSymbol' | 'shieldCoin'>
 ): Readonly<{ left: string; end: string }> | null {
   const { funding } = task
   if (!funding) return null
@@ -200,8 +200,8 @@ export function taskWalletFunding(
     left: leftText(
       funding.inShieldRaw,
       funding.totalRaw,
-      task.principalDecimals,
-      task.principalSymbol
+      task.shieldCoin?.decimals ?? task.principalDecimals,
+      task.shieldCoin?.symbol ?? task.principalSymbol
     ),
     end:
       funding.endsAt === null ? 'Paused' : `Should finish about ${formatTimeOfDay(funding.endsAt)}`

@@ -1,10 +1,10 @@
-import { formatUnits } from 'viem'
 import {
   taskPeaAccountKey,
   type TaskPeaLeg,
   type TaskPeaScope,
   type TaskPeaTask
 } from '@/core/accounts/task-pea'
+import { parseAssetId } from '@/core/chains/registry'
 import type { SolanaTransactionSummary as SigningSolanaTransactionSummary } from '@/core/keyring/domain/signing-summary'
 import {
   fingerprintDirectConfidentialApproval,
@@ -394,6 +394,9 @@ export interface CreateTaskFundingReviewInput {
   readonly taskSequence?: number
   // A BSC task that trades in bnbZEC.
   readonly evmPay?: 'zec'
+  // A BSC task Shield funds from its ZEC: totalRaw is ZEC, which reaches the legs as BNB, and
+  // the return lands back in Shield as ZEC.
+  readonly source?: 'zec'
 }
 
 export interface TaskFundingTradeInput {
@@ -541,17 +544,26 @@ function zecSwapped(leg: TaskFundingLeg): boolean {
   )
 }
 
-/** Why the wallet will not do what was asked, in its own words, which name no node or contract. */
-function shieldShortfallMessage(asset: TaskFundingAsset, shortfall: bigint): string {
-  return `Shield needs ${formatUnits(shortfall, asset.decimals)} more ${asset.symbol} for this round`
+/**
+ * Why the wallet will not fund a round, in its own words. It names no amount: a site that knows
+ * the total it asked for could work out the Shield balance from one.
+ */
+// The route of a coin Shield holds that is not on the task's chain, such as ZEC on Zcash.
+function shieldRoute(asset: TaskFundingAsset) {
+  return {
+    chainId: parseAssetId(asset.assetId).chainId,
+    chainName: asset.chainName,
+    assetId: asset.assetId,
+    protocolAssetId: asset.protocolAssetId
+  }
+}
+
+function shieldShortMessage(asset: TaskFundingAsset): string {
+  return `Shield does not hold enough ${asset.symbol} for this round`
 }
 
 /** Whether Shield holds a round's principal; null when it cannot be read without signing. */
-export type ShieldFundingCheck = Readonly<{
-  symbol: string
-  decimals: number
-  shortfallRaw: string
-}>
+export type ShieldFundingCheck = Readonly<{ enough: boolean }>
 
 export class TaskRefusedError extends Error {
   constructor(message: string) {
@@ -646,15 +658,17 @@ export class TaskFundingLoopService {
   }
 
   /**
-   * How much a round's principal exceeds what Shield holds, read with the session Shield already
-   * has: it never signs or opens a window. Null when the balance cannot be read that way.
+   * Whether Shield holds a round's principal, read with the session Shield already has: it never
+   * signs or opens a window. Null when the balance cannot be read that way.
    */
   async checkShieldFunding(
     scope: TaskPeaScope,
     principal: 'bnb',
-    totalRaw: string
+    totalRaw: string,
+    source?: 'zec'
   ): Promise<ShieldFundingCheck | null> {
-    const asset = principal === 'bnb' ? this.options.evm?.nativeAsset() : null
+    const evm = principal === 'bnb' ? this.options.evm : undefined
+    const asset = source === 'zec' ? evm?.shieldZecAsset() : evm?.nativeAsset()
     if (!asset) return null
     const balances = await this.options.shield
       .refreshBalances(this.shieldScope(scope), false)
@@ -663,12 +677,7 @@ export class TaskFundingLoopService {
     const available = BigInt(
       getConfidentialAvailableForAsset(balances, asset.protocolAssetId) ?? '0'
     )
-    const shortfall = BigInt(totalRaw) - available
-    return Object.freeze({
-      symbol: asset.symbol,
-      decimals: asset.decimals,
-      shortfallRaw: (shortfall > 0n ? shortfall : 0n).toString()
-    })
+    return Object.freeze({ enough: available >= BigInt(totalRaw) })
   }
 
   // ---- Review and approval -------------------------------------------------------------------
@@ -686,6 +695,7 @@ export class TaskFundingLoopService {
           !/^[1-9][0-9]{0,18}$/.test(input.gasLamportsPerLeg))) ||
       (input.drill !== undefined && typeof input.drill !== 'boolean') ||
       (input.evmPay !== undefined && (input.evmPay !== 'zec' || input.principal !== 'bnb')) ||
+      (input.source !== undefined && (input.source !== 'zec' || input.principal !== 'bnb')) ||
       (input.taskSequence !== undefined &&
         (!Number.isSafeInteger(input.taskSequence) || input.taskSequence < 0)) ||
       !Number.isSafeInteger(input.legCount) ||
@@ -716,10 +726,14 @@ export class TaskFundingLoopService {
     if ((gas !== null) !== (input.gasLamportsPerLeg !== undefined)) {
       throw new Error('Fee SOL is required exactly when the principal is a token')
     }
+    // What leaves Shield for the principal: the principal itself, or Shield ZEC swapped into it.
+    const shieldAsset = input.source === 'zec' ? evm!.shieldZecAsset() : undefined
+    if (shieldAsset === null) throw new Error('Task funding asset is unavailable')
+    const paid = shieldAsset ?? principal
     const principalSplit = splitTaskFundingAmount({
       totalRaw: input.totalRaw,
       count: input.legCount,
-      decimals: principal.decimals,
+      decimals: paid.decimals,
       randomBytes: this.options.randomBytes
     })
     const gasSplit =
@@ -737,14 +751,14 @@ export class TaskFundingLoopService {
       true
     )
     const needs = [
-      { asset: principal, amount: BigInt(principalSplit.totalRaw) },
+      { asset: paid, amount: BigInt(principalSplit.totalRaw) },
       ...(gas && gasSplit ? [{ asset: gas, amount: BigInt(gasSplit.totalRaw) }] : [])
     ]
     for (const need of needs) {
       const available = getConfidentialAvailableForAsset(balances, need.asset.protocolAssetId)
       const shortfall = need.amount - BigInt(available ?? '0')
       if (shortfall > 0n) {
-        throw new TaskRefusedError(shieldShortfallMessage(need.asset, shortfall))
+        throw new TaskRefusedError(shieldShortMessage(need.asset))
       }
     }
     const task =
@@ -771,13 +785,22 @@ export class TaskFundingLoopService {
       this.previewDeliveries(
         context,
         chainId,
+        paid,
         principal,
         legs,
         principalSplit.amounts,
         input.slippageBps
       ),
       gas && gasSplit
-        ? this.previewDeliveries(context, chainId, gas, legs, gasSplit.amounts, input.slippageBps)
+        ? this.previewDeliveries(
+            context,
+            chainId,
+            gas,
+            gas,
+            legs,
+            gasSplit.amounts,
+            input.slippageBps
+          )
         : Promise.resolve(null)
     ])
     const [principalReview, gasReview] = reviewed
@@ -792,6 +815,7 @@ export class TaskFundingLoopService {
       taskSequence: task.taskSequence,
       ...(evm ? { evmChainId: evm.chainId } : { solanaChainId: context.solanaChainId }),
       ...(input.evmPay ? { evmPay: input.evmPay } : {}),
+      ...(shieldAsset ? { shieldAsset } : {}),
       principal,
       gas,
       release: Object.freeze({ ...input.release }),
@@ -1608,6 +1632,8 @@ export class TaskFundingLoopService {
       assetId: asset.assetId,
       protocolAssetId: asset.protocolAssetId
     }
+    const paid = delivery.kind === 'principal' ? loop.shieldAsset : undefined
+    const source = paid ? shieldRoute(paid) : route
     return {
       network: loop.scope.network,
       keyDomainId: loop.scope.keyDomainId,
@@ -1615,7 +1641,7 @@ export class TaskFundingLoopService {
       operation: 'withdraw',
       sourceDomain: 'shield',
       destinationDomain: 'public',
-      source: { ...route, amountRaw: delivery.amountRaw },
+      source: { ...source, amountRaw: delivery.amountRaw },
       destination: route,
       slippageBps: loop.slippageBps,
       externalRecipient: leg.address,
@@ -2880,6 +2906,15 @@ export class TaskFundingLoopService {
         protocolAssetId: asset.protocolAssetId,
         amountRaw: value
       },
+      // A task funded from Shield ZEC goes back to Shield as ZEC.
+      ...(loop.shieldAsset
+        ? {
+            destination: {
+              assetId: loop.shieldAsset.assetId,
+              protocolAssetId: loop.shieldAsset.protocolAssetId
+            }
+          }
+        : {}),
       refundAddress: leg.address
     })
     const minimum = deposit.quote.quote.minAmountIn ?? deposit.amountRaw
@@ -3097,9 +3132,11 @@ export class TaskFundingLoopService {
     throw new Error('Task funding amounts could not avoid round or repeated values')
   }
 
+  // `paid` leaves Shield and reaches the legs as `asset`; they differ when Shield ZEC funds BNB.
   private async previewDeliveries(
     context: TaskFundingContext,
     chainId: string,
+    paid: TaskFundingAsset,
     asset: TaskFundingAsset,
     legs: readonly string[],
     amounts: readonly string[],
@@ -3116,8 +3153,9 @@ export class TaskFundingLoopService {
       assetId: asset.assetId,
       protocolAssetId: asset.protocolAssetId
     }
+    const source = paid === asset ? route : shieldRoute(paid)
     const current = [...amounts]
-    const unit = taskFundingRoundUnit(asset.decimals)
+    const unit = taskFundingRoundUnit(paid.decimals)
     for (let round = 0; round < MAX_PREVIEW_ROUNDS; round += 1) {
       const previews: ConfidentialFundingPreview[] = []
       for (let index = 0; index < legs.length; index += 1) {
@@ -3129,7 +3167,7 @@ export class TaskFundingLoopService {
             operation: 'withdraw',
             sourceDomain: 'shield',
             destinationDomain: 'public',
-            source: { ...route, amountRaw: current[index] },
+            source: { ...source, amountRaw: current[index] },
             destination: route,
             slippageBps,
             externalRecipient: legs[index]
@@ -3156,7 +3194,7 @@ export class TaskFundingLoopService {
         )
       }
       for (const index of unsafe) current[index] = this.nudge(current[index], unit)
-      if (findUnsafeTaskFundingAmounts(current, asset.decimals).length > 0) {
+      if (findUnsafeTaskFundingAmounts(current, paid.decimals).length > 0) {
         throw new Error('Task funding amounts could not avoid round or repeated values')
       }
     }

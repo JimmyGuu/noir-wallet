@@ -209,8 +209,8 @@ function TaskCard({
         <Row label="Sent from Shield">
           <Amount
             raw={task.fundedRaw}
-            decimals={task.principalDecimals}
-            symbol={task.principalSymbol}
+            decimals={task.shieldCoin?.decimals ?? task.principalDecimals}
+            symbol={task.shieldCoin?.symbol ?? task.principalSymbol}
           />
         </Row>
         {funding ? (
@@ -223,8 +223,8 @@ function TaskCard({
           <Row label="Back in Shield">
             <Amount
               raw={task.returnedRaw}
-              decimals={task.nativeDecimals}
-              symbol={task.nativeSymbol}
+              decimals={task.shieldCoin?.decimals ?? task.nativeDecimals}
+              symbol={task.shieldCoin?.symbol ?? task.nativeSymbol}
             />
           </Row>
         ) : null}

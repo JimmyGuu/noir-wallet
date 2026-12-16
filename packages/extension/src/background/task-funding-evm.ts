@@ -12,6 +12,8 @@ export interface TaskFundingEvmPort extends EvmJsonRpcReader {
   // CAIP-2, such as eip155:56.
   readonly chainId: string
   nativeAsset(): TaskFundingAsset | null
+  // Shield ZEC, which a task here can be funded from and returned to.
+  shieldZecAsset(): TaskFundingAsset | null
   sign(
     input: Readonly<{
       scope: TaskPeaScope

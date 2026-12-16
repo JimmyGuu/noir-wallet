@@ -267,6 +267,10 @@ export interface TaskFundingLoop {
   readonly evmChainId?: string
   // EVM only: the task trades in bnbZEC. Funding still arrives, and returns, in BNB.
   readonly evmPay?: 'zec'
+  // EVM only: the coin Shield pays out and takes back, when it is not the principal. Shield ZEC
+  // reaches the legs as BNB, and their return lands back in Shield as ZEC. A principal delivery's
+  // amount is then in this coin, and its expected and minimum outputs in the principal.
+  readonly shieldAsset?: TaskFundingAsset
   readonly principal: TaskFundingAsset
   readonly gas: TaskFundingAsset | null
   readonly release: TaskFundingRelease
@@ -324,6 +328,7 @@ export function createTaskFundingLoop(
     solanaChainId?: string
     evmChainId?: string
     evmPay?: 'zec'
+    shieldAsset?: TaskFundingAsset
     principal: TaskFundingAsset
     gas: TaskFundingAsset | null
     release: TaskFundingRelease
@@ -348,6 +353,7 @@ export function createTaskFundingLoop(
     ...(input.solanaChainId !== undefined ? { solanaChainId: input.solanaChainId } : {}),
     ...(input.evmChainId !== undefined ? { evmChainId: input.evmChainId } : {}),
     ...(input.evmPay !== undefined ? { evmPay: input.evmPay } : {}),
+    ...(input.shieldAsset !== undefined ? { shieldAsset: input.shieldAsset } : {}),
     principal: input.principal,
     gas: input.gas,
     release: input.release,
@@ -428,6 +434,7 @@ export function taskFundingReviewContent(
     | 'solanaChainId'
     | 'evmChainId'
     | 'evmPay'
+    | 'shieldAsset'
     | 'principal'
     | 'gas'
     | 'release'
@@ -450,6 +457,7 @@ export function taskFundingReviewContent(
       : { solanaChainId: loop.solanaChainId }),
     // Likewise BNB reviews.
     ...(loop.evmPay !== undefined ? { evmPay: loop.evmPay } : {}),
+    ...(loop.shieldAsset !== undefined ? { shieldAsset: loop.shieldAsset } : {}),
     principal: loop.principal,
     gas: loop.gas,
     release: loop.release,
@@ -1720,6 +1728,7 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
       'solanaChainId',
       'evmChainId',
       'evmPay',
+      'shieldAsset',
       'approvedAt',
       'pause',
       'endRequestedAt',
@@ -1773,6 +1782,9 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
     ...chain,
     ...readOptional(record, 'evmPay', item =>
       readLiteral(item, ['zec'] as const, `${label}.evmPay`)
+    ),
+    ...readOptional(record, 'shieldAsset', item =>
+      parseTaskFundingAsset(item, `${label}.shieldAsset`, family)
     ),
     principal: parseTaskFundingAsset(record.principal, `${label}.principal`, family),
     gas,
@@ -1830,6 +1842,15 @@ export function parseTaskFundingLoop(value: unknown): TaskFundingLoop {
   // EVM loops fund legs with the native coin only, which also pays their fees.
   if (family === 'evm' && (loop.gas !== null || loop.principal.mint !== null)) {
     throw new Error(`${label} on an EVM chain must send only its native coin`)
+  }
+  if (
+    loop.shieldAsset !== undefined &&
+    (family !== 'evm' ||
+      loop.shieldAsset.mint !== null ||
+      loop.shieldAsset.protocolAssetId === loop.principal.protocolAssetId ||
+      loop.recoveredAt !== undefined)
+  ) {
+    throw new Error(`${label} Shield coin does not match its loop`)
   }
   if (loop.updatedAt < loop.createdAt || loop.legs.length === 0) {
     throw new Error(`${label} is incomplete`)

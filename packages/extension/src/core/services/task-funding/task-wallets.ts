@@ -111,6 +111,9 @@ export interface TaskWalletTask {
   readonly toShieldRaw: string
   readonly principalSymbol: string
   readonly principalDecimals: number
+  // A task Shield funds from another coin, such as ZEC for a BSC task: the funding amounts,
+  // fundedRaw and returnedRaw are in this coin.
+  readonly shieldCoin?: Readonly<{ symbol: string; decimals: number }>
   // The chain the task addresses live on, and its native coin, in which returns are counted.
   readonly chain: 'solana' | 'bsc'
   readonly nativeSymbol: string
@@ -228,7 +231,9 @@ export function buildTaskWalletTask(
     leg.deliveries.flatMap(delivery =>
       delivery.kind === 'principal'
         ? delivery.attempts.flatMap(attempt =>
-            attempt.outcome === 'arrived' && attempt.receivedRaw ? [attempt.receivedRaw] : []
+            attempt.outcome === 'arrived' && attempt.receivedRaw
+              ? [loop.shieldAsset ? delivery.amountRaw : attempt.receivedRaw]
+              : []
           )
         : []
     )
@@ -263,6 +268,14 @@ export function buildTaskWalletTask(
     toShieldRaw: sum(inTransit),
     principalSymbol: loop.principal.symbol,
     principalDecimals: loop.principal.decimals,
+    ...(loop.shieldAsset
+      ? {
+          shieldCoin: Object.freeze({
+            symbol: loop.shieldAsset.symbol,
+            decimals: loop.shieldAsset.decimals
+          })
+        }
+      : {}),
     ...nativeCoin(loop),
     canReturn: canEndTask(loop),
     ...(input.notice ? { notice: input.notice } : {}),
