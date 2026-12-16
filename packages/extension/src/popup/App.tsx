@@ -11,21 +11,16 @@ import { WalletInitializing, WalletStartupRetry } from './components/ui/wallet-i
 import { useAppRouting } from './hooks/useAppRouting'
 import { useAccountSwitch } from './hooks/useAccountSwitch'
 import { usePersistedExtensionContextSync } from './hooks/usePersistedExtensionContextSync'
+import { useWalletSurfaceNavigation } from './hooks/useWalletSurfaceNavigation'
 import { useBonsaiEnabled } from './hooks/usePortfolioSnapshot'
 import { ZcashFundingLabelsContext } from './components/zcash/ZcashFundingBadge'
 import { bonsaiFundingLabels, zcashFundingLabels } from './services/account-network-presentation'
-import { useAccountDataStore, buildAccountKey } from '@/store/account-data-store'
-import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
-import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
-import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
-import { parseTransactionId } from '@/core/transactions/domain'
-import { isSidePanelSurface } from '@/lib/extension-display-mode'
+import { useWalletStore } from '@/store/wallet-store'
 import {
   connectExtensionPromptSurface,
   isExtensionPromptPath,
   reportExtensionPromptRoute
 } from './services/extension-prompt-surface'
-import { initializeAddressBook } from '@/store/address-book-store'
 import { resolveLegacyShieldFundsPath } from './services/home-navigation'
 
 // Pages
@@ -311,14 +306,13 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
 function AppContent() {
   const { isLoading, initializationFailure } = useAppRouting()
   const location = useLocation()
+  useWalletSurfaceNavigation(!isLoading && !initializationFailure)
+  usePersistedExtensionContextSync()
   const { navigate } = useNavigate()
-  const sidePanelWindowId = useRef<number | null>(null)
   const promptPathRef = useRef('/')
   const navigateRef = useRef(navigate)
   promptPathRef.current = `${location.pathname}${location.search}`
   navigateRef.current = navigate
-  usePersistedExtensionContextSync()
-  const { reloadTransactions } = useAccountDataStore()
 
   // useNavigate() changes whenever the pathname changes. Reconnecting the prompt
   // port on that change drops the in-flight approval before the page can load it.
@@ -334,90 +328,6 @@ function AppContent() {
   useEffect(() => {
     reportExtensionPromptRoute(`${location.pathname}${location.search}`)
   }, [location.pathname, location.search])
-
-  useEffect(() => {
-    if (!isSidePanelSurface(window.location.search)) return
-    let active = true
-    void chrome.windows
-      .getCurrent()
-      .then(currentWindow => {
-        if (active) sidePanelWindowId.current = currentWindow.id ?? null
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-      sidePanelWindowId.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    void initializeAddressBook().catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    const handleMessage = (
-      message: unknown,
-      sender: chrome.runtime.MessageSender,
-      sendResponse: (response?: unknown) => void
-    ) => {
-      if (!message || typeof message !== 'object') return
-
-      const messageType = 'type' in message ? message.type : undefined
-      const senderContext = getOwnExtensionSenderContext(sender, chrome.runtime.id)
-      if (
-        messageType === 'LEDGER_SWAP_APPROVAL_SIGNED' &&
-        isSidePanelSurface(window.location.search) &&
-        senderContext === 'service-worker' &&
-        sidePanelWindowId.current !== null &&
-        sidePanelWindowId.current === ('windowId' in message ? message.windowId : undefined)
-      ) {
-        let transactionId: string
-        try {
-          transactionId = parseTransactionId(
-            'transactionId' in message ? message.transactionId : undefined
-          )
-        } catch {
-          return
-        }
-        navigate(`/swap?resumeApproval=${encodeURIComponent(transactionId)}`)
-        sendResponse(true)
-        return
-      }
-      if (messageType === 'ACCOUNT_CONTEXT_CHANGED' && senderContext === 'service-worker') {
-        void rehydrateWalletStore().catch(error => {
-          console.error('[Popup] Failed to refresh the active Account context:', error)
-        })
-        return
-      }
-      if (senderContext !== 'service-worker') return
-      if (
-        messageType === 'TRANSACTION_ADDED' ||
-        messageType === 'TRANSACTION_UPDATED' ||
-        isTransactionStatusUpdatedMessage(message)
-      ) {
-        const accountKey =
-          'accountKey' in message && typeof message.accountKey === 'string'
-            ? message.accountKey
-            : undefined
-        if (!accountKey) return
-        reloadTransactions(accountKey).catch(console.error)
-      }
-    }
-
-    chrome.runtime.onMessage.addListener(handleMessage)
-
-    return () => {
-      chrome.runtime.onMessage.removeListener(handleMessage)
-    }
-  }, [navigate, reloadTransactions])
-
-  useEffect(() => {
-    const { currentAccountId, currentWalletId, currentNetwork } = useWalletStore.getState()
-    if (currentAccountId && currentWalletId) {
-      const accountKey = buildAccountKey(currentNetwork, currentWalletId, currentAccountId)
-      reloadTransactions(accountKey).catch(console.error)
-    }
-  }, [reloadTransactions])
 
   if (initializationFailure) return <WalletStartupRetry />
 

@@ -599,20 +599,14 @@ test('detects a new external receipt with the wallet tab closed', async ({
   )
   const [noticeId] = await getActivityNotifications(fixture)
   expect(noticeId).toBeTruthy()
-  const [activityTab] = await Promise.all([
-    context.waitForEvent('page'),
-    fixture.evaluate(
-      id => window.transactionRepositoryIntegration!.openProductionActivityNotification(id),
-      noticeId
-    )
-  ])
-  await expect(activityTab).toHaveURL(url => {
-    const query = new URLSearchParams(url.hash.slice(3))
-    return (
-      query.get('tab') === 'activity' &&
-      query.get('transactionId') === `rpc:evm:eip155:1:0x${'c'.repeat(64)}:native`
-    )
-  })
+  const target = await fixture.evaluate(
+    id => window.transactionRepositoryIntegration!.openProductionActivityNotification(id),
+    noticeId
+  )
+  const query = new URL(target, fixture.url()).searchParams
+  expect(query.get('tab')).toBe('activity')
+  expect(query.get('transactionId')).toBe(`rpc:evm:eip155:1:0x${'c'.repeat(64)}:native`)
+  expect(await getActivityNotifications(fixture)).toEqual([])
 })
 
 test('runs the persisted EVM receipt monitor inside the real MV3 service worker', async ({

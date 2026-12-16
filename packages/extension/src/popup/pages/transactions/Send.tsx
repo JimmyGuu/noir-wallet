@@ -96,7 +96,7 @@ import {
   getZcashTokenPickerChain,
   type ShieldTokenPickerItem
 } from '@/popup/services/shield-transfer'
-import { homeActivityPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
 import {
   resolveEvmFeatureRuntimePolicy,
   resolveSolanaFeatureRuntimePolicy

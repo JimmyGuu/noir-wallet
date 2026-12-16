@@ -155,7 +155,8 @@ import {
   openConfidentialActivity,
   type ConfidentialActivityDisplay
 } from '@/popup/components/transaction/ConfidentialActivitySheet'
-import { homeActivityPath, homeAssetDomainPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
+import { homeAssetDomainPath } from '@/popup/services/home-navigation'
 import {
   balanceTransferDomainLabel as domainLabel,
   balanceTransferLabel,

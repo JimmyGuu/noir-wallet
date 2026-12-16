@@ -22,7 +22,7 @@ import {
 } from '@/core/chains/registry'
 import { resolveEvmNetworkCatalog } from '@/core/chains/evm-runtime-config'
 import type { TransactionGraph } from '@/core/transactions/domain'
-import { EXTENSION_ACTIVITY_ROUTE, EXTENSION_POPUP_PATH } from '@/config/extension'
+import { homeActivityPath, type ActivityRoute } from '@/lib/wallet-entry'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { decodePersistedWalletSettings, SETTINGS_STORAGE_KEY } from '@/lib/wallet-settings-storage'
@@ -35,6 +35,7 @@ import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-s
 import type { Network, Transaction } from '@/types/wallet'
 
 export const ACTIVITY_RECEIPTS_ALARM = 'activity-receipts'
+export const SEND_QUEUE_NOTIFICATION_ID = 'evm-dapp-send-queue'
 const NOTIFICATION_PREFIX = 'activity-transaction:'
 const TRACKING_EPOCH_KEY = 'activity-notifications-enabled-at'
 const MAX_PENDING_RECEIPTS = 2_000
@@ -54,6 +55,7 @@ interface NotificationState {
 }
 
 interface ActivityNotificationOptions {
+  readonly openActivity: (route: ActivityRoute) => Promise<void>
   readonly activeScope: () => Promise<ScopedAccount | null>
   readonly hasUnlockSession: () => Promise<boolean>
   readonly assetMetadata: (assetId: string) => AssetDisplayMetadata | undefined
@@ -224,27 +226,26 @@ export class ActivityNotifications {
   }
 
   async open(id: string): Promise<void> {
-    if (!id.startsWith(NOTIFICATION_PREFIX)) return
-    const scope = await this.options.activeScope().catch(() => null)
-    let route = EXTENSION_ACTIVITY_ROUTE
-    if (scope) {
-      const delivery = (await readState(scope)).deliveries[id]
-      if (delivery) {
-        const activity = await this.options.readActivity(false, scope).catch(() => null)
-        const item =
-          activity && matchesScope({ ...activity.scope, network: DEFAULT_NETWORK }, scope)
-            ? activity.items.find(item => item.id === delivery.itemId)
-            : undefined
-        if (matchesScope(await this.options.activeScope(), scope)) {
-          const params = new URLSearchParams({ tab: 'activity', transactionId: delivery.itemId })
-          const domain = (item ? getActivityBalanceDomains(item)[0] : undefined) ?? delivery.domain
-          if (domain && domain !== 'public') params.set('domain', domain)
-          route = `/?${params}`
-        }
-      }
-    }
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`${EXTENSION_POPUP_PATH}#${route}`) })
+    if (id !== SEND_QUEUE_NOTIFICATION_ID && !id.startsWith(NOTIFICATION_PREFIX)) return
+    const route =
+      id === SEND_QUEUE_NOTIFICATION_ID ? homeActivityPath() : await this.receiptRoute(id)
+    await this.options.openActivity(route)
     await chrome.notifications.clear(id)
+  }
+
+  private async receiptRoute(id: string): Promise<ActivityRoute> {
+    const scope = await this.options.activeScope().catch(() => null)
+    if (!scope) return homeActivityPath()
+    const delivery = (await readState(scope)).deliveries[id]
+    if (!delivery) return homeActivityPath()
+    const activity = await this.options.readActivity(false, scope).catch(() => null)
+    if (!matchesScope(await this.options.activeScope(), scope)) return homeActivityPath()
+    const item =
+      activity && matchesScope({ ...activity.scope, network: DEFAULT_NETWORK }, scope)
+        ? activity.items.find(item => item.id === delivery.itemId)
+        : undefined
+    const domain = (item ? getActivityBalanceDomains(item)[0] : undefined) ?? delivery.domain
+    return homeActivityPath(domain, delivery.itemId)
   }
 
   private enabledAt(): Promise<number> {
