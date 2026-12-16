@@ -496,7 +496,7 @@ test.describe('EVM history Worker', () => {
       })
     )
     try {
-      for (const [url, init] of [
+      const routes = [
         [V1_HISTORY_URL, v1Init()],
         [HISTORY_URL, rpcInit()],
         [HISTORY_URL, rpcInit('ankr_getTokenTransfers')],
@@ -507,8 +507,12 @@ test.describe('EVM history Worker', () => {
         ],
         [HISTORY_URL, rpcInit('ankr_getTokenTransfers', { blockchain: ['optimism_sepolia'] })],
         [BALANCES_URL.replace('chainIds=1', 'chainIds=1,11155420')]
-      ]) {
-        const response = await runtime.dispatchFetch(url, init)
+      ]
+      for (const [index, [url, init]] of routes.entries()) {
+        const response = await runtime.dispatchFetch(url, {
+          ...init,
+          headers: { ...init?.headers, 'CF-Connecting-IP': `192.0.2.${index + 1}` }
+        })
         expect(response.status).toBe(200)
         await response.json()
       }
