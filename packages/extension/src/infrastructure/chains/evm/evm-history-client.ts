@@ -1,13 +1,7 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
 import type { ActivityItem, ActivityScope } from '@/core/activity'
 import { parseAssetId } from '@/core/chains/registry'
 import { DedupPromise } from '@/lib/async-utils'
-import {
-  FetchResponseTooLargeError,
-  FetchTimeoutError,
-  fetchWithTimeout,
-  jsonRequestInit
-} from '@/lib/fetch-utils'
+import { FetchError, FetchResponseTooLargeError, FetchTimeoutError, request } from '@/lib/fetch'
 import {
   mapEvmIndexedActivity,
   indexedTokenMetadata,
@@ -212,17 +206,12 @@ export function createEvmHistoryCapabilities(
     if (now() < refreshAt) return supported
     return pending.run(async () => {
       try {
-        const response = await fetchWithTimeout(endpoint, {
-          ...jsonRequestInit({
-            credentials: 'omit',
-            redirect: 'error',
-            referrerPolicy: 'no-referrer'
-          }),
+        const response = await request(endpoint, {
           timeoutMs: 3_000,
           maxBytes: 16 * 1024,
           fetcher
         })
-        const { version, chainIds } = record(await response.json(), 'history capabilities')
+        const { version, chainIds } = record(response, 'history capabilities')
         if (
           version !== 1 ||
           !Array.isArray(chainIds) ||
@@ -255,23 +244,14 @@ export function createEvmHistoryClient(
     throw new Error('Invalid EVM history chain inventory')
   }
 
-  async function request(query: HistoryQuery, signal?: AbortSignal) {
+  async function requestPage(query: HistoryQuery, signal?: AbortSignal) {
     try {
-      const response = await fetchWithTimeout(endpoint, {
-        ...jsonRequestInit(
-          {
-            method: 'POST',
-            cache: 'no-store',
-            credentials: 'omit',
-            redirect: 'error',
-            referrerPolicy: 'no-referrer',
-            signal
-          },
-          query
-        ),
-        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      const response = await request(endpoint, {
+        json: query,
+        signal,
         maxBytes: MAXIMUM_RESPONSE_BYTES,
         fetcher: fetchImplementation,
+        responseType: 'response',
         acceptHttpErrors: 'status-only'
       })
       if (!response.ok) {
@@ -290,7 +270,7 @@ export function createEvmHistoryClient(
       }
       return parsePage(decoded, query)
     } catch (error) {
-      if (error instanceof EvmRpcError) throw error
+      if (error instanceof EvmRpcError || !FetchError.canRetry(error)) throw error
       if (signal?.aborted || error instanceof FetchTimeoutError) {
         throw new EvmRpcError(
           signal?.aborted ? 'cancelled' : 'timeout',
@@ -347,7 +327,7 @@ export function createEvmHistoryClient(
       const seenCursors = new Set<string>()
       let cursor: string | undefined
       for (let page = 1; ; page++) {
-        const result = await request(
+        const result = await requestPage(
           { kind, chainIds, address: firstAddress, fromBlock, cursor },
           signal
         )
@@ -374,7 +354,8 @@ export function createEvmHistoryClient(
       return output
     }
     if (native.status === 'rejected' && tokens.status === 'rejected') {
-      for (const target of targets) output.set(target.chainId, { error: native.reason })
+      const error = FetchError.canRetry(tokens.reason) ? native.reason : tokens.reason
+      for (const target of targets) output.set(target.chainId, { error })
       return output
     }
     for (const branch of [native, tokens]) {
@@ -461,7 +442,7 @@ export function createEvmHistoryClient(
     const sender = address(input.sender, 'replacement sender')
     const excluded = hash(input.excludedTransactionHash, 'replacement transaction hash')
     const nonce = quantity(input.nonce, 'replacement nonce')
-    const page = await request(
+    const page = await requestPage(
       { kind: 'transactions', chainIds: [chainId], address: sender },
       input.signal
     )
