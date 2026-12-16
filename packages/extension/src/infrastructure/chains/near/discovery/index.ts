@@ -180,7 +180,7 @@ function accountIdsToVerify(
   }
   for (const hit of hits) {
     if (isDiscoveredNamedAccountId(hit.accountId)) add(hit.accountId)
-    else if (flow === 'mnemonic' && isOtherImplicitAccountId(hit.accountId, implicit)) {
+    else if (keepsIndexedImplicitAccount(flow, hit.key.scheme, hit.accountId, implicit)) {
       add(hit.accountId)
     } else if (flow !== 'mnemonic' && implicit.has(hit.accountId)) add(hit.accountId)
   }
@@ -199,6 +199,19 @@ function isOtherImplicitAccountId(
   derivedImplicitIds: ReadonlySet<string>
 ): boolean {
   return IMPLICIT_ACCOUNT_ID.test(accountId) && !derivedImplicitIds.has(accountId)
+}
+
+// ML-DSA has no implicit account of its own, so an indexed 64-hex account is the
+// account that key controls. Ed25519 private-key and Ledger imports still ignore
+// implicit accounts that are not their own.
+function keepsIndexedImplicitAccount(
+  flow: NearDiscoveryFlow,
+  scheme: NearCandidateKeyScheme,
+  accountId: string,
+  derivedImplicitIds: ReadonlySet<string>
+): boolean {
+  if (!isOtherImplicitAccountId(accountId, derivedImplicitIds)) return false
+  return flow === 'mnemonic' || scheme === 'ml-dsa-65'
 }
 
 async function readAccountViews(input: {
@@ -301,9 +314,10 @@ async function confirmAccessKey(
 
 // The derived implicit account stays off the mnemonic list. The page reads it
 // from the derived address. Other 64-hex accounts stay when they exist and a
-// queried key is full access. Private-key and Ledger keep their own implicit row.
-// A failed read of that row stays listed with an unknown balance, even when a
-// named account was confirmed. A confirmed miss still hides it in that case.
+// queried key is full access. Private-key and Ledger keep their own ed25519
+// implicit row, plus an implicit account an ML-DSA key fully controls.
+// A failed read of the ed25519 row stays listed with an unknown balance, even
+// when a named account was confirmed. A confirmed miss still hides it.
 function selectCandidates(input: {
   readonly flow: NearDiscoveryFlow
   readonly views: readonly AccountView[]
@@ -324,20 +338,18 @@ function selectCandidates(input: {
     .map(view => toCandidate(view, 'named', input.importedAccountIds, implicit))
     .sort(compareByBalanceThenAccountId)
   if (input.flow === 'mnemonic') {
-    const boundImplicit = readable
-      .filter(
-        view =>
-          isOtherImplicitAccountId(view.accountId, implicit) &&
-          view.exists &&
-          view.keys.some(key => key.fullAccess)
-      )
-      .map(view =>
-        toCandidate(fullAccessKeys(view), 'implicit', input.importedAccountIds, implicit)
-      )
-      .sort(compareByBalanceThenAccountId)
-    return [...named, ...boundImplicit]
+    return [
+      ...named,
+      ...confirmedIndexedImplicitCandidates(readable, implicit, input.importedAccountIds, null)
+    ]
   }
 
+  const controlledImplicit = confirmedIndexedImplicitCandidates(
+    readable,
+    implicit,
+    input.importedAccountIds,
+    'ml-dsa-65'
+  )
   const implicitCandidates = input.implicitAccountIds.flatMap(accountId => {
     const view = viewById.get(accountId)
     if (!view) return []
@@ -361,7 +373,26 @@ function selectCandidates(input: {
     return [toCandidate(view, 'implicit', input.importedAccountIds, implicit)]
   })
   implicitCandidates.sort((left, right) => left.accountId.localeCompare(right.accountId))
-  return [...named, ...implicitCandidates]
+  return [...named, ...controlledImplicit, ...implicitCandidates]
+}
+
+function confirmedIndexedImplicitCandidates(
+  views: readonly AccountView[],
+  derivedImplicitIds: ReadonlySet<string>,
+  importedAccountIds: ReadonlySet<string>,
+  scheme: NearCandidateKeyScheme | null
+): NearAccountCandidate[] {
+  return views
+    .filter(
+      view =>
+        isOtherImplicitAccountId(view.accountId, derivedImplicitIds) &&
+        view.exists &&
+        view.keys.some(key => key.fullAccess && (scheme === null || key.scheme === scheme))
+    )
+    .map(view =>
+      toCandidate(fullAccessKeys(view), 'implicit', importedAccountIds, derivedImplicitIds)
+    )
+    .sort(compareByBalanceThenAccountId)
 }
 
 function fullAccessKeys(view: AccountView): AccountView {

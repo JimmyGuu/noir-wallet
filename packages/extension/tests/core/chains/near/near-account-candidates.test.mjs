@@ -471,6 +471,104 @@ describe('NEAR account candidate discovery', () => {
     )
   })
 
+  for (const flow of ['private-key', 'ledger']) {
+    test(`${flow} lists an existing full-access implicit account for an ML-DSA key`, async () => {
+      const key = mlDsa(flow === 'ledger' ? 11 : 14)
+      const accountId = flow === 'ledger' ? 'cd'.repeat(32) : 'ab'.repeat(32)
+      const near = fakeNear({
+        accountsByKey: new Map([[key.publicKey, [accountId]]]),
+        chain: chainAccounts([
+          { accountId, amountRaw: '9', keys: [[key.publicKey, FULL_ACCESS]] }
+        ])
+      })
+      const result = await discover({
+        flow,
+        publicKeys: [key.publicKey],
+        fetchImpl: near.fetchImpl,
+        rpc: near.rpc
+      })
+      assert.deepEqual(result, {
+        candidates: [
+          {
+            accountId,
+            kind: 'implicit',
+            balanceYocto: '9',
+            keySchemes: ['ml-dsa-65'],
+            fullAccess: true,
+            alreadyImported: false
+          }
+        ],
+        truncated: false,
+        namedLookup: 'ready'
+      })
+    })
+  }
+
+  test('an ML-DSA private key omits an implicit account without full access', async () => {
+    const key = mlDsa(12)
+    const accountId = 'ef'.repeat(32)
+    const near = fakeNear({
+      accountsByKey: new Map([[key.publicKey, [accountId, 'staff.alice.near']]]),
+      chain: chainAccounts([
+        { accountId, amountRaw: '4', keys: [[key.publicKey, FUNCTION_CALL]] },
+        { accountId: 'staff.alice.near', amountRaw: '8', keys: [[key.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    const result = await discover({
+      flow: 'private-key',
+      publicKeys: [key.publicKey],
+      fetchImpl: near.fetchImpl,
+      rpc: near.rpc
+    })
+    assert.deepEqual(
+      result.candidates.map(candidate => candidate.accountId),
+      ['staff.alice.near']
+    )
+  })
+
+  test('an ML-DSA private key lists the named account before the implicit account', async () => {
+    const key = mlDsa(13)
+    const accountId = '12'.repeat(32)
+    const near = fakeNear({
+      accountsByKey: new Map([[key.publicKey, [accountId, 'staff.alice.near']]]),
+      chain: chainAccounts([
+        { accountId, amountRaw: '40', keys: [[key.publicKey, FULL_ACCESS]] },
+        { accountId: 'staff.alice.near', amountRaw: '1', keys: [[key.publicKey, FULL_ACCESS]] }
+      ])
+    })
+    const result = await discover({
+      flow: 'private-key',
+      publicKeys: [key.publicKey],
+      fetchImpl: near.fetchImpl,
+      rpc: near.rpc
+    })
+    assert.deepEqual(
+      result.candidates.map(candidate => ({
+        accountId: candidate.accountId,
+        kind: candidate.kind,
+        balanceYocto: candidate.balanceYocto,
+        keySchemes: candidate.keySchemes,
+        fullAccess: candidate.fullAccess
+      })),
+      [
+        {
+          accountId: 'staff.alice.near',
+          kind: 'named',
+          balanceYocto: '1',
+          keySchemes: ['ml-dsa-65'],
+          fullAccess: true
+        },
+        {
+          accountId,
+          kind: 'implicit',
+          balanceYocto: '40',
+          keySchemes: ['ml-dsa-65'],
+          fullAccess: true
+        }
+      ]
+    )
+  })
+
   test('an ML-DSA named account is checked with the full public key', async () => {
     const key = mlDsa(5)
     const near = fakeNear({
