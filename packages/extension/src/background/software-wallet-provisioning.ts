@@ -84,22 +84,29 @@ export interface SoftwareWalletAddressPreview {
   readonly address: string
 }
 
-export type SoftwareWalletAddressPreviewResult =
-  | { readonly status: 'duplicate'; readonly walletId: string }
-  | { readonly status: 'ready'; readonly addresses: readonly SoftwareWalletAddressPreview[] }
+export type MatchingSoftwareWallet = {
+  readonly walletId: string
+  readonly walletName: string
+}
 
-export function softwareWalletAddressPreviewMessage(
-  result: SoftwareWalletAddressPreviewResult
-):
-  | readonly SoftwareWalletAddressPreview[]
-  | Extract<SoftwareWalletAddressPreviewResult, { readonly status: 'duplicate' }> {
-  return result.status === 'duplicate' ? result : result.addresses
+export type SoftwareWalletAddressPreviewResult = {
+  readonly status: 'ready'
+  readonly addresses: readonly SoftwareWalletAddressPreview[]
+  readonly matchingWallet: MatchingSoftwareWallet | null
+}
+
+export function softwareWalletAddressPreviewMessage(result: SoftwareWalletAddressPreviewResult): {
+  readonly addresses: readonly SoftwareWalletAddressPreview[]
+  readonly matchingWallet: MatchingSoftwareWallet | null
+} {
+  return {
+    addresses: result.addresses,
+    matchingWallet: result.matchingWallet
+  }
 }
 
 export interface SoftwareWalletPreviewDependencies {
-  readonly matchExistingMnemonic?: (
-    mnemonic: string
-  ) => Promise<{ readonly walletId: string } | null>
+  readonly matchExistingMnemonic?: (mnemonic: string) => Promise<MatchingSoftwareWallet | null>
   readonly deriveNearPreviewKeys?: (input: {
     readonly wordCount: 12 | 24
     readonly chainId: string
@@ -145,10 +152,9 @@ export async function previewSoftwareWalletAddresses(
   const mnemonic = normalizeMnemonic(input.mnemonic)
   const families = importNetworkFamilies(input.selectedNetworkFamilies)
   if (!families) throw new Error('Select at least one supported network')
-  const matched = await (dependencies.matchExistingMnemonic ?? matchExistingSoftwareMnemonic)(
-    mnemonic
-  )
-  if (matched) return { status: 'duplicate', walletId: matched.walletId }
+  const matchingWallet = await (
+    dependencies.matchExistingMnemonic ?? matchExistingSoftwareMnemonic
+  )(mnemonic)
   const network = DEFAULT_NETWORK
   const available = previewAvailableFamilies(network)
   if (!families.every(family => available.has(family))) {
@@ -178,7 +184,7 @@ export async function previewSoftwareWalletAddresses(
   const sessionFamilies = dependencies.deriveNearPreviewKeys
     ? multichainFamilies.filter(family => family !== 'near')
     : multichainFamilies
-  if (sessionFamilies.length === 0) return { status: 'ready', addresses: result }
+  if (sessionFamilies.length === 0) return { status: 'ready', addresses: result, matchingWallet }
 
   const nonce = crypto.randomUUID()
   const password = crypto.randomUUID()
@@ -242,7 +248,7 @@ export async function previewSoftwareWalletAddresses(
       }
       result.push({ family, chainId, address: derived.address })
     }
-    return { status: 'ready', addresses: result }
+    return { status: 'ready', addresses: result, matchingWallet }
   } catch (error) {
     operationError = error
     throw error
@@ -264,7 +270,7 @@ export async function previewSoftwareWalletAddresses(
 
 async function matchExistingSoftwareMnemonic(
   mnemonic: string
-): Promise<{ readonly walletId: string } | null> {
+): Promise<MatchingSoftwareWallet | null> {
   return (await backgroundZcashWalletRuntime.findMatchingUnlockedMnemonic(mnemonic)) ?? null
 }
 

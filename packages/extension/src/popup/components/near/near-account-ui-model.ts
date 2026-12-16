@@ -204,21 +204,9 @@ export function nextNearDiscoverySelection(
     readonly alreadyImported: boolean
     readonly fullAccess?: boolean
     readonly balanceYocto?: string | null
-  },
-  options?: { readonly selectImported?: boolean }
-): readonly string[] {
-  const importedChoice = options?.selectImported === true && account.alreadyImported
-  if (!importedChoice && !discoverySelectionOpen(account)) return selectedAccountIds
-  if (
-    importedChoice &&
-    privateKeyNearAccountBlocked({
-      fullAccess: account.fullAccess === true,
-      balanceYocto: account.balanceYocto ?? null,
-      alreadyImported: false
-    })
-  ) {
-    return selectedAccountIds
   }
+): readonly string[] {
+  if (!discoverySelectionOpen(account)) return selectedAccountIds
   if (mode === 'single') {
     return selectedAccountIds.length === 1 && selectedAccountIds[0] === account.accountId
       ? selectedAccountIds
@@ -316,6 +304,8 @@ export interface NearImportPageInput {
   readonly boundImplicitAccounts: readonly NearImportPageAccount[]
   readonly truncated: boolean
   readonly namedLookup: 'ready' | 'unavailable'
+  readonly matchingWalletName: string | null
+  readonly matchingNearAccountId?: string | null
 }
 
 export interface NearImportPageRowView {
@@ -333,9 +323,14 @@ export interface NearImportPageView {
   readonly rows: readonly NearImportPageRowView[]
   readonly defaultSelection: NearImportPageSelection | null
   readonly truncated: boolean
+  readonly blockedWalletName: string | null
 }
 
 export function nearImportPageView(input: NearImportPageInput): NearImportPageView {
+  const matchedWalletName =
+    typeof input.matchingWalletName === 'string' && input.matchingWalletName.length > 0
+      ? input.matchingWalletName
+      : null
   const named = input.namedAccounts.filter(account => account.accountId !== input.implicitAddress)
   const boundImplicit = input.boundImplicitAccounts.filter(
     account => account.accountId !== input.implicitAddress
@@ -390,12 +385,20 @@ export function nearImportPageView(input: NearImportPageInput): NearImportPageVi
     disabled: input.implicitAlreadyImported || phraseKeyRemoved,
     hintKey: phraseKeyRemoved ? 'nearPhraseKeyRemoved' : null
   })
+  const visibleRows = matchedWalletName ? rows.map(row => ({ ...row, disabled: true })) : rows
+  const listedAccountId =
+    typeof input.matchingNearAccountId === 'string' &&
+    visibleRows.some(row => row.accountId === input.matchingNearAccountId)
+      ? input.matchingNearAccountId
+      : null
   return {
     showCreateNamed,
-    showPrivateKeyImportWarning: named.length + boundImplicit.length > 1,
-    rows,
-    defaultSelection: defaultImportPageSelection(rows),
-    truncated: input.truncated
+    showPrivateKeyImportWarning:
+      matchedWalletName === null && named.length + boundImplicit.length > 1,
+    rows: visibleRows,
+    defaultSelection: matchedWalletName === null ? defaultImportPageSelection(visibleRows) : null,
+    truncated: input.truncated,
+    blockedWalletName: listedAccountId ?? matchedWalletName
   }
 }
 
@@ -474,6 +477,30 @@ export function resolvePrivateKeyNearImport(
     type: 'adopt',
     walletId: chosen.existingWalletId,
     accountId: chosen.existingAccountId
+  }
+}
+
+export function nearPrivateKeyOpenTarget(accounts: readonly PrivateKeyNearImportChoice[]): {
+  readonly walletId: string
+  readonly accountId: string
+  readonly label: string
+} | null {
+  if (accounts.length !== 1) return null
+  const account = accounts[0]
+  if (
+    account === undefined ||
+    account.alreadyImported !== true ||
+    typeof account.existingWalletId !== 'string' ||
+    account.existingWalletId.length === 0 ||
+    typeof account.existingAccountId !== 'string' ||
+    account.existingAccountId.length === 0
+  ) {
+    return null
+  }
+  return {
+    walletId: account.existingWalletId,
+    accountId: account.existingAccountId,
+    label: account.accountId
   }
 }
 

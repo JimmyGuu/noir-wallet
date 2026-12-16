@@ -14,7 +14,7 @@ type ValidationError = 'exactWordCount' | 'invalidEnglishWords' | 'invalidChecks
 
 export function ImportWallet() {
   const { t } = useTranslation()
-  const { navigate, replace } = useNavigate()
+  const { navigate } = useNavigate()
   const {
     flowMode,
     mnemonicWordCount,
@@ -25,11 +25,10 @@ export function ImportWallet() {
     selectedNetworkFamilies,
     setSelectedNetworkFamilies,
     setNearImportPreview,
-    addImportedWallet,
     error
   } = useOnboardingStore()
   const [checking, setChecking] = useState(false)
-  const [duplicateBlocked, setDuplicateBlocked] = useState(false)
+  const [blockedWalletName, setBlockedWalletName] = useState<string | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
 
   const [words, setWords] = useState<string[]>(() => {
@@ -50,7 +49,7 @@ export function ImportWallet() {
   )
   const handleWordChange = (index: number, value: string) => {
     setValidationError(null)
-    setDuplicateBlocked(false)
+    setBlockedWalletName(null)
     setPreviewFailed(false)
     setImportedSeedPhrase('')
 
@@ -108,20 +107,15 @@ export function ImportWallet() {
     setBirthdayHeight(undefined)
     setImportZcashHistorySelection(null)
     setChecking(true)
-    setDuplicateBlocked(false)
+    setBlockedWalletName(null)
     setPreviewFailed(false)
     try {
       const preview = await zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
         mnemonic: seedPhrase,
         selectedNetworkFamilies: selected
       })
-      if (preview.status === 'duplicate') {
-        if (flowMode === 'addWallet') {
-          const path = await addImportedWallet()
-          if (path) replace(path)
-          return
-        }
-        setDuplicateBlocked(true)
+      if (preview.matchingWallet && flowMode !== 'addWallet') {
+        setBlockedWalletName(preview.matchingWallet.walletName)
         return
       }
       setNearImportPreview(preview)
@@ -134,8 +128,8 @@ export function ImportWallet() {
   }
 
   const isAllFilled = words.every(word => word.trim() !== '')
-  const message = duplicateBlocked
-    ? t('onboarding.walletAlreadyImported')
+  const message = blockedWalletName
+    ? t('onboarding.nearMnemonicAlreadyUsed', { wallet: blockedWalletName })
     : previewFailed
       ? t('onboarding.addressesFailed')
       : validationError

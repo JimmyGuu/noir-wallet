@@ -641,7 +641,7 @@ describe('NEAR mnemonic import', () => {
     })
   })
 
-  it('returns the derived implicit address without discovering accounts', async () => {
+  it('returns derived addresses and a matching wallet without discovering accounts', async () => {
     const runtime = globalThis as {
       __ENABLED_CHAIN_FEATURE_FLAGS__?: unknown
       fetch?: typeof fetch
@@ -656,19 +656,21 @@ describe('NEAR mnemonic import', () => {
       return Promise.reject(new Error('fetch'))
     }
     try {
-      let deriveCalls = 0
-      const duplicate = await previewSoftwareWalletAddresses(
+      const matched = await previewSoftwareWalletAddresses(
         { mnemonic: PHRASE_12, selectedNetworkFamilies: ['near'] },
         {
-          matchExistingMnemonic: async () => ({ walletId: 'wallet-1' }),
-          deriveNearPreviewKeys: () => {
-            deriveCalls += 1
-            return Promise.reject(new Error('derive'))
-          }
+          matchExistingMnemonic: async () => ({
+            walletId: 'wallet-1',
+            walletName: 'Savings'
+          }),
+          deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
         }
       )
-      assert.deepEqual(duplicate, { status: 'duplicate', walletId: 'wallet-1' })
-      assert.equal(deriveCalls, 0)
+      assert.deepEqual(matched, {
+        status: 'ready',
+        addresses: [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+      })
       assert.equal(fetchCalls, 0)
 
       const phrase24 = generateMnemonic(wordlist, 256)
@@ -679,11 +681,12 @@ describe('NEAR mnemonic import', () => {
           deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
         }
       )
-      assert.equal(ready.status, 'ready')
-      if (ready.status !== 'ready') return
-      const near = ready.addresses.find(row => row.family === 'near')
-      assert.deepEqual(near, { family: 'near', chainId: 'near:mainnet', address: IMPLICIT })
-      assert.equal('publicKey' in (near ?? {}), false)
+      assert.deepEqual(ready, {
+        status: 'ready',
+        addresses: [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }],
+        matchingWallet: null
+      })
+      assert.equal('publicKey' in (ready.addresses.find(row => row.family === 'near') ?? {}), false)
       assert.equal(fetchCalls, 0)
 
       const short = await previewSoftwareWalletAddresses(
@@ -693,16 +696,11 @@ describe('NEAR mnemonic import', () => {
           deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
         }
       )
-      assert.equal(short.status, 'ready')
-      if (short.status !== 'ready') return
-      assert.deepEqual(
-        short.addresses.find(row => row.family === 'near'),
-        {
-          family: 'near',
-          chainId: 'near:mainnet',
-          address: IMPLICIT
-        }
-      )
+      assert.deepEqual(short, {
+        status: 'ready',
+        addresses: [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }],
+        matchingWallet: null
+      })
       assert.equal(fetchCalls, 0)
     } finally {
       if (flags === undefined) delete runtime.__ENABLED_CHAIN_FEATURE_FLAGS__
@@ -712,16 +710,25 @@ describe('NEAR mnemonic import', () => {
     }
   })
 
-  it('sends a ready preview as an address list and a duplicate as the duplicate record', () => {
+  it('sends a ready preview as addresses and the matching wallet', () => {
     const { softwareWalletAddressPreviewMessage } = loadPreviewModule()
     const addresses = [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }]
-    assert.deepEqual(softwareWalletAddressPreviewMessage({ status: 'ready', addresses }), addresses)
+    const matchingWallet = { walletId: 'wallet-1', walletName: 'Savings' }
     assert.deepEqual(
-      softwareWalletAddressPreviewMessage({ status: 'duplicate', walletId: 'wallet-1' }),
-      {
-        status: 'duplicate',
-        walletId: 'wallet-1'
-      }
+      softwareWalletAddressPreviewMessage({
+        status: 'ready',
+        addresses,
+        matchingWallet
+      }),
+      { addresses, matchingWallet }
+    )
+    assert.deepEqual(
+      softwareWalletAddressPreviewMessage({
+        status: 'ready',
+        addresses,
+        matchingWallet: null
+      }),
+      { addresses, matchingWallet: null }
     )
   })
 })
@@ -846,30 +853,29 @@ async function run(input: NearMnemonicImportInput) {
 }
 
 function loadPreviewModule(): {
-  softwareWalletAddressPreviewMessage: (
-    result:
-      | { readonly status: 'duplicate'; readonly walletId: string }
-      | { readonly status: 'ready'; readonly addresses: readonly { readonly family: string }[] }
-  ) =>
-    | readonly { readonly family: string }[]
-    | { readonly status: 'duplicate'; readonly walletId: string }
+  softwareWalletAddressPreviewMessage: (result: {
+    readonly status: 'ready'
+    readonly addresses: readonly { readonly family: string }[]
+    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+  }) => {
+    readonly addresses: readonly { readonly family: string }[]
+    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+  }
   previewSoftwareWalletAddresses: (
     input: {
       readonly mnemonic: string
       readonly selectedNetworkFamilies: readonly ('near' | 'zcash')[]
     },
     dependencies?: SoftwareWalletPreviewDependencies
-  ) => Promise<
-    | { readonly status: 'duplicate'; readonly walletId: string }
-    | {
-        readonly status: 'ready'
-        readonly addresses: readonly {
-          readonly family: string
-          readonly chainId: string
-          readonly address: string
-        }[]
-      }
-  >
+  ) => Promise<{
+    readonly status: 'ready'
+    readonly addresses: readonly {
+      readonly family: string
+      readonly chainId: string
+      readonly address: string
+    }[]
+    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+  }>
 } {
   const source = ts.transpileModule(
     readFileSync(

@@ -9,6 +9,7 @@ import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-s
 import {
   indexImportedNearAccounts,
   liveNearAccountsFromSnapshot,
+  listedNearAccountForWallet,
   preferredImportedNearAccount,
   type ImportedNearAccountIndex,
   type ImportedNearAccountOwner
@@ -45,6 +46,8 @@ import {
 } from '@/infrastructure/keyring/multichain/raw-wallet-engine'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 
+import type { MatchingSoftwareWallet } from '@/background/software-wallet-provisioning'
+import { backgroundZcashWalletRuntime } from '@/background/zcash-wallet-runtime'
 import { withNearImportTools, type NearImportTools } from './near-mnemonic-import'
 
 export interface NearImportNamedAccount {
@@ -71,6 +74,8 @@ export type NearImportAccountDiscovery =
       readonly namedAccounts: readonly NearImportNamedAccount[]
       readonly boundImplicitAccounts: readonly NearImportBoundImplicitAccount[]
       readonly existingAccount: ImportedNearAccountOwner | null
+      readonly matchingWallet: MatchingSoftwareWallet | null
+      readonly matchingNearAccountId: string | null
     }
   | { readonly status: 'unavailable' }
 
@@ -207,6 +212,7 @@ async function assembleNearImportAccountDiscovery(input: {
   readonly mlDsaPublicKey: string | null
   readonly imported: ImportedNearAccountIndex
   readonly rpc: NearReadRpc
+  readonly matchingWallet?: MatchingSoftwareWallet | null
 }): Promise<NearImportAccountDiscovery> {
   const mlDsaFullAccess = new Set<string>()
   const discovered = await discoverNearAccountCandidates({
@@ -254,7 +260,17 @@ async function assembleNearImportAccountDiscovery(input: {
       ],
       implicitAddress: input.ed25519.implicitAddress,
       owners: input.imported.owners
-    })
+    }),
+    matchingWallet: input.matchingWallet ?? null,
+    matchingNearAccountId: input.matchingWallet
+      ? listedNearAccountForWallet({
+          walletId: input.matchingWallet.walletId,
+          namedAccountIds: namedAccounts.map(account => account.accountId),
+          boundImplicitAccountIds: boundImplicitAccounts.map(account => account.accountId),
+          implicitAddress: input.ed25519.implicitAddress,
+          owners: input.imported.owners
+        })
+      : null
   }
 }
 
@@ -403,13 +419,16 @@ async function discoverNearImportAccountFromPhrase(
   const config = NEAR_NETWORKS[network]
   try {
     const ed25519 = await deriveEphemeralNearKeys(mnemonic, wordCount, config.chainId)
+    const matchingWallet =
+      (await backgroundZcashWalletRuntime.findMatchingUnlockedMnemonic(mnemonic)) ?? null
     const rpc = createConfiguredNearRpcClient({ chainId: config.chainId, rpcUrl: config.rpcUrl })
     return await assembleNearImportAccountDiscovery({
       network,
       ed25519,
       mlDsaPublicKey: ed25519.mlDsaPublicKey,
       imported: await loadImportedNearAccounts(network, null),
-      rpc
+      rpc,
+      matchingWallet
     })
   } catch {
     return { status: 'unavailable' }

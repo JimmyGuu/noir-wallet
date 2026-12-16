@@ -176,6 +176,13 @@ export function NearImportAccountPage({
     const applyDiscovery = async (discovered: NearImportAccountPageData, showChooser = false) => {
       if (cancelled || left.current) return
       const view = pageView(discovered)
+      if (discovered.matchingWallet) {
+        setData(discovered)
+        setFailed(false)
+        setSelection(view.defaultSelection)
+        setReady(true)
+        return
+      }
       if (!showChooser) {
         const intent = nearImportContinueIntent({
           network: discovered.network,
@@ -719,6 +726,7 @@ export function NearImportAccountPage({
   }
 
   const continueSelection = () => {
+    if (data?.matchingWallet) return
     if (choice && choice !== 'invalid') {
       void confirmChoice()
       return
@@ -890,6 +898,11 @@ export function NearImportAccountPage({
       {view.truncated && (
         <p className="mt-3 text-xs text-muted">{t('onboarding.nearDiscoveryTruncated')}</p>
       )}
+      {view.blockedWalletName && (
+        <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
+          {t('onboarding.nearMnemonicAlreadyUsed', { wallet: view.blockedWalletName })}
+        </p>
+      )}
       {view.showPrivateKeyImportWarning && (
         <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
           {t('onboarding.nearMnemonicPrivateKeyImportWarning')}
@@ -1017,7 +1030,9 @@ function pageView(data: NearImportAccountPageData) {
       balanceYocto: account.balanceYocto,
       alreadyImported: account.alreadyImported,
       balanceState: account.balanceYocto === null ? 'error' : 'ready'
-    }))
+    })),
+    matchingWalletName: data.matchingWallet?.walletName ?? null,
+    matchingNearAccountId: data.matchingNearAccountId
   })
 }
 

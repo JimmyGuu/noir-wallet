@@ -16,6 +16,7 @@ import {
   nearImportRequestsImplicitCreation,
   nearNamedAccountErrorView,
   nearNamedAccountSubmitState,
+  nearPrivateKeyOpenTarget,
   nextNearDiscoverySelection,
   resolvePrivateKeyNearImport,
   shouldOfferNearAccountKind
@@ -390,11 +391,50 @@ test('a removed private key stays listed and cannot be selected', () => {
   assert.deepEqual(nextNearDiscoverySelection('multi', ['bob.near'], removedAccount), ['bob.near'])
 })
 
-test('an already imported private-key account can be chosen so the import adopts it', () => {
+test('nextNearDiscoverySelection does not select an already-imported account', () => {
   const imported = { accountId: 'alice.near', alreadyImported: true }
-  assert.deepEqual(nextNearDiscoverySelection('multi', [], imported, { selectImported: true }), [
-    'alice.near'
-  ])
+  assert.deepEqual(nextNearDiscoverySelection('multi', [], imported), [])
+  assert.deepEqual(nextNearDiscoverySelection('single', [], imported), [])
+  assert.deepEqual(nextNearDiscoverySelection('single', ['alice.near'], imported), ['alice.near'])
+})
+
+test('nearPrivateKeyOpenTarget is set only for one already imported account with both ids', () => {
+  const openTarget = nearPrivateKeyOpenTarget
+  const added = {
+    accountId: 'alice.near',
+    kind: 'named',
+    alreadyImported: true,
+    existingWalletId: 'wallet-1',
+    existingAccountId: 'account-1'
+  }
+  assert.deepEqual(openTarget([added]), {
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    label: 'alice.near'
+  })
+  assert.equal(openTarget([]), null)
+  assert.equal(openTarget([added, { ...added, accountId: 'bob.near' }]), null)
+  assert.equal(openTarget([{ ...added, alreadyImported: false }]), null)
+  assert.equal(openTarget([{ ...added, existingWalletId: '' }]), null)
+  assert.equal(openTarget([{ ...added, existingAccountId: '' }]), null)
+  assert.equal(
+    openTarget([
+      added,
+      {
+        accountId: 'b'.repeat(64),
+        kind: 'implicit',
+        alreadyImported: true,
+        existingWalletId: 'wallet-2',
+        existingAccountId: 'account-2'
+      }
+    ]),
+    null
+  )
+  assert.deepEqual(resolvePrivateKeyNearImport([added]), {
+    type: 'adopt',
+    walletId: 'wallet-1',
+    accountId: 'account-1'
+  })
   assert.deepEqual(
     resolvePrivateKeyNearImport([
       {
@@ -820,6 +860,127 @@ test('mnemonic import lists named, bound implicit, and index 0 accounts on one p
   assert.equal(namedAndBound.showCreateNamed, false)
 })
 
+test('a matching wallet name disables every NEAR account choice', () => {
+  const boundId = 'ab'.repeat(32)
+  const account = (accountId, alreadyImported) => ({
+    accountId,
+    balanceYocto: ONE_NEAR,
+    alreadyImported,
+    balanceState: 'ready'
+  })
+  const base = {
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false,
+    namedLookup: 'ready'
+  }
+  const listed = nearImportPageView({
+    ...base,
+    matchingWalletName: 'Savings',
+    namedAccounts: [account('alice.near', false)],
+    boundImplicitAccounts: [account(boundId, false)]
+  })
+  assert.equal(listed.blockedWalletName, 'Savings')
+  const listedAccount = nearImportPageView({
+    ...base,
+    matchingWalletName: 'Wallet 1797430071471',
+    matchingNearAccountId: 'alice.near',
+    namedAccounts: [account('alice.near', true), account('bob.near', false)],
+    boundImplicitAccounts: [account(boundId, false)]
+  })
+  assert.equal(listedAccount.blockedWalletName, 'alice.near')
+  assert.equal(
+    listedAccount.rows.every(row => row.disabled),
+    true
+  )
+  const unnamed = nearImportPageView({
+    ...base,
+    matchingWalletName: 'Wallet 1',
+    matchingNearAccountId: 'missing.near',
+    namedAccounts: [account('alice.near', true)]
+  })
+  assert.equal(unnamed.blockedWalletName, 'Wallet 1')
+  assert.equal(listed.defaultSelection, null)
+  assert.equal(listed.showPrivateKeyImportWarning, false)
+  assert.equal(listed.showCreateNamed, false)
+  assert.deepEqual(
+    listed.rows.map(row => row.selection),
+    [
+      { type: 'named', accountId: 'alice.near' },
+      { type: 'bound-implicit', accountId: boundId },
+      { type: 'implicit' }
+    ]
+  )
+  assert.equal(
+    listed.rows.every(row => row.disabled),
+    true
+  )
+
+  const createNamed = nearImportPageView({
+    ...base,
+    implicitExists: false,
+    implicitBalanceYocto: '0',
+    implicitEd25519FullAccess: null,
+    matchingWalletName: 'Savings'
+  })
+  assert.equal(createNamed.blockedWalletName, 'Savings')
+  assert.equal(createNamed.showCreateNamed, true)
+  assert.equal(createNamed.defaultSelection, null)
+  assert.equal(createNamed.showPrivateKeyImportWarning, false)
+  assert.deepEqual(
+    createNamed.rows.map(row => row.selection.type),
+    ['create-named', 'implicit']
+  )
+  assert.equal(
+    createNamed.rows.every(row => row.disabled),
+    true
+  )
+})
+
+test('without a matching wallet the single-account warning still appears', () => {
+  const view = nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [
+      {
+        accountId: 'alice.near',
+        balanceYocto: ONE_NEAR,
+        alreadyImported: false,
+        balanceState: 'ready'
+      }
+    ],
+    boundImplicitAccounts: [
+      {
+        accountId: 'ab'.repeat(32),
+        balanceYocto: ONE_NEAR,
+        alreadyImported: false,
+        balanceState: 'ready'
+      }
+    ],
+    truncated: false,
+    matchingWalletName: null
+  })
+  assert.equal(view.blockedWalletName, null)
+  assert.equal(view.showPrivateKeyImportWarning, true)
+  assert.equal(
+    view.rows.some(row => row.disabled === false),
+    true
+  )
+  assert.notEqual(view.defaultSelection, null)
+})
+
 test('an unavailable named-account lookup hides create-named and keeps the implicit row', () => {
   const page = nearImportPageView({
     network: 'mainnet',
@@ -859,6 +1020,9 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
     nearDiscoveryTruncated: 'More than 32 accounts were found. Showing the first 32.',
     nearMnemonicPrivateKeyImportWarning:
       'This recovery phrase imports one NEAR account. To import more than one account, use private key import.',
+    nearMnemonicAlreadyUsed:
+      '{wallet} already uses this recovery phrase. To import another account from it, delete that wallet or import the account with its private key.',
+    nearOpenImportedAccount: 'Open {account}',
     nearDiscoveryEmptyMlDsa: 'No NEAR account uses this key.',
     nearDiscoveryEmptyEd25519: 'No named NEAR account was found.',
     nearCreateNamedAccount: 'Create Named account',
@@ -897,6 +1061,16 @@ test('onboarding catalogs contain the NEAR account copy in en, ko, and zh-TW', (
     'This recovery phrase imports one NEAR account. To import more than one account, use private key import.',
     '이 복구 구문은 NEAR 계정을 하나만 가져옵니다. 둘 이상을 가져오려면 개인 키 가져오기를 사용하세요.',
     '此助記詞只能匯入一個 NEAR 帳戶。若要一次匯入多個帳戶，請使用私鑰匯入。'
+  ])
+  assert.deepEqual(onboardingMessages.nearMnemonicAlreadyUsed, [
+    '{wallet} already uses this recovery phrase. To import another account from it, delete that wallet or import the account with its private key.',
+    '{wallet} 지갑이 이미 이 복구 구문을 사용합니다. 다른 계정을 가져오려면 해당 지갑을 삭제하거나 개인 키로 가져오세요.',
+    '{wallet} 已使用這組助記詞。若要匯入其中的其他帳戶，請刪除該錢包，或改用私鑰匯入。'
+  ])
+  assert.deepEqual(onboardingMessages.nearOpenImportedAccount, [
+    'Open {account}',
+    '{account} 지갑 열기',
+    '進入 {account} 錢包'
   ])
   const sameInEveryLocale = new Set(['nearKeyEd25519', 'nearKeyMlDsa65'])
   for (const [key, text] of Object.entries(english)) {
@@ -957,10 +1131,7 @@ test('an imported bound account leaves the uncreated implicit row selectable', (
     nearImportRequestsImplicitCreation({ action: 'start-implicit', network: 'testnet' }),
     false
   )
-  assert.equal(
-    nearImportRequestsImplicitCreation({ action: 'adopt', network: 'mainnet' }),
-    false
-  )
+  assert.equal(nearImportRequestsImplicitCreation({ action: 'adopt', network: 'mainnet' }), false)
   assert.equal(nearImportRequestsImplicitCreation({ action: null, network: 'mainnet' }), false)
 })
 

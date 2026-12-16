@@ -164,7 +164,13 @@ test.describe('Zcash wallet Background client', () => {
       await expect(zcashWalletRuntimeClient.estimateDeposit(deposit)).resolves.toEqual({
         amountZats: '1000000',
         feeZats: '15000',
-        nu8: { intent: 'payment', sourceAddress: deposit.sourceAddress, feeZats: '15000', quoteId, max: false }
+        nu8: {
+          intent: 'payment',
+          sourceAddress: deposit.sourceAddress,
+          feeZats: '15000',
+          quoteId,
+          max: false
+        }
       })
       expect(sendMessage.mock.calls[0].arguments[0]).toMatchObject({
         ...input,
@@ -329,7 +335,7 @@ test.describe('Zcash wallet Background client', () => {
     }
   })
 
-  test('accepts repeated NEAR rows and a duplicate preview without secret fields', async () => {
+  test('parses repeated NEAR rows and a matching wallet', async () => {
     const originalChrome = globalThis.chrome
     globalThis.chrome = {
       runtime: {
@@ -371,18 +377,85 @@ test.describe('Zcash wallet Background client', () => {
             chainId: 'near:mainnet',
             address: 'b'.repeat(64)
           }
-        ]
+        ],
+        matchingWallet: null
       })
       globalThis.chrome.runtime.sendMessage = async () => ({
         success: true,
-        addresses: { status: 'duplicate', walletId: 'wallet-1' }
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: null
       })
       await expect(
         zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
           mnemonic: `${'abandon '.repeat(11)}about`,
           selectedNetworkFamilies: ['near']
         })
-      ).resolves.toEqual({ status: 'duplicate', walletId: 'wallet-1' })
+      ).resolves.toEqual({
+        status: 'ready',
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: null
+      })
+      globalThis.chrome.runtime.sendMessage = async () => ({
+        success: true,
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+      })
+      await expect(
+        zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
+          mnemonic: `${'abandon '.repeat(11)}about`,
+          selectedNetworkFamilies: ['near']
+        })
+      ).resolves.toEqual({
+        status: 'ready',
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+      })
+    } finally {
+      globalThis.chrome = originalChrome
+    }
+  })
+
+  test('does not accept a duplicate preview object', async () => {
+    const originalChrome = globalThis.chrome
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async () => ({
+          success: true,
+          addresses: { status: 'duplicate', walletId: 'wallet-1' }
+        })
+      }
+    }
+    try {
+      await expect(
+        zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
+          mnemonic: `${'abandon '.repeat(11)}about`,
+          selectedNetworkFamilies: ['near']
+        })
+      ).rejects.toThrow(/invalid address previews/)
     } finally {
       globalThis.chrome = originalChrome
     }
@@ -414,7 +487,14 @@ test.describe('Zcash wallet Background client', () => {
       ).rejects.toThrow(/invalid address previews/)
       globalThis.chrome.runtime.sendMessage = async () => ({
         success: true,
-        addresses: { status: 'duplicate', walletId: 'wallet-1', mnemonic: 'secret' }
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', mnemonic: 'secret' }
       })
       await expect(
         zcashWalletRuntimeClient.previewSoftwareWalletAddresses({

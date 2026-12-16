@@ -84,10 +84,6 @@ export function ImportAccounts() {
       .then(preview => {
         if (cancelled) return
         supplementedNear.current = true
-        if (preview.status === 'duplicate') {
-          setPreviewFailed(true)
-          return
-        }
         setNearImportPreview(preview)
         setAddressPreviews(firstAddressByFamily(preview.addresses))
       })
@@ -182,6 +178,13 @@ export function ImportAccounts() {
               addressesLoading={addressesLoading}
               hideMissingAddressPreviews
             />
+            {nearImportPreview?.matchingWallet && (
+              <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
+                {t('onboarding.nearMnemonicAlreadyUsed', {
+                  wallet: nearImportPreview.matchingWallet.walletName
+                })}
+              </p>
+            )}
             {previewFailed && (
               <InlineError
                 message={t('onboarding.addressesFailed')}

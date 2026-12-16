@@ -25,6 +25,7 @@ import { useTranslation } from '@/i18n'
 import { NearAccountDiscoveryList } from '@/popup/components/near/NearAccountDiscoveryList'
 import {
   defaultNearDiscoverySelection,
+  nearPrivateKeyOpenTarget,
   privateKeyNearAccountBlocked,
   resolvePrivateKeyNearImport
 } from '@/popup/components/near/near-account-ui-model'
@@ -265,6 +266,23 @@ export function ImportPrivateKey() {
   }
 
   const showingNearAccounts = preview?.nearDiscovery !== undefined
+  const openTarget = preview?.nearDiscovery
+    ? nearPrivateKeyOpenTarget(preview.nearDiscovery.accounts)
+    : null
+  const openImportedAccount = async () => {
+    if (!openTarget || submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      await zcashWalletRuntimeClient.switchAccount(openTarget.walletId, openTarget.accountId)
+      setPrivateKey('')
+      replace('/')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Account switch failed')
+    } finally {
+      setSubmitting(false)
+    }
+  }
   const returnToPrivateKey = () => {
     setPreview(null)
     setSelectedAccountIds([])
@@ -399,7 +417,6 @@ export function ImportPrivateKey() {
         {preview?.nearDiscovery && (
           <NearAccountDiscoveryList
             mode="multi"
-            selectImported
             accounts={preview.nearDiscovery.accounts.map(account => ({
               ...account,
               balanceState: 'ready' as const
@@ -486,6 +503,18 @@ export function ImportPrivateKey() {
         )}
       </div>
       <div className="page-footer">
+        {openTarget && (
+          <button
+            type="button"
+            className="mb-3 block w-full text-center text-sm text-danger"
+            disabled={submitting}
+            onClick={() => {
+              void openImportedAccount()
+            }}
+          >
+            {t('onboarding.nearOpenImportedAccount', { account: openTarget.label })}
+          </button>
+        )}
         <Button
           size={showingNearAccounts ? 'default' : 'wallet'}
           className="h-[45px] w-full"

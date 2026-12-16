@@ -273,6 +273,12 @@ export const onboardingMessages = {
     '이 복구 구문은 NEAR 계정을 하나만 가져옵니다. 둘 이상을 가져오려면 개인 키 가져오기를 사용하세요.',
     '此助記詞只能匯入一個 NEAR 帳戶。若要一次匯入多個帳戶，請使用私鑰匯入。'
   ],
+  nearMnemonicAlreadyUsed: [
+    '{wallet} already uses this recovery phrase. To import another account from it, delete that wallet or import the account with its private key.',
+    '{wallet} 지갑이 이미 이 복구 구문을 사용합니다. 다른 계정을 가져오려면 해당 지갑을 삭제하거나 개인 키로 가져오세요.',
+    '{wallet} 已使用這組助記詞。若要匯入其中的其他帳戶，請刪除該錢包，或改用私鑰匯入。'
+  ],
+  nearOpenImportedAccount: ['Open {account}', '{account} 지갑 열기', '進入 {account} 錢包'],
   nearDiscoveryEmptyMlDsa: [
     'No NEAR account uses this key.',
     '이 키를 쓰는 NEAR 계정이 없습니다.',

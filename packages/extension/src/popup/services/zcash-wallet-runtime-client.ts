@@ -96,18 +96,20 @@ function hasSecretPreviewField(value: RuntimeResponse): boolean {
   return PREVIEW_SECRET_FIELDS.some(field => field in value)
 }
 
-function parseDuplicateAddressPreview(value: unknown): SoftwareWalletAddressPreviewResult {
+function parseMatchingSoftwareWallet(value: unknown): MatchingSoftwareWallet | null {
+  if (value === undefined || value === null) return null
   const item = responseRecord(value)
   if (
     !item ||
     hasSecretPreviewField(item) ||
-    item.status !== 'duplicate' ||
     typeof item.walletId !== 'string' ||
-    item.walletId.length === 0
+    item.walletId.length === 0 ||
+    typeof item.walletName !== 'string' ||
+    item.walletName.length === 0
   ) {
     throw new Error('Wallet Background returned invalid address previews')
   }
-  return { status: 'duplicate', walletId: item.walletId }
+  return { walletId: item.walletId, walletName: item.walletName }
 }
 
 async function send(message: Readonly<Record<string, unknown>>): Promise<RuntimeResponse> {
@@ -181,9 +183,16 @@ function requireFeeEstimate(response: RuntimeResponse): QuotedFeeEstimate {
   }
 }
 
-export type SoftwareWalletAddressPreviewResult =
-  | { readonly status: 'duplicate'; readonly walletId: string }
-  | { readonly status: 'ready'; readonly addresses: readonly SoftwareWalletAddressPreview[] }
+export type MatchingSoftwareWallet = {
+  readonly walletId: string
+  readonly walletName: string
+}
+
+export type SoftwareWalletAddressPreviewResult = {
+  readonly status: 'ready'
+  readonly addresses: readonly SoftwareWalletAddressPreview[]
+  readonly matchingWallet: MatchingSoftwareWallet | null
+}
 
 const PREVIEW_SECRET_FIELDS = ['publicKey', 'mnemonic', 'password'] as const
 
@@ -287,7 +296,10 @@ export const zcashWalletRuntimeClient = Object.freeze({
       },
       'Address preview failed'
     )
-    if (!Array.isArray(response.addresses)) return parseDuplicateAddressPreview(response.addresses)
+    if (!Array.isArray(response.addresses)) {
+      throw new Error('Wallet Background returned invalid address previews')
+    }
+    const matchingWallet = parseMatchingSoftwareWallet(response.matchingWallet)
     const counts = new Map<AccountNetworkFamily, number>()
     const addresses: SoftwareWalletAddressPreview[] = []
     for (const value of response.addresses) {
@@ -320,7 +332,7 @@ export const zcashWalletRuntimeClient = Object.freeze({
         throw new Error('Wallet Background returned invalid address previews')
       }
     }
-    return { status: 'ready', addresses }
+    return { status: 'ready', addresses, matchingWallet }
   },
   async initialize(): Promise<void> {
     const response = await send({ type: 'GET_BACKGROUND_INITIALIZATION_STATE' })

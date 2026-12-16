@@ -1,3 +1,5 @@
+import type { MatchingSoftwareWallet } from '@/popup/services/zcash-wallet-runtime-client'
+
 export interface NearImportNamedAccountView {
   readonly accountId: string
   readonly balanceYocto: string | null
@@ -25,6 +27,8 @@ export interface NearImportAccountPageData {
   readonly namedAccounts: readonly NearImportNamedAccountView[]
   readonly boundImplicitAccounts: readonly NearImportBoundImplicitAccountView[]
   readonly existingAccount: NearImportExistingAccount | null
+  readonly matchingWallet: MatchingSoftwareWallet | null
+  readonly matchingNearAccountId: string | null
 }
 
 export async function requestNearImportAccountDiscover(input: {
@@ -157,6 +161,10 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
   }
   const existingAccount = readExistingAccount(result.existingAccount)
   if (existingAccount === undefined) return null
+  const matchingWallet = readMatchingWallet(result.matchingWallet)
+  if (matchingWallet === undefined) return null
+  const matchingNearAccountId = readMatchingNearAccountId(result.matchingNearAccountId)
+  if (matchingNearAccountId === undefined) return null
   const namedAccounts = readImportAccounts(result.namedAccounts)
   const boundImplicitAccounts = readImportAccounts(result.boundImplicitAccounts)
   if (!namedAccounts || !boundImplicitAccounts) return null
@@ -172,8 +180,31 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
     namedLookup,
     namedAccounts,
     boundImplicitAccounts,
-    existingAccount
+    existingAccount,
+    matchingWallet,
+    matchingNearAccountId
   }
+}
+
+function readMatchingNearAccountId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) return undefined
+  return value
+}
+
+function readMatchingWallet(value: unknown): MatchingSoftwareWallet | null | undefined {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  if (
+    typeof record.walletId !== 'string' ||
+    typeof record.walletName !== 'string' ||
+    record.walletId.length === 0 ||
+    record.walletName.length === 0
+  ) {
+    return undefined
+  }
+  return { walletId: record.walletId, walletName: record.walletName }
 }
 
 function readImportAccounts(value: readonly unknown[]): NearImportNamedAccountView[] | null {

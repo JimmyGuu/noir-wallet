@@ -8,6 +8,7 @@ import {
 } from '../../../../src/background/near/near-identity-pin.ts'
 import {
   indexImportedNearAccounts,
+  listedNearAccountForWallet,
   preferredImportedNearAccount
 } from '../../../../src/core/chains/near/imported-near-account.ts'
 
@@ -89,6 +90,37 @@ describe('imported NEAR accounts', () => {
         owners
       }),
       { walletId: 'wallet:named', accountId: 'named-account' }
+    )
+  })
+
+  it('names the listed account that belongs to the matching wallet', () => {
+    const other = 'other.near'
+    const owners = indexImportedNearAccounts({
+      liveAccounts: [
+        { walletId: WALLET, accountId: ACCOUNT, nearIdentity: NAMED },
+        { walletId: 'wallet:other', accountId: 'other-account', nearIdentity: other }
+      ],
+      pins: []
+    }).owners
+    assert.equal(
+      listedNearAccountForWallet({
+        walletId: WALLET,
+        namedAccountIds: [other, NAMED],
+        boundImplicitAccountIds: [],
+        implicitAddress: IMPLICIT,
+        owners
+      }),
+      NAMED
+    )
+    assert.equal(
+      listedNearAccountForWallet({
+        walletId: 'wallet:missing',
+        namedAccountIds: [NAMED],
+        boundImplicitAccountIds: [],
+        implicitAddress: IMPLICIT,
+        owners
+      }),
+      null
     )
   })
 

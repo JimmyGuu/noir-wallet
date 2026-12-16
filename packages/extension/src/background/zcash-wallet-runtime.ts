@@ -12,6 +12,7 @@ import {
   legacyZcashHardwareWalletData,
   parseStoredHardwareCredential
 } from '@/core/wallet/hardware-wallet-data'
+import { formatWalletName } from '@/lib/format'
 import { createDebugRequestId, logDebugTiming, logger, traceDebugStage } from '@/lib/logger'
 import type { FeeQuote, QuotedFeeEstimate } from '@/config/fee'
 import type { MaxTransferEstimate, RPCSchema } from '@/core/worker/types'
@@ -4387,7 +4388,7 @@ export class BackgroundZcashWalletRuntime {
 
   async findMatchingUnlockedMnemonic(
     seedPhrase: string
-  ): Promise<{ readonly walletId: string } | undefined> {
+  ): Promise<{ readonly walletId: string; readonly walletName: string } | undefined> {
     if (!this.password || !this.isInitialized) return undefined
     const normalizedSeedPhrase = normalizeSupportedMnemonic(seedPhrase)
     if (!(await MnemonicGenerator.validate(normalizedSeedPhrase))) return undefined
@@ -4403,7 +4404,16 @@ export class BackgroundZcashWalletRuntime {
       if (passwordGeneration !== this.passwordGeneration) {
         throw new Error('Wallet changed or locked. Please try again.')
       }
-      if (existingSeedPhrase === normalizedSeedPhrase) return { walletId: wallet.id }
+      if (existingSeedPhrase === normalizedSeedPhrase) {
+        const walletName = wallet.name.trim()
+        return {
+          walletId: wallet.id,
+          walletName: formatWalletName(
+            { id: wallet.id, name: walletName.length > 0 ? walletName : wallet.id },
+            this.store.wallets
+          )
+        }
+      }
     }
     return undefined
   }

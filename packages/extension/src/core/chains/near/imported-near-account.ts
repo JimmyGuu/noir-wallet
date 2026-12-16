@@ -97,6 +97,24 @@ export function preferredImportedNearAccount(input: {
   return input.owners.get(input.implicitAddress) ?? null
 }
 
+export function listedNearAccountForWallet(input: {
+  readonly walletId: string
+  readonly namedAccountIds: readonly string[]
+  readonly boundImplicitAccountIds: readonly string[]
+  readonly implicitAddress: string
+  readonly owners: ReadonlyMap<string, ImportedNearAccountOwner>
+}): string | null {
+  const owned = (nearAccountId: string) =>
+    input.owners.get(nearAccountId)?.walletId === input.walletId
+  for (const accountId of input.namedAccountIds) {
+    if (accountId !== input.implicitAddress && owned(accountId)) return accountId
+  }
+  for (const accountId of input.boundImplicitAccountIds) {
+    if (accountId !== input.implicitAddress && owned(accountId)) return accountId
+  }
+  return owned(input.implicitAddress) ? input.implicitAddress : null
+}
+
 function scopeKey(scope: { readonly walletId: string; readonly accountId: string }): string {
   return `${scope.walletId}\0${scope.accountId}`
 }

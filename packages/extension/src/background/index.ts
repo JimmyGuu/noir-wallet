@@ -5879,7 +5879,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .then(result =>
         sendResponse({
           success: true,
-          addresses: softwareWalletAddressPreviewMessage(result)
+          ...softwareWalletAddressPreviewMessage(result)
         })
       )
       .catch(error =>
