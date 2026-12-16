@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import {
+  activeAccountSelectionAfterRemoval,
   removeAccountMetadata,
   removeWalletMetadata
 } from '../../../src/core/wallet/wallet-metadata-cleanup.ts'
@@ -100,5 +101,42 @@ test.describe('wallet metadata cleanup', () => {
     expect(result.accountDisplayNames).toEqual({
       'wallet-2_account-2': 'Kept'
     })
+  })
+
+  test('selects the first hot wallet instead of the cold wallet above it', () => {
+    const ledger = {
+      ...wallet('ledger', [
+        { ...account('ledger-account', 0), addresses: { transparent: '', shielded: '' } }
+      ]),
+      keySource: 'ledger'
+    }
+    const previous = { currentWalletId: 'deleted', currentAccountId: 'deleted-account' }
+    const removed = removeWalletMetadata(
+      {
+        wallets: [
+          ledger,
+          wallet('wallet-1', [account('hot-1', 0)]),
+          wallet('wallet-2', [account('hot-2', 0)]),
+          wallet('deleted', [account('deleted-account', 0)])
+        ],
+        ...previous,
+        accountDisplayNames: {}
+      },
+      'deleted'
+    )
+    const retainedAccounts = [
+      { keyDomainId: 'ledger', accountId: 'ledger-account' },
+      { keyDomainId: 'wallet-1', accountId: 'hot-1' },
+      { keyDomainId: 'wallet-2', accountId: 'hot-2' }
+    ]
+
+    expect(removed.currentWalletId).toBe('wallet-1')
+    expect(removed.currentAccountId).toBe('hot-1')
+    expect(activeAccountSelectionAfterRemoval(previous, removed, retainedAccounts)).toEqual({
+      walletId: 'wallet-1',
+      accountId: 'hot-1'
+    })
+    expect(activeAccountSelectionAfterRemoval(previous, removed, [retainedAccounts[0]])).toBeNull()
+    expect(activeAccountSelectionAfterRemoval(removed, removed, retainedAccounts)).toBeNull()
   })
 })

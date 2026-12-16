@@ -74,6 +74,8 @@ import { ChromeEvmDAppPrivateTransferStore } from './evm-dapp-private-transfer'
 import { clearActivityNotifications } from './activity-notifications'
 import { WalletMetadataCoordinator } from '@/infrastructure/keyring/wallet-metadata-coordinator'
 import { isAccountProjected } from '@/core/wallet/account-network-selection'
+import { activeAccountSelectionAfterRemoval } from '@/core/wallet/wallet-metadata-cleanup'
+import { credentialLifecycle } from './credential-lifecycle'
 import { pendingRequestsManager } from './pending-requests'
 import {
   getDetectedEvmAssetCatalogStorageKey,
@@ -229,8 +231,30 @@ export class WalletCleanupCoordinator {
     }
 
     if (currentChanged) {
+      const selection = activeAccountSelectionAfterRemoval(
+        { currentWalletId: previous.walletId, currentAccountId: previous.accountId },
+        { currentWalletId: current.walletId, currentAccountId: current.accountId },
+        await this.retainedStorageAccounts()
+      )
+      if (selection) {
+        await credentialLifecycle.selectActiveAccount(selection.walletId, selection.accountId)
+      }
       await this.notifyAccountSwitched()
     }
+  }
+
+  private async retainedStorageAccounts(): Promise<
+    readonly { readonly keyDomainId: string; readonly accountId: string }[]
+  > {
+    const pointer = await this.storageRepository.getActivePointer()
+    if (!pointer) return []
+    const snapshot = await this.storageRepository.getSnapshot(pointer.generationId)
+    return (
+      snapshot?.accounts.map(account => ({
+        keyDomainId: account.keyDomainId,
+        accountId: account.id
+      })) ?? []
+    )
   }
 
   private async refreshCredentialSessionAfterWalletRemoval(password: string | null): Promise<void> {

@@ -15,6 +15,40 @@ export interface WalletMetadataCleanupResult {
   readonly accountDisplayNames: Record<string, string>
 }
 
+export interface ActiveAccountPointer {
+  readonly walletId: string
+  readonly accountId: string
+}
+
+/**
+ * The account that must become the Storage V2 active account after a removal.
+ * Removal updates the V1 pointer with `firstProjectedAccount`, which skips a
+ * cold wallet that is not usable on this network. The Storage V2 snapshot uses
+ * a different fallback, so the UI reloads addresses against the wrong account
+ * unless this pointer is persisted before the catalog refresh.
+ */
+export function activeAccountSelectionAfterRemoval(
+  previous: Pick<WalletMetadataState, 'currentWalletId' | 'currentAccountId'>,
+  current: Pick<WalletMetadataState, 'currentWalletId' | 'currentAccountId'>,
+  retainedAccounts: readonly { readonly keyDomainId: string; readonly accountId: string }[]
+): ActiveAccountPointer | null {
+  if (!current.currentWalletId || !current.currentAccountId) return null
+  if (
+    current.currentWalletId === previous.currentWalletId &&
+    current.currentAccountId === previous.currentAccountId
+  ) {
+    return null
+  }
+  const retained = retainedAccounts.some(
+    account =>
+      account.keyDomainId === current.currentWalletId &&
+      account.accountId === current.currentAccountId
+  )
+  return retained
+    ? { walletId: current.currentWalletId, accountId: current.currentAccountId }
+    : null
+}
+
 export function removeWalletMetadata(
   state: WalletMetadataState,
   walletId: string
