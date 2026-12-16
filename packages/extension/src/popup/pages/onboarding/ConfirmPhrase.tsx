@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Button } from '../../components/ui/button'
 import { PageHeader } from '../../components/common/PageHeader'
+import { highlightPhraseOrdinals } from '../../components/seed-phrase/highlight-phrase-ordinals'
 import { WordTag } from '../../components/seed-phrase/WordTag'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
@@ -38,6 +39,8 @@ export function ConfirmPhrase() {
 
   const formatPosition = (number: number) =>
     locale === 'en' ? `${number}${ordinalSuffix[englishOrdinal.select(number)]}` : number
+  const firstPosition = formatPosition(verificationIndices[0] + 1)
+  const secondPosition = formatPosition(verificationIndices[1] + 1)
 
   const handleNext = async () => {
     if (!verifySeedPhrase()) return
@@ -63,10 +66,13 @@ export function ConfirmPhrase() {
 
       <div className="flex-1 px-5 pt-3 overflow-y-auto">
         <p className="text-sm text-muted mb-4">
-          {t('onboarding.selectPhraseWords', {
-            first: formatPosition(verificationIndices[0] + 1),
-            second: formatPosition(verificationIndices[1] + 1)
-          })}
+          {highlightPhraseOrdinals(
+            t('onboarding.selectPhraseWords', {
+              first: firstPosition,
+              second: secondPosition
+            }),
+            [String(firstPosition), String(secondPosition)]
+          )}
         </p>
 
         <div className="flex flex-wrap gap-2">

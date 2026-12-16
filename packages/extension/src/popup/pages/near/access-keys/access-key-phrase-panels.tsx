@@ -1,35 +1,13 @@
-import type { ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 import type { VerificationWordOption } from '@/core/wallet/recovery-phrase-confirmation'
 import { cn } from '@/lib/utils'
 import nearSecretWarningIcon from '@/images/near-secret-warning.svg'
 import { InlineError } from '@/popup/components/common/InlineError'
+import { highlightPhraseOrdinals } from '@/popup/components/seed-phrase/highlight-phrase-ordinals'
 import { Button } from '@/popup/components/ui/button'
 import { Checkbox } from '@/popup/components/ui/checkbox'
 import { useTranslation } from '@/i18n'
 import { NEAR_ACCESS_KEY_LABEL_MAX_LENGTH } from '@/core/chains/near/access-keys/labels'
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-export function highlightPhraseOrdinals(sentence: string, ordinals: readonly string[]): ReactNode {
-  const needles = [...new Set(ordinals.filter(item => item.length > 0))].sort(
-    (left, right) => right.length - left.length
-  )
-  if (needles.length === 0) return sentence
-  const pattern = new RegExp(`(${needles.map(escapeRegExp).join('|')})`, 'g')
-  return sentence.split(pattern).map((part, index) => {
-    if (part.length === 0) return null
-    return needles.includes(part) ? (
-      <span key={index} className="text-primary">
-        {part}
-      </span>
-    ) : (
-      <span key={index}>{part}</span>
-    )
-  })
-}
 
 function MaskedActionButton({
   label,
