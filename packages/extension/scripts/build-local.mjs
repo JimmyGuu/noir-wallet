@@ -29,5 +29,5 @@ for (const args of [
 }
 console.log(
   `\nBuilt into ${path.join(root, 'dist-dev')} (chains: ${env.ENABLED_CHAIN_FEATURE_FLAGS}).` +
-    '\nRefresh "[Dev] Noir Wallet" in chrome://extensions. Do not remove it: that deletes its wallet data.'
+    '\nRefresh Noir Wallet with the DEV icon in chrome://extensions. Do not remove it: that deletes its wallet data.'
 )

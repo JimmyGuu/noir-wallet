@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-page="home">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/src/home/site.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- seo-head: the page's title, description, canonical address and share card (src/seo.ts) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -45,8 +46,7 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
-    <!-- seo-body: what visitors without JavaScript see (src/seo.ts) -->
+    <div id="root"><!-- seo-body --></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

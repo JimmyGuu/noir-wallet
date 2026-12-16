@@ -141,7 +141,6 @@ if (productionDiagnosticFiles.length > 0) {
     `Production build contains diagnostic code: ${productionDiagnosticFiles.join(', ')}`
   )
 }
-// Test builds carry a DEV icon, a "[Dev]" name and a dev version; a release must ship with none.
 if (isReleaseChannel) {
   const manifest = JSON.parse(await readFile(path.join(outputDirectory, 'manifest.json'), 'utf8'))
   const iconPaths = [

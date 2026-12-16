@@ -16,10 +16,7 @@ import {
 const { version, description } = packageJson
 
 const extensionVersion = version.split('-')[0]
-const isTestnet = process.env.NETWORK_MODE === 'testnet'
 const developmentExtensionKey = resolveDevelopmentExtensionKey(process.env)
-// Test builds, from `pnpm dev` or packaged for testers, show a DEV band on the icon and say so in
-// their name, so they are not mistaken for the store build.
 const markedTestBuild = isMarkedTestBuild(process.env)
 const iconDir = markedTestBuild ? 'icons/dev' : 'icons'
 
@@ -52,16 +49,11 @@ const earlyEvmProviderEnabled = parseEnabledChainFeatureFlags(
   ALL_CHAIN_FEATURE_FLAGS
 ).includes(EVM_CHAIN_FEATURE_FLAG)
 
-export default defineManifest(async env => ({
+export default defineManifest(() => ({
   manifest_version: 3,
   ...(developmentExtensionKey ? { key: developmentExtensionKey } : {}),
-  name: isTestnet
-    ? '[Testnet] Noir Wallet'
-    : env.mode === 'staging'
-      ? '[Staging] Noir Wallet'
-      : markedTestBuild
-        ? '[Dev] Noir Wallet'
-        : 'Noir Wallet',
+  name: 'Noir Wallet: Zcash & Multichain Crypto Privacy Wallet',
+  short_name: 'Noir Wallet',
   version: extensionVersion,
   ...(versionName ? { version_name: versionName } : {}),
   description,
