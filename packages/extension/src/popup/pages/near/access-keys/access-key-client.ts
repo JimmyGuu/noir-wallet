@@ -178,7 +178,9 @@ const COPY_BY_CODE: Readonly<Record<string, NearAccessKeyCopyKey>> = {
   'no-remaining-signable-key': 'revokeReasonLastKey',
   'hash-only': 'revokeReasonHashOnly',
   'unsupported-key': 'revokeReasonUnsupported',
-  'primary-unavailable': 'primaryUnavailable'
+  'primary-unavailable': 'primaryUnavailable',
+  'access-key-not-found': 'noFullAccessSigningKey',
+  'draft-not-found': 'confirmationExpired'
 }
 
 export type NearAccessKeyFundingOperation = 'add' | 'revoke' | 'set-primary'

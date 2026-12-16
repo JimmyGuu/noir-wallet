@@ -223,6 +223,7 @@ export function NearAccessKeyAddBody({
     current: Extract<AddStep, { kind: 'words' }>,
     answers: readonly [string, string]
   ) => {
+    if (busy) return
     setBusy(true)
     draftIdRef.current = null
     const started = await requestNearAccessKeyAdd({
@@ -234,8 +235,18 @@ export function NearAccessKeyAddBody({
     })
     if (!alive.current) return
     if (!started.ok) {
-      draftIdRef.current = current.phrase.draftId
       setBusy(false)
+      if (started.messageKey === 'confirmationExpired') {
+        draftIdRef.current = null
+        setStep({
+          kind: 'choose',
+          scheme: current.option.scheme,
+          generateOpen: true,
+          errorKey: started.messageKey
+        })
+        return
+      }
+      draftIdRef.current = current.phrase.draftId
       setStep({ ...current, errorKey: started.messageKey })
       return
     }

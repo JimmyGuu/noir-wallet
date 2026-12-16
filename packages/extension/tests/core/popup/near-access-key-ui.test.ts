@@ -334,7 +334,9 @@ const requiredEnglish = {
   revokeRecoverSavedWords: 'Recover with the 24 words you saved',
   securityClassical: 'Classical',
   securityQuantumReady: 'Quantum ready',
-  securityPostQuantum: 'Post-quantum protected'
+  securityPostQuantum: 'Post-quantum protected',
+  noFullAccessSigningKey: 'This device has no full-access key on this NEAR account that can sign.',
+  confirmationExpired: 'This confirmation expired. Generate the key again.'
 } as const
 
 test('access key catalog has en, ko, and zh-TW for every key', () => {
@@ -376,6 +378,10 @@ test('funding failures name the operation that cannot run', () => {
   assert.equal(nearAccessKeyMessageKey('incorrect-password', 'revoke'), 'incorrectPassword')
   assert.equal(nearAccessKeyMessageKey('primary', 'revoke'), 'revokeReasonPrimary')
   assert.equal(nearAccessKeyMessageKey('unknown-code'), 'requestFailed')
+  assert.equal(nearAccessKeyMessageKey('access-key-not-found'), 'noFullAccessSigningKey')
+  assert.equal(nearAccessKeyMessageKey('draft-not-found'), 'confirmationExpired')
+  assert.notEqual(nearAccessKeyMessageKey('access-key-not-found'), 'requestFailed')
+  assert.notEqual(nearAccessKeyMessageKey('draft-not-found'), 'requestFailed')
 })
 
 function createHost() {

@@ -214,6 +214,11 @@ type ListedOptions = {
   readonly derived: NearAccessKeyDerivedPublicKey | null
 }
 
+type OnChainSigningKey = {
+  readonly publicKey: string
+  readonly signer: NearAccessKeySigner
+}
+
 export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
   const now = deps.now ?? Date.now
   const tails = new Map<string, Promise<void>>()
@@ -265,9 +270,29 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
     if (!chain.balanceCoversAdd) throw new NearAccessKeyRequestError('insufficient-balance')
   }
 
-  function requireSigner(account: NearAccessKeyAccountContext): NearResolvedSigner {
-    if (!account.signer) throw new NearAccessKeyRequestError('primary-unavailable')
-    return account.signer
+  async function onChainSigner(
+    account: NearAccessKeyAccountContext,
+    chainKeys: readonly NearChainAccessKey[]
+  ): Promise<OnChainSigningKey> {
+    const scope = await deps.keys.readScope(keyScope(account))
+    const candidates = scope.records
+      .filter(
+        record =>
+          nearAccessKeySignerCanSign(record.signer) &&
+          chainHasFullAccess(chainKeys, record.publicKey)
+      )
+      .sort(compareNearAutoPrimary)
+    const primaryPublicKey = scope.primaryPublicKey
+    if (primaryPublicKey) {
+      const primary = candidates.find(record => sameNearKey(record.publicKey, primaryPublicKey))
+      if (primary) return { publicKey: primary.publicKey, signer: primary.signer }
+    }
+    if (account.signer && chainHasFullAccess(chainKeys, account.signer.publicKey)) {
+      return { publicKey: account.signer.publicKey, signer: account.signer.signer }
+    }
+    const other = candidates[0]
+    if (other) return { publicKey: other.publicKey, signer: other.signer }
+    throw new NearAccessKeyRequestError('primary-unavailable')
   }
 
   async function password(account: NearAccessKeyAccountContext, value: string): Promise<void> {
@@ -502,6 +527,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       const written = await deps.ops.read(opId)
       if (!written || written.phase !== 'prepared') return
       await deps.ops.finish(opId, { phase: 'confirmed' })
+      discardConfirmedDraft(current)
     } finally {
       controllers.delete(controller)
       settling.delete(opId)
@@ -547,10 +573,22 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
     }
     const again = await deps.chain.readKeys({ nearAccountId: op.nearAccountId, signal })
     if (again.status === 'unavailable') return { kind: 'retry' }
-    const still = again.status === 'ready' && chainHasFullAccess(again.keys ?? [], op.publicKey)
-    if (op.action === 'add')
-      return still ? { kind: 'present' } : { kind: 'fail', code: result.code }
-    return still ? { kind: 'fail', code: result.code } : { kind: 'absent' }
+    const freshKeys = again.keys ?? []
+    const targetOnChain = again.status === 'ready' && chainHasFullAccess(freshKeys, op.publicKey)
+    if (result.code === 'access-key-not-found') {
+      if (op.action === 'add' && targetOnChain) return { kind: 'present' }
+      if (op.action === 'delete' && (again.status === 'missing' || !targetOnChain)) {
+        return { kind: 'absent' }
+      }
+      if (again.status === 'ready' && chainHasFullAccess(freshKeys, op.signingPublicKey)) {
+        return { kind: 'retry' }
+      }
+      return { kind: 'fail', code: 'access-key-not-found' }
+    }
+    if (op.action === 'add') {
+      return targetOnChain ? { kind: 'present' } : { kind: 'fail', code: result.code }
+    }
+    return targetOnChain ? { kind: 'fail', code: result.code } : { kind: 'absent' }
   }
 
   async function completeAdd(op: NearAccessKeyOp): Promise<void> {
@@ -592,8 +630,23 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       record.chainId,
       record.publicKey
     )
-    if (op.rollback === 'new-attached' && op.attachmentId) {
+    // The confirmation draft still owns this phrase, so a failed add can be submitted again.
+    if (op.rollback === 'new-attached' && op.attachmentId && !draftOwnsAttachment(op)) {
       await deleteAttachment(op.keyDomainId, op.accountId, op.attachmentId)
+    }
+  }
+
+  function draftOwnsAttachment(op: NearAccessKeyOp): boolean {
+    if (!op.attachmentId) return false
+    const scope = { network: op.network, walletId: op.walletId, accountId: op.accountId }
+    return deps.drafts.forScope(scope).some(item => item.attachmentId === op.attachmentId)
+  }
+
+  function discardConfirmedDraft(op: NearAccessKeyOp): void {
+    if (op.action !== 'add' || !op.attachmentId) return
+    const scope = { network: op.network, walletId: op.walletId, accountId: op.accountId }
+    for (const item of deps.drafts.forScope(scope)) {
+      if (item.attachmentId === op.attachmentId) deps.drafts.discard(scope, item.draftId)
     }
   }
 
@@ -652,9 +705,9 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       readonly rollback: NearAccessKeyOpRollback
       readonly rewriteNearAccountId: string | null
       readonly attachmentId: string | null
-    }
+    },
+    signing: OnChainSigningKey | null
   ): Promise<string> {
-    const signer = account.signer
     return begin({
       network: account.network,
       walletId: account.walletId,
@@ -669,8 +722,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       rewriteNearAccountId: extra.rewriteNearAccountId,
       rollback: extra.rollback,
       attachmentId: extra.attachmentId,
-      signingPublicKey: signer?.publicKey ?? record.publicKey,
-      signingAccountIndex: signer ? signingIndex(account, signer.signer) : 0,
+      ...signingFields(account, signing, record.publicKey),
       targetAccountIndex: targetIndex(account, record.signer)
     })
   }
@@ -850,6 +902,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (await deps.ops.preparedFor(account.network, account.walletId, account.accountId)) {
         throw new NearAccessKeyRequestError('operation-in-progress')
       }
+      await onChainSigner(account, chain.keys)
       if (account.credentialGenerationId.length === 0)
         throw new NearAccessKeyRequestError('save-failed')
       let sessionPassword: string
@@ -970,7 +1023,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
           throw new NearAccessKeyRequestError('source-unavailable')
         }
         const onChain = chainHasFullAccess(chain.keys, listed.derived.publicKey)
-        if (!onChain) requireSigner(account)
+        const signing = onChain ? null : await onChainSigner(account, chain.keys)
         await password(account, input.password)
         const phrase = await walletPhrase(deps.crypto, account, input.password)
         if (
@@ -1007,12 +1060,18 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
             signer: { kind: 'wallet-seed', accountIndex: account.accountIndex },
             nearAccountId: account.nearAccountId
           })
-        const opId = await signingOp(account, record, 'add', {
-          setPrimary: false,
-          rollback,
-          rewriteNearAccountId: null,
-          attachmentId: null
-        })
+        const opId = await signingOp(
+          account,
+          record,
+          'add',
+          {
+            setPrimary: false,
+            rollback,
+            rewriteNearAccountId: null,
+            attachmentId: null
+          },
+          signing
+        )
         return { opId }
       }
       if (!input.draftId || !input.answers) throw new NearAccessKeyRequestError('invalid-message')
@@ -1035,7 +1094,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       ) {
         throw new NearAccessKeyRequestError('source-unavailable')
       }
-      if (!onChain) requireSigner(account)
+      const signing = onChain ? null : await onChainSigner(account, chain.keys)
       await password(account, input.password)
       if (!answersMatch(draft, input.answers))
         throw new NearAccessKeyRequestError('confirmation-mismatch')
@@ -1047,13 +1106,18 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         nearAccountId: account.nearAccountId
       })
       await saveRecord(record)
-      const opId = await signingOp(account, record, 'add', {
-        setPrimary: false,
-        rollback: 'new-attached',
-        rewriteNearAccountId: null,
-        attachmentId: draft.attachmentId
-      })
-      deps.drafts.discard(account, draft.draftId)
+      const opId = await signingOp(
+        account,
+        record,
+        'add',
+        {
+          setPrimary: false,
+          rollback: 'new-attached',
+          rewriteNearAccountId: null,
+          attachmentId: draft.attachmentId
+        },
+        signing
+      )
       return { opId }
     },
 
@@ -1160,7 +1224,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (chainHasFullAccess(chain.keys, publicKey)) {
         throw new NearAccessKeyRequestError('already-added')
       }
-      requireSigner(account)
+      const signing = await onChainSigner(account, chain.keys)
       await password(account, input.password)
       const scope = await deps.keys.readScope(keyScope(account))
       if (scope.records.some(record => sameNearKey(record.publicKey, publicKey))) {
@@ -1176,12 +1240,18 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         nearAccountId: account.nearAccountId
       })
       await saveRecord(record)
-      const opId = await signingOp(account, record, 'add', {
-        setPrimary: false,
-        rollback: 'new-record',
-        rewriteNearAccountId: null,
-        attachmentId: null
-      })
+      const opId = await signingOp(
+        account,
+        record,
+        'add',
+        {
+          setPrimary: false,
+          rollback: 'new-record',
+          rewriteNearAccountId: null,
+          attachmentId: null
+        },
+        signing
+      )
       return { opId }
     },
 
@@ -1305,8 +1375,8 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         throw new NearAccessKeyRequestError('not-signable')
       }
       const onChain = chainHasFullAccess(chain.keys, record.publicKey)
+      const signing = onChain ? null : await onChainSigner(account, chain.keys)
       if (!onChain) {
-        requireSigner(account)
         requireAddFunding(chain)
         const listed = await optionsFor(account, chain)
         if (!listed.availability.available)
@@ -1334,12 +1404,18 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         })
         return { primaryPublicKey: record.publicKey }
       }
-      const opId = await signingOp(account, record, 'add', {
-        setPrimary: true,
-        rollback: 'keep-record',
-        rewriteNearAccountId: rewriteNearAccountId(account, record),
-        attachmentId: record.signer.kind === 'attached-key' ? record.signer.attachmentId : null
-      })
+      const opId = await signingOp(
+        account,
+        record,
+        'add',
+        {
+          setPrimary: true,
+          rollback: 'keep-record',
+          rewriteNearAccountId: rewriteNearAccountId(account, record),
+          attachmentId: record.signer.kind === 'attached-key' ? record.signer.attachmentId : null
+        },
+        signing
+      )
       return { opId }
     },
 
@@ -1354,12 +1430,12 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (account.walletKind === 'ledger' || account.management === 'ledger') {
         throw new NearAccessKeyRequestError('ledger')
       }
-      requireSigner(account)
       const chain = await chainFor(account)
       const { views } = await viewsFor(account, chain.keys)
       const view = findView(views, input.publicKey)
       if (!view) throw new NearAccessKeyRequestError('key-not-found')
       if (!view.revoke.allowed) throw new NearAccessKeyRequestError(view.revoke.reason)
+      const signing = await onChainSigner(account, chain.keys)
       await password(account, input.password)
       const targetPublicKey = await deleteTargetPublicKey(account, view)
       const record = view.localRecord
@@ -1377,8 +1453,7 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
         rewriteNearAccountId: null,
         rollback: 'none',
         attachmentId: record?.signer.kind === 'attached-key' ? record.signer.attachmentId : null,
-        signingPublicKey: account.signer?.publicKey ?? view.publicKey,
-        signingAccountIndex: account.signer ? signingIndex(account, account.signer.signer) : 0,
+        ...signingFields(account, signing, targetPublicKey),
         targetAccountIndex: record ? targetIndex(account, record.signer) : 0
       })
       return { opId }
@@ -1547,6 +1622,24 @@ function keyScope(account: NearAccessKeyAccountContext) {
     walletId: account.walletId,
     accountId: account.accountId,
     chainId: account.chainId
+  }
+}
+
+function signingFields(
+  account: NearAccessKeyAccountContext,
+  signing: OnChainSigningKey | null,
+  fallbackPublicKey: string
+): { readonly signingPublicKey: string; readonly signingAccountIndex: number } {
+  if (signing) {
+    return {
+      signingPublicKey: signing.publicKey,
+      signingAccountIndex: signingIndex(account, signing.signer)
+    }
+  }
+  const signer = account.signer
+  return {
+    signingPublicKey: signer?.publicKey ?? fallbackPublicKey,
+    signingAccountIndex: signer ? signingIndex(account, signer.signer) : 0
   }
 }
 

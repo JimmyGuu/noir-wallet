@@ -70,7 +70,14 @@ const VAULT = Object.freeze({
   ciphertext: '33'.repeat(64)
 })
 
-type ChainMode = 'confirm' | 'fail' | 'hang' | 'restart' | 'throw'
+type ChainMode =
+  | 'confirm'
+  | 'fail'
+  | 'hang'
+  | 'restart'
+  | 'throw'
+  | 'access-key-not-found'
+  | 'access-key-not-found-drop-signer'
 
 class ChainFake implements NearAccessKeyChainPort {
   keys: NearChainAccessKey[] = [{ publicKey: ML_DSA_KEY, permission: 'full-access' }]
@@ -79,6 +86,7 @@ class ChainFake implements NearAccessKeyChainPort {
   mode: ChainMode = 'confirm'
   calls = 0
   deleted: string[] = []
+  executedSigningPublicKeys: string[] = []
 
   readAccount(): Promise<Awaited<ReturnType<NearAccessKeyChainPort['readAccount']>>> {
     return Promise.resolve(this.snapshot(true))
@@ -93,10 +101,17 @@ class ChainFake implements NearAccessKeyChainPort {
     signal: AbortSignal
   ): Promise<Awaited<ReturnType<NearAccessKeyChainPort['execute']>>> {
     this.calls += 1
+    this.executedSigningPublicKeys.push(input.signing.publicKey)
     if (input.operation === 'delete') this.deleted.push(input.targetPublicKey)
     if (this.mode === 'throw') return Promise.reject(new Error('second-broadcast'))
     if (this.mode === 'fail')
       return Promise.resolve({ status: 'failed', code: 'insufficient-balance' })
+    if (this.mode === 'access-key-not-found' || this.mode === 'access-key-not-found-drop-signer') {
+      if (this.mode === 'access-key-not-found-drop-signer') {
+        this.keys = this.keys.filter(key => key.publicKey !== input.signing.publicKey)
+      }
+      return Promise.resolve({ status: 'failed', code: 'access-key-not-found' })
+    }
     if (this.mode === 'hang') {
       return new Promise(resolve => {
         if (signal.aborted) {
@@ -214,6 +229,7 @@ function open(shared?: {
   const clock = { value: CLOCK }
   const keys = createNearAccessKeyStore(storage, lock)
   const ops = createNearAccessKeyOpStore(storage, lock)
+  const drafts = createNearAccessKeyDraftStore(() => clock.value)
   const state = { account: account(), missing: false, disabled: false }
   const crypto = {
     exports: 0,
@@ -251,7 +267,7 @@ function open(shared?: {
     now: () => clock.value,
     keys,
     ops,
-    drafts: createNearAccessKeyDraftStore(() => clock.value),
+    drafts,
     slots,
     directory: {
       currentNetwork: async () => 'testnet',
@@ -269,7 +285,7 @@ function open(shared?: {
       ? { resolveMlDsaPublicKey: shared.resolveMlDsaPublicKey }
       : {})
   })
-  return { service, chain, slots, keys, storage, clock, state, crypto }
+  return { service, chain, slots, keys, storage, clock, state, crypto, drafts }
 }
 
 function nearBlocksBody(url: string, publicKey: string): unknown {
@@ -329,6 +345,30 @@ function answers(created: {
     created.words[created.confirmIndexes[0]],
     created.words[created.confirmIndexes[1]]
   ] as const
+}
+
+const DRAFT_SCOPE = {
+  network: 'testnet' as const,
+  walletId: 'wallet-1',
+  accountId: 'account-1'
+}
+
+function submitDraft(
+  service: NearAccessKeyService,
+  created: {
+    readonly draftId: string
+    readonly words: readonly string[]
+    readonly confirmIndexes: readonly [number, number]
+  }
+) {
+  return service.add({
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    password: PASSWORD,
+    source: 'draft',
+    draftId: created.draftId,
+    answers: answers(created)
+  })
 }
 
 async function savePrimary(
@@ -727,7 +767,8 @@ describe('NEAR access-key background orchestration', () => {
       ).records.length,
       0
     )
-    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 0)
+    assert.equal(harness.drafts.read(DRAFT_SCOPE, fresh.draftId)?.publicKey, fresh.publicKey)
+    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 1)
     assert.equal(harness.chain.calls, 1)
   })
 
@@ -796,6 +837,7 @@ describe('NEAR access-key background orchestration', () => {
       ),
       'source-unavailable'
     )
+    await harness.keys.save({ ...ed25519Record(), addedAt: CLOCK })
     const created = await harness.service.createDraft({
       walletId: 'wallet-1',
       accountId: 'account-1',
@@ -1646,6 +1688,150 @@ describe('NEAR access-key background orchestration', () => {
     })
     assert.equal(saved.publicKey, presentAddedAt)
     assert.equal((await readAccountScope(imported.keys)).primaryPublicKey, presentAddedAt)
+  })
+
+  it('rejects a new phrase when the account signer is not a full-access key on this account', async () => {
+    const harness = open()
+    const created = await draft(harness.service)
+    const original = harness.drafts.read(DRAFT_SCOPE, created.draftId)
+    assert.ok(original)
+    harness.chain.keys = [{ publicKey: OTHER_ED25519_KEY, permission: 'full-access' }]
+
+    assert.equal(
+      await code(
+        harness.service.createDraft({
+          walletId: 'wallet-1',
+          accountId: 'account-1',
+          scheme: 'ed25519'
+        })
+      ),
+      'primary-unavailable'
+    )
+    assert.equal(harness.drafts.read(DRAFT_SCOPE, created.draftId)?.publicKey, created.publicKey)
+    const slots = await harness.slots.listByKeyDomain('wallet-1')
+    assert.equal(slots.length, 1)
+    assert.equal(slots[0]?.attachmentId, original.attachmentId)
+
+    assert.equal(await code(submitDraft(harness.service, created)), 'primary-unavailable')
+    assert.equal(
+      harness.drafts.read(DRAFT_SCOPE, created.draftId)?.attachmentId,
+      original.attachmentId
+    )
+    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 1)
+    assert.equal(
+      (await readAccountScope(harness.keys)).records.some(
+        record => record.publicKey === created.publicKey
+      ),
+      false
+    )
+  })
+
+  it('signs with another local full-access key when the primary is not on this account', async () => {
+    const harness = open()
+    await savePrimary(harness.keys, {
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      chainId: CHAIN,
+      nearAccountId: ACCOUNT,
+      scheme: 'ml-dsa-65',
+      publicKey: ML_DSA_KEY,
+      publicKeyHash: ML_DSA_HASH,
+      signer: { kind: 'wallet-seed', accountIndex: 0 }
+    })
+    await harness.keys.save({ ...ed25519Record(), addedAt: CLOCK })
+    harness.chain.keys = [{ publicKey: ED25519_KEY, permission: 'full-access' }]
+    harness.state.account = account({
+      signer: {
+        scheme: 'ml-dsa-65',
+        publicKey: ML_DSA_KEY,
+        signer: { kind: 'wallet-seed', accountIndex: 0 }
+      }
+    })
+    const created = await harness.service.createDraft({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      scheme: 'ml-dsa-65'
+    })
+    const added = await submitDraft(harness.service, created)
+    await harness.service.idle()
+    const status = await harness.service.opStatus({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      opId: added.opId
+    })
+    assert.equal(status.status, 'confirmed')
+    assert.deepEqual(harness.chain.executedSigningPublicKeys, [ED25519_KEY])
+  })
+
+  it('keeps a prepared add when access-key-not-found still lists the signing key', async () => {
+    const harness = open()
+    const created = await draft(harness.service)
+    harness.chain.mode = 'access-key-not-found'
+    const added = await submitDraft(harness.service, created)
+    await harness.service.idle()
+    const status = await harness.service.opStatus({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      opId: added.opId
+    })
+    assert.equal(status.status, 'pending')
+    assert.equal(status.failureCode, undefined)
+    assert.equal(harness.drafts.read(DRAFT_SCOPE, created.draftId)?.publicKey, created.publicKey)
+    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 1)
+    assert.equal(
+      (await readAccountScope(harness.keys)).records.some(
+        record => record.publicKey === created.publicKey
+      ),
+      true
+    )
+  })
+
+  it('fails the add when access-key-not-found and the signing key is absent', async () => {
+    const harness = open()
+    const created = await draft(harness.service)
+    const original = harness.drafts.read(DRAFT_SCOPE, created.draftId)
+    assert.ok(original)
+    harness.chain.mode = 'access-key-not-found-drop-signer'
+    const added = await submitDraft(harness.service, created)
+    await harness.service.idle()
+    const status = await harness.service.opStatus({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      opId: added.opId
+    })
+    assert.equal(status.status, 'failed')
+    assert.equal(status.failureCode, 'access-key-not-found')
+    assert.equal(
+      harness.drafts.read(DRAFT_SCOPE, created.draftId)?.attachmentId,
+      original.attachmentId
+    )
+    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 1)
+    assert.equal(
+      (await readAccountScope(harness.keys)).records.some(
+        record => record.publicKey === created.publicKey
+      ),
+      false
+    )
+  })
+
+  it('removes the confirmation draft only after a generated add confirms', async () => {
+    const harness = open()
+    const created = await draft(harness.service)
+    const added = await submitDraft(harness.service, created)
+    assert.equal(harness.drafts.read(DRAFT_SCOPE, created.draftId)?.publicKey, created.publicKey)
+    await harness.service.idle()
+    const status = await harness.service.opStatus({
+      walletId: 'wallet-1',
+      accountId: 'account-1',
+      opId: added.opId
+    })
+    assert.equal(status.status, 'confirmed')
+    assert.equal(harness.drafts.read(DRAFT_SCOPE, created.draftId), null)
+    const record = (await readAccountScope(harness.keys)).records.find(
+      item => item.publicKey === created.publicKey
+    )
+    assert.equal(typeof record?.addedAt, 'number')
+    assert.equal((await harness.slots.listByKeyDomain('wallet-1')).length, 1)
   })
 })
 

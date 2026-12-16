@@ -94,6 +94,16 @@ export const nearAccessKeyMessages = {
     '키를 추가하려면 이 기기에 있는 기존 전체 액세스 키가 필요합니다.',
     '新增金鑰前，此帳戶需要一把已在此裝置上的完整存取金鑰來簽名。'
   ],
+  noFullAccessSigningKey: [
+    'This device has no full-access key on this NEAR account that can sign.',
+    '이 기기에는 이 NEAR 계정에서 서명할 수 있는 전체 액세스 키가 없습니다.',
+    '此裝置沒有可在這個 NEAR 帳戶上簽名的完整存取金鑰。'
+  ],
+  confirmationExpired: [
+    'This confirmation expired. Generate the key again.',
+    '이 확인이 만료되었습니다. 키를 다시 생성하세요.',
+    '此確認已過期。請重新產生金鑰。'
+  ],
   addingKey: ['Adding key', '키를 추가하는 중', '正在新增金鑰'],
   confirmingOnNear: ['Confirming on NEAR', 'NEAR에서 확인 중', '正在 NEAR 上確認'],
   continue: ['Continue', '계속', '繼續'],
