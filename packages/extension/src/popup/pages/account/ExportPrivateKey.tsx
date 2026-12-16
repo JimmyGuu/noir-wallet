@@ -80,7 +80,7 @@ function ExportNetworkIcon({ group }: { readonly group: AccountNetworkDisplayGro
 }
 
 export function ExportPrivateKey() {
-  const { navigate } = useNavigate()
+  const { replace } = useNavigate()
   const [searchParams] = useSearchParams()
   const walletId = searchParams.get('walletId') ?? ''
   const accountId = searchParams.get('accountId') ?? ''
@@ -222,7 +222,7 @@ export function ExportPrivateKey() {
         return
       }
       setPassword('')
-      navigate(nearAccessKeysPath({ walletId, accountId }))
+      replace(nearAccessKeysPath({ walletId, accountId }))
     } finally {
       setExporting(false)
     }
