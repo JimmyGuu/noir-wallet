@@ -149,7 +149,9 @@ function parseStoredRequest(value: unknown): QuoteRequest {
     slippageBps: value.slippageBps,
     sender: value.sender,
     recipient: value.recipient,
-    confidentiality: value.confidentiality
+    confidentiality: value.confidentiality,
+    // Near Intents quotes persist swapType. Dropping it fails the field-count check below.
+    ...(value.swapType === undefined ? {} : { swapType: value.swapType })
   })
   const extensions = value.extensions
   if (!isRecord(extensions) || typeof extensions.referral !== 'string') {

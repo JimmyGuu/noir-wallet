@@ -602,6 +602,7 @@ export interface RheaSwapQuoteRequest {
   readonly sender: string
   readonly recipient: string
   readonly quoteMode?: RheaSwapQuoteMode
+  readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
   readonly confidentiality?: 'basic'
 }
 
@@ -613,6 +614,8 @@ export interface RheaSwapQuoteView {
   readonly recipient: string
   readonly estimatedOut: string
   readonly minAmountOut: string
+  /** Actual amount debited from the sender. For EXACT_OUTPUT this is larger than the requested receive amount. */
+  readonly amountIn?: string
   readonly router: string
   readonly routerName?: string
   readonly alternatives?: readonly RheaSwapRouteView[]
@@ -840,7 +843,7 @@ export function parseRheaSwapQuoteRequest(value: unknown): RheaSwapQuoteRequest 
       'sender',
       'recipient'
     ],
-    ['confidentiality', 'quoteMode'],
+    ['confidentiality', 'quoteMode', 'swapType'],
     'RHEA Swap quote request'
   )
   const fromChain = readChainRef(value.fromChain, 'RHEA Swap source chain')
@@ -859,6 +862,13 @@ export function parseRheaSwapQuoteRequest(value: unknown): RheaSwapQuoteRequest 
     throw new Error('RHEA Swap confidentiality is invalid')
   }
   if (
+    value.swapType !== undefined &&
+    value.swapType !== 'EXACT_INPUT' &&
+    value.swapType !== 'EXACT_OUTPUT'
+  ) {
+    throw new Error('RHEA Swap quote type is invalid')
+  }
+  if (
     value.quoteMode !== undefined &&
     value.quoteMode !== 'fast' &&
     value.quoteMode !== 'best-price'
@@ -875,6 +885,9 @@ export function parseRheaSwapQuoteRequest(value: unknown): RheaSwapQuoteRequest 
     sender: readString(value.sender, 'RHEA Swap sender'),
     recipient: readString(value.recipient, 'RHEA Swap recipient'),
     ...(value.quoteMode === undefined ? {} : { quoteMode: value.quoteMode as RheaSwapQuoteMode }),
+    ...(value.swapType === 'EXACT_INPUT' || value.swapType === 'EXACT_OUTPUT'
+      ? { swapType: value.swapType }
+      : {}),
     ...(value.confidentiality === undefined ? {} : { confidentiality: 'basic' as const })
   })
 }

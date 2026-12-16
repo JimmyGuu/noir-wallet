@@ -637,6 +637,7 @@ export function buildLiveSwapQuoteRequest(input: {
   readonly recipientAddress: string
   readonly privateRecipientAddress?: string
   readonly confidentiality?: 'basic'
+  readonly swapType?: RheaSwapQuoteRequest['swapType']
   readonly zcashFundingSource?: FundingSource
   readonly blocked: boolean
 }): Readonly<{
@@ -659,7 +660,9 @@ export function buildLiveSwapQuoteRequest(input: {
     return null
   }
   try {
-    const amount = parseDisplayUnitAmount(input.amountIn, input.tokenIn.decimals)
+    const amountDecimals =
+      input.swapType === 'EXACT_OUTPUT' ? input.tokenOut.decimals : input.tokenIn.decimals
+    const amount = parseDisplayUnitAmount(input.amountIn, amountDecimals)
     if (BigInt(amount) <= 0n) return null
     const request: RheaSwapQuoteRequest = {
       fromChain: input.tokenIn.rheaChainId,
@@ -683,6 +686,7 @@ export function buildLiveSwapQuoteRequest(input: {
       quoteMode: input.quoteMode ?? 'best-price',
       sender: input.refundAddress,
       recipient: input.recipientAddress,
+      ...(input.swapType === undefined ? {} : { swapType: input.swapType }),
       ...(input.confidentiality === undefined ? {} : { confidentiality: input.confidentiality })
     }
     return Object.freeze({

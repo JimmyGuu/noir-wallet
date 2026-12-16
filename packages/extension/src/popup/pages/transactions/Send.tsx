@@ -44,6 +44,7 @@ import {
   ZcashTransferRoute,
   ZcashTransferSyncStatus
 } from '@/popup/components/zcash/ZcashTransferDetails'
+import { NearConfidentialFeeChoice } from '@/popup/components/transaction/NearConfidentialFeeChoice'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
 import { ShieldTokenPicker } from '@/popup/components/tokens/ShieldTokenPicker'
 import { getShieldTransferChainIds } from '@/popup/services/shield-transfer'
@@ -584,6 +585,9 @@ function ZcashSendForm({
             </>
           }
         >
+          {transfer.feeCoverage ? (
+            <NearConfidentialFeeChoice showProvider={false} {...transfer.feeCoverage} />
+          ) : null}
           <ZcashTransferRoute
             route={route}
             networkFeeNotice={showRouteNotices ? route.feeError : null}

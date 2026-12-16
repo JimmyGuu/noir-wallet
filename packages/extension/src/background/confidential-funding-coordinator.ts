@@ -77,6 +77,7 @@ import {
   needsConfidentialSubmissionCheck,
   normalizeConfidentialWithdrawRequest,
   splitConfidentialFundingAmount,
+  scaleConfidentialBaseAmount,
   type ConfidentialFundingPlan,
   type ConfidentialFundingPreview,
   type ConfidentialFundingReview,
@@ -263,6 +264,8 @@ interface ConfidentialFundingRouteInput {
   readonly externalRecipient?: string
   readonly confidentialRecipient?: string
   readonly purpose?: ConfidentialFundingPurpose
+  /** Shield send only. Cover uses EXACT_OUTPUT; fee deducted uses EXACT_INPUT. */
+  readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
 }
 
 export type PrepareConfidentialFundingInput = ConfidentialFundingRouteInput &
@@ -1788,10 +1791,11 @@ export class ConfidentialFundingCoordinator {
       (input.destinationDomain === 'private'
         ? requireConfidentialPea(destinationIdentity)
         : destinationIdentity.address)
+    const quotedAmount = this.quotedFundingAmount(input)
     const binding = {
       originAsset: input.source.protocolAssetId,
       destinationAsset: input.destination.protocolAssetId,
-      amountRaw: input.source.amountRaw,
+      amountRaw: quotedAmount.amountRaw,
       signerId: sourceIdentity.address,
       recipient,
       depositType: 'CONFIDENTIAL_INTENTS' as const,
@@ -1800,7 +1804,8 @@ export class ConfidentialFundingCoordinator {
         input.operation === 'swap'
           ? ('CONFIDENTIAL_INTENTS' as const)
           : ('DESTINATION_CHAIN' as const),
-      slippageBps: input.slippageBps
+      slippageBps: input.slippageBps,
+      swapType: quotedAmount.swapType
     }
     const quote = await this.options.api.quote({
       ...binding,
@@ -1820,6 +1825,7 @@ export class ConfidentialFundingCoordinator {
     const appFeeBps = confidentialQuoteAppFeeBps(quote)
     return Object.freeze({
       amountOutRaw: quote.quote.amountOut,
+      amountInRaw: quote.quote.amountIn,
       minimumOutputRaw: quote.quote.minAmountOut,
       expiresAt,
       ...(appFeeBps === 0 ? {} : { appFeeBps }),
@@ -2369,13 +2375,14 @@ export class ConfidentialFundingCoordinator {
           ? requireConfidentialPea(destinationIdentity)
           : destinationIdentity.address))
     const isSwap = input.operation === 'swap'
+    const quotedAmount = this.quotedFundingAmount(input)
     const quote = await this.options.api.quote({
       originAsset: input.source.protocolAssetId,
       referral: input.operation === 'deposit' ? NOIR_RECEIVE_REFERRAL : withdrawalReferral(input),
       destinationAsset: isDeposit
         ? input.source.protocolAssetId
         : input.destination.protocolAssetId,
-      amountRaw: input.source.amountRaw,
+      amountRaw: isDeposit ? input.source.amountRaw : quotedAmount.amountRaw,
       signerId: sourceIdentity.address,
       ...(isDeposit
         ? {
@@ -2391,6 +2398,7 @@ export class ConfidentialFundingCoordinator {
           ? 'CONFIDENTIAL_INTENTS'
           : 'DESTINATION_CHAIN',
       slippageBps: input.slippageBps,
+      ...(!isDeposit ? { swapType: quotedAmount.swapType } : {}),
       dry: false
     })
     assertConfidentialQuoteBinding(
@@ -2400,7 +2408,7 @@ export class ConfidentialFundingCoordinator {
         destinationAsset: isDeposit
           ? input.source.protocolAssetId
           : input.destination.protocolAssetId,
-        amountRaw: input.source.amountRaw,
+        amountRaw: isDeposit ? input.source.amountRaw : quotedAmount.amountRaw,
         signerId: sourceIdentity.address,
         ...(isDeposit ? { refundTo: sourceAddress } : {}),
         recipient: isDeposit ? sourceIdentity.address : destinationAddress,
@@ -2410,7 +2418,8 @@ export class ConfidentialFundingCoordinator {
           isDeposit || isSwap || isConfidentialTransfer
             ? 'CONFIDENTIAL_INTENTS'
             : 'DESTINATION_CHAIN',
-        slippageBps: input.slippageBps
+        slippageBps: input.slippageBps,
+        ...(!isDeposit ? { swapType: quotedAmount.swapType } : {})
       },
       this.now()
     )
@@ -2425,6 +2434,16 @@ export class ConfidentialFundingCoordinator {
             ? 'Shield swap quote has no active destination'
             : 'Shield withdraw quote has no active destination'
       )
+    }
+    const spendRaw =
+      quotedAmount.swapType === 'EXACT_OUTPUT' && !isDeposit
+        ? quote.quote.amountIn
+        : input.source.amountRaw
+    if (quotedAmount.swapType === 'EXACT_OUTPUT' && !isDeposit) {
+      if (BigInt(spendRaw) < BigInt(input.source.amountRaw)) {
+        throw new Error('Confidential quote input does not cover the recipient amount')
+      }
+      this.assertUnreservedBalance(plans, input.source.protocolAssetId, spendRaw, baseline)
     }
 
     const prepared = isDeposit
@@ -2484,7 +2503,8 @@ export class ConfidentialFundingCoordinator {
       phase: 'prepared',
       source: Object.freeze({
         ...input.source,
-        address: isDeposit ? sourceAddress : sourceIdentity.address
+        address: isDeposit ? sourceAddress : sourceIdentity.address,
+        amountRaw: spendRaw
       }),
       destination: Object.freeze({ ...input.destination, address: destinationAddress }),
       signerId: sourceIdentity.address,
@@ -2499,14 +2519,14 @@ export class ConfidentialFundingCoordinator {
       approvalExpiresAt,
       expectedOutputRaw: quote.quote.amountOut,
       minimumOutputRaw: quote.quote.minAmountOut,
-      splitSourceAmounts: Object.freeze(isDeposit ? [] : [input.source.amountRaw]),
+      splitSourceAmounts: Object.freeze(isDeposit ? [] : [spendRaw]),
       withdraws: Object.freeze(
         isDeposit
           ? []
           : [
               {
                 sequence: 0,
-                sourceAmountRaw: input.source.amountRaw,
+                sourceAmountRaw: spendRaw,
                 amountRaw: quote.quote.amountOut,
                 depositAddress: '',
                 destinationAddress,
@@ -2842,7 +2862,10 @@ export class ConfidentialFundingCoordinator {
         {
           originAsset: plan.source.protocolAssetId,
           destinationAsset: plan.destination.protocolAssetId,
-          amountRaw: plan.source.amountRaw,
+          amountRaw:
+            plan.swapQuote.quoteRequest.swapType === 'EXACT_OUTPUT'
+              ? String(plan.swapQuote.quoteRequest.amount)
+              : plan.source.amountRaw,
           signerId: plan.signerId,
           recipient: plan.destination.address,
           depositType: 'CONFIDENTIAL_INTENTS',
@@ -2850,10 +2873,19 @@ export class ConfidentialFundingCoordinator {
           recipientType: directConfidentialRecipientType(
             plan.purpose === 'native-zec-swap' ? 'withdraw' : plan.operation
           ),
-          slippageBps: plan.slippageBps
+          slippageBps: plan.slippageBps,
+          ...(plan.swapQuote.quoteRequest.swapType === 'EXACT_OUTPUT'
+            ? { swapType: 'EXACT_OUTPUT' as const }
+            : {})
         },
         this.now()
       )
+      if (
+        plan.swapQuote.quoteRequest.swapType === 'EXACT_OUTPUT' &&
+        plan.source.amountRaw !== plan.swapQuote.quote.amountIn
+      ) {
+        throw new Error('Shield quote input does not match the prepared transfer')
+      }
     }
     const approvalExpiresAt =
       plan.phase === 'prepared' || resumingUnsigned ? plan.approvalExpiresAt : undefined
@@ -3962,6 +3994,26 @@ export class ConfidentialFundingCoordinator {
     return plan
   }
 
+  private quotedFundingAmount(input: PrepareConfidentialFundingInput): {
+    readonly amountRaw: string
+    readonly swapType: 'EXACT_INPUT' | 'EXACT_OUTPUT'
+  } {
+    if (input.swapType !== 'EXACT_OUTPUT') {
+      return { amountRaw: input.source.amountRaw, swapType: 'EXACT_INPUT' }
+    }
+    const source = this.options.assets.get(input.source.assetId)
+    const destination = this.options.assets.get(input.destination.assetId)
+    if (!source || !destination) throw new Error('Confidential funding asset catalog changed')
+    return {
+      amountRaw: scaleConfidentialBaseAmount(
+        input.source.amountRaw,
+        source.metadata.decimals,
+        destination.metadata.decimals
+      ),
+      swapType: 'EXACT_OUTPUT'
+    }
+  }
+
   private parseInput(value: PrepareConfidentialFundingInput): PrepareConfidentialFundingInput & {
     readonly source: PrepareConfidentialFundingInput['source'] & {
       readonly chainId: ChainId
@@ -4080,6 +4132,11 @@ export class ConfidentialFundingCoordinator {
       (value.feeSelection !== undefined &&
         (value.feeTier !== undefined || value.sourceDomain === 'shield' || !sourceIsEvm)) ||
       (value.dedupKey !== undefined && !isBoundedLabel(value.dedupKey, 160)) ||
+      (value.swapType !== undefined &&
+        (value.operation !== 'withdraw' ||
+          value.sourceDomain !== 'shield' ||
+          value.destinationDomain !== 'public' ||
+          (value.swapType !== 'EXACT_INPUT' && value.swapType !== 'EXACT_OUTPUT'))) ||
       (value.externalRecipient !== undefined &&
         (value.operation !== 'withdraw' ||
           !isValidExternalRecipient(
@@ -4125,7 +4182,8 @@ export class ConfidentialFundingCoordinator {
       ...(value.purpose ? { purpose: value.purpose } : {}),
       ...(value.feeTier ? { feeTier: value.feeTier } : {}),
       ...(value.feeSelection ? { feeSelection: parseEvmFeeSelection(value.feeSelection) } : {}),
-      ...(value.dedupKey ? { dedupKey: value.dedupKey } : {})
+      ...(value.dedupKey ? { dedupKey: value.dedupKey } : {}),
+      ...(value.swapType ? { swapType: value.swapType } : {})
     }) as PrepareConfidentialFundingInput & {
       readonly source: PrepareConfidentialFundingInput['source'] & { readonly chainId: ChainId }
       readonly destination: PrepareConfidentialFundingInput['destination'] & {

@@ -30,6 +30,7 @@ import {
   assertConfidentialQuoteBinding,
   fingerprintConfidentialValue,
   mergeConfidentialWithdrawObservation,
+  scaleConfidentialBaseAmount,
   splitConfidentialFundingAmount
 } from '../../../src/core/services/confidential-funding/confidential-funding-model.ts'
 import { confidentialPrivateTokenId } from '../../../src/core/services/confidential-funding/confidential-funding-portfolio.ts'
@@ -1757,6 +1758,7 @@ test.describe('confidential funding safety rules', () => {
       assertConfidentialQuoteBinding(
         quoted('EXACT_OUTPUT', '990', {
           amountIn: '1000',
+          minAmountIn: '1000',
           amountOut: '990',
           minAmountOut: '990'
         }),
@@ -1794,6 +1796,59 @@ test.describe('confidential funding safety rules', () => {
         { ...binding, amountRaw: '1000', swapType: 'FLEX_INPUT' }
       )
     ).toThrow('requested funding route')
+  })
+
+  test('accepts an exact-output quote only when the recipient amount stays fixed', () => {
+    const deadline = new Date(Date.now() + 60_000).toISOString()
+    const quote = {
+      correlationId: 'quote-output',
+      quoteRequest: {
+        swapType: 'EXACT_OUTPUT',
+        confidentiality: 'basic',
+        originAsset: 'nep141:usdc.omft.near',
+        destinationAsset: 'nep141:usdc.omft.near',
+        amount: '1000',
+        refundTo: '0x1111111111111111111111111111111111111111',
+        depositType: 'CONFIDENTIAL_INTENTS',
+        refundType: 'CONFIDENTIAL_INTENTS',
+        recipientType: 'DESTINATION_CHAIN',
+        slippageTolerance: 100,
+        recipient: '0x2222222222222222222222222222222222222222'
+      },
+      quote: {
+        amountIn: '1025',
+        minAmountIn: '1000',
+        amountOut: '1000',
+        minAmountOut: '1000',
+        depositAddress: 'deposit.near',
+        deadline
+      }
+    }
+    const binding = {
+      originAsset: 'nep141:usdc.omft.near',
+      destinationAsset: 'nep141:usdc.omft.near',
+      amountRaw: '1000',
+      signerId: '0x1111111111111111111111111111111111111111',
+      recipient: '0x2222222222222222222222222222222222222222',
+      depositType: 'CONFIDENTIAL_INTENTS',
+      refundType: 'CONFIDENTIAL_INTENTS',
+      recipientType: 'DESTINATION_CHAIN',
+      slippageBps: 100,
+      swapType: 'EXACT_OUTPUT'
+    }
+    expect(() => assertConfidentialQuoteBinding(quote, binding)).not.toThrow()
+    expect(() =>
+      assertConfidentialQuoteBinding(quote, { ...binding, swapType: 'EXACT_INPUT' })
+    ).toThrow('requested funding route')
+    expect(() =>
+      assertConfidentialQuoteBinding(
+        { ...quote, quote: { ...quote.quote, minAmountOut: '990' } },
+        binding
+      )
+    ).toThrow('requested funding route')
+    expect(scaleConfidentialBaseAmount('1000000', 6, 6)).toBe('1000000')
+    expect(scaleConfidentialBaseAmount('1000000', 6, 18)).toBe('1000000000000000000')
+    expect(scaleConfidentialBaseAmount('1000000000000000000', 18, 6)).toBe('1000000')
   })
 
   test('binds the only Shield withdraw action to the approved receiver, asset, and amount', () => {

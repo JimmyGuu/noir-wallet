@@ -8,6 +8,11 @@ import {
 } from '@/popup/services/public-private-send-preview'
 import { useZcashBalanceTransferQuote } from '@/popup/hooks/useZcashBalanceTransferQuote'
 import { useZcashPrivateSendPreview } from '@/popup/hooks/useZcashPrivateSendPreview'
+import {
+  confidentialFeeCoverageAmounts,
+  feeCoverageSwapType,
+  quotedDebitRaw
+} from '@/popup/services/near-confidential-send'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { carryQuotePreview } from '@/popup/hooks/useQuoteReview'
@@ -183,6 +188,7 @@ export function useZcashTransfer({
     return retryDraft?.fundingSource ?? (isFundingSource(source) ? source : initialFundingSource)
   })
   const [privateSendScope, setPrivateSendScope] = useState<string | null>(null)
+  const [feeCoverage, setFeeCoverage] = useState<'cover' | 'deduct'>('deduct')
   const [toAddress, setToAddress] = useState(retryDraft?.toAddress ?? '')
   const [selectedRecipient, setSelectedRecipient] = useState<{
     address: string
@@ -507,7 +513,8 @@ export function useZcashTransfer({
     available: sourceBalance.available,
     feeTier,
     slippage,
-    quoteMode
+    quoteMode,
+    swapType: feeCoverageSwapType(feeCoverage)
   })
   const syncRecovery = {
     active: active && !isSelfMove && !sendPrivately && !isHardwareWallet,
@@ -723,7 +730,22 @@ export function useZcashTransfer({
     !sendPrivately &&
     feeError &&
     (quoteExceedsBalance || selectedEstimate.insufficientBalance)
+  const privateDebitRaw = privateRoute
+    ? quotedDebitRaw(
+        feeCoverageSwapType(feeCoverage),
+        privateRoute.amountRaw,
+        privateRoute.quote.amountIn
+      )
+    : null
+  const coverDebitExceedsBalance = Boolean(
+    sendPrivately &&
+    feeCoverage === 'cover' &&
+    privateDebitRaw &&
+    availableRaw !== null &&
+    BigInt(privateDebitRaw) > BigInt(availableRaw)
+  )
   const amountErrorCopy =
+    (coverDebitExceedsBalance ? formatInsufficientBalance('ZEC') : undefined) ??
     texFundingError ??
     (isNu8 && (amount.split('.')[1]?.length ?? 0) > ZEC_DECIMALS
       ? 'Enter up to 8 decimal places.'
@@ -743,6 +765,7 @@ export function useZcashTransfer({
     estimateInsufficient ||
     (isNu8 && amountErrorCopy !== undefined) ||
     amountError !== null ||
+    coverDebitExceedsBalance ||
     (isTransparentToShieldMove && amountErrorCopy !== undefined)
   const isValidAmount =
     balanceKnown &&
@@ -904,6 +927,7 @@ export function useZcashTransfer({
         recipient: privateRecipient,
         amount,
         maximum: maxSelected,
+        swapType: feeCoverageSwapType(feeCoverage),
         walletId: currentWalletId,
         accountId: currentAccountId,
         network: currentNetwork
@@ -915,7 +939,10 @@ export function useZcashTransfer({
               ? { ...route, fundingSource, sourceAddress: fromAddress }
               : route
           ),
-          { ...rheaQuoteTerms(privateRoute.quote), sourceAmount: privateRoute.amountRaw }
+          {
+            ...rheaQuoteTerms(privateRoute.quote),
+            sourceAmount: privateDebitRaw ?? privateRoute.amountRaw
+          }
         ),
         { replace: true }
       )
@@ -1386,6 +1413,7 @@ export function useZcashTransfer({
                 (nativeMaxFallback && safeBig(effectiveMaxStr).lte(0)) ||
                 (exactMaximum !== null && safeBig(exactMaximum).lte(0))
               : safeBig(effectiveMaxStr).lte(0)) ||
+        (sendPrivately && feeCoverage === 'cover') ||
         (isSelfMove
           ? (!isConfidentialMove && !effectiveToAddress) || moveUnavailable
           : !paymentRecipient || zns.loading),
@@ -1407,10 +1435,31 @@ export function useZcashTransfer({
             checked: sendPrivately,
             onChange: () => {
               setPrivateSendScope(sendPrivately ? null : privacyScope)
+              setFeeCoverage('deduct')
               clearMaximum()
             }
           }
         : undefined,
+    feeCoverage: sendPrivately
+      ? {
+          value: feeCoverage,
+          onValueChange: (mode: 'cover' | 'deduct') => {
+            setFeeCoverage(mode)
+            clearMaximum()
+            if (maxSelected) setAmount('')
+          },
+          ...confidentialFeeCoverageAmounts({
+            entered: amount,
+            quotedReceive:
+              privatePreviewReady && privateRoute
+                ? formatBaseUnitDecimalAmount(privateRoute.quote.estimatedOut, ZEC_DECIMALS)
+                : null,
+            exactInput: feeCoverage === 'deduct'
+          }),
+          symbol: 'ZEC' as const,
+          disabled: !amount
+        }
+      : null,
     depositErrors: [
       moveQuoteError ? { message: moveQuoteError, onRetry: retryMoveQuote } : null,
       moveUnavailable
@@ -1434,13 +1483,16 @@ export function useZcashTransfer({
       fixedFee: usesNu8Transfer ? { amount: fixedFee, loading: feeEstimate.loading } : null,
       allowFeeFallback: !feeRequired,
       appFee: privateRoute?.quote.appFeeBps
-        ? { sourceAmountRaw: privateRoute.amountRaw, bps: privateRoute.quote.appFeeBps }
+        ? {
+            sourceAmountRaw: privateDebitRaw ?? privateRoute.amountRaw,
+            bps: privateRoute.quote.appFeeBps
+          }
         : isConfidentialMove && moveQuoteReady && moveQuote?.review.appFeeBps
           ? { sourceAmountRaw: moveQuote.review.amountZats, bps: moveQuote.review.appFeeBps }
           : null,
       routeCost: privateRoute
         ? getPublicPrivateSendRouteCost({
-            amountInRaw: privateRoute.amountRaw,
+            amountInRaw: privateDebitRaw ?? privateRoute.amountRaw,
             estimatedOutRaw: privateRoute.quote.estimatedOut,
             decimals: ZEC_DECIMALS
           })

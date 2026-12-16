@@ -459,7 +459,7 @@ export function parseRheaSwapQuoteView(value: unknown): RheaSwapQuoteView {
       'receivedAt',
       'expiresAt'
     ],
-    ['alternatives', 'appFeeBps', 'routerName'],
+    ['alternatives', 'appFeeBps', 'routerName', 'amountIn'],
     'RHEA Swap quote result'
   )
   if (
@@ -511,6 +511,9 @@ export function parseRheaSwapQuoteView(value: unknown): RheaSwapQuoteView {
     recipient: readString(value.recipient, 'RHEA Swap recipient'),
     estimatedOut: readRawAmount(value.estimatedOut, 'RHEA Swap estimated output'),
     minAmountOut: readRawAmount(value.minAmountOut, 'RHEA Swap minimum output'),
+    ...(value.amountIn === undefined
+      ? {}
+      : { amountIn: readRawAmount(value.amountIn, 'RHEA Swap input amount') }),
     ...(appFeeBps === undefined ? {} : { appFeeBps }),
     router: readString(value.router, 'RHEA Swap router', 128),
     routerName: readRheaSwapRouterName(value.routerName),

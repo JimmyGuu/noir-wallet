@@ -19,7 +19,11 @@ import {
 } from '../transaction/SendInputCards'
 import { SendTransferScreen } from '../transaction/SendTransferView'
 import type { SendReview } from '../transaction/TransactionReviewView'
-import nearLogo from '@/images/figma-near-confidential.svg'
+import {
+  NearConfidentialFeeChoice,
+  NearConfidentialProviderLabel
+} from '@/popup/components/transaction/NearConfidentialFeeChoice'
+import { confidentialFeeCoverageAmounts } from '@/popup/services/near-confidential-send'
 import { formatEvmWeiAsGwei } from '@/infrastructure/chains/evm'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { useEvmSendTransfer, type EvmSendTransferState } from '@/popup/hooks/useEvmSendTransfer'
@@ -95,9 +99,10 @@ function getEvmSendFields(state: EvmSendTransferState, t: Translator): SendFormA
     !sendPrivately && (state.destinationNetworks.length > 1 || state.networkPickerOpen)
   const recipientInvalid = Boolean(state.recipient && !state.validRecipient)
   const insufficientBalance =
-    state.domainAvailableRaw !== null &&
-    state.amountRaw !== null &&
-    BigInt(state.amountRaw) > BigInt(state.availableRaw)
+    state.coverDebitExceedsBalance ||
+    (state.domainAvailableRaw !== null &&
+      state.amountRaw !== null &&
+      BigInt(state.amountRaw) > BigInt(state.availableRaw))
   return {
     amount: {
       ariaLabel: t('send.assetAmount', { symbol }),
@@ -132,6 +137,7 @@ function getEvmSendFields(state: EvmSendTransferState, t: Translator): SendFormA
         !state.sourceAddress ||
         BigInt(state.availableRaw) <= 0n ||
         (asset.asset.kind === 'native' && !state.validRecipient) ||
+        (sendPrivately && state.feeCoverage === 'cover') ||
         maximum.loading,
       onClick: state.selectMaximum
     },
@@ -179,7 +185,7 @@ function getEvmSendActions(
       state.maximumPending ||
       !state.sourceAddress ||
       route === 'pending' ||
-      (sendPrivately && !state.privatePreviewReady) ||
+      (sendPrivately && (!state.privatePreviewReady || state.coverDebitExceedsBalance)) ||
       state.tokenFeeBalanceError !== null ||
       (route === 'onchain' && feePreview.loading),
     loading:
@@ -408,15 +414,29 @@ function EvmSendRouteDetails({
     handleFormFeeSelectionChange,
     confirmationTime
   } = state
+  const coverageAmounts = confidentialFeeCoverageAmounts({
+    entered: state.amount,
+    quotedReceive: privatePreviewReady && privatePreview ? privatePreview.estimatedReceive : null,
+    exactInput: state.feeCoverage === 'deduct'
+  })
   return (
     <>
+      {sendPrivately && (
+        <NearConfidentialFeeChoice
+          showProvider={false}
+          value={state.feeCoverage}
+          onValueChange={state.changeFeeCoverage}
+          disabled={!state.amount}
+          coveredAmount={coverageAmounts.coveredAmount}
+          deductedAmount={coverageAmounts.deductedAmount}
+          symbol={asset.metadata.symbol}
+        />
+      )}
       {sendPrivately && (
         <SendRouteInfoCard
           networkFeeNotice={networkFeeNotice}
           provider={
-            <span className="inline-flex items-center gap-2">
-              <img src={nearLogo} alt="" className="size-5 rounded" />
-              NEAR Confidential Intents
+            <NearConfidentialProviderLabel>
               {privatePreviewLoading && (
                 <Icon
                   icon="lucide:loader-circle"
@@ -425,7 +445,7 @@ function EvmSendRouteDetails({
                   className="animate-spin text-muted"
                 />
               )}
-            </span>
+            </NearConfidentialProviderLabel>
           }
           fee={
             privatePreviewReady && privatePreview ? (

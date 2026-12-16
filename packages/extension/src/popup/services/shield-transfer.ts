@@ -26,9 +26,10 @@ import { isAddress } from 'viem'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import type { PrepareConfidentialFundingRequest } from './confidential-funding-client'
 import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
-import type {
-  ConfidentialFundingPlan,
-  ConfidentialFundingReview
+import {
+  scaleConfidentialBaseAmount,
+  type ConfidentialFundingPlan,
+  type ConfidentialFundingReview
 } from '@/core/services/confidential-funding'
 import { getConfidentialAvailableForAsset } from '@/core/services/confidential-funding'
 import type { TransferDomain } from './private-balance-transfer'
@@ -739,6 +740,7 @@ export function buildExternalShieldWithdrawRequest(
     source: ShieldFundingAsset
     destination: ShieldFundingAsset
     slippageBps: number
+    swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
   }>
 ): PrepareConfidentialFundingRequest {
   if (
@@ -747,6 +749,9 @@ export function buildExternalShieldWithdrawRequest(
     (input.source.chain.chain.family !== 'evm' &&
       input.source.chain.chain.id !== getZcashChainId(input.network)) ||
     !isShieldSendDestination(input.source, input.destination, input.network) ||
+    (input.swapType !== undefined &&
+      input.swapType !== 'EXACT_INPUT' &&
+      input.swapType !== 'EXACT_OUTPUT') ||
     input.source.asset.asset.id !== input.source.managed.assetId ||
     input.destination.asset.asset.id !== input.destination.managed.assetId ||
     input.source.chain.chain.id !== input.source.managed.chainId ||
@@ -775,14 +780,27 @@ export function buildExternalShieldWithdrawRequest(
       protocolAssetId: input.destination.managed.protocolAssetId
     }),
     externalRecipient: input.recipient,
-    slippageBps: input.slippageBps
+    slippageBps: input.slippageBps,
+    ...(input.swapType ? { swapType: input.swapType } : {})
   })
 }
 
 export function matchesExternalShieldWithdrawReview(
   review: ConfidentialFundingReview,
-  request: PrepareConfidentialFundingRequest
+  request: PrepareConfidentialFundingRequest,
+  outputDecimals?: { readonly source: number; readonly destination: number }
 ): boolean {
+  const exactOutput = request.swapType === 'EXACT_OUTPUT'
+  const amountMatches = exactOutput
+    ? outputDecimals !== undefined &&
+      BigInt(review.sourceAmountRaw) >= BigInt(request.source.amountRaw) &&
+      review.expectedOutputRaw ===
+        scaleConfidentialBaseAmount(
+          request.source.amountRaw,
+          outputDecimals.source,
+          outputDecimals.destination
+        )
+    : review.sourceAmountRaw === request.source.amountRaw
   return (
     request.operation === 'withdraw' &&
     review.operation === 'withdraw' &&
@@ -791,7 +809,7 @@ export function matchesExternalShieldWithdrawReview(
     review.network === request.network &&
     review.keyDomainId === request.keyDomainId &&
     review.accountId === request.accountId &&
-    review.sourceAmountRaw === request.source.amountRaw &&
+    amountMatches &&
     review.externalRecipient?.toLowerCase() === request.externalRecipient?.toLowerCase() &&
     review.destinationAddress.toLowerCase() === request.externalRecipient?.toLowerCase() &&
     review.withdrawCount === 1 &&

@@ -787,6 +787,7 @@ export class ConfidentialFundingApi {
       readonly recipientType: 'CONFIDENTIAL_INTENTS' | 'DESTINATION_CHAIN'
       readonly slippageBps: number
       readonly swapType?: OneClickQuoteRequest['swapType']
+      readonly requireConfidentiality?: boolean
       readonly settlement?: 'cluster' | 'onchain-transfer' | 'private-withdrawal'
     } & (
       | { readonly dry: true; readonly viewer?: never }
@@ -864,7 +865,7 @@ export class ConfidentialFundingApi {
       recipient: input.recipient,
       recipientType: input.recipientType,
       referral: input.referral,
-      confidentiality: 'basic'
+      ...(input.requireConfidentiality === false ? {} : { confidentiality: 'basic' as const })
     })
     const viewer = input.dry
       ? null

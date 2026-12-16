@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PortfolioReadModel, PortfolioAssetView } from '@/core/portfolio'
-import nearLogo from '@/images/figma-near-confidential.svg'
 import { resolveEvmChainIconAlias } from '@/config/icons'
 import type { IntentsManagedAsset } from '@/core/services/intents-managed-assets'
 import type { ConfidentialFundingReview } from '@/core/services/confidential-funding'
 import { formatBaseUnitAmount, formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { classifyError } from '@/lib/errors'
 import { resolveChainIconAlias } from '@/lib/chain-icon'
-import { formatSymbol } from '@/lib/format'
+import { formatSymbol, formatInsufficientBalance } from '@/lib/format'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
@@ -20,13 +19,14 @@ import { findAssetPrice } from '@/core/prices'
 import { getShieldTransferChainIds } from '@/popup/services/shield-transfer'
 import { useNavigate } from '@/popup/provider/Router'
 import { useSwapPreferences } from '@/store/swap-store'
-import {
-  SendFormView,
-  SendFormActions,
-  SendRouteInfoCard
-} from '@/popup/components/transaction/SendInputCards'
+import { SendFormView, SendFormActions } from '@/popup/components/transaction/SendInputCards'
+import { ConfidentialRouteDetails } from '@/popup/components/transaction/ConfidentialRouteDetails'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
+import {
+  ConfidentialFeeCoverage,
+  type ConfidentialFeeCoverageMode
+} from '@/popup/components/transaction/ConfidentialFeeCoverage'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import { SHIELD_PROVIDERS } from '@/popup/components/portfolio/shield-providers'
 import type { ShieldTokenPickerItem } from '@/popup/services/shield-transfer'
@@ -181,6 +181,7 @@ export function ConfidentialSendForm({
   const [recipient, setRecipient] = useState(routeRecipient)
   const [recipientPickerOpen, setRecipientPickerOpen] = useState(false)
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
+  const [feeCoverage, setFeeCoverage] = useState<ConfidentialFeeCoverageMode>('cover')
   const slippage = useSwapPreferences(state => state.slippage)
   const [prepared, setPrepared] = useState<Readonly<{
     review: ConfidentialFundingReview
@@ -206,6 +207,7 @@ export function ConfidentialSendForm({
     recipient,
     amount,
     slippage,
+    feeCoverage,
     entry.provider
   ])
   const latestDraftKey = useRef(draftKey)
@@ -508,6 +510,11 @@ export function ConfidentialSendForm({
           symbol: source.asset.metadata.symbol
         })
       : null
+  const feeCoverageAmount =
+    amountState?.amountRaw && source
+      ? formatBaseUnitDecimalAmount(amountState.amountRaw, source.asset.metadata.decimals)
+      : null
+  const feeCoverageSymbol = displayedAsset ? formatSymbol(displayedAsset.metadata.symbol) : null
   const recipientValid = isShieldWithdrawRecipient(recipient.trim(), destination, network)
   const recipientError =
     recipient && destination && !recipientValid
@@ -560,7 +567,8 @@ export function ConfidentialSendForm({
       recipient: recipient.trim(),
       source,
       destination,
-      slippageBps: Math.round(slippage * 100)
+      slippageBps: Math.round(slippage * 100),
+      swapType: feeCoverage === 'cover' ? 'EXACT_OUTPUT' : 'EXACT_INPUT'
     })
   }, [
     network,
@@ -573,7 +581,8 @@ export function ConfidentialSendForm({
     previewAmountRaw,
     slippage,
     recipient,
-    recipientValid
+    recipientValid,
+    feeCoverage
   ])
   const {
     preview,
@@ -585,14 +594,28 @@ export function ConfidentialSendForm({
     `${scopeKey}:${previewGeneration}`
   )
   const previewNotice = getSwapQuoteNotice(previewError)
+  const previewInputRaw =
+    previewRequest?.swapType === 'EXACT_OUTPUT' && preview?.amountInRaw
+      ? preview.amountInRaw
+      : previewRequest?.source.amountRaw
   const previewFee =
-    source && destination && previewRequest && preview && preview.expiresAt > Date.now()
-      ? estimateShieldSendRouteFee(
-          source,
-          destination,
-          previewRequest.source.amountRaw,
-          preview.amountOutRaw
-        )
+    source &&
+    destination &&
+    previewRequest &&
+    preview &&
+    previewInputRaw &&
+    preview.expiresAt > Date.now()
+      ? estimateShieldSendRouteFee(source, destination, previewInputRaw, preview.amountOutRaw)
+      : null
+  const coverInputExceedsBalance = Boolean(
+    feeCoverage === 'cover' &&
+    displayBalances &&
+    preview?.amountInRaw &&
+    BigInt(preview.amountInRaw) > BigInt(availableRaw)
+  )
+  const deductedReceiveAmount =
+    feeCoverage === 'deduct' && preview?.amountOutRaw && destination
+      ? formatBaseUnitDecimalAmount(preview.amountOutRaw, destination.asset.metadata.decimals)
       : null
 
   const scopeStillCurrent = () => {
@@ -675,6 +698,7 @@ export function ConfidentialSendForm({
       !previewRequest ||
       !preview ||
       preview.expiresAt <= Date.now() + 5_000 ||
+      coverInputExceedsBalance ||
       recoveryPending ||
       Boolean(error) ||
       Boolean(balanceErrorCode) ||
@@ -700,7 +724,10 @@ export function ConfidentialSendForm({
         return
       }
       if (
-        !matchesExternalShieldWithdrawReview(review, request) ||
+        !matchesExternalShieldWithdrawReview(review, request, {
+          source: source.asset.metadata.decimals,
+          destination: destination.asset.metadata.decimals
+        }) ||
         review.purpose !== request.purpose
       ) {
         void confidentialFundingClient.cancel(review.planId).catch(() => {})
@@ -724,7 +751,10 @@ export function ConfidentialSendForm({
         request,
         source,
         destination,
-        amount,
+        amount:
+          request.swapType === 'EXACT_OUTPUT'
+            ? formatBaseUnitDecimalAmount(review.sourceAmountRaw, source.asset.metadata.decimals)
+            : amount,
         sourcePriceUsd: findAssetPrice(pickerPrices, source.asset.asset.id)?.priceUsd
       }
       preparedRef.current = pending
@@ -812,7 +842,10 @@ export function ConfidentialSendForm({
         return
       }
       if (
-        !matchesExternalShieldWithdrawReview(review, current.request) ||
+        !matchesExternalShieldWithdrawReview(review, current.request, {
+          source: current.source.asset.metadata.decimals,
+          destination: current.destination.asset.metadata.decimals
+        }) ||
         review.purpose !== current.request.purpose
       ) {
         void confidentialFundingClient.cancel(review.planId).catch(() => {})
@@ -837,7 +870,17 @@ export function ConfidentialSendForm({
       }
       confirmationAttempt.current = null
       cancelledPlanId.current = null
-      const pending = { ...current, review }
+      const pending = {
+        ...current,
+        review,
+        amount:
+          current.request.swapType === 'EXACT_OUTPUT'
+            ? formatBaseUnitDecimalAmount(
+                review.sourceAmountRaw,
+                current.source.asset.metadata.decimals
+              )
+            : current.amount
+      }
       preparedRef.current = pending
       setPrepared(pending)
     } catch (cause) {
@@ -1099,7 +1142,7 @@ export function ConfidentialSendForm({
                 const fee = estimateShieldSendRouteFee(
                   prepared.source,
                   prepared.destination,
-                  prepared.request.source.amountRaw,
+                  prepared.review.sourceAmountRaw,
                   prepared.review.expectedOutputRaw
                 )
                 return fee || prepared.review.quoteAppFeeBps ? (
@@ -1147,12 +1190,12 @@ export function ConfidentialSendForm({
   }
 
   const routeDetails = (
-    <SendRouteInfoCard
-      fee={
+    <ConfidentialRouteDetails
+      networkFee={
         preview && previewRequest && !previewLoading && !previewError ? (
           source && previewRequest && (previewFee || preview.appFeeBps) ? (
             <QuoteFeeAmount
-              sourceAmountRaw={previewRequest.source.amountRaw}
+              sourceAmountRaw={previewInputRaw ?? previewRequest.source.amountRaw}
               decimals={source.asset.metadata.decimals}
               symbol={source.asset.metadata.symbol}
               bps={preview.appFeeBps}
@@ -1165,16 +1208,10 @@ export function ConfidentialSendForm({
           )
         ) : undefined
       }
-      provider={
-        <span className="inline-flex items-center gap-2">
-          <img src={nearLogo} alt="" className="size-5 rounded" />
-          Confidential
-        </span>
-      }
-      time={
-        previewRequest && destination && !previewError && preview?.timeEstimateSeconds ? (
-          <span>{estimateConfidentialSendTime(preview?.timeEstimateSeconds, undefined)}</span>
-        ) : undefined
+      estimatedTime={
+        previewRequest && destination && !previewError && preview && preview.timeEstimateSeconds
+          ? estimateConfidentialSendTime(preview.timeEstimateSeconds, undefined)
+          : undefined
       }
     />
   )
@@ -1189,7 +1226,12 @@ export function ConfidentialSendForm({
       retryLabel: balanceAuthorizationRequired ? 'Connect' : 'Refresh balances'
     }
   } else if (!recipientError && !amountState?.error) {
-    if (error) {
+    if (coverInputExceedsBalance) {
+      globalNotice = {
+        message: formatInsufficientBalance(feeCoverageSymbol || undefined),
+        tone: 'warning'
+      }
+    } else if (error) {
       globalNotice = {
         message: error,
         tone: error === NO_SWAP_ROUTE_NOTICE ? 'muted' : 'error',
@@ -1303,6 +1345,7 @@ export function ConfidentialSendForm({
               !recipientValid ||
               !preview ||
               previewLoading ||
+              coverInputExceedsBalance ||
               recoveryPending ||
               Boolean(error) ||
               Boolean(balanceErrorCode)
@@ -1311,6 +1354,14 @@ export function ConfidentialSendForm({
           />
         }
       >
+        <ConfidentialFeeCoverage
+          value={feeCoverage}
+          onValueChange={setFeeCoverage}
+          disabled={busy}
+          coveredAmount={feeCoverageAmount}
+          deductedAmount={deductedReceiveAmount}
+          symbol={feeCoverageSymbol}
+        />
         {routeDetails}
       </SendFormView>
       <Dialog open={active && recipientPickerOpen} onOpenChange={setRecipientPickerOpen}>

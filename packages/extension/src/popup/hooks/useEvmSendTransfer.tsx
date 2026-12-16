@@ -77,6 +77,7 @@ import {
 import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
 import { getEnabledSwapChains } from '@/popup/services/swap-catalog-loading'
 import { getRheaSwapQuoteDeadline, isRheaSwapQuoteFresh } from '@/popup/services/swap-page-model'
+import { feeCoverageSwapType, quotedDebitRaw } from '@/popup/services/near-confidential-send'
 import {
   buildPublicPrivateSendPath,
   buildPublicPrivateSendPreviewRequest,
@@ -165,6 +166,7 @@ export function useEvmSendTransfer({
 }) {
   const [inputAmount, setAmount] = useState(initialAmount ?? '')
   const [privateSendScope, setPrivateSendScope] = useState<string | null>(null)
+  const [feeCoverage, setFeeCoverage] = useState<'cover' | 'deduct'>('deduct')
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
   const [recipient, setRecipient] = useState(initialRecipient ?? '')
   const [selectedRecipient, setSelectedRecipient] = useState<{
@@ -517,6 +519,7 @@ export function useEvmSendTransfer({
     amount,
     slippage,
     quoteMode,
+    swapType: feeCoverageSwapType(feeCoverage),
     feeSelectionKey: JSON.stringify(feeSelection),
     portfolio,
     chain,
@@ -543,6 +546,14 @@ export function useEvmSendTransfer({
     privatePreviewKey &&
     privatePreview?.key === privatePreviewKey &&
     isRheaSwapQuoteFresh(privatePreview.quote)
+  )
+  const coverDebitExceedsBalance = Boolean(
+    sendPrivately &&
+    feeCoverage === 'cover' &&
+    privatePreviewReady &&
+    privatePreview?.quote.amountIn &&
+    spendableRaw !== null &&
+    BigInt(privatePreview.quote.amountIn) > BigInt(spendableRaw)
   )
   useEffect(() => {
     if (!privatePreviewKey) {
@@ -574,6 +585,7 @@ export function useEvmSendTransfer({
             amountRaw,
             slippage,
             quoteMode,
+            swapType,
             feeSelectionKey
           } = latestPrivatePreviewInputs.current
           const descriptor = getEnabledSwapChains([chain.chain])[0]
@@ -616,6 +628,7 @@ export function useEvmSendTransfer({
             amountRaw,
             slippage,
             quoteMode,
+            swapType,
             feeSelectionKey,
             sourceToken: pair.sourceToken,
             destinationToken: pair.destinationToken
@@ -636,12 +649,13 @@ export function useEvmSendTransfer({
             throw new Error('Quote expired. Try again.')
           }
           heldQuoteHandle = quote.quoteHandle
+          const debitRaw = quotedDebitRaw(swapType, request.amountRaw, quote.amountIn)
           setPrivatePreview({
             key: request.key,
-            sourceAmountRaw: request.amountRaw,
+            sourceAmountRaw: debitRaw,
             quote,
             routeCost: getPublicPrivateSendRouteCost({
-              amountInRaw: request.amountRaw,
+              amountInRaw: debitRaw,
               estimatedOutRaw: quote.estimatedOut,
               decimals: asset.metadata.decimals
             }),
@@ -814,6 +828,7 @@ export function useEvmSendTransfer({
       !amountRaw ||
       !validAmount ||
       !validRecipient ||
+      coverDebitExceedsBalance ||
       maximumPending ||
       preparing
     )
@@ -840,11 +855,15 @@ export function useEvmSendTransfer({
               recipient,
               amount,
               maximum: maxSelected,
+              swapType: feeCoverageSwapType(feeCoverage),
               walletId,
               accountId,
               network: networkMode
             }),
-            { ...rheaQuoteTerms(privatePreview.quote), sourceAmount: amountRaw }
+            {
+              ...rheaQuoteTerms(privatePreview.quote),
+              sourceAmount: privatePreview.sourceAmountRaw
+            }
           ),
           { replace: true }
         )
@@ -1099,7 +1118,13 @@ export function useEvmSendTransfer({
   const changePrivacyRoute = (scope: string | null) => {
     if (maxSelected && isNative) setAmount('')
     setPrivateSendScope(scope)
+    setFeeCoverage('deduct')
     setError(null)
+  }
+  const changeFeeCoverage = (mode: 'cover' | 'deduct') => {
+    setFeeCoverage(mode)
+    clearMaximum()
+    if (maxSelected) setAmount('')
   }
 
   const setInputAmount = (value: string) => {
@@ -1166,6 +1191,9 @@ export function useEvmSendTransfer({
     destinationNetworkOptions,
     privacyScope,
     sendPrivately,
+    feeCoverage,
+    changeFeeCoverage,
+    coverDebitExceedsBalance,
     route,
     support,
     reviewRecipientRole,

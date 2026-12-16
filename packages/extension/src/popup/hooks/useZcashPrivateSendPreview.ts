@@ -5,6 +5,7 @@ import { buildZcashPublicPrivateSendPreviewRequest } from '@/popup/services/publ
 import { rheaSwapClient, getRheaSwapErrorMessage } from '@/popup/services/rhea-swap-client'
 import { isRheaSwapQuoteFresh, getRheaSwapQuoteDeadline } from '@/popup/services/swap-page-model'
 import type { RheaSwapQuoteMode, RheaSwapQuoteView } from '@/core/services/rhea-swap'
+import type { NearIntentsSwapType } from '@/popup/services/near-confidential-send'
 
 export function useZcashPrivateSendPreview({
   enabled,
@@ -16,7 +17,8 @@ export function useZcashPrivateSendPreview({
   available,
   feeTier,
   slippage,
-  quoteMode
+  quoteMode,
+  swapType = 'EXACT_INPUT'
 }: {
   readonly enabled: boolean
   readonly scopeKey: string
@@ -30,6 +32,7 @@ export function useZcashPrivateSendPreview({
   readonly feeTier: FeeTier
   readonly slippage: number
   readonly quoteMode: RheaSwapQuoteMode
+  readonly swapType?: NearIntentsSwapType
 }) {
   const [preview, setPreview] = useState<{
     key: string
@@ -52,7 +55,8 @@ export function useZcashPrivateSendPreview({
           amount,
           feeTier,
           slippage,
-          quoteMode
+          quoteMode,
+          swapType
         ])
       : null
   const currentKey = useRef(key)
@@ -82,7 +86,8 @@ export function useZcashPrivateSendPreview({
             quoteMode,
             sender,
             fundingSource,
-            recipient
+            recipient,
+            swapType
           })
           if (!request) throw new Error('Confidential route unavailable')
           const quote = await rheaSwapClient.quote(

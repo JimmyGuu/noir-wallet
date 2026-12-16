@@ -80,6 +80,7 @@ export function buildZcashPublicPrivateSendPreviewRequest(input: {
   readonly recipient: string
   readonly slippage: number
   readonly quoteMode: RheaSwapQuoteMode
+  readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
 }): ReturnType<typeof buildLiveSwapQuoteRequest> {
   if (input.fundingSource === 'shielded') return null
   const tokenIn = input.sourceTokens.find(
@@ -98,6 +99,7 @@ export function buildZcashPublicPrivateSendPreviewRequest(input: {
     refundAddress: input.sender,
     recipientAddress: input.recipient,
     confidentiality: 'basic',
+    ...(input.swapType === undefined ? {} : { swapType: input.swapType }),
     blocked: false
   })
 }
@@ -118,6 +120,7 @@ interface PublicPrivateSendPreviewIdentity {
   readonly amountRaw: string
   readonly slippage: number
   readonly quoteMode: RheaSwapQuoteMode
+  readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
   readonly feeSelectionKey: string
 }
 
@@ -156,6 +159,7 @@ export function createPublicPrivateSendPreviewKey(
     input.amountRaw,
     input.slippage,
     input.quoteMode,
+    input.swapType ?? 'EXACT_INPUT',
     input.feeSelectionKey
   ])
 }
@@ -187,6 +191,7 @@ export function buildPublicPrivateSendPreviewRequest(
     refundAddress: input.sender,
     recipientAddress: input.recipient,
     confidentiality: 'basic',
+    swapType: input.swapType ?? 'EXACT_INPUT',
     blocked: false
   })
   if (!quote || quote.amount !== input.amountRaw) return null
@@ -254,6 +259,7 @@ export function buildPublicPrivateSendPath(
     readonly recipient: string
     readonly amount: string
     readonly maximum?: boolean
+    readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
   } & PublicPrivateSendScope &
     PublicPrivateFunding
 ): string {
@@ -283,7 +289,8 @@ export function buildPublicPrivateSendPath(
     source: input.assetId,
     recipient,
     amount: input.amount,
-    review: '1'
+    review: '1',
+    swapType: input.swapType ?? 'EXACT_INPUT'
   })
   if (funding.fundingSource) query.set('fundingSource', funding.fundingSource)
   if (funding.sourceAddress) query.set('sourceAddress', funding.sourceAddress)
