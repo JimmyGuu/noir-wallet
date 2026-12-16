@@ -114,3 +114,37 @@ test('the funding window shows what it approves, over how long, when it asks aga
   })
   expect(returned).not.toContain('What you approve')
 })
+
+test('a funding window that also allows trading shows the trading limit, when it ends, and the token', t => {
+  t.mock.method(Date, 'now', () => NOON)
+  const authorization = { tokens: [TOKEN], weiCap: '310000000000000000', durationMs: 6 * HOUR }
+  const lines = windowLines(TaskFundingApproval, {
+    ...FUNDING,
+    symbol: 'ZEC',
+    decimals: 8,
+    source: 'zec',
+    pay: 'zec',
+    totalRaw: '31000000',
+    legs: [{ legIndex: 0, address: ADDRESS, amountRaw: '31000000' }],
+    authorization
+  })
+  expect(rowsOf(lines)).toMatchObject({
+    Total: '0.31 ZEC',
+    Covers: 'This funding, then trading below',
+    'Most ZEC the buys may spend': '0.31 ZEC',
+    Ends: `${timeAt(NOON + 6 * HOUR)} (6 hours)`,
+    Token: TOKEN
+  })
+  expect(lines).toContain('Fund and allow trading')
+
+  // Trading rides only on a first funding, and a malformed grant blocks the window.
+  for (const data of [
+    { ...FUNDING, resume: true, authorization },
+    { ...FUNDING, authorization: { ...authorization, tokens: [] } },
+    { ...FUNDING, authorization: { ...authorization, weiCap: '-1' } }
+  ]) {
+    expect(windowLines(TaskFundingApproval, data)).toContain(
+      'The task funding request is invalid or expired.'
+    )
+  }
+})

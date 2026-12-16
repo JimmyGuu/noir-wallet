@@ -7,7 +7,7 @@ import { Button } from '../ui/button'
 import { WarningBox } from '../ui/WarningBox'
 import { ApprovalWindowLayout } from './ApprovalWindowLayout'
 import { ApprovalDetailCard, DAppRequestHeader } from './ApprovalRequestPresentation'
-import { formatAuthorizationDuration } from './TaskAuthorizationApproval'
+import { formatAuthorizationDuration, formatAuthorizationEnd } from './TaskAuthorizationApproval'
 
 interface TaskFundingApprovalProps {
   readonly data: unknown
@@ -41,6 +41,12 @@ interface TaskFundingView {
   readonly sellTokens: readonly string[]
   // Returning a task found on chain, whose other tokens stay on its addresses.
   readonly recovered: boolean
+  // Funding that also lets the site trade on the task: tokens, the cap in wei, and how long.
+  readonly authorization: {
+    readonly tokens: readonly string[]
+    readonly weiCap: string
+    readonly durationMs: number
+  } | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,6 +67,18 @@ function isAddress(value: unknown): value is string {
 // Task addresses of one task all live on one chain; EVM ones are BSC here.
 function taskAddressChain(view: TaskFundingView): 'BSC' | 'Solana' {
   return view.legs.some(leg => leg.address.startsWith('0x')) ? 'BSC' : 'Solana'
+}
+
+function isAuthorization(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.tokens) &&
+    value.tokens.length > 0 &&
+    value.tokens.every(token => typeof token === 'string' && /^0x[0-9a-f]{40}$/.test(token)) &&
+    isDecimal(value.weiCap) &&
+    Number.isSafeInteger(value.durationMs) &&
+    (value.durationMs as number) > 0
+  )
 }
 
 // The background builds this from a reviewed loop; anything malformed blocks approval.
@@ -89,6 +107,8 @@ function readView(data: unknown): TaskFundingView | null {
         !data.sellTokens.every(
           token => typeof token === 'string' && /^0x[0-9a-f]{40}$/.test(token)
         ))) ||
+    (data.authorization !== undefined &&
+      (phase !== 'fund' || data.resume === true || !isAuthorization(data.authorization))) ||
     !Array.isArray(legs) ||
     legs.length === 0 ||
     !legs.every(
@@ -121,7 +141,11 @@ function readView(data: unknown): TaskFundingView | null {
       amountRaw: isDecimal(leg.amountRaw) ? leg.amountRaw : null
     })),
     sellTokens: (data.sellTokens as readonly string[] | undefined) ?? [],
-    recovered: phase === 'return' && data.recovered === true
+    recovered: phase === 'return' && data.recovered === true,
+    authorization:
+      data.authorization === undefined
+        ? null
+        : (data.authorization as NonNullable<TaskFundingView['authorization']>)
   }
 }
 
@@ -158,7 +182,9 @@ function Terms({ view }: { readonly view: TaskFundingView }) {
   return (
     <ApprovalDetailCard title="What you approve">
       <div className="space-y-3 text-sm">
-        <Row label="Covers">This funding only</Row>
+        <Row label="Covers">
+          {view.authorization ? 'This funding, then trading below' : 'This funding only'}
+        </Row>
         <Row label="Release">
           {view.spreadMs > 0
             ? `Spread over about ${formatAuthorizationDuration(spreadMs)}`
@@ -172,6 +198,45 @@ function Terms({ view }: { readonly view: TaskFundingView }) {
         {view.approveBy !== null ? (
           <Row label="Approve by">{formatTimeOfDay(view.approveBy)}</Row>
         ) : null}
+      </div>
+    </ApprovalDetailCard>
+  )
+}
+
+// The trading permission approved with this funding, as the trading window words it.
+function Trading({
+  view,
+  authorization
+}: {
+  readonly view: TaskFundingView
+  readonly authorization: NonNullable<TaskFundingView['authorization']>
+}) {
+  const pay = view.zec ? 'ZEC' : 'BNB'
+  const tokens = authorization.tokens.length
+  return (
+    <ApprovalDetailCard title="Then trades without asking">
+      <div className="space-y-3 text-sm">
+        <p>
+          Once the funding arrives, this site may trade{' '}
+          {tokens === 1 ? 'one token' : `${tokens} tokens`} from these task addresses without asking
+          each time: buys and sales the wallet builds itself on four.meme, Flap and PancakeSwap,
+          paying with {view.zec ? 'bnbZEC' : 'BNB'}.
+        </p>
+        <Row label={`Most ${pay} the buys may spend`}>
+          <Units raw={authorization.weiCap} decimals={18} symbol={pay} />
+        </Row>
+        <Row label="Ends">{formatAuthorizationEnd(authorization.durationMs)}</Row>
+        {authorization.tokens.map(token => (
+          <div key={token}>
+            <p className="text-muted">Token</p>
+            <p className="font-mono text-xs break-all">{token}</p>
+          </div>
+        ))}
+        <p className="text-muted">
+          Sales only bring {pay} back to the same task address, and nothing can be sent to another
+          address. Any other transaction still asks for your approval. When the permission ends,
+          nothing moves, and you can allow trading again.
+        </p>
       </div>
     </ApprovalDetailCard>
   )
@@ -200,7 +265,13 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
             disabled={props.isLoading || view === null}
             size="lg"
           >
-            {view?.resume ? 'Continue funding' : funding ? 'Fund from Shield' : 'Return to Shield'}
+            {view?.resume
+              ? 'Continue funding'
+              : view?.authorization
+                ? 'Fund and allow trading'
+                : funding
+                  ? 'Fund from Shield'
+                  : 'Return to Shield'}
           </Button>
         </div>
       }
@@ -212,9 +283,11 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
           action={
             view?.resume
               ? 'Continue funding a paused task'
-              : funding
-                ? 'Fund task from Shield'
-                : 'Return task to Shield'
+              : view?.authorization
+                ? 'Fund task and allow trading'
+                : funding
+                  ? 'Fund task from Shield'
+                  : 'Return task to Shield'
           }
           description={
             view
@@ -285,6 +358,7 @@ export function TaskFundingApproval(props: TaskFundingApprovalProps) {
               </div>
             </ApprovalDetailCard>
             {funding ? <Terms view={view} /> : null}
+            {view.authorization ? <Trading view={view} authorization={view.authorization} /> : null}
             <ApprovalDetailCard title="Task addresses">
               <div className="space-y-2 text-sm">
                 {view.legs.map(leg => (

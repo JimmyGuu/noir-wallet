@@ -35,6 +35,7 @@ import type { WorkbenchRuntimeMethod } from '@/core/dapp/workbench'
 import {
   assertExactKeys,
   MAX_BIP32_INDEX,
+  MAX_UINT64,
   MAX_TASK_PEA_LEGS,
   readArray,
   readLiteral,
@@ -171,6 +172,13 @@ export interface TaskFundingApprovalData {
   readonly sellTokens?: readonly string[]
   // Returning a task found on chain, whose other tokens the wallet cannot see and leaves in place.
   readonly recovered?: true
+  // Funding a BSC task that also lets the site trade on it, in the same window: the tokens it may
+  // buy, what the buys may spend in wei of BNB or, under `pay`, of bnbZEC, and for how long.
+  readonly authorization?: Readonly<{
+    tokens: readonly string[]
+    weiCap: string
+    durationMs: number
+  }>
 }
 
 export type WorkbenchTaskFunding = Pick<
@@ -475,6 +483,25 @@ function plannedOutput(
   return loop.shieldAsset ? delivery.expectedOutputRaw : delivery.amountRaw
 }
 
+function readAuthorizationMs(value: unknown): number {
+  const durationMs = readSafeInteger(value, 'durationMs', MAX_TASK_PEA_AUTHORIZATION_MS)
+  if (durationMs < MIN_AUTHORIZATION_MS) throw new Error('durationMs is too short')
+  return durationMs
+}
+
+// What the buys of a task authorized with its funding may spend unless the page names less: all
+// of the funding. That is the BNB it lands, or for a task Shield funds from ZEC to trade in bnbZEC,
+// the ZEC it sends, since bnbZEC is pegged to it. Never above what a grant can hold.
+function fundingCap(loop: TaskFundingLoop): string {
+  const principals = loop.legs.map(leg => leg.deliveries.find(item => item.kind === 'principal')!)
+  const total =
+    loop.evmPay && loop.shieldAsset
+      ? principals.reduce((sum, item) => sum + BigInt(item.amountRaw), 0n) *
+        10n ** BigInt(18 - loop.shieldAsset.decimals)
+      : principals.reduce((sum, item) => sum + BigInt(plannedOutput(loop, item)), 0n)
+  return (total > MAX_UINT64 ? MAX_UINT64 : total).toString()
+}
+
 // The coin that leaves Shield and comes back to it.
 function shieldCoin(loop: TaskFundingLoop) {
   return loop.shieldAsset ?? loop.principal
@@ -755,9 +782,13 @@ export class WorkbenchDAppHandler {
       assertExactKeys(
         record,
         ['taskSequence'],
-        ['totalLamports', 'totalRaw', 'spreadMs', 'pay', 'source'],
+        ['totalLamports', 'totalRaw', 'spreadMs', 'pay', 'source', 'authorize'],
         'params'
       )
+      // Trading permission approved in the funding window, so funding and trading ask once.
+      const authorize =
+        record.authorize === undefined ? undefined : readRecord(record.authorize, 'authorize')
+      if (authorize) assertExactKeys(authorize, ['durationMs', 'tokens'], ['weiCap'], 'authorize')
       if ((record.totalLamports === undefined) === (record.totalRaw === undefined)) {
         throw new Error('Give exactly one of totalLamports and totalRaw')
       }
@@ -780,7 +811,12 @@ export class WorkbenchDAppHandler {
         source:
           record.source === undefined
             ? undefined
-            : readLiteral(record.source, ['zec'] as const, 'source')
+            : readLiteral(record.source, ['zec'] as const, 'source'),
+        authorize: authorize && {
+          durationMs: readAuthorizationMs(authorize.durationMs),
+          tokens: authorize.tokens,
+          weiCap: authorize.weiCap
+        }
       }
     })
     const funding = this.requireFunding()
@@ -789,6 +825,27 @@ export class WorkbenchDAppHandler {
     if (chain === 'bsc' && input.lamportsOnly) invalidParams('Fund a BSC task with totalRaw.')
     if (chain !== 'bsc' && input.pay) invalidParams('Only a BSC task trades in ZEC.')
     if (chain !== 'bsc' && input.source) invalidParams('Only a BSC task is funded from Shield ZEC.')
+    if (chain !== 'bsc' && input.authorize) {
+      invalidParams('Only a BSC task authorizes trading while it is funded.')
+    }
+    if (input.authorize && input.authorize.weiCap === undefined && input.pay && !input.source) {
+      invalidParams('Give authorize.weiCap, in bnbZEC, for a task funded from Shield BNB.')
+    }
+    let named: ReturnType<typeof parseTaskPeaEvmPolicy> | null = null
+    if (input.authorize) {
+      try {
+        named = parseTaskPeaEvmPolicy({
+          chainId: BSC_CHAIN_ID,
+          tokens: input.authorize.tokens,
+          weiCap: input.authorize.weiCap ?? '0',
+          ...(input.pay ? { pay: input.pay } : {})
+        })
+      } catch (error) {
+        invalidParams(
+          `Invalid noir_fundTaskFromShield params: ${error instanceof Error ? error.message : 'authorize'}`
+        )
+      }
+    }
     if (chain === 'solana' && BigInt(input.totalRaw) > 10n ** 15n) {
       invalidParams('Invalid noir_fundTaskFromShield params.')
     }
@@ -827,6 +884,11 @@ export class WorkbenchDAppHandler {
         throw error
       })
     const loop = review.loop
+    // Without a cap of its own, the grant may spend all of the funding.
+    const policy =
+      named && input.authorize?.weiCap === undefined
+        ? Object.freeze({ ...named, weiCap: fundingCap(loop) })
+        : named
     const pauseAfterMs = await this.options.readPauseAfterMs?.()
     const approved = await this.options.approveFunding(origin, {
       phase: 'fund',
@@ -855,13 +917,35 @@ export class WorkbenchDAppHandler {
             amountRaw: leg.deliveries.find(item => item.kind === 'principal')!.amountRaw
           })
         )
-      )
+      ),
+      ...(policy && input.authorize
+        ? {
+            authorization: Object.freeze({
+              tokens: policy.tokens,
+              weiCap: policy.weiCap,
+              durationMs: input.authorize.durationMs
+            })
+          }
+        : {})
     })
     if (!approved) {
       await funding.discard(loop.loopId).catch(() => {})
       throw new Caip25ProviderError(4001, 'User rejected funding the task from Shield.')
     }
-    return publicFunding(await funding.approve(loop.loopId, loop.reviewFingerprint))
+    const funded = publicFunding(await funding.approve(loop.loopId, loop.reviewFingerprint))
+    if (!policy || !input.authorize) return funded
+    // The lifetime starts when the user approves, not when the page asked.
+    const authorization = createTaskPeaAuthorization({
+      origin,
+      now: this.now(),
+      durationMs: input.authorize.durationMs,
+      evm: policy
+    })
+    await this.options.tasks.authorizeTask(context.scope, task.taskSequence, authorization)
+    return Object.freeze({
+      ...funded,
+      authorization: Object.freeze({ expiresAt: authorization.expiresAt })
+    })
   }
 
   private async swapOnTask(params: unknown, origin: string, context: WorkbenchTaskContext) {
@@ -1294,13 +1378,11 @@ export class WorkbenchDAppHandler {
         assertExactKeys(bsc, ['tokens', 'weiCap'], ['pay'], 'bsc')
         policy = { evm: parseTaskPeaEvmPolicy({ ...bsc, chainId: BSC_CHAIN_ID }) }
       }
-      const durationMs = readSafeInteger(
-        record.durationMs,
-        'durationMs',
-        MAX_TASK_PEA_AUTHORIZATION_MS
-      )
-      if (durationMs < MIN_AUTHORIZATION_MS) throw new Error('durationMs is too short')
-      return { taskSequence: readTaskSequence(record), durationMs, policy }
+      return {
+        taskSequence: readTaskSequence(record),
+        durationMs: readAuthorizationMs(record.durationMs),
+        policy
+      }
     })
     const task = await this.findTask(context.scope, input.taskSequence)
     const family = 'evm' in input.policy ? 'evm' : 'solana'

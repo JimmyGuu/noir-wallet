@@ -1424,6 +1424,105 @@ test('a BSC task funded to trade in ZEC is authorized with a bnbZEC budget, and 
   ).rejects.toMatchObject({ code: -32602 })
 })
 
+test('funding a BSC task can allow trading on it in the same window, up to all of the funding', async () => {
+  const calls = []
+  const { handler, calls: handlerCalls } = createHandler({
+    task: BSC_TASK,
+    funding: fakeFunding(calls, fundingLoop('funding'))
+  })
+  const authorize = { durationMs: 3_600_000, tokens: [BSC_TOKEN] }
+  const funded = await handler.request(
+    {
+      method: 'noir_fundTaskFromShield',
+      params: { taskSequence: 4, totalRaw: '10000000000000000', authorize }
+    },
+    ORIGIN
+  )
+  // One window shows both, and no trading window opens after it.
+  expect(handlerCalls.filter(call => call[0] === 'approve')).toEqual([])
+  expect(handlerCalls.find(call => call[0] === 'approveFunding')[2].authorization).toEqual({
+    tokens: [BSC_TOKEN.toLowerCase()],
+    weiCap: '31000000',
+    durationMs: 3_600_000
+  })
+  const [, , grant] = handlerCalls.find(call => call[0] === 'authorizeTask')
+  expect(grant.evm).toEqual({
+    chainId: 'eip155:56',
+    weiCap: '31000000',
+    tokens: [BSC_TOKEN.toLowerCase()]
+  })
+  expect(funded.authorization).toEqual({ expiresAt: grant.expiresAt })
+
+  // A page may name a smaller cap; a task Shield funds from ZEC to trade in bnbZEC may spend the
+  // ZEC it sends, in bnbZEC's 18 decimals.
+  const zec = createHandler({ task: BSC_TASK, funding: fakeFunding([], fundingLoop('funding')) })
+  await zec.handler.request(
+    {
+      method: 'noir_fundTaskFromShield',
+      params: { taskSequence: 4, totalRaw: '1000000', source: 'zec', pay: 'zec', authorize }
+    },
+    ORIGIN
+  )
+  expect(zec.calls.find(call => call[0] === 'authorizeTask')[2].evm).toEqual({
+    chainId: 'eip155:56',
+    weiCap: '310000000000000000',
+    tokens: [BSC_TOKEN.toLowerCase()],
+    pay: 'zec'
+  })
+  const capped = createHandler({ task: BSC_TASK, funding: fakeFunding([], fundingLoop('funding')) })
+  await capped.handler.request(
+    {
+      method: 'noir_fundTaskFromShield',
+      params: {
+        taskSequence: 4,
+        totalRaw: '10000000000000000',
+        authorize: { ...authorize, weiCap: '5000' }
+      }
+    },
+    ORIGIN
+  )
+  expect(capped.calls.find(call => call[0] === 'authorizeTask')[2].evm.weiCap).toBe('5000')
+
+  // Declining funds nothing and grants nothing.
+  const declined = createHandler({
+    task: BSC_TASK,
+    funding: fakeFunding([], fundingLoop('funding')),
+    approveFunding: false
+  })
+  await expect(
+    declined.handler.request(
+      {
+        method: 'noir_fundTaskFromShield',
+        params: { taskSequence: 4, totalRaw: '10000000000000000', authorize }
+      },
+      ORIGIN
+    )
+  ).rejects.toMatchObject({ code: 4001 })
+  expect(declined.calls.some(call => call[0] === 'authorizeTask')).toBe(false)
+
+  for (const params of [
+    { taskSequence: 4, totalRaw: '10000000000000000', authorize: { ...authorize, tokens: [] } },
+    { taskSequence: 4, totalRaw: '10000000000000000', authorize: { ...authorize, durationMs: 1 } },
+    { taskSequence: 4, totalRaw: '10000000000000000', authorize: { ...authorize, chainId: 'x' } },
+    // A task funded from Shield BNB to trade in bnbZEC names its bnbZEC cap.
+    { taskSequence: 4, totalRaw: '10000000000000000', pay: 'zec', authorize }
+  ]) {
+    await expect(
+      handler.request({ method: 'noir_fundTaskFromShield', params }, ORIGIN)
+    ).rejects.toMatchObject({ code: -32602 })
+  }
+  // Only a BSC task.
+  await expect(
+    createHandler({ funding: fakeFunding([], fundingLoop('funding')) }).handler.request(
+      {
+        method: 'noir_fundTaskFromShield',
+        params: { taskSequence: 4, totalLamports: '10000000', authorize }
+      },
+      ORIGIN
+    )
+  ).rejects.toMatchObject({ code: -32602 })
+})
+
 const EXPORT_KEYS = Object.freeze({ method: 'noir_exportTaskKeys', params: { taskSequence: 4 } })
 
 test('exports a BSC task’s keys in the wallet’s window, and the page learns only that it did', async () => {

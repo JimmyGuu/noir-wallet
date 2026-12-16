@@ -247,6 +247,20 @@ export interface NoirFundTaskFromShieldParams {
    * way, so each address still receives BNB, and the return lands back in Shield as ZEC.
    */
   source?: 'zec'
+  /**
+   * Also authorizes trading on the BSC task, in the same wallet window as the funding, so the user
+   * confirms once. The grant is the one `noir_authorizeWorkflowTask` makes with `bsc`, and its
+   * `pay` is the funding's. `weiCap` defaults to all of the funding: the BNB it lands, or, for a
+   * task Shield funds from ZEC to trade in bnbZEC, the ZEC it sends. A task funded from Shield BNB
+   * to trade in bnbZEC must name `weiCap`. The answer's `authorization` says when the grant ends.
+   */
+  authorize?: {
+    /** At least one minute and at most 24 hours, counted from the user's approval. */
+    durationMs: number
+    tokens: readonly string[]
+    /** In wei of BNB, or of bnbZEC under `pay` (18 decimals). */
+    weiCap?: string
+  }
 }
 
 /**
@@ -378,6 +392,8 @@ export interface NoirTaskFunding {
   pay?: 'zec'
   /** Funded from Shield ZEC, which the return goes back to; `sourceRaw` amounts are in it. */
   source?: { symbol: string; decimals: number }
+  /** Only in the answer to a funding request that authorized trading: when the grant ends. */
+  authorization?: { expiresAt: number }
   legs: readonly NoirTaskFundingLeg[]
   friction?: {
     fundedRaw: string
