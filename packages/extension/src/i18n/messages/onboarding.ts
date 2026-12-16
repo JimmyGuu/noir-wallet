@@ -75,6 +75,11 @@ export const onboardingMessages = {
     '請選擇第 {first} 和第 {second} 個單字。'
   ],
   selectedWords: ['Selected words:', '선택한 단어:', '已選擇的單字：'],
+  phraseWordsMismatch: [
+    'Selected words do not match. Please try again.',
+    '선택한 단어가 일치하지 않습니다. 다시 시도하세요.',
+    '所選單字不相符，請再試一次。'
+  ],
   ordinal: ['{number}', '{number}번째', '第 {number} 個'],
   creatingWallet: ['Creating wallet...', '지갑을 만드는 중…', '正在建立錢包…'],
   creating: ['Creating...', '만드는 중…', '建立中…'],

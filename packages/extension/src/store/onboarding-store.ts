@@ -85,6 +85,7 @@ export interface OnboardingState {
   refreshVerificationChallenge: () => void
   generateSeedPhrase: () => Promise<void>
   verifySeedPhrase: () => boolean
+  clearError: () => void
   createWallet: () => Promise<string | null>
   importWallet: () => Promise<string | null>
   reset: () => void
@@ -302,6 +303,8 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     }
   },
 
+  clearError: () => set({ error: null }),
+
   verifySeedPhrase: () => {
     const { verificationIndices, seedPhrase, selectedVerificationWords } = get()
     const isCorrect =
@@ -317,7 +320,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       set({
         selectedVerificationWords: [],
         verificationPassed: false,
-        error: 'Selected words do not match. Please try again.'
+        error: null
       })
       return false
     }

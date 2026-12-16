@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Button } from '../../components/ui/button'
 import { PageHeader } from '../../components/common/PageHeader'
 import { highlightPhraseOrdinals } from '../../components/seed-phrase/highlight-phrase-ordinals'
@@ -18,7 +18,8 @@ const ordinalSuffix = { one: 'st', two: 'nd', few: 'rd', other: 'th', zero: 'th'
 
 export function ConfirmPhrase() {
   const { t, locale } = useTranslation()
-  const { navigate, replace } = useNavigate()
+  const { navigate, replace, goBack } = useNavigate()
+  const [mismatchMessage, setMismatchMessage] = useState<string | null>(null)
   const {
     flowMode,
     seedPhrase,
@@ -28,6 +29,7 @@ export function ConfirmPhrase() {
     isLoading,
     selectVerificationWord,
     verifySeedPhrase,
+    clearError,
     createWallet,
     addWallet
   } = useOnboardingStore()
@@ -42,8 +44,17 @@ export function ConfirmPhrase() {
   const firstPosition = formatPosition(verificationIndices[0] + 1)
   const secondPosition = formatPosition(verificationIndices[1] + 1)
 
+  const handleBack = () => {
+    clearError()
+    goBack()
+  }
+
   const handleNext = async () => {
-    if (!verifySeedPhrase()) return
+    if (!verifySeedPhrase()) {
+      setMismatchMessage(t('onboarding.phraseWordsMismatch'))
+      return
+    }
+    setMismatchMessage(null)
     const state = useOnboardingStore.getState()
     const network = useWalletStore.getState().currentNetwork
     if (
@@ -62,7 +73,7 @@ export function ConfirmPhrase() {
 
   return (
     <div className="page-container">
-      <PageHeader title={t('onboarding.confirmPhrase')} showBack />
+      <PageHeader title={t('onboarding.confirmPhrase')} showBack onBack={handleBack} />
 
       <div className="flex-1 px-5 pt-3 overflow-y-auto">
         <p className="text-sm text-muted mb-4">
@@ -83,7 +94,11 @@ export function ConfirmPhrase() {
               selected={selectedVerificationWords.some(
                 selected => selected.optionId === option.optionId
               )}
-              onClick={() => !isLoading && selectVerificationWord(option)}
+              onClick={() => {
+                if (isLoading) return
+                setMismatchMessage(null)
+                selectVerificationWord(option)
+              }}
             />
           ))}
         </div>
@@ -104,9 +119,9 @@ export function ConfirmPhrase() {
           </div>
         )}
 
-        {error && (
+        {(mismatchMessage ?? error) && (
           <p role="alert" className="mt-4 text-sm text-danger">
-            {error}
+            {mismatchMessage ?? error}
           </p>
         )}
 
