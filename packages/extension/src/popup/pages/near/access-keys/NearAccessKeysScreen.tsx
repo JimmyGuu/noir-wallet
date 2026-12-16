@@ -1,15 +1,8 @@
-import { useState } from 'react'
-import { Icon } from '@iconify/react'
 import nearAccessKeyAddIcon from '@/images/near-access-key-add.svg'
-import { useTranslation, type Translator } from '@/i18n'
+import { useTranslation } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { NearAccessKeyCard } from '@/popup/components/near/access-keys/NearAccessKeyCard'
 import type { NearAccessKeyCardModel, NearAccessKeysScreenModel } from './access-key-screen'
-
-const SCHEME_LABEL = {
-  ed25519: 'schemeEd25519',
-  'ml-dsa-65': 'schemeMlDsa65'
-} as const
 
 export function NearAccessKeysScreen({
   screen,
@@ -33,7 +26,6 @@ export function NearAccessKeysScreen({
   readonly onAdd: () => void
 }) {
   const { t } = useTranslation()
-  const [appKeysOpen, setAppKeysOpen] = useState(false)
   return (
     <div className="page-content flex flex-col gap-5">
       {screen.readOnlyNotice ? (
@@ -75,28 +67,6 @@ export function NearAccessKeysScreen({
           )
         })}
       </section>
-      {screen.appKeys.length > 0 ? (
-        <section className="flex flex-col gap-3">
-          <button
-            type="button"
-            className="flex w-full items-center justify-between text-sm text-muted"
-            aria-expanded={appKeysOpen}
-            onClick={() => setAppKeysOpen(open => !open)}
-          >
-            {t('nearAccessKey.appKeysCount', { count: screen.appKeys.length })}
-            <Icon
-              icon={appKeysOpen ? 'lucide:chevron-down' : 'lucide:chevron-right'}
-              width={16}
-              height={16}
-            />
-          </button>
-          {appKeysOpen
-            ? screen.appKeys.map(card => (
-                <AccessKeyRow key={card.publicKey} card={card} label={appKeyLabel(card, t)} />
-              ))
-            : null}
-        </section>
-      ) : null}
     </div>
   )
 }
@@ -141,11 +111,6 @@ function AccessKeyEntryCard({
       </span>
     </button>
   )
-}
-
-function appKeyLabel(card: NearAccessKeyCardModel, t: Translator): string {
-  if (card.scheme === 'secp256k1') return 'secp256k1'
-  return t(`nearAccessKey.${SCHEME_LABEL[card.scheme]}`)
 }
 
 function AccessKeyRow({

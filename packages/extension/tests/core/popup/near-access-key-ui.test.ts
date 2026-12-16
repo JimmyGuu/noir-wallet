@@ -306,7 +306,6 @@ const requiredEnglish = {
   publicKeyLabel: 'Public key',
   keyNumber: 'Key #{n}',
   fullAccessKeys: 'Full access keys',
-  appKeys: 'App keys',
   importAKey: 'Import a key',
   addKey: 'Add key',
   primary: 'Primary',
@@ -376,7 +375,6 @@ test('access key catalog has en, ko, and zh-TW for every key', () => {
   }
   assert.match(nearAccessKeyMessages.notAddedFee[0], /0\.0008 NEAR/)
   assert.match(nearAccessKeyMessages.notAddedFee[0], /on-chain first/)
-  assert.equal(nearAccessKeyMessages.appKeysCount[0].includes('{count}'), true)
   assert.equal(nearAccessKeyMessages.keyNumber[0].includes('{n}'), true)
   assert.equal(nearAccessKeyMessages.keyNumber[1].includes('{n}'), true)
   assert.equal(nearAccessKeyMessages.keyNumber[2].includes('{n}'), true)

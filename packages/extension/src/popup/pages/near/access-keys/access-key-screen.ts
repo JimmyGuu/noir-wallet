@@ -73,7 +73,6 @@ export interface NearAccessKeysScreenModel {
   readonly readOnly: boolean
   readonly readOnlyNotice: 'ledgerReadOnly' | 'peaReadOnly' | null
   readonly fullAccess: readonly NearAccessKeyCardModel[]
-  readonly appKeys: readonly NearAccessKeyCardModel[]
   readonly importVisible: boolean
   readonly footerVisible: boolean
   readonly addDisabled: boolean
@@ -145,16 +144,12 @@ export function nearAccessKeysScreen(input: {
       .filter(view => view.permission === 'full-access')
       .map(view => cardModel(view, input.list, readOnly, input.keySource))
   )
-  const appKeys = input.list.views
-    .filter(view => view.permission === 'function-call')
-    .map(view => cardModel(view, input.list, true, input.keySource))
   return {
     heading: accountHeading(input.list.views, input.displayName),
     securityStatus: input.list.securityStatus,
     readOnly,
     readOnlyNotice,
     fullAccess,
-    appKeys,
     importVisible:
       !readOnly &&
       input.list.views.some(

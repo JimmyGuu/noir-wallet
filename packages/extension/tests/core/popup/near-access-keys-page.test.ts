@@ -123,6 +123,36 @@ test('a stored key number stays on its public key when another key becomes prima
   assert.ok(html.indexOf('Key #1') < html.indexOf(original))
 })
 
+test('a function-call key stays off the private key management screen', () => {
+  const fullAccessKey = 'ed25519:fullaccess1'
+  const functionCallKey = 'ed25519:functioncall'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({ publicKey: fullAccessKey, primary: true }),
+        view({
+          publicKey: functionCallKey,
+          permission: 'function-call',
+          presence: 'not-on-device',
+          actions: [],
+          revoke: { allowed: false, reason: 'function-call' }
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software'
+  })
+  assert.deepEqual(
+    screen.fullAccess.map(card => card.publicKey),
+    [fullAccessKey]
+  )
+  assert.equal('appKeys' in screen, false)
+  const html = accessKeyScreenMarkup(screen)
+  assert.equal(html.includes('App keys'), false)
+  assert.equal(html.includes(functionCallKey), false)
+  assert.equal(html.includes(fullAccessKey), true)
+})
+
 test('an access key card does not invent Key #n from its list position', () => {
   const screen = nearAccessKeysScreen({
     list: list({

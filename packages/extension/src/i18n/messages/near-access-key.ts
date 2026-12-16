@@ -32,8 +32,6 @@ export const nearAccessKeyMessages = {
   ],
   saveLabel: ['Save', '저장', '儲存'],
   fullAccessKeys: ['Full access keys', '전체 액세스 키', '完整存取金鑰'],
-  appKeys: ['App keys', '앱 키', '應用程式金鑰'],
-  appKeysCount: ['App keys ({count})', '앱 키 ({count})', '應用程式金鑰 ({count})'],
   importAKey: ['Import a key', '키 가져오기', '匯入一把金鑰'],
   addKey: ['Add key', '키 추가', '新增金鑰'],
   primary: ['Primary', '기본', '主要'],
