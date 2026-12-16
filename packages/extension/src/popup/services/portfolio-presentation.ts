@@ -93,6 +93,14 @@ export interface PortfolioAssetGroup {
   readonly iconUrl?: string
 }
 
+export type PortfolioTokenRow =
+  | { readonly kind: 'group'; readonly group: PortfolioAssetGroup }
+  | { readonly kind: 'confidential'; readonly holding: StandaloneNearConfidentialHolding }
+
+export type PortfolioChainRow =
+  | { readonly kind: 'asset'; readonly asset: PortfolioAssetView }
+  | { readonly kind: 'confidential'; readonly holding: StandaloneNearConfidentialHolding }
+
 export function getMergedZecProviderBalances(
   entries: readonly PortfolioAssetGroupEntry[],
   confidentialZec: NearConfidentialZecRow | null | undefined,
@@ -173,6 +181,17 @@ function compareUsdValues(left: string | null, right: string | null): number {
   return leftValue.gt(rightValue) ? -1 : 1
 }
 
+function compareFiatSymbolIndex(
+  left: { readonly fiat: string | null; readonly symbol: string; readonly index: number },
+  right: { readonly fiat: string | null; readonly symbol: string; readonly index: number }
+): number {
+  return (
+    compareUsdValues(left.fiat, right.fiat) ||
+    comparePortfolioSymbolOrder(left.symbol, right.symbol) ||
+    left.index - right.index
+  )
+}
+
 export function comparePortfolioSymbolOrder(left: string, right: string): number {
   const normalizedLeft = left.toUpperCase()
   const normalizedRight = right.toUpperCase()
@@ -239,21 +258,6 @@ export function sortPortfolioChains(
     if (valueComparison !== 0) return valueComparison
     const rankComparison = getChainFallbackRank(left) - getChainFallbackRank(right)
     return rankComparison || left.chain.displayName.localeCompare(right.chain.displayName)
-  })
-}
-
-export function sortPortfolioAssets(
-  assets: readonly PortfolioAssetView[],
-  prices: AssetPriceReadModel | null
-): readonly PortfolioAssetView[] {
-  return [...assets].sort((left, right) => {
-    const valueComparison = compareUsdValues(
-      getPortfolioAssetUsdValue(left, prices),
-      getPortfolioAssetUsdValue(right, prices)
-    )
-    return (
-      valueComparison || comparePortfolioSymbolOrder(left.metadata.symbol, right.metadata.symbol)
-    )
   })
 }
 
@@ -367,35 +371,133 @@ export function buildPortfolioAssetGroups(
   )
 }
 
-export function partitionPortfolioAssetGroups(
-  groups: readonly PortfolioAssetGroup[],
+function groupDisplayedFiat(
+  group: PortfolioAssetGroup,
   prices: AssetPriceReadModel | null,
-  lowValueUsdThreshold: Big,
-  starterAssetRanks?: ReadonlyMap<string, number>
+  confidentialZec: NearConfidentialZecRow | null
+): string | null {
+  const zec = group.representativeAssetId === confidentialZec?.assetId ? confidentialZec : null
+  return addNearConfidentialZecFiat(getAvailablePortfolioAssetGroupUsdValue(group, prices), zec)
+}
+
+function assetDisplayedFiat(
+  asset: PortfolioAssetView,
+  prices: AssetPriceReadModel | null,
+  confidentialZec: NearConfidentialZecRow | null
+): string | null {
+  const zec = confidentialZec?.assetId === asset.asset.id ? confidentialZec : null
+  return addNearConfidentialZecFiat(getPortfolioAssetUsdValue(asset, prices), zec)
+}
+
+function holdingSortKey(holding: StandaloneNearConfidentialHolding, index: number) {
+  return {
+    fiat: holding.entry.fiat,
+    symbol: holding.entry.asset.symbol ?? '',
+    index
+  }
+}
+
+function isEmptyPortfolioGroup(group: PortfolioAssetGroup): boolean {
+  return group.entries.every(entry => BigInt(entry.asset.balance.totalRaw) === 0n)
+}
+
+function isLowValueTokenRow(
+  row: PortfolioTokenRow,
+  fiat: string | null,
+  starterAssetRanks: ReadonlyMap<string, number> | undefined
+): boolean {
+  if (row.kind === 'confidential') {
+    return fiat !== null && new Big(fiat).lt(LOW_VALUE_USD_THRESHOLD)
+  }
+  const { group } = row
+  const onlyTokens = group.entries.every(entry => entry.asset.asset.kind === 'token')
+  if (!onlyTokens || starterAssetRanks?.has(group.representativeAssetId)) return false
+  return (
+    isEmptyPortfolioGroup(group) || (fiat !== null && new Big(fiat).lt(LOW_VALUE_USD_THRESHOLD))
+  )
+}
+
+function orderPortfolioTokenRows(
+  groups: readonly PortfolioAssetGroup[],
+  holdings: readonly StandaloneNearConfidentialHolding[],
+  prices: AssetPriceReadModel | null,
+  confidentialZec: NearConfidentialZecRow | null,
+  starterAssetRanks: ReadonlyMap<string, number> | undefined
 ): Readonly<{
-  primaryAssetGroups: readonly PortfolioAssetGroup[]
-  lowValueAssetGroups: readonly PortfolioAssetGroup[]
+  primaryRows: readonly PortfolioTokenRow[]
+  lowValueRows: readonly PortfolioTokenRow[]
 }> {
-  const primaryAssetGroups: PortfolioAssetGroup[] = []
-  const lowValueAssetGroups: PortfolioAssetGroup[] = []
-  for (const group of groups) {
-    const fiat = getCompletePortfolioAssetGroupUsdValue(group, prices)
-    const onlyTokens = group.entries.every(entry => entry.asset.asset.kind === 'token')
-    if (
-      onlyTokens &&
-      !starterAssetRanks?.has(group.representativeAssetId) &&
-      (group.entries.every(entry => BigInt(entry.asset.balance.totalRaw) === 0n) ||
-        (fiat !== null && new Big(fiat).lt(lowValueUsdThreshold)))
-    ) {
-      lowValueAssetGroups.push(group)
-    } else {
-      primaryAssetGroups.push(group)
+  const ranked = [
+    ...groups.map((group, index) => ({
+      row: Object.freeze({ kind: 'group' as const, group }),
+      fiat: groupDisplayedFiat(group, prices, confidentialZec),
+      symbol: group.symbol,
+      index
+    })),
+    ...holdings.map((holding, index) => ({
+      row: Object.freeze({ kind: 'confidential' as const, holding }),
+      ...holdingSortKey(holding, groups.length + index)
+    }))
+  ].sort((left, right) => {
+    if (starterAssetRanks) {
+      const leftGroup = left.row.kind === 'group' ? left.row.group : null
+      const rightGroup = right.row.kind === 'group' ? right.row.group : null
+      const leftEmpty = leftGroup !== null && isEmptyPortfolioGroup(leftGroup)
+      const rightEmpty = rightGroup !== null && isEmptyPortfolioGroup(rightGroup)
+      if (leftEmpty !== rightEmpty) return leftEmpty ? 1 : -1
+      if (leftEmpty && rightEmpty && leftGroup && rightGroup) {
+        const leftRank = starterAssetRanks.get(leftGroup.representativeAssetId) ?? Infinity
+        const rightRank = starterAssetRanks.get(rightGroup.representativeAssetId) ?? Infinity
+        if (leftRank !== rightRank) return leftRank - rightRank
+      }
     }
+    return compareFiatSymbolIndex(left, right)
+  })
+  const primaryRows: PortfolioTokenRow[] = []
+  const lowValueRows: PortfolioTokenRow[] = []
+  for (const item of ranked) {
+    if (isLowValueTokenRow(item.row, item.fiat, starterAssetRanks)) lowValueRows.push(item.row)
+    else primaryRows.push(item.row)
   }
   return Object.freeze({
-    primaryAssetGroups: Object.freeze(primaryAssetGroups),
-    lowValueAssetGroups: Object.freeze(lowValueAssetGroups)
+    primaryRows: Object.freeze(primaryRows),
+    lowValueRows: Object.freeze(lowValueRows)
   })
+}
+
+function orderPortfolioChainRows(
+  assets: readonly PortfolioAssetView[],
+  holdings: readonly StandaloneNearConfidentialHolding[],
+  prices: AssetPriceReadModel | null,
+  confidentialZec: NearConfidentialZecRow | null
+): readonly PortfolioChainRow[] {
+  return Object.freeze(
+    [
+      ...assets.map((asset, index) => ({
+        row: Object.freeze({ kind: 'asset' as const, asset }),
+        fiat: assetDisplayedFiat(asset, prices, confidentialZec),
+        symbol: asset.metadata.symbol,
+        index
+      })),
+      ...holdings.map((holding, index) => ({
+        row: Object.freeze({ kind: 'confidential' as const, holding }),
+        ...holdingSortKey(holding, assets.length + index)
+      }))
+    ]
+      .sort(compareFiatSymbolIndex)
+      .map(item => item.row)
+  )
+}
+
+function sortStandaloneHoldings(
+  holdings: readonly StandaloneNearConfidentialHolding[]
+): readonly StandaloneNearConfidentialHolding[] {
+  return Object.freeze(
+    holdings
+      .map((holding, index) => ({ holding, ...holdingSortKey(holding, index) }))
+      .sort(compareFiatSymbolIndex)
+      .map(item => item.holding)
+  )
 }
 
 export function buildPortfolioDisplay({
@@ -460,18 +562,27 @@ export function buildPortfolioDisplay({
     starterAssetRanks,
     confidentialZec
   })
+  const { primaryRows, lowValueRows } = orderPortfolioTokenRows(
+    assetGroups,
+    separateConfidential,
+    prices,
+    confidentialZec,
+    starterAssetRanks
+  )
 
   return {
     prices,
     confidentialZec,
     selectedChainIds,
     visibleConfidential,
-    separateConfidential,
-    ...partitionPortfolioAssetGroups(
-      assetGroups,
-      prices,
-      LOW_VALUE_USD_THRESHOLD,
-      starterAssetRanks
+    separateConfidential: sortStandaloneHoldings(separateConfidential),
+    primaryRows,
+    lowValueRows,
+    primaryAssetGroups: Object.freeze(
+      primaryRows.flatMap(row => (row.kind === 'group' ? [row.group] : []))
+    ),
+    lowValueAssetGroups: Object.freeze(
+      lowValueRows.flatMap(row => (row.kind === 'group' ? [row.group] : []))
     ),
     sortedChains: sortPortfolioChains(visibleChains, prices, confidentialZec),
     networkOptions: sortPortfolioChains(selectableChains, prices, confidentialZec).map(
@@ -503,12 +614,17 @@ export function getPortfolioChainSection(
   confidentialZec: NearConfidentialZecRow | null
 ) {
   const holdings = visibleConfidential.filter(item => item.chain?.chain.id === chain.chain.id)
+  const separateHoldings = holdings.filter(item => item !== confidentialZec?.mergedHolding)
+  const rows = orderPortfolioChainRows(chain.assets, separateHoldings, prices, confidentialZec)
   return {
     balanceStatus: getPortfolioChainBalanceStatus(chain),
     chainFiat: sumNearConfidentialChainFiat(getPortfolioChainUsdValue(chain, prices), holdings),
     hasNativeBalance: chain.assets.some(asset => asset !== confidentialZec?.displayAsset),
-    separateHoldings: holdings.filter(item => item !== confidentialZec?.mergedHolding),
-    assets: sortPortfolioAssets(chain.assets, prices)
+    separateHoldings: Object.freeze(
+      rows.flatMap(row => (row.kind === 'confidential' ? [row.holding] : []))
+    ),
+    assets: Object.freeze(rows.flatMap(row => (row.kind === 'asset' ? [row.asset] : []))),
+    rows
   }
 }
 
