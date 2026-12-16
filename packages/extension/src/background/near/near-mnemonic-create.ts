@@ -176,7 +176,9 @@ async function runNearMnemonicKeyEffect<T>(
             publicKey: record.publicKey,
             primary: stored.primaryPublicKey === record.publicKey,
             addedAt: record.addedAt ?? null,
-            onDevice: true
+            onDevice: true,
+            createdBlock: null,
+            ordinal: null
           }))
         )
       )

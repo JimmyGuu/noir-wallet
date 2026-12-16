@@ -4,6 +4,10 @@ import { describe, it } from 'node:test'
 import { base58 } from '@scure/base'
 
 import {
+  nearAccessKeyCreatedBlock,
+  parseNearBlocksAccountKeyBlocks
+} from '../../../../src/core/chains/near/access-keys/nearblocks-account-keys.ts'
+import {
   NearBlocksMlDsaKeyError,
   resolveNearBlocksMlDsaPublicKey
 } from '../../../../src/core/chains/near/access-keys/nearblocks-public-key.ts'
@@ -87,6 +91,85 @@ describe('NEAR ML-DSA public key recovery', () => {
     await assert.rejects(
       lookup({ [keyUrl]: keys(), [tx]: transaction(PUBLIC_KEY, 'bob.near') }),
       NearBlocksMlDsaKeyError
+    )
+  })
+})
+
+describe('NEAR account key created blocks', () => {
+  it('reads a live key created block height', () => {
+    assert.deepEqual(
+      parseNearBlocksAccountKeyBlocks({
+        data: [
+          {
+            public_key: 'ed25519:live',
+            created: {
+              block: { block_height: '229301813' },
+              transaction_hash: TX
+            },
+            deleted: {}
+          },
+          {
+            public_key: 'ed25519:flat',
+            created: { block_height: 120 },
+            deleted: null
+          },
+          { public_key: 'ed25519:also', block_height: '15' }
+        ]
+      }),
+      { 'ed25519:live': 229301813, 'ed25519:flat': 120, 'ed25519:also': 15 }
+    )
+  })
+
+  it('omits a deleted key', () => {
+    assert.deepEqual(
+      parseNearBlocksAccountKeyBlocks({
+        keys: [
+          {
+            public_key: 'ed25519:gone',
+            created: { block_height: 7 },
+            deleted: { transaction_hash: TX }
+          },
+          {
+            public_key: 'ed25519:live',
+            created: { block_height: 8 },
+            deleted: { transaction_hash: null }
+          }
+        ]
+      }),
+      { 'ed25519:live': 8 }
+    )
+  })
+
+  it('returns an empty record for a bad payload', () => {
+    assert.deepEqual(parseNearBlocksAccountKeyBlocks(null), {})
+    assert.deepEqual(parseNearBlocksAccountKeyBlocks('keys'), {})
+    assert.deepEqual(parseNearBlocksAccountKeyBlocks({ data: { public_key: 'ed25519:nope' } }), {})
+  })
+
+  it('prefers the greatest matching NearBlocks height, then the nonce', () => {
+    assert.equal(
+      nearAccessKeyCreatedBlock({
+        publicKey: PUBLIC_KEY,
+        blocks: { [HASH]: 10, [PUBLIC_KEY]: 40, 'ed25519:other': 99 },
+        chainKeys: [{ publicKey: PUBLIC_KEY, nonce: '0' }]
+      }),
+      40
+    )
+    assert.equal(
+      nearAccessKeyCreatedBlock({
+        publicKey: HASH,
+        blocks: {},
+        chainKeys: [{ publicKey: PUBLIC_KEY, nonce: '0' }]
+      }),
+      0
+    )
+    assert.equal(
+      nearAccessKeyCreatedBlock({
+        publicKey: 'ed25519:fresh',
+        blocks: {},
+        chainKeys: [{ publicKey: 'ed25519:fresh', nonce: 'nope' }]
+      }),
+      null
     )
   })
 })

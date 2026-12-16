@@ -17,7 +17,8 @@ export function nearChainAccessKeysFromList(
       // readNearChainPublicKey keeps ml-dsa-65-hash as a hash. It does not invent a full key.
       return Object.freeze({
         publicKey: readNearChainPublicKey(key.publicKey).publicKey,
-        permission
+        permission,
+        nonce: key.nonce
       })
     })
   )

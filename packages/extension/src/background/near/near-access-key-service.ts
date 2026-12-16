@@ -7,6 +7,7 @@
  * list without a second broadcast when the key is already present.
  */
 import type { NearMlDsaPublicKeyLookup } from '@/core/chains/near/access-keys/nearblocks-public-key'
+import { nearAccessKeyCreatedBlock } from '@/core/chains/near/access-keys/nearblocks-account-keys'
 import { parseNearAnyPublicKey } from '@/core/chains/near/keys/public-key'
 import {
   mergeNearAccessKeyViews,
@@ -14,6 +15,7 @@ import {
   nearAccessKeySignerCanSign,
   nearSecurityStatus,
   readNearChainPublicKey,
+  sameNearChainPublicKey,
   type NearAccessKeyCatalog,
   type NearAccessKeyChainId,
   type NearAccessKeyManagement,
@@ -30,7 +32,9 @@ import {
 } from '@/core/chains/near/access-keys'
 import {
   orderNearAccessKeyPublicKeys,
-  rememberNearAccessKeyOrdinals
+  readNearAccessKeyLabels,
+  rememberNearAccessKeyOrdinals,
+  type NearAccessKeyLabelEntry
 } from '@/core/chains/near/access-keys/labels'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import { validateLedgerNearDerivationPath } from '@/core/wallet/ledger-derivation-path'
@@ -185,6 +189,10 @@ export interface NearAccessKeyServiceDeps {
   readonly chain: NearAccessKeyChainPort
   readonly crypto: NearAccessKeyCryptoPort
   readonly resolveMlDsaPublicKey?: (input: NearMlDsaPublicKeyLookup) => Promise<string>
+  readonly readAccountKeyBlocks?: (input: {
+    readonly network: 'mainnet' | 'testnet'
+    readonly accountId: string
+  }) => Promise<Readonly<Record<string, number>>>
 }
 
 export interface NearAccessKeyListedView extends NearAccessKeyView {
@@ -841,17 +849,44 @@ export function createNearAccessKeyService(deps: NearAccessKeyServiceDeps) {
       if (chain.status === 'ready') await reconcile(account, chain.keys)
       const listed = await optionsFor(account, chain)
       const { views } = await viewsFor(account, chain.keys)
+      const labelScope = {
+        network: account.network,
+        walletId: account.walletId,
+        accountId: account.accountId
+      }
+      const labels = await readNearAccessKeyLabels(labelScope).catch(
+        (): Readonly<Record<string, NearAccessKeyLabelEntry>> => ({})
+      )
+      const fullAccess = views.filter(view => view.permission === 'full-access')
+      let blocks: Readonly<Record<string, number>> = {}
+      if (
+        deps.readAccountKeyBlocks &&
+        fullAccess.some(view => labels[view.publicKey]?.ordinal === undefined)
+      ) {
+        try {
+          blocks = await deps.readAccountKeyBlocks({
+            network: account.network,
+            accountId: account.nearAccountId
+          })
+        } catch {
+          blocks = {}
+        }
+      }
       await rememberNearAccessKeyOrdinals(
-        { network: account.network, walletId: account.walletId, accountId: account.accountId },
+        labelScope,
         orderNearAccessKeyPublicKeys(
-          views
-            .filter(view => view.permission === 'full-access')
-            .map(view => ({
+          fullAccess.map(view => ({
+            publicKey: view.publicKey,
+            primary: view.primary,
+            addedAt: view.localRecord?.addedAt ?? null,
+            onDevice: view.presence !== 'not-on-device',
+            createdBlock: nearAccessKeyCreatedBlock({
               publicKey: view.publicKey,
-              primary: view.primary,
-              addedAt: view.localRecord?.addedAt ?? null,
-              onDevice: view.presence !== 'not-on-device'
-            }))
+              blocks,
+              chainKeys: chain.keys
+            }),
+            ordinal: labels[view.publicKey]?.ordinal ?? null
+          }))
         )
       ).catch(() => undefined)
       const slots = await deps.slots.listByKeyDomain(account.keyDomainId)
@@ -1833,25 +1868,7 @@ function droppedWhenAbsent(record: NearAccessKeyRecord, nearAccountId: string): 
 }
 
 function sameNearKey(left: string, right: string): boolean {
-  try {
-    const listed = readNearChainPublicKey(left)
-    const target = readNearChainPublicKey(right)
-    if (target.form === 'ed25519' || target.form === 'secp256k1') {
-      return listed.form === target.form && listed.publicKey === target.publicKey
-    }
-    if (target.form === 'ml-dsa-65') {
-      const listedHash =
-        listed.form === 'ml-dsa-65'
-          ? listed.publicKeyHash
-          : listed.form === 'ml-dsa-65-hash'
-            ? listed.publicKey
-            : null
-      return listedHash === target.publicKeyHash
-    }
-    return listed.form === 'ml-dsa-65-hash' && listed.publicKey === target.publicKey
-  } catch {
-    return left === right
-  }
+  return sameNearChainPublicKey(left, right)
 }
 
 function answersMatch(draft: NearAccessKeyDraft, answers: readonly [string, string]): boolean {

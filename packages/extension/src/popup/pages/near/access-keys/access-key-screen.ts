@@ -3,7 +3,7 @@
  * Ledger and PEA views can still list actions. This module hides them.
  * The popup does not compare backup words. The background checks the answers.
  */
-import { readNearChainPublicKey } from '@/core/chains/near/access-keys'
+import { sameNearChainPublicKey } from '@/core/chains/near/access-keys'
 import { orderNearAccessKeyPublicKeys } from '@/core/chains/near/access-keys/labels'
 import { detectPrivateKeyImport } from '@/core/keyring/application/private-key-import-detection'
 import {
@@ -134,6 +134,7 @@ export function nearAccessKeysScreen(input: {
   readonly list: ParsedNearAccessKeyList
   readonly displayName: string
   readonly keySource: KeySource | undefined
+  readonly ordinals?: Readonly<Record<string, number | null | undefined>>
 }): NearAccessKeysScreenModel {
   const blocked = input.list.addOptions.available ? null : input.list.addOptions.reason
   const pea = blocked === 'pea'
@@ -142,7 +143,8 @@ export function nearAccessKeysScreen(input: {
   const fullAccess = sortFullAccessKeys(
     input.list.views
       .filter(view => view.permission === 'full-access')
-      .map(view => cardModel(view, input.list, readOnly, input.keySource))
+      .map(view => cardModel(view, input.list, readOnly, input.keySource)),
+    input.ordinals
   )
   return {
     heading: accountHeading(input.list.views, input.displayName),
@@ -352,22 +354,24 @@ function isWalletPhraseKey(
 }
 
 function sortFullAccessKeys(
-  cards: readonly NearAccessKeyCardModel[]
+  cards: readonly NearAccessKeyCardModel[],
+  ordinals?: Readonly<Record<string, number | null | undefined>>
 ): readonly NearAccessKeyCardModel[] {
   const pinned = cards.filter(card => card.recovery?.pinned === true)
   const unpinned = cards.filter(card => card.recovery?.pinned !== true)
   const unpinnedPrimary = unpinned.filter(card => card.badge === 'primary')
   const unpinnedRest = unpinned.filter(card => card.badge !== 'primary')
   return [
-    ...orderAccessKeyCards(pinned, true),
+    ...orderAccessKeyCards(pinned, true, ordinals),
     ...unpinnedPrimary,
-    ...orderAccessKeyCards(unpinnedRest, false)
+    ...orderAccessKeyCards(unpinnedRest, false, ordinals)
   ]
 }
 
 function orderAccessKeyCards(
   cards: readonly NearAccessKeyCardModel[],
-  honorPrimary: boolean
+  honorPrimary: boolean,
+  ordinals?: Readonly<Record<string, number | null | undefined>>
 ): readonly NearAccessKeyCardModel[] {
   const byKey = new Map(cards.map(card => [card.publicKey, card]))
   return orderNearAccessKeyPublicKeys(
@@ -375,7 +379,9 @@ function orderAccessKeyCards(
       publicKey: card.publicKey,
       primary: honorPrimary && card.badge === 'primary',
       addedAt: card.addedAt,
-      onDevice: card.presence !== 'not-on-device'
+      onDevice: card.presence !== 'not-on-device',
+      createdBlock: null,
+      ordinal: ordinals?.[card.publicKey] ?? null
     }))
   ).flatMap(publicKey => {
     const card = byKey.get(publicKey)
@@ -428,23 +434,5 @@ function accountHeading(views: readonly ParsedNearAccessKeyView[], displayName: 
 }
 
 function sameNearAccessKey(left: string, right: string): boolean {
-  try {
-    const listed = readNearChainPublicKey(left)
-    const target = readNearChainPublicKey(right)
-    if (target.form === 'ed25519' || target.form === 'secp256k1') {
-      return listed.form === target.form && listed.publicKey === target.publicKey
-    }
-    if (target.form === 'ml-dsa-65') {
-      const listedHash =
-        listed.form === 'ml-dsa-65'
-          ? listed.publicKeyHash
-          : listed.form === 'ml-dsa-65-hash'
-            ? listed.publicKey
-            : null
-      return listedHash === target.publicKeyHash
-    }
-    return listed.form === 'ml-dsa-65-hash' && listed.publicKey === target.publicKey
-  } catch {
-    return left === right
-  }
+  return sameNearChainPublicKey(left, right)
 }

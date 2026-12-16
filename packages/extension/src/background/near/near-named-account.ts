@@ -470,7 +470,9 @@ export function createNearAccountCreationController(
           publicKey: key.publicKey,
           primary: key.publicKey === primaryPublicKey,
           addedAt: null,
-          onDevice: true
+          onDevice: true,
+          createdBlock: null,
+          ordinal: null
         }))
       )
     ).catch(() => undefined)

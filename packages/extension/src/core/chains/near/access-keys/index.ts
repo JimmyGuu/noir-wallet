@@ -15,7 +15,11 @@ export {
   type NearResolvedSigner,
   type NearWalletKey
 } from './model'
-export { readNearChainPublicKey, type NearChainPublicKey } from './chain-public-key'
+export {
+  readNearChainPublicKey,
+  sameNearChainPublicKey,
+  type NearChainPublicKey
+} from './chain-public-key'
 export {
   nearAccessKeyRevokeDecision,
   nearAccessKeySignerCanSign,

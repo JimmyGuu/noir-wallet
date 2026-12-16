@@ -576,6 +576,53 @@ test('a wallet phrase key stays pinned above later keys', () => {
   assert.equal(html.includes('--color-warning'), true)
 })
 
+test('stored key numbers keep their order inside a tier', () => {
+  const phrase = 'ed25519:phrasekey01'
+  const primary = 'ed25519:primarykey1'
+  const low = 'ed25519:numberlow01'
+  const high = 'ed25519:numberhigh1'
+  const absentLow = 'ed25519:absentlow01'
+  const absentHigh = 'ed25519:absenthigh1'
+  const screen = nearAccessKeysScreen({
+    list: list({
+      views: [
+        view({ publicKey: high, addedAt: 1 }),
+        view({
+          publicKey: absentHigh,
+          presence: 'not-on-device',
+          signer: null,
+          actions: ['revoke'],
+          addedAt: 1
+        }),
+        view({ publicKey: low, addedAt: 900 }),
+        view({ publicKey: phrase, hasRecoveryPhrase: true, addedAt: 5 }),
+        view({ publicKey: primary, primary: true, addedAt: 50 }),
+        view({
+          publicKey: absentLow,
+          presence: 'not-on-device',
+          signer: null,
+          actions: ['revoke'],
+          addedAt: 800
+        })
+      ]
+    }),
+    displayName: 'Alice',
+    keySource: 'software',
+    ordinals: {
+      [phrase]: 9,
+      [primary]: 1,
+      [high]: 4,
+      [low]: 2,
+      [absentHigh]: 6,
+      [absentLow]: 3
+    }
+  })
+  assert.deepEqual(
+    screen.fullAccess.map(card => card.publicKey),
+    [phrase, primary, low, high, absentLow, absentHigh]
+  )
+})
+
 test('two on-chain wallet phrase keys warn that the phrase still imports', () => {
   const primary = 'ed25519:phraseprim1'
   const other = 'ed25519:phraseothr2'

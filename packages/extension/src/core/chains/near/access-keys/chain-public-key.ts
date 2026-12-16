@@ -67,3 +67,25 @@ function readSecp256k1(value: string): NearChainPublicKey {
   }
   return Object.freeze({ form: 'secp256k1', publicKey: value })
 }
+
+export function sameNearChainPublicKey(left: string, right: string): boolean {
+  try {
+    const listed = readNearChainPublicKey(left)
+    const target = readNearChainPublicKey(right)
+    if (target.form === 'ed25519' || target.form === 'secp256k1') {
+      return listed.form === target.form && listed.publicKey === target.publicKey
+    }
+    if (target.form === 'ml-dsa-65') {
+      const listedHash =
+        listed.form === 'ml-dsa-65'
+          ? listed.publicKeyHash
+          : listed.form === 'ml-dsa-65-hash'
+            ? listed.publicKey
+            : null
+      return listedHash === target.publicKeyHash
+    }
+    return listed.form === 'ml-dsa-65-hash' && listed.publicKey === target.publicKey
+  } catch {
+    return left === right
+  }
+}

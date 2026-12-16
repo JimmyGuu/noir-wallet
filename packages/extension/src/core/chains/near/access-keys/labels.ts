@@ -28,6 +28,8 @@ export interface NearAccessKeyLabelSortKey {
   readonly primary: boolean
   readonly addedAt: number | null
   readonly onDevice: boolean
+  readonly createdBlock: number | null
+  readonly ordinal: number | null
 }
 
 export interface NearAccessKeyLabelStorage {
@@ -84,16 +86,10 @@ export function nearAccessKeyLabelAccountKey(scope: NearAccessKeyLabelScope): st
 export function orderNearAccessKeyPublicKeys(
   keys: readonly NearAccessKeyLabelSortKey[]
 ): readonly string[] {
-  const primary = keys.filter(key => key.primary)
+  const primary = keys.filter(key => key.primary).sort(compareNearAccessKeyOrder)
   const rest = keys.filter(key => !key.primary)
-  const onDevice = rest
-    .filter(key => key.onDevice)
-    .slice()
-    .sort(
-      (left, right) =>
-        (left.addedAt ?? Number.POSITIVE_INFINITY) - (right.addedAt ?? Number.POSITIVE_INFINITY)
-    )
-  const absent = rest.filter(key => !key.onDevice)
+  const onDevice = rest.filter(key => key.onDevice).sort(compareNearAccessKeyOrder)
+  const absent = rest.filter(key => !key.onDevice).sort(compareNearAccessKeyOrder)
   const seen = new Set<string>()
   const ordered: string[] = []
   for (const key of [...primary, ...onDevice, ...absent]) {
@@ -102,6 +98,27 @@ export function orderNearAccessKeyPublicKeys(
     ordered.push(key.publicKey)
   }
   return ordered
+}
+
+function compareNearAccessKeyOrder(
+  left: NearAccessKeyLabelSortKey,
+  right: NearAccessKeyLabelSortKey
+): number {
+  if (left.ordinal !== null || right.ordinal !== null) {
+    if (left.ordinal === null) return 1
+    if (right.ordinal === null) return -1
+    return left.ordinal - right.ordinal
+  }
+  const created = compareMissingLast(left.createdBlock, right.createdBlock)
+  if (created !== 0) return created
+  return compareMissingLast(left.addedAt, right.addedAt)
+}
+
+function compareMissingLast(left: number | null, right: number | null): number {
+  if (left === null && right === null) return 0
+  if (left === null) return 1
+  if (right === null) return -1
+  return left - right
 }
 
 export function visibleNearAccessKeyLabel(

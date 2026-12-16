@@ -260,7 +260,12 @@ function NearAccessKeysLoaded({
 
   const screen =
     load.status === 'ready'
-      ? nearAccessKeysScreen({ list: load.list, displayName, keySource })
+      ? nearAccessKeysScreen({
+          list: load.list,
+          displayName,
+          keySource,
+          ordinals: storedAccessKeyOrdinals(labelEntries)
+        })
       : null
 
   const needsFunding =
@@ -655,6 +660,16 @@ function NearAccessKeysLoaded({
       />
     </div>
   )
+}
+
+function storedAccessKeyOrdinals(
+  entries: Readonly<Record<string, NearAccessKeyLabelEntry>>
+): Readonly<Record<string, number>> {
+  const ordinals: Record<string, number> = {}
+  for (const [publicKey, entry] of Object.entries(entries)) {
+    if (entry.ordinal !== undefined) ordinals[publicKey] = entry.ordinal
+  }
+  return ordinals
 }
 
 function resolvedAccessKeyLabels(

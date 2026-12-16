@@ -118,12 +118,112 @@ test('deleting a wallet removes its labels on both networks and leaves the other
 test('label order follows primary, then on-device added time, then absent keys', () => {
   assert.deepEqual(
     orderNearAccessKeyPublicKeys([
-      { publicKey: 'ed25519:later', primary: false, addedAt: 200, onDevice: true },
-      { publicKey: 'ed25519:absent', primary: false, addedAt: null, onDevice: false },
-      { publicKey: 'ed25519:primary', primary: true, addedAt: 300, onDevice: true },
-      { publicKey: 'ed25519:early', primary: false, addedAt: 50, onDevice: true }
+      {
+        publicKey: 'ed25519:later',
+        primary: false,
+        addedAt: 200,
+        onDevice: true,
+        createdBlock: null,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:absent',
+        primary: false,
+        addedAt: null,
+        onDevice: false,
+        createdBlock: null,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:primary',
+        primary: true,
+        addedAt: 300,
+        onDevice: true,
+        createdBlock: null,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:early',
+        primary: false,
+        addedAt: 50,
+        onDevice: true,
+        createdBlock: null,
+        ordinal: null
+      }
     ]),
     ['ed25519:primary', 'ed25519:early', 'ed25519:later', 'ed25519:absent']
+  )
+})
+
+test('absent keys with no ordinal follow created block, and a missing block stays last', () => {
+  assert.deepEqual(
+    orderNearAccessKeyPublicKeys([
+      {
+        publicKey: 'ed25519:unknown-a',
+        primary: false,
+        addedAt: null,
+        onDevice: false,
+        createdBlock: null,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:later',
+        primary: false,
+        addedAt: null,
+        onDevice: false,
+        createdBlock: 40,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:unknown-b',
+        primary: false,
+        addedAt: null,
+        onDevice: false,
+        createdBlock: null,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:early',
+        primary: false,
+        addedAt: null,
+        onDevice: false,
+        createdBlock: 10,
+        ordinal: null
+      }
+    ]),
+    ['ed25519:early', 'ed25519:later', 'ed25519:unknown-a', 'ed25519:unknown-b']
+  )
+})
+
+test('a stored ordinal beats created block, and an unnumbered key follows numbered keys', () => {
+  assert.deepEqual(
+    orderNearAccessKeyPublicKeys([
+      {
+        publicKey: 'ed25519:unnumbered',
+        primary: false,
+        addedAt: 1,
+        onDevice: false,
+        createdBlock: 1,
+        ordinal: null
+      },
+      {
+        publicKey: 'ed25519:third',
+        primary: false,
+        addedAt: 1,
+        onDevice: false,
+        createdBlock: 1,
+        ordinal: 3
+      },
+      {
+        publicKey: 'ed25519:first',
+        primary: false,
+        addedAt: 9,
+        onDevice: false,
+        createdBlock: 90,
+        ordinal: 1
+      }
+    ]),
+    ['ed25519:first', 'ed25519:third', 'ed25519:unnumbered']
   )
 })
 

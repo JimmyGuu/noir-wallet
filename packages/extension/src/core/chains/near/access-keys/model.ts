@@ -60,6 +60,7 @@ export type NearChainAccessKeyPermission = 'full-access' | 'function-call'
 export interface NearChainAccessKey {
   readonly publicKey: string
   readonly permission: NearChainAccessKeyPermission
+  readonly nonce?: string
 }
 
 export type NearAccessKeyViewScheme = 'ed25519' | 'ml-dsa-65' | 'secp256k1'
