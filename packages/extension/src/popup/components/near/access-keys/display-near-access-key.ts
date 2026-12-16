@@ -25,3 +25,18 @@ export function displayNearAccessKey(value: string, maxBodyLength = FULL_KEY_BOD
   }
   return `${prefix}${body.slice(0, 4)}...${body.slice(-2)}`
 }
+
+const ACTIVITY_PUBLIC_KEY_HEAD = 11
+const ACTIVITY_PUBLIC_KEY_TAIL = 7
+
+/**
+ * Shortens an activity-detail public key the way Meteor shortens identifiers:
+ * the first 11 characters, an ellipsis, and the last 7. A value that is not
+ * longer than that result stays whole.
+ */
+export function displayNearActivityPublicKey(value: string): string {
+  const head = value.slice(0, ACTIVITY_PUBLIC_KEY_HEAD)
+  const tail = value.slice(-ACTIVITY_PUBLIC_KEY_TAIL)
+  const shortened = `${head}...${tail}`
+  return shortened.length < value.length ? shortened : value
+}

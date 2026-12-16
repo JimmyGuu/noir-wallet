@@ -15,6 +15,7 @@ import type {
   ActivityTransactionFallback,
   ActivityTransactionView
 } from '@/popup/services/activity-transaction-model'
+import { displayNearActivityPublicKey } from '@/popup/components/near/access-keys/display-near-access-key'
 import { AmountDisplay } from '../common/AmountDisplay'
 import { ChainIcon } from '../common/ChainIcon'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../common/CopyToast'
@@ -878,10 +879,10 @@ export function ActivityTransactionBody({
         {view.item.snapshot?.nearAction?.publicKey ? (
           <DetailRow label="Public key">
             <span
-              className="max-w-[220px] break-all text-right font-mono text-sm"
+              className="max-w-[220px] whitespace-nowrap text-right font-mono text-sm"
               title={view.item.snapshot.nearAction.publicKey}
             >
-              {view.item.snapshot.nearAction.publicKey}
+              {displayNearActivityPublicKey(view.item.snapshot.nearAction.publicKey)}
             </span>
           </DetailRow>
         ) : null}

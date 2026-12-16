@@ -6,6 +6,7 @@ import { base58 } from '@scure/base'
 import { SecretTextBlock } from '@/popup/components/secret/SecretTextBlock'
 import { SecretReveal } from '@/popup/pages/near/access-keys/SecretReveal'
 import { NearAccessKeyCard } from '@/popup/components/near/access-keys/NearAccessKeyCard'
+import { displayNearActivityPublicKey } from '@/popup/components/near/access-keys/display-near-access-key'
 import { NearKeyOpProgress } from '@/popup/components/near/access-keys/NearKeyOpProgress'
 import { NearKeySecurityStatus } from '@/popup/components/near/access-keys/NearKeySecurityStatus'
 import { NearKeyTypeSelector } from '@/popup/components/near/access-keys/NearKeyTypeSelector'
@@ -242,6 +243,25 @@ test('a short public key stays whole and a long ML-DSA key is shortened', () => 
   assert.match(shortened, new RegExp(`title="${longKey}"`))
   assert.match(shortened, /ml-dsa-65:aaaa\.\.\.aa/)
   assert.equal(shortened.split(longBody).length - 1, 1)
+})
+
+test('an activity public key uses Meteor middle ellipsis', () => {
+  const ed25519 = 'ed25519:B6UabcdefghthM6Etd'
+  assert.equal(displayNearActivityPublicKey(ed25519), 'ed25519:B6U...thM6Etd')
+
+  const mlDsaBody = `M${'abcdefghij'}78rYAW1`
+  const mlDsa = `ml-dsa-65:${mlDsaBody}`
+  const mlDsaShown = displayNearActivityPublicKey(mlDsa)
+  assert.equal(mlDsaShown, 'ml-dsa-65:M...78rYAW1')
+  assert.equal(mlDsaShown.includes(mlDsaBody), false)
+
+  assert.equal(displayNearActivityPublicKey('ed25519:abc'), 'ed25519:abc')
+  const boundary = 'x'.repeat(21)
+  assert.equal(displayNearActivityPublicKey(boundary), boundary)
+  assert.equal(
+    displayNearActivityPublicKey(`${boundary}y`),
+    `${'x'.repeat(11)}...${'x'.repeat(6)}y`
+  )
 })
 
 test('a local ML-DSA card shows the hash instead of the shortened public key', () => {
