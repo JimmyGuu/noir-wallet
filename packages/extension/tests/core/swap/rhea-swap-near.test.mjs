@@ -1060,6 +1060,68 @@ test('native NEAR does not broadcast a signed wrap after the balance drops', asy
   expect(harness.store.values.size).toBe(0)
 })
 
+test('native NEAR swap of 0.2 ignores duplicated deposits and max attached gas', async () => {
+  const amount = '200000000000000000000000'
+  const nativePlan = plan()
+  nativePlan.tokenIn = 'near'
+  nativePlan.amountIn = amount
+  nativePlan.transactions = [
+    {
+      signerId: sender,
+      receiverId: 'router.near',
+      actions: [
+        {
+          type: 'FunctionCall',
+          params: {
+            methodName: 'ft_transfer_call',
+            args: { receiver_id: 'router.near', amount, msg: '' },
+            gas: '300000000000000',
+            deposit: amount
+          }
+        }
+      ]
+    },
+    {
+      signerId: sender,
+      receiverId: 'someone.near',
+      actions: [{ type: 'Transfer', params: { deposit: amount } }]
+    }
+  ]
+  const nativeBinding = binding(true)
+  nativeBinding.originAmountRaw = amount
+  const harness = createHarness({
+    rpc: {
+      async getFungibleTokenBalance() {
+        return { contractId: 'wrap.near', accountId: sender, amountRaw: '0' }
+      },
+      async isFungibleTokenAccountRegistered() {
+        return true
+      },
+      async getGasPrice() {
+        return '100000000'
+      },
+      async getNativeTransferCostConfig() {
+        return nearCostConfig('1000000000')
+      },
+      async getAccount(accountId) {
+        return nearAccount(accountId, '795019000000000000000000')
+      }
+    },
+    service: {
+      async readNearTransactionBatchPlan() {
+        return nativePlan
+      }
+    }
+  })
+
+  await harness.coordinator.prepare(nativeBinding.quoteHandle, nativeBinding)
+
+  const actions = harness.preparedTransactions.flatMap(transaction => transaction.actions)
+  expect(actions.map(action => action.methodName)).toEqual(['near_deposit', 'ft_transfer_call'])
+  expect(actions[0]).toMatchObject({ depositYocto: amount, gas: '50000000000000' })
+  expect(actions[1]).toMatchObject({ depositYocto: '1', gas: '150000000000000' })
+})
+
 test('native NEAR accepts a sufficient first backend wrap without duplicating it', async () => {
   const wrappedPlan = plan()
   wrappedPlan.transactions.unshift({

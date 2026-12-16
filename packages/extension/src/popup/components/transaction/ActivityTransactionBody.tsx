@@ -605,14 +605,18 @@ export function ActivityTransactionProgress({
         ? { hash, chainId: segment.target.chainId }
         : view.references.find(candidate => candidate.id === segment.id)
     const replacement = view.replacementReferences.find(candidate => candidate.id === segment.id)
-    const fallback = fallbackReferences?.filter(
-      entry =>
-        entry.role === segment.role &&
-        reference?.hash !== entry.hash &&
-        replacement?.hash !== entry.hash &&
-        !displayedSegments.some(candidate => candidate.evidence?.transactionHash === entry.hash) &&
-        displayedSegments.find(candidate => candidate.role === entry.role)?.id === segment.id
-    )
+    const fallback = hash
+      ? undefined
+      : fallbackReferences?.filter(
+          entry =>
+            entry.role === segment.role &&
+            reference?.hash !== entry.hash &&
+            replacement?.hash !== entry.hash &&
+            !displayedSegments.some(
+              candidate => candidate.evidence?.transactionHash === entry.hash
+            ) &&
+            displayedSegments.find(candidate => candidate.role === entry.role)?.id === segment.id
+        )
     if (!reference && !replacement && !depositAddress && !fallback?.length) continue
     referenceByStepId.set(
       segment.id,

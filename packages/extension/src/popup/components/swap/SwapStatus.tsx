@@ -43,6 +43,7 @@ import {
   waitsForSwapZcashDestination,
   getSwapActionLabels,
   getSwapResultProgressSteps,
+  isDirectSameChainSwapResult,
   type ConfidentialFundingStatusView
 } from '@/popup/services/swap-status-model'
 
@@ -192,6 +193,33 @@ export function SwapStatusDisplay({
     destinationChain: destinationChainHint,
     network
   })
+  const originReferenceHashes = new Set(
+    transactionReferences
+      .filter(reference => reference.role === 'origin')
+      .map(reference => reference.hash.toLowerCase())
+  )
+  const hasSeparateSettlement = transactionReferences.some(
+    reference =>
+      reference.role !== 'origin' && !originReferenceHashes.has(reference.hash.toLowerCase())
+  )
+  const directSwapResult = isDirectSameChainSwapResult({
+    sourceNetwork,
+    destinationNetwork,
+    signedOrder,
+    internalDestination,
+    hasSeparateSettlement
+  })
+  const lastOriginHash = transactionReferences
+    .filter(reference => reference.role === 'origin')
+    .at(-1)?.hash
+  const settlingOriginHash = (originTxHash ?? lastOriginHash)?.toLowerCase()
+  const displayedReferences = directSwapResult
+    ? transactionReferences.filter(
+        reference =>
+          reference.role === 'origin' &&
+          (settlingOriginHash === undefined || reference.hash.toLowerCase() === settlingOriginHash)
+      )
+    : transactionReferences
   const detailedResult = (actionLabel === 'Swap' && !confidentialFunding) || !!approvalProgress
   const fallbackSteps = detailedResult
     ? getSwapResultProgressSteps({
@@ -201,7 +229,7 @@ export function SwapStatusDisplay({
         router,
         signedOrder,
         internalDestination,
-        hasSeparateSettlement: transactionReferences.some(reference => reference.role !== 'origin'),
+        hasSeparateSettlement,
         submittingOrigin:
           submitting && (!approvalProgress || approvalProgress.status === 'confirmed')
       })
@@ -284,7 +312,7 @@ export function SwapStatusDisplay({
     referenceByStepId.set(approvalStep.id, approvalReference)
   }
   for (const step of downstreamSteps) {
-    const references = transactionReferences.filter(
+    const references = displayedReferences.filter(
       reference =>
         reference.role === step.id || (reference.role === 'refund' && step.id === 'destination')
     )
@@ -404,7 +432,7 @@ export function SwapStatusDisplay({
               <ActivityTransactionProgress
                 view={activityView}
                 precedingProgress={precedingProgress}
-                fallbackReferences={transactionReferences}
+                fallbackReferences={displayedReferences}
                 showProgress
               />
             ) : (

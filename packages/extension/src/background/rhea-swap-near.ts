@@ -28,7 +28,7 @@ import {
   isNearWrapSwapSource,
   nearDirectNativeHoldYocto,
   nearSwapNativeRequiredYocto,
-  prependRheaSwapNearWrap,
+  prepareRheaSwapNativeNearBatch,
   spendRheaSwapWrappedNear,
   type NearWrapTransaction
 } from '@/core/services/rhea-swap/rhea-swap-near-wrap'
@@ -1245,7 +1245,7 @@ export class RheaSwapNearCoordinator {
       throw new Error('RHEA Swap NEAR wrapped balance does not match the signer')
     }
     // The PEA pays its own wrap.near registration inside near_deposit. Do not fund it from Main.
-    return prependRheaSwapNearWrap({
+    return prepareRheaSwapNativeNearBatch({
       transactions,
       amountIn: plan.amountIn,
       wrappedBalanceRaw: balance.amountRaw,

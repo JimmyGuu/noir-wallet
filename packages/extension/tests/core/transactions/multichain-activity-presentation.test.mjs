@@ -16,6 +16,7 @@ import {
   getActivityRouteTitle,
   getActivityTransferRecipient,
   getActivitySegmentStatusPresentation,
+  getActivityProgressSteps,
   getActivityStatusPresentation,
   getConfirmedFailedActivityAmount,
   getActivitySwapPresentation,
@@ -1273,4 +1274,87 @@ test.describe('Multichain Activity presentation', () => {
       subtitle: 'Contract: usdt.tether-token.near'
     })
   })
+})
+
+test('same-chain NEAR batch swaps show only the settling origin', () => {
+  const chainId = 'near:mainnet'
+  const onchain = { kind: 'onchain', chainId }
+  const hashes = ['2mX7DqHWLKTh', 'CrxZVN2DGex2', '2FTh8GUquJEq']
+  const binding = {
+    provider: 'rhea-cross-chain-dex',
+    router: 'ref-finance',
+    isCrossChain: false,
+    origin: { chainId },
+    destination: { chainId }
+  }
+  const origins = hashes.map((hash, index) => ({
+    id: `origin-${index}`,
+    role: 'origin',
+    target: onchain,
+    status: 'final',
+    evidence: { transactionHash: hash },
+    updatedAt: (index + 1) * 1_000
+  }))
+  const relay = {
+    id: 'relay',
+    role: 'relay',
+    target: { kind: 'relay', provider: 'RHEA CrossChainDex' },
+    status: 'final'
+  }
+  const destination = {
+    id: 'destination',
+    role: 'destination',
+    target: onchain,
+    status: 'final',
+    evidence: { transactionHash: hashes[2] }
+  }
+  const refund = {
+    id: 'refund',
+    role: 'refund',
+    target: onchain,
+    status: 'created'
+  }
+  const item = {
+    source: 'wallet-v2',
+    kind: 'swap',
+    status: 'final',
+    snapshot: { protocol: binding },
+    segments: [...origins, relay, destination, refund]
+  }
+  expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.id)).toEqual(['origin-2'])
+  expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.label)).toEqual([
+    'Origin transaction'
+  ])
+
+  const intents = {
+    ...item,
+    snapshot: { protocol: { ...binding, router: 'near-intents', isCrossChain: true } }
+  }
+  expect(getActivityProgressSteps(intents, () => 'NEAR').map(step => step.id)).toEqual(['origin-2'])
+
+  const pendingDestination = {
+    ...intents,
+    segments: [
+      ...origins,
+      { ...relay, status: 'created' },
+      { id: 'destination', role: 'destination', target: onchain, status: 'created' },
+      refund
+    ]
+  }
+  expect(getActivityProgressSteps(pendingDestination, () => 'NEAR').map(step => step.id)).toEqual([
+    'origin-2'
+  ])
+
+  const independentDestination = {
+    ...item,
+    segments: [
+      ...origins,
+      relay,
+      { ...destination, evidence: { transactionHash: 'independent-destination' } },
+      refund
+    ]
+  }
+  expect(getActivityProgressSteps(independentDestination, () => 'NEAR').map(step => step.id)).toEqual(
+    ['origin-0', 'origin-1', 'origin-2', 'relay', 'destination']
+  )
 })

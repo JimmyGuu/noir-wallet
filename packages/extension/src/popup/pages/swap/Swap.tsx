@@ -4710,8 +4710,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             idempotencyKey: `rhea-initiated:${signingReview.quoteHandle}`
           })
         }
+        const origin = signedOrder.graph.segments
+          .filter(segment => segment.role === 'origin')
+          .at(-1)
         navigateToSwapResult(
-          undefined,
+          origin?.evidence?.transactionHash,
           undefined,
           signedOrder.graph.root.id,
           rheaSigningReview.kind === 'evm-signature'
@@ -5131,7 +5134,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             idempotencyKey: `rhea-initiated:${quoteResult.quoteHandle}`
           })
         }
-        const origin = submission.value.graph.segments.find(segment => segment.role === 'origin')
+        const origin = submission.value.graph.segments
+          .filter(segment => segment.role === 'origin')
+          .at(-1)
         navigateToSwapResult(
           origin?.evidence?.transactionHash,
           undefined,
