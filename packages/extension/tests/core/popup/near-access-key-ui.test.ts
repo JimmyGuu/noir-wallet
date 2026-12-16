@@ -146,6 +146,21 @@ test('an on-device card shows secrets and a key that cannot be revoked stays qui
   assert.equal(absent.includes('This key cannot be revoked without its full public key'), false)
   assert.match(absent, /Not on this device/)
   assert.match(absent, /ml-dsa-65-hash:3f2a0123456789c1/)
+  assert.match(
+    absent,
+    /inline-flex h-6 items-center rounded-full bg-danger\/10 px-2\.5 text-xs text-danger/
+  )
+  assert.equal(onDevice.includes('text-danger'), false)
+
+  const notAdded = markup(
+    createElement(NearAccessKeyCard, {
+      label: 'Key #3',
+      badge: 'not-added',
+      publicKey: 'ed25519:notaddedkeyexample'
+    })
+  )
+  assert.match(notAdded, /Not added/)
+  assert.equal(notAdded.includes('text-danger'), false)
 })
 
 test('security status renders one of the three labels', () => {

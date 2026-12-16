@@ -94,7 +94,7 @@ export function NearAccessKeyCard({
                   {t('nearAccessKey.primaryKey')}
                 </span>
               ) : statusBadge === 'not-on-device' ? (
-                <span className="inline-flex h-6 items-center rounded-full bg-white/10 px-2.5 text-xs text-muted">
+                <span className="inline-flex h-6 items-center rounded-full bg-danger/10 px-2.5 text-xs text-danger">
                   {t('nearAccessKey.notOnThisDevice')}
                 </span>
               ) : null}

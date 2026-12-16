@@ -52,6 +52,10 @@ import {
 import { canSwapNativeShieldZec } from '@/popup/services/shield-swap-zec-sources'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { formatShieldProviderFiat } from '@/popup/services/shield-provider-presentation'
+import {
+  nearAccessKeysPath,
+  readNearAccessKeyScope
+} from '@/popup/pages/near/access-keys/access-key-screen'
 
 export function ShieldProviderDetail() {
   const currentWalletId = useWalletStore(state => state.currentWalletId)
@@ -229,9 +233,22 @@ function ShieldProviderContent() {
   }
 
   if (!provider || !activeAccount || !providerAvailable) {
+    const manageKeysScope =
+      provider === 'near-confidential' && account
+        ? readNearAccessKeyScope(account.walletId, account.accountId)
+        : null
     return (
       <div className="page-container items-center justify-center">
         <p className="text-sm text-muted">Shield account unavailable</p>
+        {manageKeysScope ? (
+          <button
+            type="button"
+            onClick={() => navigate(nearAccessKeysPath(manageKeysScope))}
+            className="wallet-interactive mt-4 rounded-sm text-sm text-primary hover:bg-primary/10 active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+          >
+            Manage keys
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => navigate('/?domain=shield&tab=providers', { replace: true })}

@@ -393,6 +393,18 @@ function phraseAvailable(
   return view.signer?.kind === 'derived' && keySource === 'software'
 }
 
+// `export` is the can-sign signal. Hardware and mnemonic-vault signers both arrive as derived.
+export function nearAccessKeyAddAllowed(
+  views: readonly Pick<ParsedNearAccessKeyView, 'permission' | 'presence' | 'actions'>[]
+): boolean {
+  return views.some(
+    view =>
+      view.permission === 'full-access' &&
+      view.presence === 'on-chain' &&
+      view.actions.includes('export')
+  )
+}
+
 export function nearAccessKeyNeedsFunding(input: {
   readonly accountOnChain: boolean
   readonly balanceCoversAdd: boolean

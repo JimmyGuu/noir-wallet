@@ -43,6 +43,11 @@ export function SendTransferScreen({
   )
 }
 
+export interface SendTransferNotice {
+  readonly message: string
+  readonly action?: { readonly label: string; readonly onClick: () => void }
+}
+
 interface SendTransferReviewState {
   readonly recipient: string
   readonly sender: string
@@ -85,7 +90,7 @@ export interface SendTransferViewState {
   readonly continueLoading: boolean
   readonly approving: boolean
   readonly privacy?: { readonly checked: boolean; readonly onChange: () => void }
-  readonly error: string | null
+  readonly error: SendTransferNotice | null
   readonly review: SendTransferReviewState | null
   readonly setInputAmount: (value: string) => void
   readonly setInputRecipient: (value: string) => void
@@ -149,7 +154,10 @@ export function SendTransferView({
             notice: state.recipientInvalid ? { message: state.invalidRecipientMessage } : null
           }
         },
-        globalNotice: !state.recipientInvalid && state.error ? { message: state.error } : null,
+        globalNotice:
+          !state.recipientInvalid && state.error
+            ? { message: state.error.message, action: state.error.action }
+            : null,
         footer: (
           <SendFormActions
             disabled={state.continueDisabled}

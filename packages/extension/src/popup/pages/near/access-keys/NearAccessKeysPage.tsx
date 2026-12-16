@@ -33,6 +33,7 @@ import {
 } from './access-key-client'
 import {
   NEAR_ACCESS_KEY_SECRET_CLEAR_MS,
+  nearAccessKeyAddAllowed,
   nearAccessKeyNeedsFunding,
   nearAccessKeysPath,
   nearAccessKeysScreen,
@@ -280,6 +281,19 @@ function NearAccessKeysLoaded({
     })
   }
 
+  const startAdd = () => {
+    if (load.status !== 'ready') return
+    if (!nearAccessKeyAddAllowed(load.list.views)) {
+      toast.error(t('nearAccessKey.primaryUnavailable'))
+      return
+    }
+    if (needsFunding) {
+      toast.error(t('nearAccessKey.insufficientNearAdd'))
+      return
+    }
+    openPassword({ kind: 'add' })
+  }
+
   useEffect(() => {
     if (!screen || openedSheet.current || !requestedSheet) return
     openedSheet.current = true
@@ -288,11 +302,7 @@ function NearAccessKeysLoaded({
       if (screen.importVisible) openPassword({ kind: 'import' })
       return
     }
-    if (needsFunding) {
-      toast.error(t('nearAccessKey.insufficientNearAdd'))
-      return
-    }
-    openPassword({ kind: 'add' })
+    startAdd()
   }, [screen, requestedSheet, needsFunding, replace, scope.walletId, scope.accountId, t])
 
   const confirmPassword = async () => {
@@ -576,13 +586,7 @@ function NearAccessKeysLoaded({
           onImport={() => {
             if (screen.importVisible) openPassword({ kind: 'import' })
           }}
-          onAdd={() => {
-            if (needsFunding) {
-              toast.error(t('nearAccessKey.insufficientNearAdd'))
-              return
-            }
-            openPassword({ kind: 'add' })
-          }}
+          onAdd={startAdd}
         />
       ) : null}
       <SensitivePasswordSheet

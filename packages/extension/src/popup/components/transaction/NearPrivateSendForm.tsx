@@ -1,5 +1,6 @@
 import { Icon } from '@iconify/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from '@/i18n'
 import { formatSortAddress } from '@/lib/format'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import nearLogo from '@/images/figma-near-confidential.svg'
@@ -17,6 +18,7 @@ import {
   type SendFormAdapter
 } from '@/popup/components/transaction/SendInputCards'
 import { SendTransferScreen } from '@/popup/components/transaction/SendTransferView'
+import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
 import {
   useNearPublicPrivateSendPreview,
   type NearPublicPrivateSendPreview
@@ -38,9 +40,13 @@ import {
 } from '@/popup/services/near-send-receive-page'
 import type { NearPrivateSendAccount } from '@/popup/services/near-send-routing'
 import {
-  getNearSendApprovalError,
-  getNearSendPrepareError
+  describeNearSendPrepareError,
+  getNearSendApprovalError
 } from '@/popup/services/near-send-validation'
+import {
+  nearAccessKeysPath,
+  readNearAccessKeyScope
+} from '@/popup/pages/near/access-keys/access-key-screen'
 import { buildPublicPrivateSendPath } from '@/popup/services/public-private-send-preview'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import { rheaQuoteTerms } from '@/popup/services/quote-review'
@@ -52,6 +58,18 @@ import { openModal } from '@/popup/provider/ModalManager'
 
 const PRIVATE_PREPARE_ERROR = 'The private transfer could not be prepared.'
 const RAW_AMOUNT = /^(?:0|[1-9][0-9]*)$/
+
+type PrivateSendFailure =
+  | { readonly kind: 'text'; readonly message: string }
+  | {
+      readonly kind: 'notice'
+      readonly message: string
+      readonly action?: { readonly label: string; readonly onClick: () => void }
+    }
+
+function textFailure(message: string): PrivateSendFailure {
+  return { kind: 'text', message }
+}
 
 function spendableRaw(asset: PortfolioAssetView, source: 'main' | 'incognito'): string {
   return readNearSendSpendableRaw(asset.balance, source)
@@ -97,7 +115,7 @@ export function NearPrivateSendForm({
   const [selectedName, setSelectedName] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [approving, setApproving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<PrivateSendFailure | null>(null)
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
   const [review, setReview] = useState<{
     readonly prepared: NearTransferReview
@@ -142,6 +160,25 @@ export function NearPrivateSendForm({
     amountRaw !== null && availableKnown && BigInt(amountRaw) > BigInt(availableRaw)
   const spendable = amountRaw !== null && availableKnown && !insufficient
   const { navigate } = useNavigate()
+  const { t } = useTranslation()
+  const privatePrepareFailure = (caught: unknown, name: string): PrivateSendFailure => {
+    const described = describeNearSendPrepareError(caught, name)
+    if (described.kind === 'literal') return textFailure(described.message)
+    const message = t(`send.${described.messageKey}`)
+    const keyScope = readNearAccessKeyScope(
+      accountState.scope?.walletId ?? null,
+      accountState.scope?.accountId ?? null
+    )
+    if (!described.manageKeys || keyScope === null) return { kind: 'notice', message }
+    return {
+      kind: 'notice',
+      message,
+      action: {
+        label: t('send.manageKeys'),
+        onClick: () => navigate(nearAccessKeysPath(keyScope))
+      }
+    }
+  }
   const publicPreview = useNearPublicPrivateSendPreview({
     active: source === 'main',
     accountScope: accountState.scope,
@@ -218,7 +255,7 @@ export function NearPrivateSendForm({
         { replace: true }
       )
     } catch (caught) {
-      setError(getRheaSwapErrorMessage(caught))
+      setError(textFailure(getRheaSwapErrorMessage(caught)))
     }
   }
 
@@ -247,7 +284,7 @@ export function NearPrivateSendForm({
         ? decideNearSendPage({ sendPrivately: true, source, route: quoteRoute })
         : null
       if (!quoted || quoted.action !== 'private' || quoted.route.phase !== 'quote') {
-        setError(quoted?.action === 'stopped' ? quoted.message : PRIVATE_PREPARE_ERROR)
+        setError(textFailure(quoted?.action === 'stopped' ? quoted.message : PRIVATE_PREPARE_ERROR))
         return
       }
       const quote = await postExactNearIntentsQuote(quoted.route.quoteRequest, abort.signal)
@@ -266,7 +303,7 @@ export function NearPrivateSendForm({
         ? decideNearSendPage({ sendPrivately: true, source, route: fundedRoute })
         : null
       if (!funded || funded.action !== 'private' || funded.route.phase !== 'intents-deposit') {
-        setError(funded?.action === 'stopped' ? funded.message : PRIVATE_PREPARE_ERROR)
+        setError(textFailure(funded?.action === 'stopped' ? funded.message : PRIVATE_PREPARE_ERROR))
         return
       }
       prepared = await nearWalletClient.preparePrivateSend({
@@ -292,7 +329,7 @@ export function NearPrivateSendForm({
       ) {
         await nearWalletClient.rejectTransfer(prepared.graph.root.id).catch(() => undefined)
         prepared = null
-        setError(PRIVATE_PREPARE_ERROR)
+        setError(textFailure(PRIVATE_PREPARE_ERROR))
         return
       }
       setReview({
@@ -306,7 +343,7 @@ export function NearPrivateSendForm({
       if (prepared) {
         await nearWalletClient.rejectTransfer(prepared.graph.root.id).catch(() => undefined)
       }
-      if (!abort.signal.aborted) setError(getNearSendPrepareError(caught, networkName))
+      if (!abort.signal.aborted) setError(privatePrepareFailure(caught, networkName))
     } finally {
       setPreparing(false)
     }
@@ -334,7 +371,7 @@ export function NearPrivateSendForm({
     } catch (caught) {
       const current = review
       setReview(null)
-      setError(getNearSendApprovalError(caught))
+      setError(textFailure(getNearSendApprovalError(caught)))
       void nearWalletClient.rejectTransfer(current.prepared.graph.root.id).catch(() => undefined)
     } finally {
       setApproving(false)
@@ -474,11 +511,13 @@ export function NearPrivateSendForm({
                 {accountMessage}
               </p>
             )}
-            {error && (
+            {error?.kind === 'notice' ? (
+              <TransactionNotice message={error.message} action={error.action} />
+            ) : error?.kind === 'text' ? (
               <p role="alert" className="text-xs text-danger">
-                {error}
+                {error.message}
               </p>
-            )}
+            ) : null}
           </>
         )
       }}

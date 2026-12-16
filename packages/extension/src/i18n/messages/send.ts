@@ -227,5 +227,16 @@ export const sendMessages = {
   status: ['Status', '상태', '狀態'],
   time: ['Time', '시간', '時間'],
   txHash: ['Transaction Hash', '거래 해시', '交易雜湊'],
-  cancellation: ['Cancellation', '취소 상태', '取消狀態']
+  cancellation: ['Cancellation', '취소 상태', '取消狀態'],
+  nearAddFullAccessKey: [
+    'Add a full-access key on this device before sending from this account.',
+    '이 계정에서 보내려면 이 기기에 전체 액세스 키를 추가하세요.',
+    '請先在此裝置上新增完整存取金鑰，才能從此帳戶轉出。'
+  ],
+  nearAccountUnavailable: [
+    "This NEAR account isn't available for sending.",
+    '이 NEAR 계정으로는 보낼 수 없습니다.',
+    '此 NEAR 帳戶目前無法轉出。'
+  ],
+  manageKeys: ['Manage keys', '키 관리', '管理金鑰']
 } as const satisfies MessageCatalog

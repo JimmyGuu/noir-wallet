@@ -1,6 +1,7 @@
 import { Icon } from '@iconify/react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useTranslation } from '@/i18n'
 import { collectNearDirectoryIncognitoAccountIds } from '@/core/accounts/near-address-role'
 import { parseNearAccountId } from '@/core/chains/near'
 import { parseSolanaPublicKey } from '@/core/chains/solana'
@@ -37,9 +38,14 @@ import {
   type SolanaTransferSubmission
 } from '@/popup/services/solana-wallet-client'
 import {
-  getNearSendApprovalError,
-  getNearSendPrepareError
+  describeNearSendPrepareError,
+  getNearSendApprovalError
 } from '@/popup/services/near-send-validation'
+import {
+  nearAccessKeysPath,
+  readNearAccessKeyScope
+} from '@/popup/pages/near/access-keys/access-key-screen'
+import { useNavigate } from '@/popup/provider/Router'
 import {
   guardNearPublicPrepare,
   isNearPrivateSendAsset,
@@ -159,6 +165,8 @@ function NearSendBranch({
   readonly onSubmitted: (submission: NearTransferSubmission) => void
 }) {
   const [params] = useSearchParams()
+  const { t } = useTranslation()
+  const { navigate } = useNavigate()
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
   const [sendPrivately, setSendPrivately] = useState(source === 'incognito' || initialSendPrivately)
   const [draft, setDraft] = useState({
@@ -168,6 +176,7 @@ function NearSendBranch({
   const chainId = selection.chain.chain.id
   const assetId = selection.asset.asset.id
   const { scope, catalog, loading } = accountContext
+  const keyScope = readNearAccessKeyScope(scope?.walletId ?? null, scope?.accountId ?? null)
   const accounts = catalog?.accounts ?? []
   const account = scope ? selectNearSendCatalogAccount({ accounts, ...scope, chainId }) : null
   const accountStatus = account ? 'ready' : loading ? 'loading' : 'error'
@@ -243,7 +252,19 @@ function NearSendBranch({
         registrationDepositRaw: nearTokenRegistrationDepositRaw,
         matchesReview: matchesNearReview,
         reviewSender: value => value.review.summary.fields.signerId,
-        prepareError: getNearSendPrepareError,
+        prepareError: (prepareFailure, networkName) => {
+          const notice = describeNearSendPrepareError(prepareFailure, networkName)
+          if (notice.kind === 'literal') return { message: notice.message }
+          const message = t(`send.${notice.messageKey}`)
+          if (!notice.manageKeys || keyScope === null) return { message }
+          return {
+            message,
+            action: {
+              label: t('send.manageKeys'),
+              onClick: () => navigate(nearAccessKeysPath(keyScope))
+            }
+          }
+        },
         approvalError: getNearSendApprovalError,
         recipientSelection: {
           sendingAddress: account?.mainAccountId,

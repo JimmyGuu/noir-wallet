@@ -8,7 +8,10 @@ import {
 } from '@/core/transactions/transfer-maximum'
 import { formatBaseUnitAmount } from '@/lib/number-format'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
-import type { SendTransferViewState } from '@/popup/components/transaction/SendTransferView'
+import type {
+  SendTransferNotice,
+  SendTransferViewState
+} from '@/popup/components/transaction/SendTransferView'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import { useMaximumSelection } from '@/popup/hooks/useMaximumSelection'
@@ -74,7 +77,11 @@ export interface SendTransferConfig<R extends TransferReview, S extends Transfer
     amountRaw: string
   ) => boolean
   readonly reviewSender: (review: R) => string
-  readonly prepareError: (error: unknown, networkName: string, symbol: string) => string
+  readonly prepareError: (
+    error: unknown,
+    networkName: string,
+    symbol: string
+  ) => string | SendTransferNotice
   readonly approvalError: (error: unknown) => string
   readonly blockPublicPrepare?: (input: {
     readonly recipient: string
@@ -99,7 +106,7 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
     address: string
     name: string
   } | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<SendTransferNotice | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [approving, setApproving] = useState(false)
   const [review, setReview] = useState<{ recipient: string; amountRaw: string; value: R } | null>(
@@ -294,14 +301,14 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
       })
       if (!config.matchesReview(value, asset, parsedRecipient, amountRaw)) {
         await rejectPrepared(value)
-        setError(config.reviewMismatchMessage)
+        setError({ message: config.reviewMismatchMessage })
         return
       }
       pendingReview.current = value
       setReview({ recipient: parsedRecipient, amountRaw, value })
     } catch (prepareError) {
       if (value) await rejectPrepared(value)
-      setError(config.prepareError(prepareError, networkName, asset.metadata.symbol))
+      setError(asSendNotice(config.prepareError(prepareError, networkName, asset.metadata.symbol)))
     } finally {
       setPreparing(false)
     }
@@ -330,7 +337,7 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
       const current = review
       pendingReview.current = null
       setReview(null)
-      setError(config.approvalError(approvalError))
+      setError({ message: config.approvalError(approvalError) })
       void config.reject(current.value.graph.root.id).catch(() => {})
     } finally {
       setApproving(false)
@@ -394,7 +401,7 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
       : null,
     approving,
     privacy: config.privacy,
-    error: publicBlock ?? error,
+    error: publicBlock === null ? error : { message: publicBlock },
     review:
       review && reviewAmounts
         ? {
@@ -414,4 +421,8 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
     closeReview,
     approveTransfer
   }
+}
+
+function asSendNotice(value: string | SendTransferNotice): SendTransferNotice {
+  return typeof value === 'string' ? { message: value } : value
 }

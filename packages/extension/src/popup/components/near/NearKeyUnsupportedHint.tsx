@@ -1,4 +1,3 @@
-import { cn } from '@/lib/utils'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { useTranslation } from '@/i18n'
 import { useNavigate } from '@/popup/provider/Router'
@@ -21,15 +20,24 @@ export function NearKeyUnsupportedHint({
   const text = t('onboarding.nearKeyUnsupported')
   const scope = readNearAccessKeyScope(walletId ?? null, accountId ?? null)
   if (!scope) return <InlineError tone="warning" message={text} className={className} />
-  const path = nearAccessKeysPath(scope)
+  const path = nearAccessKeysPath(scope, 'add')
   return (
-    <button
-      type="button"
-      className={cn('block w-full text-left underline', className)}
-      data-near-access-keys-path={path}
-      onClick={() => navigate(path)}
-    >
-      <InlineError tone="warning" message={text} />
-    </button>
+    <InlineError
+      tone="warning"
+      className={className}
+      message={
+        <>
+          {text}{' '}
+          <button
+            type="button"
+            data-near-access-keys-path={path}
+            onClick={() => navigate(path)}
+            className="inline cursor-pointer border-0 bg-transparent p-0 text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            {t('nearAccessKey.addKey')}
+          </button>
+        </>
+      }
+    />
   )
 }

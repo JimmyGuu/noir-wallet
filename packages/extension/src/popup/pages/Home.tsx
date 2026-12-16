@@ -1034,8 +1034,8 @@ export function Home({
           {nearKeyUnsupported ? (
             <NearKeyUnsupportedHint
               className="mb-4 px-5"
-              walletId={currentWalletId}
-              accountId={currentAccountId}
+              walletId={effectiveWalletId}
+              accountId={effectiveAccountId}
             />
           ) : null}
 

@@ -9,6 +9,7 @@ import { NearAddKeyConfirmForm } from '@/popup/pages/near/access-keys/NearAddKey
 import { submitNearAccessKeySetPrimary } from '@/popup/pages/near/access-keys/access-key-client'
 import type { ParsedNearAccessKeyList } from '@/popup/pages/near/access-keys/access-key-client'
 import {
+  nearAccessKeyAddAllowed,
   nearAccessKeysScreen,
   watchNearAccessKeySecrets,
   type NearAccessKeyCardModel
@@ -188,10 +189,38 @@ test('the unsupported-key hint links to access keys', () => {
     )
   )
   assert.match(html, /Set an Ed25519 key as primary to use Shield/)
+  assert.match(html, /Add key/)
   assert.equal(html.includes('data-near-access-keys-path='), true)
-  assert.equal(html.includes('/near-access-keys?'), true)
+  assert.equal(html.includes('/near-access-keys/add?'), true)
   assert.equal(html.includes('wallet-1'), true)
   assert.equal(html.includes('account-1'), true)
+  assert.equal(html.indexOf('Shield') < html.indexOf('Add key'), true)
+
+  const missing = markup(createElement(MemoryRouter, null, createElement(NearKeyUnsupportedHint)))
+  assert.match(missing, /Set an Ed25519 key as primary to use Shield/)
+  assert.equal(missing.includes('Add key'), false)
+  assert.equal(missing.includes('data-near-access-keys-path'), false)
+})
+
+test('add is allowed only when an on-chain full-access key can sign', () => {
+  assert.equal(
+    nearAccessKeyAddAllowed([
+      { permission: 'full-access', presence: 'on-chain', actions: ['set-primary', 'revoke'] }
+    ]),
+    false
+  )
+  assert.equal(
+    nearAccessKeyAddAllowed([
+      { permission: 'full-access', presence: 'not-added', actions: ['export'] }
+    ]),
+    false
+  )
+  assert.equal(
+    nearAccessKeyAddAllowed([
+      { permission: 'full-access', presence: 'on-chain', actions: ['export'] }
+    ]),
+    true
+  )
 })
 
 test('setting a not-added key as primary polls the operation', async () => {
