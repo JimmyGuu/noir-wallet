@@ -1146,6 +1146,134 @@ test('the create page keeps the calculated 64-character NEAR address', () => {
   assert.equal(nearCalculatedImplicitAddress(['alice.near', IMPLICIT_ID.toUpperCase()]), null)
 })
 
+function nearImportAccount(accountId, alreadyImported) {
+  return {
+    accountId,
+    balanceYocto: ONE_NEAR,
+    alreadyImported,
+    balanceState: 'ready'
+  }
+}
+
+function heldImportView(overrides = {}) {
+  return nearImportPageView({
+    network: 'mainnet',
+    implicitAddress: IMPLICIT_ID,
+    implicitExists: true,
+    implicitBalanceYocto: ONE_NEAR,
+    implicitBalanceState: 'ready',
+    implicitAlreadyImported: false,
+    implicitEd25519FullAccess: true,
+    namedAccounts: [],
+    boundImplicitAccounts: [],
+    truncated: false,
+    namedLookup: 'ready',
+    matchingWalletName: null,
+    ...overrides
+  })
+}
+
+test('an added named account stays above the implicit row when the private key does not hold it', () => {
+  const view = heldImportView({
+    indexZeroKeyHeldByPrivateKey: false,
+    namedAccounts: [nearImportAccount('boblili.near', true)]
+  })
+  assert.equal(view.showCreateNamed, false)
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [{ type: 'named', accountId: 'boblili.near' }, { type: 'implicit' }]
+  )
+})
+
+test('a held index-0 key offers create-named under an added account and selects it', () => {
+  const view = heldImportView({
+    indexZeroKeyHeldByPrivateKey: true,
+    namedAccounts: [nearImportAccount('boblili.near', true)]
+  })
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [{ type: 'named', accountId: 'boblili.near' }, { type: 'create-named' }, { type: 'implicit' }]
+  )
+  assert.deepEqual(view.defaultSelection, { type: 'create-named' })
+  assert.equal(view.rows[1]?.disabled, false)
+  assert.equal(view.rows[2]?.disabled, false)
+  assert.equal(
+    view.rows.every(row => row.disabled),
+    false
+  )
+})
+
+test('a held index-0 key keeps an unimported named account selected', () => {
+  const view = heldImportView({
+    indexZeroKeyHeldByPrivateKey: true,
+    namedAccounts: [
+      nearImportAccount('boblili.near', true),
+      nearImportAccount('alice.near', false)
+    ]
+  })
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [
+      { type: 'named', accountId: 'boblili.near' },
+      { type: 'named', accountId: 'alice.near' },
+      { type: 'create-named' },
+      { type: 'implicit' }
+    ]
+  )
+  assert.deepEqual(view.defaultSelection, { type: 'named', accountId: 'alice.near' })
+})
+
+test('a held index-0 key does not offer create-named on testnet', () => {
+  const view = heldImportView({
+    network: 'testnet',
+    indexZeroKeyHeldByPrivateKey: true,
+    namedAccounts: [nearImportAccount('boblili.near', true)]
+  })
+  assert.equal(view.showCreateNamed, false)
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [{ type: 'named', accountId: 'boblili.near' }, { type: 'implicit' }]
+  )
+})
+
+test('a held index-0 key does not offer create-named when named lookup is unavailable', () => {
+  const view = heldImportView({
+    indexZeroKeyHeldByPrivateKey: true,
+    namedLookup: 'unavailable'
+  })
+  assert.equal(view.showCreateNamed, false)
+  assert.equal(
+    view.rows.some(row => row.selection.type === 'create-named'),
+    false
+  )
+})
+
+test('an omitted private-key hold keeps create-named before the implicit account', () => {
+  const view = heldImportView({})
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [{ type: 'create-named' }, { type: 'implicit' }]
+  )
+  assert.deepEqual(view.defaultSelection, { type: 'create-named' })
+})
+
+test('a matching wallet disables every row when the index-0 key is held', () => {
+  const view = heldImportView({
+    indexZeroKeyHeldByPrivateKey: true,
+    matchingWalletName: 'Savings',
+    namedAccounts: [nearImportAccount('boblili.near', true)]
+  })
+  assert.deepEqual(
+    view.rows.map(row => row.selection),
+    [{ type: 'named', accountId: 'boblili.near' }, { type: 'create-named' }, { type: 'implicit' }]
+  )
+  assert.equal(
+    view.rows.every(row => row.disabled),
+    true
+  )
+  assert.equal(view.defaultSelection, null)
+})
+
 function account(overrides = {}) {
   return {
     accountId: 'alice-example-account.near',

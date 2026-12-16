@@ -306,6 +306,7 @@ export interface NearImportPageInput {
   readonly namedLookup: 'ready' | 'unavailable'
   readonly matchingWalletName: string | null
   readonly matchingNearAccountId?: string | null
+  readonly indexZeroKeyHeldByPrivateKey?: boolean
 }
 
 export interface NearImportPageRowView {
@@ -335,22 +336,12 @@ export function nearImportPageView(input: NearImportPageInput): NearImportPageVi
   const boundImplicit = input.boundImplicitAccounts.filter(
     account => account.accountId !== input.implicitAddress
   )
+  const indexZeroKeyHeldByPrivateKey = input.indexZeroKeyHeldByPrivateKey === true
   const showCreateNamed =
     input.namedLookup !== 'unavailable' &&
-    named.length === 0 &&
-    boundImplicit.length === 0 &&
-    input.network === 'mainnet'
+    input.network === 'mainnet' &&
+    (indexZeroKeyHeldByPrivateKey || (named.length === 0 && boundImplicit.length === 0))
   const rows: NearImportPageRowView[] = []
-  if (showCreateNamed) {
-    rows.push({
-      selection: { type: 'create-named' },
-      labelKey: 'nearAccountKindNamed',
-      accountId: null,
-      balance: null,
-      disabled: false,
-      hintKey: null
-    })
-  }
   for (const account of named) {
     rows.push(importAccountRow(account, { type: 'named', accountId: account.accountId }, null))
   }
@@ -362,6 +353,16 @@ export function nearImportPageView(input: NearImportPageInput): NearImportPageVi
         'nearAccountKindImplicit'
       )
     )
+  }
+  if (showCreateNamed) {
+    rows.push({
+      selection: { type: 'create-named' },
+      labelKey: 'nearAccountKindNamed',
+      accountId: null,
+      balance: null,
+      disabled: false,
+      hintKey: null
+    })
   }
   const phraseKeyRemoved =
     !input.implicitAlreadyImported &&
@@ -534,12 +535,12 @@ export function nearImportRequestsImplicitCreation(input: {
 function defaultImportPageSelection(
   rows: readonly NearImportPageRowView[]
 ): NearImportPageSelection | null {
-  const createNamed = rows.find(row => row.selection.type === 'create-named' && !row.disabled)
-  if (createNamed) return createNamed.selection
   const named = rows.find(row => row.selection.type === 'named' && !row.disabled)
   if (named) return named.selection
   const boundImplicit = rows.find(row => row.selection.type === 'bound-implicit' && !row.disabled)
   if (boundImplicit) return boundImplicit.selection
+  const createNamed = rows.find(row => row.selection.type === 'create-named' && !row.disabled)
+  if (createNamed) return createNamed.selection
   const implicit = rows.find(row => row.selection.type === 'implicit' && !row.disabled)
   return implicit?.selection ?? null
 }

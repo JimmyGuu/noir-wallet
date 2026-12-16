@@ -29,6 +29,7 @@ export interface NearImportAccountPageData {
   readonly existingAccount: NearImportExistingAccount | null
   readonly matchingWallet: MatchingSoftwareWallet | null
   readonly matchingNearAccountId: string | null
+  readonly indexZeroKeyHeldByPrivateKey: boolean
 }
 
 export async function requestNearImportAccountDiscover(input: {
@@ -137,6 +138,12 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
   if (result.implicitBalanceYocto !== null && !isYocto(result.implicitBalanceYocto)) return null
   if (typeof result.implicitAlreadyImported !== 'boolean') return null
   if (
+    result.indexZeroKeyHeldByPrivateKey !== undefined &&
+    typeof result.indexZeroKeyHeldByPrivateKey !== 'boolean'
+  ) {
+    return null
+  }
+  if (
     result.implicitMlDsaFullAccess !== null &&
     typeof result.implicitMlDsaFullAccess !== 'boolean'
   ) {
@@ -182,7 +189,8 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
     boundImplicitAccounts,
     existingAccount,
     matchingWallet,
-    matchingNearAccountId
+    matchingNearAccountId,
+    indexZeroKeyHeldByPrivateKey: result.indexZeroKeyHeldByPrivateKey === true
   }
 }
 

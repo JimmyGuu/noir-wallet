@@ -7,14 +7,17 @@ import {
 import { NEAR_NETWORKS } from '@/config/networks'
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import {
+  implicitAddressHeldByNearEd25519PrivateKey,
   indexImportedNearAccounts,
   liveNearAccountsFromSnapshot,
   listedNearAccountForWallet,
   preferredImportedNearAccount,
   type ImportedNearAccountIndex,
-  type ImportedNearAccountOwner
+  type ImportedNearAccountOwner,
+  type NearEd25519PrivateKeyHoldInput
 } from '@/core/chains/near/imported-near-account'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
+import type { StorageV2Snapshot } from '@/ports/repositories'
 import {
   NEAR_SHORT_ACCOUNT_INDEX,
   readNearDerivedPublicAccount
@@ -76,6 +79,7 @@ export type NearImportAccountDiscovery =
       readonly existingAccount: ImportedNearAccountOwner | null
       readonly matchingWallet: MatchingSoftwareWallet | null
       readonly matchingNearAccountId: string | null
+      readonly indexZeroKeyHeldByPrivateKey: boolean
     }
   | { readonly status: 'unavailable' }
 
@@ -210,10 +214,11 @@ async function assembleNearImportAccountDiscovery(input: {
   readonly network: 'mainnet' | 'testnet'
   readonly ed25519: { readonly publicKey: string; readonly implicitAddress: string }
   readonly mlDsaPublicKey: string | null
-  readonly imported: ImportedNearAccountIndex
+  readonly imported: LoadedImportedNearAccounts
   readonly rpc: NearReadRpc
   readonly matchingWallet?: MatchingSoftwareWallet | null
 }): Promise<NearImportAccountDiscovery> {
+  const imported = input.imported.index
   const mlDsaFullAccess = new Set<string>()
   const discovered = await discoverNearAccountCandidates({
     network: input.network,
@@ -221,7 +226,7 @@ async function assembleNearImportAccountDiscovery(input: {
       ? [input.ed25519.publicKey, input.mlDsaPublicKey]
       : [input.ed25519.publicKey],
     flow: 'mnemonic',
-    importedAccountIds: new Set(input.imported.owners.keys()),
+    importedAccountIds: new Set(imported.owners.keys()),
     rpc: recordMlDsaFullAccess(input.rpc, input.mlDsaPublicKey, mlDsaFullAccess)
   })
   const namedAccounts = importAccountsFromCandidates(
@@ -246,7 +251,7 @@ async function assembleNearImportAccountDiscovery(input: {
     implicitAddress: input.ed25519.implicitAddress,
     implicitExists: implicit.status === 'ready',
     implicitBalanceYocto: implicit.status === 'unknown' ? null : implicit.balanceYocto,
-    implicitAlreadyImported: input.imported.owners.has(input.ed25519.implicitAddress),
+    implicitAlreadyImported: imported.owners.has(input.ed25519.implicitAddress),
     implicitMlDsaFullAccess,
     implicitEd25519FullAccess,
     truncated: discovered.truncated,
@@ -259,7 +264,7 @@ async function assembleNearImportAccountDiscovery(input: {
         ...boundImplicitAccounts.map(account => account.accountId)
       ],
       implicitAddress: input.ed25519.implicitAddress,
-      owners: input.imported.owners
+      owners: imported.owners
     }),
     matchingWallet: input.matchingWallet ?? null,
     matchingNearAccountId: input.matchingWallet
@@ -268,9 +273,13 @@ async function assembleNearImportAccountDiscovery(input: {
           namedAccountIds: namedAccounts.map(account => account.accountId),
           boundImplicitAccountIds: boundImplicitAccounts.map(account => account.accountId),
           implicitAddress: input.ed25519.implicitAddress,
-          owners: input.imported.owners
+          owners: imported.owners
         })
-      : null
+      : null,
+    indexZeroKeyHeldByPrivateKey: implicitAddressHeldByNearEd25519PrivateKey(
+      input.ed25519.implicitAddress,
+      input.imported.privateKeyHold
+    )
   }
 }
 
@@ -656,11 +665,19 @@ function readYocto(value: string | null): string | null {
   }
 }
 
+interface LoadedImportedNearAccounts {
+  readonly index: ImportedNearAccountIndex
+  readonly privateKeyHold: NearEd25519PrivateKeyHoldInput
+}
+
 async function loadImportedNearAccounts(
   network: 'mainnet' | 'testnet',
   exclude: { readonly walletId: string; readonly accountId: string } | null
-): Promise<ImportedNearAccountIndex> {
-  const empty = indexImportedNearAccounts({ liveAccounts: [], pins: [], exclude })
+): Promise<LoadedImportedNearAccounts> {
+  const empty: LoadedImportedNearAccounts = {
+    index: indexImportedNearAccounts({ liveAccounts: [], pins: [], exclude }),
+    privateKeyHold: { keyDomains: [], chainAccounts: [], addresses: [], pins: [] }
+  }
   const store = createExtensionNearIdentityPinStore()
   let pins: readonly NearIdentityPinRecord[] = []
   if (network === 'mainnet') {
@@ -682,6 +699,7 @@ async function loadImportedNearAccounts(
     pins,
     exclude
   })
+  const privateKeyHold = nearPrivateKeyHold(snapshot, pins)
   if (network === 'mainnet') {
     await Promise.all(
       index.orphanPins.map(pin =>
@@ -691,7 +709,47 @@ async function loadImportedNearAccounts(
       )
     )
   }
-  return index
+  return { index, privateKeyHold }
+}
+
+function nearPrivateKeyHold(
+  snapshot: StorageV2Snapshot,
+  pins: readonly NearIdentityPinRecord[]
+): NearEd25519PrivateKeyHoldInput {
+  return {
+    keyDomains: snapshot.keyDomains.map(domain => ({
+      id: domain.id,
+      source: nearPrivateKeyHoldSource(domain.source)
+    })),
+    chainAccounts: snapshot.chainAccounts.map(account => ({
+      id: account.id,
+      scope: {
+        keyDomainId: account.scope.keyDomainId,
+        accountId: account.scope.accountId
+      }
+    })),
+    addresses: snapshot.addresses.map(address => ({
+      chainAccountId: address.chainAccountId,
+      scheme: address.scheme,
+      value: address.value
+    })),
+    pins: pins.map(pin => ({
+      walletId: pin.walletId,
+      accountId: pin.accountId,
+      implicitAddress: pin.implicitAddress
+    }))
+  }
+}
+
+function nearPrivateKeyHoldSource(
+  source: StorageV2Snapshot['keyDomains'][number]['source']
+): NearEd25519PrivateKeyHoldInput['keyDomains'][number]['source'] {
+  if (source.kind !== 'private-key') return { kind: source.kind }
+  return {
+    kind: source.kind,
+    chainFamily: source.chainFamily,
+    ...(source.nearKeyType === undefined ? {} : { nearKeyType: source.nearKeyType })
+  }
 }
 
 function isWordCount(value: unknown): value is 12 | 24 {

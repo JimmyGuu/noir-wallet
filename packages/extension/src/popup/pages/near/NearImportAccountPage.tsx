@@ -175,7 +175,7 @@ export function NearImportAccountPage({
     }
     const applyDiscovery = async (discovered: NearImportAccountPageData, showChooser = false) => {
       if (cancelled || left.current) return
-      const view = pageView(discovered)
+      const view = pageView(discovered, choice)
       if (discovered.matchingWallet) {
         setData(discovered)
         setFailed(false)
@@ -337,7 +337,7 @@ export function NearImportAccountPage({
 
   useEffect(() => {
     if (!ready || !data || seededName.current || form.phase !== 'idle') return
-    if (!pageView(data).showCreateNamed) return
+    if (!pageView(data, choice).showCreateNamed) return
     seededName.current = true
     if (form.namePrefix.length === 0) {
       dispatch({ type: 'prefix', namePrefix: suggestNearAccountName(randomNearAccountNameBytes) })
@@ -379,7 +379,7 @@ export function NearImportAccountPage({
     }
   }, [choice, deferred, form.namePrefix, form.phase, ready, selection])
 
-  const view = data ? pageView(data) : null
+  const view = data ? pageView(data, choice) : null
   const selectedRow =
     view && selection
       ? (view.rows.find(row => sameSelection(row.selection, selection)) ?? null)
@@ -653,7 +653,7 @@ export function NearImportAccountPage({
           ed25519FullAccess: fresh.implicitEd25519FullAccess === true
         })
       ) {
-        const next = pageView(fresh)
+        const next = pageView(fresh, choice)
         setData(fresh)
         setSelection(current =>
           current && next.rows.some(row => !row.disabled && sameSelection(row.selection, current))
@@ -1008,7 +1008,10 @@ function NearImportAccountSkeleton() {
   )
 }
 
-function pageView(data: NearImportAccountPageData) {
+function pageView(
+  data: NearImportAccountPageData,
+  choice: NearEnableEntry | NearAddAccountEntry | 'invalid' | null | undefined
+) {
   return nearImportPageView({
     network: data.network,
     implicitAddress: data.implicitAddress,
@@ -1032,7 +1035,8 @@ function pageView(data: NearImportAccountPageData) {
       balanceState: account.balanceYocto === null ? 'error' : 'ready'
     })),
     matchingWalletName: data.matchingWallet?.walletName ?? null,
-    matchingNearAccountId: data.matchingNearAccountId
+    matchingNearAccountId: data.matchingNearAccountId,
+    ...(!choice ? { indexZeroKeyHeldByPrivateKey: data.indexZeroKeyHeldByPrivateKey } : {})
   })
 }
 

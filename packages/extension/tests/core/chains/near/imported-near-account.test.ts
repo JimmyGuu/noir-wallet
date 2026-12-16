@@ -7,15 +7,19 @@ import {
   createNearIdentityPinStore
 } from '../../../../src/background/near/near-identity-pin.ts'
 import {
+  implicitAddressHeldByNearEd25519PrivateKey,
   indexImportedNearAccounts,
   listedNearAccountForWallet,
   preferredImportedNearAccount
 } from '../../../../src/core/chains/near/imported-near-account.ts'
 
 const IMPLICIT = 'e'.repeat(64)
+const OTHER_IMPLICIT = 'a'.repeat(64)
 const NAMED = 'jimmygu.near'
 const WALLET = 'wallet:mnemonic:1'
 const ACCOUNT = 'account-1'
+const DOMAIN = 'wallet:private-key:1'
+const CHAIN_ACCOUNT = 'chain-account-1'
 
 function memoryStore() {
   const memory = new Map<string, unknown>()
@@ -175,5 +179,136 @@ describe('imported NEAR accounts', () => {
       implicitAddress: IMPLICIT
     })
     assert.deepEqual(named.accountIds, [NAMED, IMPLICIT])
+  })
+})
+
+describe('NEAR ed25519 private-key hold', () => {
+  const domain = (source: { kind: string; chainFamily?: string; nearKeyType?: string }) => ({
+    id: DOMAIN,
+    source
+  })
+  const chainAccount = {
+    id: CHAIN_ACCOUNT,
+    scope: { keyDomainId: DOMAIN, accountId: ACCOUNT }
+  }
+  const nearAddress = (value: string) => ({
+    chainAccountId: CHAIN_ACCOUNT,
+    scheme: 'near',
+    value
+  })
+  const pin = (implicitAddress: string | null) => ({
+    walletId: DOMAIN,
+    accountId: ACCOUNT,
+    implicitAddress
+  })
+
+  it('matches a NEAR private key whose near address is the implicit address', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(IMPLICIT)],
+        pins: []
+      }),
+      true
+    )
+  })
+
+  it('matches a named near address when the pin implicit address is the same key', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(NAMED)],
+        pins: [pin(IMPLICIT)]
+      }),
+      true
+    )
+  })
+
+  it('matches an explicit ed25519 near private key', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near', nearKeyType: 'ed25519' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(IMPLICIT)],
+        pins: []
+      }),
+      true
+    )
+  })
+
+  it('does not match the same implicit address on a software wallet', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'software' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(IMPLICIT)],
+        pins: [pin(IMPLICIT)]
+      }),
+      false
+    )
+  })
+
+  it('does not match the same implicit address on a hardware wallet', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'hardware' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(IMPLICIT)],
+        pins: [pin(IMPLICIT)]
+      }),
+      false
+    )
+  })
+
+  it('does not match an ML-DSA NEAR private key', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [
+          domain({ kind: 'private-key', chainFamily: 'near', nearKeyType: 'ml-dsa-65' })
+        ],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(IMPLICIT)],
+        pins: [pin(IMPLICIT)]
+      }),
+      false
+    )
+  })
+
+  it('does not match a NEAR ed25519 private key for a different implicit address', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(OTHER_IMPLICIT)],
+        pins: [pin(OTHER_IMPLICIT)]
+      }),
+      false
+    )
+  })
+
+  it('does not match an added named account whose key is not this implicit address', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near' })],
+        chainAccounts: [chainAccount],
+        addresses: [nearAddress(NAMED)],
+        pins: [pin(OTHER_IMPLICIT)]
+      }),
+      false
+    )
+  })
+
+  it('does not match an orphan pin with no chain account on the domain', () => {
+    assert.equal(
+      implicitAddressHeldByNearEd25519PrivateKey(IMPLICIT, {
+        keyDomains: [domain({ kind: 'private-key', chainFamily: 'near' })],
+        chainAccounts: [],
+        addresses: [],
+        pins: [pin(IMPLICIT)]
+      }),
+      false
+    )
   })
 })
