@@ -32,6 +32,8 @@ export interface MyAccountRecipientGroupOptions {
   readonly wallets?: readonly WalletItem[]
   readonly includeUnavailableAccounts?: boolean
   readonly includeCurrentAccount?: boolean
+  /** `${walletId}:${accountId}` accounts whose Incognito setup is complete. */
+  readonly incognitoReadyAccountKeys?: ReadonlySet<string>
 }
 
 export function getMyAccountRecipientUnavailableReason(
@@ -77,6 +79,7 @@ export function buildMyAccountRecipientGroups(
   const groups: MyAccountRecipientGroup[] = []
 
   for (const account of catalog.accounts) {
+    const accountKey = recipientAccountKey(account.walletId, account.accountId)
     const network = account.networks.find(candidate => candidate.chain.id === chainId)
     if (!network && !options.includeUnavailableAccounts) continue
 
@@ -110,7 +113,8 @@ export function buildMyAccountRecipientGroups(
       showsExecutionAccounts && network
         ? [
             ...receiveAddresses.map(address => ({ ...address, executionMode: 'main' as const })),
-            ...(network.privateExecutionAddress
+            ...(network.privateExecutionAddress &&
+            options.incognitoReadyAccountKeys?.has(accountKey)
               ? [
                   {
                     value: network.privateExecutionAddress,
@@ -133,7 +137,7 @@ export function buildMyAccountRecipientGroups(
 
     groups.push(
       Object.freeze({
-        key: recipientAccountKey(account.walletId, account.accountId),
+        key: accountKey,
         walletId: account.walletId,
         accountId: account.accountId,
         active: account.active,

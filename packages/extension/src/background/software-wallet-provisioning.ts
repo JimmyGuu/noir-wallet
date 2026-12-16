@@ -8,6 +8,7 @@ import { generateCanonicalMnemonic } from '@/infrastructure/keyring/multichain/c
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
 import { credentialLifecycle } from './credential-lifecycle'
 import { credentialSession } from './credential-session'
+import { restoreAccountIncognitoSetup } from './incognito-setup-retention'
 import { syncScheduler } from './sync-scheduler'
 import { normalizeAccountName } from '@/core/wallet/account-name'
 import {
@@ -366,6 +367,17 @@ async function lockProvisioningSession(): Promise<void> {
   await Promise.allSettled([backgroundZcashWalletRuntime.lock(), credentialSession.lock()])
 }
 
+async function restoreImportedIncognitoAccount(walletId: string): Promise<void> {
+  const wallet = useWalletStore.getState().getWallet(walletId)
+  const account = wallet?.accounts.find(item => item.derivationIndex === 0) ?? wallet?.accounts[0]
+  if (!account) return
+  await restoreAccountIncognitoSetup({
+    network: DEFAULT_NETWORK,
+    keyDomainId: walletId,
+    accountId: account.id
+  })
+}
+
 export async function generateAddWalletMnemonic(wordCount: MnemonicWordCount): Promise<string> {
   const password = await requireProvisioningPassword()
   return generateCanonicalMnemonic(wordCount, password, new BackgroundMultichainTransport())
@@ -421,6 +433,9 @@ export async function provisionPrimarySoftwareWallet(
       !(await credentialSession.bindZcashCredential(currentWalletId))
     ) {
       throw new Error('Unable to bind the Zcash credential session')
+    }
+    if (input.mode === 'import' && typeof reimportedAccountId !== 'string') {
+      await restoreImportedIncognitoAccount(currentWalletId)
     }
     const nearCreateRoute = await finishSoftwareWalletNearAccount({
       mode: input.mode,
@@ -512,6 +527,9 @@ export async function addSoftwareWallet(
       !(await credentialSession.bindZcashCredential(currentWalletId))
     ) {
       throw new Error('Unable to bind the Zcash credential session')
+    }
+    if (input.mode === 'import' && reimportedAccountId === undefined) {
+      await restoreImportedIncognitoAccount(walletId)
     }
     const nearCreateRoute = await finishSoftwareWalletNearAccount({
       mode: input.mode,

@@ -7855,6 +7855,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           value={sourceMode}
           onSelect={handleSourceModeChange}
           privateAvailable={Boolean(privateWalletOwnedSource)}
+          privateSetupCompleted={walletActionMode.privateSetupCompleted}
           mainAddress={walletSourceQuoteTarget?.address}
           privateAddress={sourcePrivateExecutionAddress}
           mainBalance={mainWalletSpendableBalance}

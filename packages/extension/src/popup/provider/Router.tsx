@@ -96,8 +96,15 @@ export function useNavigate() {
   )
 
   return useMemo(
-    () => ({ navigate: navigateTo, goBack, goBackIfPrevious, goBackSteps, replace }),
-    [goBack, goBackIfPrevious, goBackSteps, navigateTo, replace]
+    () => ({
+      navigate: navigateTo,
+      goBack,
+      goBackIfPrevious,
+      goBackSteps,
+      replace,
+      getPreviousPath: getPreviousPath ?? (() => undefined)
+    }),
+    [getPreviousPath, goBack, goBackIfPrevious, goBackSteps, navigateTo, replace]
   )
 }
 

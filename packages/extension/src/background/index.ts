@@ -480,6 +480,10 @@ import {
   dappExecutionModeRequestGate,
   readAccountIncognitoSetup
 } from './dapp-execution-mode'
+import {
+  rememberAccountIncognitoSetup,
+  restoreAccountIncognitoSetup
+} from './incognito-setup-retention'
 import { createSolanaWalletRuntimeError } from '@/core/chains/solana'
 import { mapSolanaWalletRuntimeError } from './solana-wallet-runtime-error'
 import { createBackgroundSolanaTransferController } from './solana-transfer'
@@ -5637,6 +5641,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           throw new Error('Unlock the wallet to manage Incognito addresses.')
         }
         if (!complete) {
+          if (await dappExecutionModeCoordinator.readPrivateSetup(scope)) {
+            await rememberAccountIncognitoSetup(scope)
+          }
           return readAccountIncognitoSetup(
             scope,
             resolveEvmNetworkCatalog(DEFAULT_NETWORK, getActiveChainEndpointSettings())
@@ -5657,6 +5664,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           throw new Error('Unlock the wallet to manage Incognito addresses.')
         }
         await dappExecutionModeCoordinator.completePrivateSetup(scope)
+        await rememberAccountIncognitoSetup(scope)
         return true
       })
       .then(setupCompleted => sendResponse({ success: true, setupCompleted }))
@@ -5673,7 +5681,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .runActiveOperation(async () => {
         await rehydrateWalletStore()
         const scope = await requireActiveDAppExecutionModeScope()
-        return dappExecutionModeTransitionCoordinator.set(
+        const state = await dappExecutionModeTransitionCoordinator.set(
           scope,
           message.mode as DAppExecutionMode,
           {
@@ -5683,6 +5691,10 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
               : {})
           }
         )
+        if (message.confirmPrivateSetup === true && state.privateSetupCompleted) {
+          await rememberAccountIncognitoSetup(scope)
+        }
+        return state
       })
       .then(state => sendResponse({ success: true, state }))
       .catch(error => {
@@ -8033,6 +8045,11 @@ async function handleAddWalletAccount(
       }
     })()
     await synchronizeCurrentSoftwareWalletNetworkMetadata()
+    await restoreAccountIncognitoSetup({
+      network: DEFAULT_NETWORK,
+      keyDomainId: walletId,
+      accountId
+    })
     syncScheduler.onRequestSync()
     return { accountId, credentialStatus: credentials.status, nearNamedAccount: false }
   } finally {
@@ -8185,6 +8202,11 @@ async function handleImportPrivateKeyWallet(input: {
 }) {
   return withSyncPriority(async () => {
     const result = await importPrivateKeyWallet(input)
+    await restoreAccountIncognitoSetup({
+      network: DEFAULT_NETWORK,
+      keyDomainId: result.keyDomainId,
+      accountId: result.accountId
+    })
     await synchronizeNativeActiveAccount(result.keyDomainId, result.accountId)
     return result
   })

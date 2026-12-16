@@ -9,7 +9,9 @@ import {
   accountNetworksClient,
   type AccountNetworksCatalogView
 } from '@/popup/services/account-networks-client'
+import type { DAppExecutionModeScope } from '@/core/dapp/dapp-execution-mode'
 import { useAddressBookStore } from '@/store/address-book-store'
+import { incognitoSetupScopeKey, useIncognitoSetupStore } from '@/store/incognito-setup-store'
 import { useWalletStore } from '@/store/wallet-store'
 import { useZcashReceivingWallets } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSettingsStore } from '@/store/settings-store'
@@ -39,6 +41,7 @@ import {
 } from '@/popup/services/recipient-selector-model'
 
 const EMPTY_ADDRESSES: readonly string[] = Object.freeze([])
+const EMPTY_INCOGNITO_SCOPES: readonly DAppExecutionModeScope[] = Object.freeze([])
 function addressSchemeLabel(scheme: string): string | null {
   const labels: Readonly<Record<string, string>> = Object.freeze({
     'bitcoin-p2pkh': 'Legacy',
@@ -95,6 +98,7 @@ export function RecipientSelector({
 }) {
   const contacts = useAddressBookStore(state => state.contacts)
   const zcashFundingLabels = useZcashFundingLabels()
+  const currentNetwork = useWalletStore(state => state.currentNetwork)
   const wallets = useWalletStore(state => state.wallets)
   const importedAccountPreferences = useSettingsStore(state => state.importedAccountPreferences)
   const accountDisplayNames = useWalletStore(state => state.accountDisplayNames)
@@ -161,12 +165,48 @@ export function RecipientSelector({
   }, [chainId])
 
   const receivingWallets = useZcashReceivingWallets(DEFAULT_NETWORK)
+  const setupEntries = useIncognitoSetupStore(state => state.entries)
+  const incognitoScopes = useMemo(() => {
+    if (!catalog) return EMPTY_INCOGNITO_SCOPES
+    const scopes: DAppExecutionModeScope[] = []
+    for (const account of catalog.accounts) {
+      const network = account.networks.find(candidate => candidate.chain.id === chainId)
+      if (
+        !network?.privateExecutionAddress ||
+        (network.chain.family !== 'evm' && network.chain.family !== 'near')
+      ) {
+        continue
+      }
+      scopes.push({
+        network: currentNetwork,
+        keyDomainId: account.walletId,
+        accountId: account.accountId
+      })
+    }
+    return scopes
+  }, [catalog, chainId, currentNetwork])
+  useEffect(() => {
+    const unsubscribe = incognitoScopes.map(scope => useIncognitoSetupStore.getState().watch(scope))
+    return () => {
+      for (const stop of unsubscribe) stop()
+    }
+  }, [incognitoScopes])
+  const incognitoReadyAccountKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const scope of incognitoScopes) {
+      if (setupEntries.get(incognitoSetupScopeKey(scope)) === 'complete') {
+        keys.add(`${scope.keyDomainId}:${scope.accountId}`)
+      }
+    }
+    return keys
+  }, [incognitoScopes, setupEntries])
   const accountGroups = useMemo(
     () =>
       buildMyAccountRecipientGroups(catalog, chainId, excludeAddresses, {
         wallets: receivingWallets,
         includeUnavailableAccounts,
-        includeCurrentAccount
+        includeCurrentAccount,
+        incognitoReadyAccountKeys
       }),
     [
       catalog,
@@ -174,7 +214,8 @@ export function RecipientSelector({
       receivingWallets,
       excludeAddresses,
       includeUnavailableAccounts,
-      includeCurrentAccount
+      includeCurrentAccount,
+      incognitoReadyAccountKeys
     ]
   )
   const savedRecipients = useMemo(

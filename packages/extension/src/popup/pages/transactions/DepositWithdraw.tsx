@@ -36,6 +36,7 @@ import { useSwapPreferences } from '@/store/swap-store'
 import { SwapSettingsButton } from '@/popup/components/swap/SwapSettings'
 import { useNavigate } from '@/popup/provider/Router'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import { useIncognitoSetup } from '@/popup/hooks/useIncognitoSetup'
 import { useWalletAssets } from '@/popup/hooks/useWalletAssets'
 import { useZcashBalance, useZcashFundingOptions } from '@/popup/hooks/usePortfolioSnapshot'
 import { useBalanceTransferEstimate } from '@/popup/hooks/useBalanceTransferEstimate'
@@ -680,7 +681,7 @@ function DepositWithdrawForm({
     receiveEntry ||
     (entry === 'shield' &&
       (params.get('provider') === null || params.get('provider') === 'near-confidential'))
-  const { goBack, navigate } = useNavigate()
+  const { getPreviousPath, goBack, goBackSteps, navigate } = useNavigate()
   const currentWalletId = useWalletStore(state => state.currentWalletId)
   const currentAccountId = useWalletStore(state => state.currentAccountId)
   const wallets = useWalletStore(state => state.wallets)
@@ -697,6 +698,13 @@ function DepositWithdrawForm({
     currentAccountId,
     nativeAccount: activeAccount
   })
+  const incognitoSetup = useIncognitoSetup(
+    currentNetwork,
+    effective?.walletId ?? null,
+    effective?.accountId ?? null,
+    Boolean(effective)
+  )
+  const incognitoAccountReady = incognitoSetup.status === 'complete'
   const scopeKey = `${currentNetwork}:${effective?.walletId ?? ''}:${effective?.accountId ?? ''}:${endpointRuntimeKey}`
   const preferenceKey =
     shieldEntry && !receiveEntry && !fixedDirection && effective
@@ -2808,7 +2816,18 @@ function DepositWithdrawForm({
     if (await prepareShield(next, true)) updateFeeRefresh(null)
   }
 
-  const exitForm = fixedShield?.onBack ?? goBack
+  const exitForm = () => {
+    if (fixedShield?.onBack) {
+      fixedShield.onBack()
+      return
+    }
+    // Done replaces the review with a fresh form and leaves the submitted form
+    // underneath. Stepping back once restores that draft, which only changes
+    // Cluster/Directly. Skip it so back leaves the transfer flow.
+    const previousPathname = getPreviousPath()?.split(/[?#]/)[0]
+    if (previousPathname === location.pathname) goBackSteps(2)
+    else goBack()
+  }
   const openShieldReview = () => {
     void prepareShield()
   }
@@ -3182,7 +3201,7 @@ function DepositWithdrawForm({
     const pathname = fixedDirection ? `/${fixedDirection}` : location.pathname
     return (
       <div className="page-container" data-wallet-mode="shield">
-        <PageHeader title={actionLabel} showBack onBack={fixedShield?.onBack ?? goBack} />
+        <PageHeader title={actionLabel} showBack onBack={exitForm} />
         <ShieldHardwareTabNotice path={`${pathname}?${nextParams}`} />
       </div>
     )
@@ -3765,7 +3784,10 @@ function DepositWithdrawForm({
           </DialogHeader>
           <div aria-label={`${pickerAccountName} balances`} className="space-y-2 pb-2">
             {(['public', 'private'] as const)
-              .filter(domain => domain !== oppositeDomain)
+              .filter(
+                domain =>
+                  domain !== oppositeDomain && (domain !== 'private' || incognitoAccountReady)
+              )
               .map(domain => {
                 const address =
                   domain === 'private'

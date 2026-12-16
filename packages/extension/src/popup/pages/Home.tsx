@@ -776,7 +776,9 @@ export function Home({
     !hardwareWallet && supportsEvmDAppExecutionMode
       ? {
           busy: !modeActionsReady || dappExecutionMode.updating || modeSwitchPending,
-          incognitoAvailable: dappExecutionMode.state?.privateAvailable === true,
+          incognitoAvailable:
+            dappExecutionMode.state?.privateAvailable === true &&
+            dappExecutionMode.state.privateSetupCompleted === true,
           onChange: handleDAppExecutionModeChange
         }
       : undefined

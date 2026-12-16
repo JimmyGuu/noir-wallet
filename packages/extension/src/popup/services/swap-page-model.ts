@@ -98,7 +98,7 @@ export function resolveSwapResultReturnPaths(input: {
       from,
       to,
       intent: input.privateTransfer ? 'withdraw' : 'deposit',
-      mode: from
+      mode: 'private'
     })}`
   } else if (input.privateTransfer) {
     resultReturnPath = sendPath('private')

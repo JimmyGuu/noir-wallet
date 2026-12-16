@@ -66,10 +66,12 @@ export function DAppAddressModeSelector({
             <Icon icon="lucide:eye" aria-hidden="true" />
             Public
           </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="private" disabled={!control.incognitoAvailable}>
-            <Icon icon="noir:private-assets" className="text-private" aria-hidden="true" />
-            Incognito
-          </DropdownMenuRadioItem>
+          {control.incognitoAvailable && (
+            <DropdownMenuRadioItem value="private">
+              <Icon icon="noir:private-assets" className="text-private" aria-hidden="true" />
+              Incognito
+            </DropdownMenuRadioItem>
+          )}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

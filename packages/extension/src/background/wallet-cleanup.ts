@@ -88,6 +88,7 @@ import { BalanceStore } from '@/store/balance/background'
 import { SWAP_TOKEN_CATALOG_CACHE_STORAGE_KEY } from '@/infrastructure/persistence/swap-token-catalog-storage'
 import { ActivityHistoryCache } from './activity-history-cache'
 import { dappExecutionModeCoordinator } from './dapp-execution-mode'
+import { clearIncognitoSetupRetention } from './incognito-setup-retention'
 import type { WalletBackupVerification } from '@/core/wallet/secret-phrase-backup'
 import { isNativeV2CredentialKeyDomain } from '@/core/wallet/native-hardware-identity'
 import type { StorageV2Snapshot } from '@/ports/repositories'
@@ -808,6 +809,7 @@ export class WalletCleanupCoordinator {
             )
           ),
           dappExecutionModeCoordinator.clear(),
+          clearIncognitoSetupRetention(),
           clearAllSwapApprovalContinuations(),
           new ChromeConfidentialFundingStore().clearAllWalletData(),
           new ChromeEvmDAppPrivateTransferStore().clearAll(),

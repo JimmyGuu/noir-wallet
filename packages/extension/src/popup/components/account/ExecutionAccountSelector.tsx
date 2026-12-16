@@ -213,6 +213,7 @@ export function ExecutionAccountSelectorDialog({
   value,
   onSelect,
   privateAvailable,
+  privateSetupCompleted,
   mainAddress,
   privateAddress,
   mainBalance,
@@ -226,6 +227,7 @@ export function ExecutionAccountSelectorDialog({
   readonly value: DAppExecutionMode | 'custom'
   readonly onSelect: (mode: DAppExecutionMode) => void
   readonly privateAvailable: boolean
+  readonly privateSetupCompleted: boolean
   readonly mainAddress?: string
   readonly privateAddress?: string
   readonly mainBalance?: string
@@ -236,7 +238,9 @@ export function ExecutionAccountSelectorDialog({
 }) {
   const options: readonly ExecutionAccountOption[] = [
     { mode: 'main', address: mainAddress, balance: mainBalance },
-    { mode: 'private', address: privateAddress, balance: privateBalance }
+    ...(privateSetupCompleted
+      ? [{ mode: 'private' as const, address: privateAddress, balance: privateBalance }]
+      : [])
   ]
 
   return (
