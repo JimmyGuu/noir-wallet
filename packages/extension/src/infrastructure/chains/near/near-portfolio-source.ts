@@ -331,12 +331,23 @@ export async function readNearPortfolioSource(
       holdings.push(tokenCandidate(chainId, plan.contractId, metadata, true))
     }
     const inventoryPresent = input.tokenInventory !== undefined
+    // A null indexed amount is not a holding. Registered tokens with that row still
+    // need one ft_balance_of. Tokens a successful index omitted stay at zero.
+    const nullAmountContracts = new Set(
+      inventoryPresent
+        ? inventories.flatMap(row =>
+            row.amountRaw === null && isNearPortfolioContractId(row.contractId)
+              ? [row.contractId]
+              : []
+          )
+        : []
+    )
     const selected = selectNearPortfolioTokens({
       userEnabled,
       holdings,
       bundled: inventoryPresent ? [] : bundled,
       registered: inventoryPresent
-        ? []
+        ? registered.filter(token => nullAmountContracts.has(token.contractId))
         : registered.filter(token => input.assets.inspect(token.assetId)?.source !== 'bundled')
     })
     const trustedTokens: readonly NearFungibleTokenDefinition[] = selected.map(token =>

@@ -151,6 +151,7 @@ test('prefers the current BSC representation when a deprecated row shares its co
 
 test('lists searchable NEAR catalog tokens and enables only bundled, held, or chosen rows', () => {
   const usdtId = 'near:mainnet/nep141:usdt.tether-token.near'
+  const omftUsdtId = 'near:mainnet/nep141:usdt.omft.near'
   const wrappedId = 'near:mainnet/nep141:wrap.near'
   const nearCatalog = (assetId, reference, symbol) => ({
     protocolAssetId: `nep141:${reference}`,
@@ -171,7 +172,7 @@ test('lists searchable NEAR catalog tokens and enables only bundled, held, or ch
       nearCatalog(usdtId, 'usdt.tether-token.near', 'USDT'),
       nearCatalog(wrappedId, 'wrap.near', 'wNEAR'),
       nearCatalog('near:mainnet/slip44:397', '397', 'NEAR'),
-      nearCatalog('near:mainnet/nep141:usdt.omft.near', 'usdt.omft.near', 'USDT')
+      nearCatalog(omftUsdtId, 'usdt.omft.near', 'USDT')
     ],
     protocolAssetIds: new Set([usdtId, wrappedId]),
     enabledAssetIds: new Set([usdtId]),
@@ -193,9 +194,14 @@ test('lists searchable NEAR catalog tokens and enables only bundled, held, or ch
     source: 'intents'
   })
   expect(rows.some(row => row.assetId.endsWith('/slip44:397'))).toBe(false)
-  expect(rows.some(row => row.reference.includes('.omft.'))).toBe(false)
+  expect(rows.find(row => row.assetId === omftUsdtId)).toMatchObject({
+    reference: 'usdt.omft.near',
+    registered: false,
+    source: 'intents'
+  })
   expect(filterManagedTokenRows(rows, 'near:mainnet', 'usdt').map(row => row.assetId)).toEqual([
-    usdtId
+    usdtId,
+    omftUsdtId
   ])
   const idle = buildManagedTokenRows({
     networks: [],
