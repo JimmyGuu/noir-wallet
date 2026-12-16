@@ -6,7 +6,10 @@ import {
   OneClickAuthorizationRequired,
   OneClickStatusClient
 } from '../../../src/background/one-click-status-client.ts'
-import { ConfidentialFundingApiError } from '../../../src/services/confidential/confidential-funding-api.ts'
+import {
+  ConfidentialFundingApiError,
+  parseConfidentialOneClickStatus
+} from '../../../src/services/confidential/confidential-funding-api.ts'
 import { serializeConfidentialFundingPlan } from '../../../src/background/confidential-funding-store.ts'
 import {
   createConfidentialFundingGraph,
@@ -53,13 +56,201 @@ function ownerOrder(depositAddress, walletAddress = signerId) {
   }
 }
 
-function ownerStatus({ status, depositedAmountRaw, settledAmountOutRaw, transactionHash }) {
+function ownerStatus({ status, depositedAmountRaw, settledAmountOutRaw, transactionHash, code }) {
   return {
     status,
+    ...(code ? { code } : {}),
     ...(depositedAmountRaw || settledAmountOutRaw
       ? { swapDetails: { depositedAmount: depositedAmountRaw, amountOut: settledAmountOutRaw } }
       : {}),
     ...(transactionHash ? { toHash: transactionHash } : {})
+  }
+}
+
+function shieldDepositHarness({
+  planId = 'shield-deposit',
+  phase = 'deposit-confirming',
+  errorStatus,
+  originStatus = 'broadcast',
+  relayStatus = 'confirming',
+  originFailure,
+  relayFailure,
+  status = { status: 'PROCESSING' },
+  planSignerId,
+  ownerStatusFor,
+  legacyStatus
+} = {}) {
+  const transactionId = `tx:confidential:${planId}`
+  const nearAccount = 'ab'.repeat(32)
+  const resolvedSignerId = planSignerId ?? nearAccount
+  const depositAddress = 'cd'.repeat(32)
+  const protocolAssetId = 'nep141:wrap.near'
+  const originFailureValue =
+    originStatus === 'failed'
+      ? (originFailure ?? { code: 'reverted', occurredAt: now })
+      : undefined
+  const relayFailureValue =
+    relayStatus === 'failed'
+      ? (relayFailure ?? { code: 'relay-failed', occurredAt: now })
+      : undefined
+  const rootFailed = originStatus === 'failed' || relayStatus === 'failed'
+  let providerStatus = status
+  const ownerCalls = []
+  const legacyCalls = []
+  let plan = serializeConfidentialFundingPlan({
+    schemaVersion: 1,
+    planId,
+    transactionId,
+    network: 'mainnet',
+    ...scope,
+    operation: 'deposit',
+    sourceDomain: 'public',
+    destinationDomain: 'shield',
+    phase,
+    ...(errorStatus ? { errorStatus } : {}),
+    source: {
+      chainId: 'near:mainnet',
+      chainName: 'near',
+      assetId: 'near:mainnet/slip44:397',
+      protocolAssetId,
+      amountRaw: '1000',
+      address: nearAccount
+    },
+    destination: {
+      chainId: 'near:mainnet',
+      chainName: 'near',
+      assetId: 'near:mainnet/slip44:397',
+      protocolAssetId,
+      address: nearAccount
+    },
+    signerId: resolvedSignerId,
+    addressIndex: 0,
+    slippageBps: 100,
+    requiresDeposit: true,
+    confidentialBaselineRaw: '0',
+    depositQuote: {
+      correlationId: 'quote-one',
+      oneClickOrder: {
+        depositAddress,
+        viewer: { chainFamily: 'near', walletAddress: nearAccount }
+      },
+      quoteRequest: {},
+      quote: {
+        amountIn: '1000',
+        amountOut: '990',
+        minAmountOut: '980',
+        depositAddress,
+        deadline: new Date(60_000).toISOString()
+      }
+    },
+    preparedDeposit: {
+      commandId: 'command-one',
+      payloadFingerprint: 'a'.repeat(64),
+      expiresAt: 60_000,
+      preparedTransfer: {},
+      transactionHash: 'near-deposit-hash'
+    },
+    approvalFingerprint: 'b'.repeat(64),
+    approvalExpiresAt: 60_000,
+    expectedOutputRaw: '990',
+    minimumOutputRaw: '980',
+    splitSourceAmounts: [],
+    withdraws: [],
+    createdAt: now,
+    updatedAt: now
+  })
+  const repository = new SignedTransactionRepository()
+  const graph = createConfidentialFundingGraph({
+    planId,
+    operation: 'deposit',
+    sourceDomain: 'public',
+    destinationDomain: 'shield',
+    scope,
+    source: { ...plan.source, transactionHash: 'near-deposit-hash' },
+    destination: { ...plan.destination, expectedAmountRaw: plan.expectedOutputRaw },
+    withdrawDepositAddresses: [],
+    requiresDeposit: true,
+    now
+  })
+  const rootFailure = rootFailed
+    ? (originFailureValue ?? relayFailureValue ?? { code: 'relay-failed', occurredAt: now })
+    : undefined
+  return {
+    planId,
+    transactionId,
+    depositAddress,
+    repository,
+    ownerCalls,
+    legacyCalls,
+    setStatus(next) {
+      providerStatus = next
+    },
+    get plan() {
+      return plan
+    },
+    ready: repository.create({
+      ...graph,
+      root: {
+        ...graph.root,
+        status: rootFailed ? 'failed' : 'confirming',
+        ...(rootFailure ? { failure: rootFailure } : {})
+      },
+      segments: graph.segments.map(segment => {
+        if (segment.role === 'origin') {
+          return {
+            ...segment,
+            status: originStatus,
+            ...(originFailureValue ? { failure: originFailureValue } : {})
+          }
+        }
+        if (segment.role === 'relay') {
+          return {
+            ...segment,
+            status: relayStatus,
+            ...(relayFailureValue ? { failure: relayFailureValue } : {})
+          }
+        }
+        return segment
+      })
+    }),
+    coordinator: new ConfidentialFundingCoordinator({
+      network: 'mainnet',
+      api: {
+        getStatus: async (depositAddress, chainId) => {
+          legacyCalls.push({ depositAddress, chainId })
+          if (legacyStatus) return legacyStatus(depositAddress, chainId)
+          throw new Error('NEAR shield status must not use the legacy order endpoint')
+        },
+        getBalances: async () => [
+          { tokenId: confidentialPrivateTokenId(protocolAssetId), available: '5000' }
+        ]
+      },
+      queryOneClickOrderStatus: async input => {
+        ownerCalls.push(input.order)
+        return ownerStatusFor ? ownerStatusFor(input) : providerStatus
+      },
+      store: {
+        getPlan: async () => structuredClone(plan),
+        putPlan: async next => {
+          plan = serializeConfidentialFundingPlan(next)
+        },
+        getSession: async () => ({
+          accessToken: 'session',
+          refreshToken: 'refresh',
+          expiresAt: 1_000_000,
+          refreshExpiresAt: 2_000_000,
+          signerId: nearAccount
+        }),
+        putBalances: async () => {}
+      },
+      signer: {},
+      repository,
+      assets: {},
+      evmNetworks: [],
+      assetMappings: [],
+      now: () => now,
+      scheduleMonitoring: async () => {}
+    })
   }
 }
 
@@ -3564,6 +3755,294 @@ test.describe('confidential funding persisted recovery', () => {
     const settled = await repository.get(scope, transactionId)
     expect(settled.segments.find(segment => segment.role === 'origin').status).toBe('final')
     expect(settled.segments.find(segment => segment.role === 'relay').status).toBe('final')
+  })
+
+  test('Shield deposit status keeps a bounded owner code', () => {
+    const depositAddress = 'cd'.repeat(32)
+    expect(
+      parseConfidentialOneClickStatus(
+        { status: 'FAILED', code: 'unsupported_wallet_type' },
+        depositAddress
+      )
+    ).toMatchObject({ status: 'FAILED', code: 'unsupported_wallet_type' })
+    expect(parseConfidentialOneClickStatus({ status: 'FAILED' }, depositAddress).code).toBeUndefined()
+    expect(
+      parseConfidentialOneClickStatus({ status: 'FAILED', code: 'Unsupported' }, depositAddress).code
+    ).toBeUndefined()
+    expect(
+      parseConfidentialOneClickStatus({ status: 'FAILED', code: 'bad-code' }, depositAddress).code
+    ).toBeUndefined()
+  })
+
+  test('Shield deposit stays confirming when the origin is not final', async () => {
+    for (const status of [
+      ownerStatus({ status: 'EXPIRED' }),
+      ownerStatus({ status: 'FAILED' }),
+      ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' })
+    ]) {
+      const harness = shieldDepositHarness({
+        planId: `shield-deposit-${status.status}-${status.code ?? 'plain'}`,
+        originStatus: 'broadcast',
+        status
+      })
+      await harness.ready
+      const continued = await harness.coordinator.continuePlan(harness.planId)
+      expect(continued.phase).toBe('deposit-confirming')
+      const graph = await harness.repository.get(scope, harness.transactionId)
+      expect(graph.segments.find(segment => segment.role === 'relay').status).not.toBe('failed')
+      expect(harness.legacyCalls).toEqual([])
+    }
+  })
+
+  test('Shield deposit keeps an unsupported wallet status unsettled after the origin is final', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-unsupported-final',
+      originStatus: 'final',
+      status: ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' })
+    })
+    await harness.ready
+    const continued = await harness.coordinator.continuePlan(harness.planId)
+    expect(continued.phase).toBe('deposit-confirming')
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).not.toBe('failed')
+    expect(harness.legacyCalls).toEqual([])
+  })
+
+  test('Shield deposit settles through the saved EVM principal when the NEAR viewer is unsupported', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-evm-principal',
+      planSignerId: signerId,
+      originStatus: 'final',
+      ownerStatusFor(input) {
+        if (input.order?.viewer?.chainFamily === 'near') {
+          return ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' })
+        }
+        return ownerStatus({ status: 'SUCCESS', settledAmountOutRaw: '980' })
+      }
+    })
+    await harness.ready
+    const ready = await harness.coordinator.continuePlan(harness.planId)
+    expect(ready.phase).toBe('ready')
+    expect(ready.settledOutputRaw).toBe('980')
+    expect(harness.ownerCalls.map(order => order.viewer?.chainFamily)).toEqual(['near', 'evm'])
+    expect(harness.ownerCalls[0].viewer).toEqual({
+      chainFamily: 'near',
+      walletAddress: harness.plan.source.address
+    })
+    expect(harness.ownerCalls[1]).toMatchObject({
+      depositAddress: harness.depositAddress,
+      viewer: {
+        chainFamily: 'evm',
+        walletAddress: signerId.toLowerCase(),
+        signingMode: 'public'
+      }
+    })
+    expect(harness.legacyCalls).toEqual([])
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('final')
+    const again = await harness.coordinator.continuePlan(harness.planId)
+    expect(again.phase).toBe('ready')
+    expect(harness.legacyCalls).toEqual([])
+  })
+
+  test('Shield deposit stays confirming when the EVM principal and order status have not arrived', async () => {
+    const cases = [
+      {
+        planId: 'shield-deposit-evm-status-throw',
+        evmBody: null,
+        legacyStatus() {
+          throw new Error('NEAR shield status must not use the legacy order endpoint')
+        }
+      },
+      {
+        planId: 'shield-deposit-evm-status-unauthorized',
+        evmThrows: new OneClickAuthorizationRequired('1Click order authorization is required'),
+        legacyStatus() {
+          throw new ConfidentialFundingApiError('unauthorized', 401, false)
+        }
+      },
+      {
+        planId: 'shield-deposit-evm-status-missing',
+        evmBody: null,
+        legacyStatus() {
+          throw new ConfidentialFundingApiError('missing', 404, false)
+        }
+      },
+      {
+        planId: 'shield-deposit-evm-status-unsupported',
+        evmBody: ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' }),
+        legacyStatus() {
+          return { status: 'FAILED' }
+        }
+      },
+      {
+        planId: 'shield-deposit-evm-status-pending',
+        evmBody: null,
+        legacyStatus() {
+          return { status: 'PENDING_DEPOSIT' }
+        }
+      },
+      {
+        planId: 'shield-deposit-evm-status-short',
+        evmBody: null,
+        legacyStatus() {
+          return { status: 'SUCCESS', settledAmountOutRaw: '1' }
+        }
+      }
+    ]
+    for (const item of cases) {
+      const harness = shieldDepositHarness({
+        planId: item.planId,
+        planSignerId: signerId,
+        originStatus: 'final',
+        ownerStatusFor(input) {
+          if (input.order?.viewer?.chainFamily === 'evm') {
+            if (item.evmThrows) throw item.evmThrows
+            return item.evmBody
+          }
+          return ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' })
+        },
+        legacyStatus: item.legacyStatus
+      })
+      await harness.ready
+      const continued = await harness.coordinator.continuePlan(harness.planId)
+      expect(continued.phase).toBe('deposit-confirming')
+      expect(continued.errorStatus).toBeUndefined()
+      expect(harness.legacyCalls.length).toBeGreaterThan(0)
+      expect(harness.legacyCalls[0]).toEqual({
+        depositAddress: harness.depositAddress,
+        chainId: 'near:mainnet'
+      })
+      const again = await harness.coordinator.continuePlan(harness.planId)
+      expect(again.phase).toBe('deposit-confirming')
+      const graph = await harness.repository.get(scope, harness.transactionId)
+      expect(graph.segments.find(segment => segment.role === 'relay').status).not.toBe('failed')
+    }
+  })
+
+  test('Shield deposit settles from order status when the EVM principal query cannot', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-order-status',
+      planSignerId: signerId,
+      originStatus: 'final',
+      ownerStatusFor(input) {
+        if (input.order?.viewer?.chainFamily === 'evm') return null
+        return ownerStatus({ status: 'FAILED', code: 'unsupported_wallet_type' })
+      },
+      legacyStatus() {
+        return { status: 'SUCCESS', settledAmountOutRaw: '980' }
+      }
+    })
+    await harness.ready
+    const ready = await harness.coordinator.continuePlan(harness.planId)
+    expect(ready.phase).toBe('ready')
+    expect(ready.settledOutputRaw).toBe('980')
+    expect(harness.ownerCalls[0].viewer.chainFamily).toBe('near')
+    expect(harness.legacyCalls).toEqual([
+      { depositAddress: harness.depositAddress, chainId: 'near:mainnet' }
+    ])
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('final')
+    const again = await harness.coordinator.continuePlan(harness.planId)
+    expect(again.phase).toBe('ready')
+  })
+
+  test('Shield deposit waits for a failed status that still shows deposit evidence', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-evidence',
+      originStatus: 'final',
+      status: ownerStatus({ status: 'FAILED', depositedAmountRaw: '1000' })
+    })
+    await harness.ready
+    const continued = await harness.coordinator.continuePlan(harness.planId)
+    expect(continued.phase).toBe('deposit-confirming')
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).not.toBe('failed')
+  })
+
+  test('Shield deposit fails a final origin when the relay reports failure without a receipt', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-final-failure',
+      originStatus: 'final',
+      status: ownerStatus({ status: 'FAILED' })
+    })
+    await harness.ready
+    const continued = await harness.coordinator.continuePlan(harness.planId)
+    expect(continued.phase).toBe('failed')
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'origin').status).toBe('final')
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('failed')
+    expect(graph.segments.find(segment => segment.role === 'relay').failure.code).toBe('relay-failed')
+    expect(harness.legacyCalls).toEqual([])
+  })
+
+  test('Shield deposit settles after an expired status once the receipt arrives', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-expired-then-success',
+      originStatus: 'final',
+      status: ownerStatus({ status: 'EXPIRED' })
+    })
+    await harness.ready
+    const waiting = await harness.coordinator.continuePlan(harness.planId)
+    expect(waiting.phase).toBe('deposit-confirming')
+    expect(
+      (await harness.repository.get(scope, harness.transactionId)).segments.find(
+        segment => segment.role === 'relay'
+      ).status
+    ).not.toBe('failed')
+
+    harness.setStatus(ownerStatus({ status: 'SUCCESS', settledAmountOutRaw: '980' }))
+    const ready = await harness.coordinator.continuePlan(harness.planId)
+    expect(ready.phase).toBe('ready')
+    expect(ready.settledOutputRaw).toBe('980')
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('final')
+    expect(graph.root.status).toBe('final')
+    expect(harness.legacyCalls).toEqual([])
+  })
+
+  test('Shield deposit corrects a premature relay failure when the receipt arrives', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-correction',
+      phase: 'failed',
+      errorStatus: 'SHIELD_PROCESSING_FAILED',
+      originStatus: 'final',
+      relayStatus: 'failed',
+      relayFailure: { code: 'relay-failed', occurredAt: now },
+      status: ownerStatus({ status: 'SUCCESS', settledAmountOutRaw: '980' })
+    })
+    await harness.ready
+    const ready = await harness.coordinator.continuePlan(harness.planId)
+    expect(ready.phase).toBe('ready')
+    expect(harness.plan.phase).toBe('ready')
+    expect(harness.plan.settledOutputRaw).toBe('980')
+    expect(harness.plan.errorStatus).toBeUndefined()
+    expect(Object.hasOwn(harness.plan, 'errorStatus')).toBe(false)
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('final')
+    expect(graph.root.status).not.toBe('failed')
+    expect(graph.root.status).toBe('final')
+  })
+
+  test('Shield deposit does not correct a reverted origin', async () => {
+    const harness = shieldDepositHarness({
+      planId: 'shield-deposit-reverted-origin',
+      phase: 'failed',
+      originStatus: 'failed',
+      originFailure: { code: 'reverted', occurredAt: now },
+      relayStatus: 'failed',
+      relayFailure: { code: 'relay-failed', occurredAt: now },
+      status: ownerStatus({ status: 'SUCCESS', settledAmountOutRaw: '980' })
+    })
+    await harness.ready
+    const continued = await harness.coordinator.continuePlan(harness.planId)
+    expect(continued.phase).toBe('failed')
+    const graph = await harness.repository.get(scope, harness.transactionId)
+    const origin = graph.segments.find(segment => segment.role === 'origin')
+    expect(origin.status).toBe('failed')
+    expect(origin.failure.code).toBe('reverted')
+    expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('failed')
+    expect(graph.root.status).toBe('failed')
   })
 
   test('polls NEAR cluster deposit status for a PEA viewer without submitting withdraws', async () => {

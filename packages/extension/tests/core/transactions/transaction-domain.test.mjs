@@ -6,6 +6,7 @@ import { parseAccountId } from '../../../src/core/accounts/domain/index.ts'
 import { parseChainId } from '../../../src/core/chains/registry/index.ts'
 import { parseKeyDomainId } from '../../../src/core/keyring/domain/index.ts'
 import {
+  applyTransactionGraphEvent,
   applyTransactionSegmentEvent,
   canTransitionTransactionStatus,
   deriveTransactionRootStatus,
@@ -239,6 +240,45 @@ test.describe('Unified transaction lifecycle', () => {
     expect(canTransitionTransactionStatus('confirming', 'broadcast', 'reorg')).toBe(true)
     expect(canTransitionTransactionStatus('final', 'confirming', 'reorg')).toBe(false)
     expect(canTransitionTransactionStatus('failed', 'created', 'reconciliation')).toBe(false)
+  })
+
+  test('correction repairs failed to final and reconciliation does not', () => {
+    expect(canTransitionTransactionStatus('failed', 'final', 'correction')).toBe(true)
+    expect(canTransitionTransactionStatus('failed', 'final', 'reconciliation')).toBe(false)
+    expect(canTransitionTransactionStatus('failed', 'created', 'reconciliation')).toBe(false)
+    expect(canTransitionTransactionStatus('final', 'failed', 'correction')).toBe(false)
+    expect(canTransitionTransactionStatus('failed', 'confirming', 'correction')).toBe(false)
+
+    const originId = segmentId('correction-origin')
+    const failure = { code: 'relay-failed', occurredAt: 1_000 }
+    const failed = parseTransactionGraph({
+      root: createRoot([originId], { status: 'failed', failure, updatedAt: 1_000 }),
+      segments: [
+        createSegment(
+          originId,
+          'origin',
+          { kind: 'onchain', chainId: nearChainId },
+          { status: 'failed', failure, updatedAt: 1_000, revision: 1 }
+        )
+      ]
+    })
+    const corrected = applyTransactionGraphEvent(failed, originId, {
+      id: eventId('correction'),
+      status: 'final',
+      cause: 'correction',
+      observedAt: 1_200
+    })
+    expect(corrected.segments[0].status).toBe('final')
+    expect(corrected.segments[0].failure).toBeUndefined()
+    expect(corrected.root.status).toBe('final')
+    expect(corrected.root.failure).toBeUndefined()
+
+    const reconciled = reconcileTransactionRoot(
+      failed.root,
+      [{ ...failed.segments[0], status: 'final', failure: undefined }],
+      { id: eventId('reconcile-final'), observedAt: 1_200 }
+    )
+    expect(reconciled.status).toBe('failed')
   })
 
   test('applies events idempotently and ignores older observations', () => {

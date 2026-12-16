@@ -15,6 +15,11 @@ import {
 } from '../../../src/core/chains/registry/index.ts'
 import { getEvmNetworkConfig, getEvmNetworkConfigs } from '../../../src/config/networks.ts'
 import { confidentialPrivateTokenId } from '../../../src/core/services/confidential-funding/confidential-funding-portfolio.ts'
+import { NEAR_ML_DSA_VIEWER_UNAVAILABLE } from '../../../src/core/services/rhea-swap/rhea-swap-protocol.ts'
+import { encodeNearBase58 } from '../../../src/core/chains/near/identifiers.ts'
+import { parseNearAnyPublicKey } from '../../../src/core/chains/near/keys/public-key.ts'
+import { NEAR_FULL_ACCESS_KEYS_STORAGE_KEY } from '../../../src/core/chains/near/access-keys/store.ts'
+import { IndexedDbStorageV2Repository } from '../../../src/infrastructure/persistence/repositories/indexed-db-storage-v2-repository.ts'
 import { InMemoryTransactionRepository } from '../../../src/infrastructure/persistence/repositories/in-memory-transaction-repository.ts'
 
 const apiConfig = {
@@ -26,6 +31,63 @@ const checksummedRecipient = '0x52908400098527886E0F7030069857D2E4169EE7'
 const lowercaseRecipient = checksummedRecipient.toLowerCase()
 const nearAccount = 'a'.repeat(64)
 const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
+const evmPrincipalViewer = {
+  chainFamily: 'evm',
+  walletAddress: lowercaseRecipient,
+  signingMode: 'public'
+}
+
+function nearAccessKeyCatalog(scheme) {
+  const publicKey =
+    scheme === 'ed25519'
+      ? `ed25519:${encodeNearBase58(new Uint8Array(32).fill(7))}`
+      : `ml-dsa-65:${encodeNearBase58(
+          Uint8Array.from({ length: 1952 }, (_, index) => (index + 3) % 251)
+        )}`
+  const parsed = parseNearAnyPublicKey(publicKey)
+  const record = {
+    walletId: scope.keyDomainId,
+    accountId: scope.accountId,
+    chainId: 'near:mainnet',
+    nearAccountId: nearAccount,
+    scheme,
+    publicKey: parsed.publicKey,
+    signer: { kind: 'account' },
+    addedAt: 1,
+    ...(parsed.scheme === 'ml-dsa-65' ? { publicKeyHash: parsed.publicKeyHash } : {})
+  }
+  return {
+    version: 1,
+    records: [record],
+    primaries: [
+      {
+        walletId: scope.keyDomainId,
+        accountId: scope.accountId,
+        chainId: 'near:mainnet',
+        publicKey: parsed.publicKey
+      }
+    ]
+  }
+}
+
+function installNearKeyCatalog(catalog) {
+  globalThis.chrome = {
+    storage: {
+      local: {
+        async get(keys) {
+          const names =
+            keys === null || keys === undefined ? [NEAR_FULL_ACCESS_KEYS_STORAGE_KEY] : [].concat(keys)
+          const result = {}
+          for (const key of names) {
+            if (key === NEAR_FULL_ACCESS_KEYS_STORAGE_KEY) result[key] = catalog
+          }
+          return result
+        },
+        async set() {}
+      }
+    }
+  }
+}
 
 function quoteBody(request) {
   return {
@@ -832,7 +894,7 @@ test('NEAR Incognito cluster preview accepts wNEAR and rejects a wNEAR shield de
   }
 })
 
-test('a direct NEAR Shield deposit uses the EVM confidential principal', async () => {
+test('a direct NEAR Shield deposit uses the EVM confidential principal', async t => {
   const previousFlags = globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__
   globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.near']
   const chains = createInitialProductChainRegistry('mainnet')
@@ -1024,6 +1086,7 @@ test('a direct NEAR Shield deposit uses the EVM confidential principal', async (
       expect(quote.recipient).toBe(lowercaseRecipient)
       expect(quote.signerId).toBe(lowercaseRecipient)
       expect(quote.refundTo).toBe(nearAccount)
+      expect(quote.viewer).toEqual(evmPrincipalViewer)
     }
     expect(evm.state.quotes.map(quote => quote.originAsset)).toEqual([
       'nep141:wrap.near',
@@ -1064,6 +1127,44 @@ test('a direct NEAR Shield deposit uses the EVM confidential principal', async (
     expect(ledger.state.quotes[0].signerId).toBe(nearAccount)
     expect(ledger.state.quotes[0].recipient).toBe(nearAccount)
     expect(ledger.state.quotes[0].refundTo).toBe(nearAccount)
+
+    const storedNear = activeNearStorage({ kind: 'software' })
+    t.mock.method(IndexedDbStorageV2Repository.prototype, 'getActivePointer', () =>
+      storedNear.getActivePointer()
+    )
+    t.mock.method(IndexedDbStorageV2Repository.prototype, 'getSnapshot', () =>
+      storedNear.getSnapshot()
+    )
+    const previousChrome = globalThis.chrome
+    try {
+      for (const scheme of ['ed25519', 'ml-dsa-65']) {
+        installNearKeyCatalog(nearAccessKeyCatalog(scheme))
+        const before = evm.state.quotes.length
+        const request = deposit('near:mainnet/slip44:397', 'nep141:wrap.near')
+        request.source = { ...request.source, amountRaw: scheme === 'ed25519' ? '1001' : '1002' }
+        await evm.coordinator.prepare(request)
+        const quote = evm.state.quotes[before]
+        expect(quote.refundTo).toBe(nearAccount)
+        expect(quote.signerId).toBe(lowercaseRecipient)
+        expect(quote.recipient).toBe(lowercaseRecipient)
+        expect(quote.viewer).toEqual(evmPrincipalViewer)
+      }
+
+      const blocked = createCoordinator({
+        kind: 'private-key',
+        chainFamily: 'near',
+        accountIndex: 0
+      })
+      installNearKeyCatalog(nearAccessKeyCatalog('ml-dsa-65'))
+      await expect(
+        blocked.coordinator.prepare(deposit('near:mainnet/slip44:397', 'nep141:wrap.near'))
+      ).rejects.toThrow(NEAR_ML_DSA_VIEWER_UNAVAILABLE)
+      expect(blocked.state.quotes).toEqual([])
+      expect(blocked.state.depositIdentities).toEqual([])
+    } finally {
+      if (previousChrome === undefined) delete globalThis.chrome
+      else globalThis.chrome = previousChrome
+    }
   } finally {
     globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
   }

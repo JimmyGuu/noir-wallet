@@ -157,6 +157,12 @@ import {
   NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID,
   normalizeNearConfidentialQuote
 } from './confidential-near-quote'
+import { loadConfidentialViewerChoice } from './confidential-viewer-choice'
+import {
+  chooseConfidentialOneClickViewer,
+  confidentialOneClickViewerError,
+  NEAR_ML_DSA_VIEWER_UNAVAILABLE
+} from '@/core/services/rhea-swap/rhea-swap-protocol'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import {
   parsePreparedNearConfidentialDeposit,
@@ -496,6 +502,35 @@ export interface ConfidentialFundingCoordinatorOptions {
   }>
 }
 
+async function shieldDepositQuoteViewer(
+  input: {
+    readonly keyDomainId: string
+    readonly accountId: string
+    readonly sourceChainId: string
+  },
+  spendIdentity: ConfidentialSigningIdentity,
+  sourceIdentity: ConfidentialSigningIdentity,
+  depositRefundTo: string
+): Promise<OneClickViewer> {
+  if (parseChainId(input.sourceChainId).namespace !== 'near') {
+    return evmRefundViewer(depositRefundTo, sourceIdentity)
+  }
+  // The 1Click user is the confidential principal, the same identity as signerId.
+  // The NEAR account remains refundTo and cannot sign that principal's challenge.
+  const principal = confidentialSpendViewer(spendIdentity)
+  if (principal.chainFamily !== 'near') return principal
+  const choice = await loadConfidentialViewerChoice({
+    walletId: input.keyDomainId,
+    accountId: input.accountId,
+    nearAccountId: principal.walletAddress
+  }).catch(() => null)
+  const viewer = chooseConfidentialOneClickViewer(principal, choice)
+  if (viewer) return viewer
+  throw new Error(
+    confidentialOneClickViewerError(principal, choice) ?? NEAR_ML_DSA_VIEWER_UNAVAILABLE
+  )
+}
+
 function evmRefundViewer(refundTo: string, identity: ConfidentialSigningIdentity): OneClickViewer {
   const address = refundTo.toLowerCase()
   if (address === identity.address.toLowerCase())
@@ -542,6 +577,87 @@ function shieldDepositHasArrived(input: {
     isPositiveRaw(input.settledAmountOutRaw) &&
     isRawAmount(input.minimumOutputRaw) &&
     BigInt(input.settledAmountOutRaw) >= BigInt(input.minimumOutputRaw)
+  )
+}
+
+type ShieldDepositDisposition = 'ready' | 'refund' | 'wait' | 'fail'
+
+function shieldDepositDisposition(input: {
+  readonly status: ConfidentialStatus
+  readonly originFinal: boolean
+  readonly balancesReady: boolean
+  readonly broadcast: boolean
+  readonly minimumOutputRaw: string
+}): ShieldDepositDisposition {
+  // An owner-query rejection is not a protocol settlement.
+  if (input.status.code === 'unsupported_wallet_type') return 'wait'
+  const normalizedStatus = normalizeStatus(input.status.status)
+  const arrived = shieldDepositHasArrived({
+    protocolStatus: input.status.status,
+    settledAmountOutRaw: input.status.settledAmountOutRaw,
+    minimumOutputRaw: input.minimumOutputRaw
+  })
+  if (arrived) return input.originFinal && input.balancesReady ? 'ready' : 'wait'
+  if (normalizedStatus === 'REFUNDED') return 'refund'
+  if (
+    normalizedStatus === 'FAILED' ||
+    normalizedStatus === 'EXPIRED' ||
+    normalizedStatus === 'CANCELLED'
+  ) {
+    if (!input.broadcast) return 'fail'
+    if (!input.originFinal || normalizedStatus === 'EXPIRED') return 'wait'
+    if (
+      isPositiveRaw(input.status.depositedAmountRaw ?? '') ||
+      isPositiveRaw(input.status.settledAmountOutRaw ?? '')
+    ) {
+      return 'wait'
+    }
+    return 'fail'
+  }
+  return 'wait'
+}
+
+function shieldDepositWaitNeedsHold(status: ConfidentialStatus): boolean {
+  if (status.code === 'unsupported_wallet_type') return true
+  const normalizedStatus = normalizeStatus(status.status)
+  return (
+    normalizedStatus === 'FAILED' ||
+    normalizedStatus === 'EXPIRED' ||
+    normalizedStatus === 'CANCELLED'
+  )
+}
+
+function logShieldDepositStatusCategory(
+  plan: Pick<ConfidentialFundingPlan, 'planId' | 'phase'>,
+  category: string
+): void {
+  logger.info(
+    `Shield deposit status planId=${plan.planId} phase=${plan.phase} category=${category}`
+  )
+}
+
+function logShieldDepositWait(
+  plan: Pick<ConfidentialFundingPlan, 'planId' | 'phase' | 'minimumOutputRaw'>,
+  status: ConfidentialStatus,
+  originStatus: string
+): void {
+  const settled = status.settledAmountOutRaw
+  const hasSettledAmount = settled !== undefined && isPositiveRaw(settled)
+  const meetsMinimum =
+    hasSettledAmount &&
+    isRawAmount(plan.minimumOutputRaw) &&
+    BigInt(settled) >= BigInt(plan.minimumOutputRaw)
+  logger.info(
+    [
+      'Shield deposit waiting',
+      `planId=${plan.planId}`,
+      `phase=${plan.phase}`,
+      `status=${normalizeStatus(status.status)}`,
+      ...(status.code ? [`code=${status.code}`] : []),
+      `originStatus=${originStatus}`,
+      `hasSettledAmount=${hasSettledAmount}`,
+      `meetsMinimum=${meetsMinimum}`
+    ].join(' ')
   )
 }
 
@@ -2854,6 +2970,18 @@ export class ConfidentialFundingCoordinator {
         spendIdentity.address
       )
     }
+    const quoteViewer = isDeposit
+      ? await shieldDepositQuoteViewer(
+          {
+            keyDomainId: input.keyDomainId,
+            accountId: input.accountId,
+            sourceChainId: input.source.chainId
+          },
+          spendIdentity,
+          sourceIdentity,
+          depositRefundTo
+        )
+      : confidentialSpendViewer(spendIdentity)
     const quote = await this.quoteBound({
       originAsset: input.source.protocolAssetId,
       referral: input.operation === 'deposit' ? NOIR_RECEIVE_REFERRAL : withdrawalReferral(input),
@@ -2866,13 +2994,11 @@ export class ConfidentialFundingCoordinator {
         ? {
             refundTo: depositRefundTo,
             refundType: 'ORIGIN_CHAIN' as const,
-            viewer: input.source.chainId.startsWith('near:')
-              ? { chainFamily: 'near' as const, walletAddress: depositRefundTo }
-              : evmRefundViewer(depositRefundTo, sourceIdentity)
+            viewer: quoteViewer
           }
         : {
             refundType: 'CONFIDENTIAL_INTENTS' as const,
-            viewer: confidentialSpendViewer(spendIdentity)
+            viewer: quoteViewer
           }),
       recipient: isDeposit ? spendIdentity.address : destinationAddress,
       depositType: isDeposit ? 'ORIGIN_CHAIN' : 'CONFIDENTIAL_INTENTS',
@@ -4667,7 +4793,52 @@ export class ConfidentialFundingCoordinator {
       const expectedAvailable = BigInt(plan.confidentialBaselineRaw) + expectedCredit
       const credited = balances !== null && BigInt(available) >= expectedAvailable
       const normalizedStatus = normalizeStatus(status?.status ?? '')
-      if (['FAILED', 'REFUNDED', 'EXPIRED', 'CANCELLED'].includes(normalizedStatus)) {
+      if (plan.operation === 'deposit' && status) {
+        const disposition = shieldDepositDisposition({
+          status,
+          originFinal: await this.shieldDepositSourceIsFinal(plan),
+          balancesReady: balances !== null,
+          broadcast: Boolean(plan.preparedDeposit?.transactionHash),
+          minimumOutputRaw: plan.minimumOutputRaw
+        })
+        if (disposition === 'refund' || disposition === 'fail') {
+          const phase = phaseForSettlement(
+            normalizedStatus === 'REFUNDED'
+              ? 'refunded'
+              : normalizedStatus === 'EXPIRED'
+                ? 'expired'
+                : normalizedStatus === 'CANCELLED'
+                  ? 'cancelled'
+                  : 'failed'
+          )
+          await this.applyGraphStatus(
+            plan,
+            'relay',
+            'failed',
+            undefined,
+            failureCode(normalizedStatus)
+          )
+          return this.updatePlan(plan, {
+            phase,
+            ...(status.errorStatus ? { errorStatus: status.errorStatus } : {})
+          })
+        }
+        if (disposition === 'wait' && shieldDepositWaitNeedsHold(status)) {
+          const originStatus =
+            (
+              await this.options.repository.get(
+                {
+                  keyDomainId: parseKeyDomainId(plan.keyDomainId),
+                  accountId: parseAccountId(plan.accountId)
+                },
+                parseTransactionId(plan.transactionId)
+              )
+            )?.segments.find(segment => segment.role === 'origin')?.status ?? 'absent'
+          logShieldDepositWait(plan, status, originStatus)
+          await this.scheduleMonitoring()
+          return plan
+        }
+      } else if (['FAILED', 'REFUNDED', 'EXPIRED', 'CANCELLED'].includes(normalizedStatus)) {
         const phase = phaseForSettlement(
           normalizedStatus === 'REFUNDED'
             ? 'refunded'
@@ -6176,6 +6347,103 @@ export class ConfidentialFundingCoordinator {
     })
   }
 
+  private async repairPrematureShieldDepositFailure(
+    plan: ConfidentialFundingPlan,
+    status: ConfidentialStatus
+  ): Promise<ConfidentialFundingPlan> {
+    if (plan.operation !== 'deposit' || (plan.phase !== 'failed' && plan.phase !== 'expired')) {
+      return plan
+    }
+    const scope = {
+      keyDomainId: parseKeyDomainId(plan.keyDomainId),
+      accountId: parseAccountId(plan.accountId)
+    }
+    const transactionId = parseTransactionId(plan.transactionId)
+    const readGraph = () => this.options.repository.get(scope, transactionId)
+    const graph = await readGraph()
+    const origin = graph?.segments.find(segment => segment.role === 'origin')
+    const relay = graph?.segments.find(segment => segment.role === 'relay')
+    if (!origin || !relay) return plan
+    if (origin.status === 'failed' || origin.failure?.code === 'reverted') return plan
+    if (
+      relay.status !== 'final' &&
+      relay.failure?.code !== 'expired' &&
+      relay.failure?.code !== 'relay-failed'
+    ) {
+      return plan
+    }
+    const nearHash = origin.evidence?.transactionHash ?? plan.preparedDeposit?.transactionHash
+    if (
+      parseChainId(plan.source.chainId).namespace === 'near' &&
+      nearHash &&
+      origin.status !== 'final'
+    ) {
+      if ((await this.observeNearDeposit(plan, nearHash)) === 'failed') return plan
+    }
+    const observed = await readGraph()
+    const observedOrigin = observed?.segments.find(segment => segment.role === 'origin')
+    if (
+      !observedOrigin ||
+      observedOrigin.status === 'failed' ||
+      observedOrigin.failure?.code === 'reverted' ||
+      !(await this.shieldDepositSourceIsFinal(plan))
+    ) {
+      return plan
+    }
+    if (
+      !shieldDepositHasArrived({
+        protocolStatus: status.status,
+        settledAmountOutRaw: status.settledAmountOutRaw,
+        minimumOutputRaw: plan.minimumOutputRaw
+      })
+    ) {
+      return plan
+    }
+    const session = await this.readUsableSessionForPlan(plan).catch(() => null)
+    const balances = session
+      ? await this.readAndCacheBalancesForPlan(plan, session.accessToken).catch(() => null)
+      : null
+    if (balances === null) return plan
+    const relayNow = observed?.segments.find(segment => segment.role === 'relay')
+    if (!relayNow) return plan
+    if (relayNow.status !== 'final') {
+      if (relayNow.failure?.code !== 'expired' && relayNow.failure?.code !== 'relay-failed') {
+        return plan
+      }
+      await this.applyGraphStatus(plan, 'relay', 'final')
+    }
+    const repaired = await readGraph()
+    if (repaired?.segments.find(segment => segment.role === 'relay')?.status !== 'final') {
+      return plan
+    }
+    const settledOutputRaw = status.settledAmountOutRaw
+    if (!settledOutputRaw) return plan
+    const ready = await this.updatePlan(plan, {
+      phase: 'ready',
+      settledOutputRaw,
+      errorStatus: undefined,
+      resumePhase: undefined
+    })
+    await this.options
+      .refreshPortfolio?.({
+        keyDomainId: ready.keyDomainId,
+        accountId: ready.accountId,
+        chainIds: [ready.source.chainId],
+        domain: 'confidential',
+        balanceUpdated: true
+      })
+      .catch(() => {})
+    void this.options
+      .refreshPortfolio?.({
+        keyDomainId: ready.keyDomainId,
+        accountId: ready.accountId,
+        chainIds: [ready.source.chainId],
+        domain: 'chain'
+      })
+      .catch(() => {})
+    return ready
+  }
+
   private async observeRefund(
     plan: ConfidentialFundingPlan,
     refresh: boolean
@@ -6209,6 +6477,8 @@ export class ConfidentialFundingCoordinator {
                 domain: 'chain'
               })
               .catch(() => {})
+          } else {
+            plan = await this.repairPrematureShieldDepositFailure(plan, status)
           }
         }
       }
@@ -7068,12 +7338,18 @@ export class ConfidentialFundingCoordinator {
       if (!graph) return
       const segmentId = parseTransactionSegmentId(`segment:confidential:${plan.planId}:${segment}`)
       const current = graph.segments.find(item => item.id === segmentId)
-      if (!current || current.status === 'final' || current.status === 'failed') return
+      if (!current || current.status === 'final') return
+      const correctRelay = segment === 'relay' && current.status === 'failed' && status === 'final'
+      if (current.status === 'failed' && !correctRelay) return
       const now = this.now()
       const event = {
         id: parseTransactionEventId(`event:confidential:${crypto.randomUUID()}`),
         status,
-        cause: status === 'failed' ? ('failure' as const) : ('progress' as const),
+        cause: correctRelay
+          ? ('correction' as const)
+          : status === 'failed'
+            ? ('failure' as const)
+            : ('progress' as const),
         observedAt: now,
         ...(evidence ? { evidence } : {}),
         ...(status === 'failed'
@@ -7114,16 +7390,21 @@ export class ConfidentialFundingCoordinator {
         ? plan.depositQuote?.oneClickOrder
         : plan.withdraws.find(row => row.sequence === sequence)?.oneClickOrder
     if (
-      order?.depositAddress !== depositAddress ||
+      !order ||
+      order.depositAddress !== depositAddress ||
       (stage === 'deposit' && order.depositMemo !== plan.depositQuote?.quote.depositMemo)
     )
       return null
     try {
-      return await this.readOwnerStatus(
+      const status = await this.readOwnerStatus(
         plan,
         order,
         isDirectWithdraw(plan) && plan.phase !== 'needs-auth' && !isTerminalPhase(plan.phase)
       )
+      if (this.shouldReadSavedEvmShieldDeposit(plan, stage, order, status)) {
+        return await this.readSavedEvmShieldDeposit(plan, order, status)
+      }
+      return status
     } catch (error) {
       if (error instanceof OneClickAuthorizationRequired) {
         const identity = await this.requirePlanIdentity(plan).catch(() => null)
@@ -7144,6 +7425,67 @@ export class ConfidentialFundingCoordinator {
       )
       return null
     }
+  }
+
+  private shouldReadSavedEvmShieldDeposit(
+    plan: ConfidentialFundingPlan,
+    stage: 'deposit' | 'before-submit' | 'submit-recovery' | 'settlement',
+    order: OneClickOrder,
+    status: ConfidentialStatus | null
+  ): status is ConfidentialStatus {
+    return (
+      stage === 'deposit' &&
+      plan.operation === 'deposit' &&
+      order.viewer?.chainFamily === 'near' &&
+      status?.code === 'unsupported_wallet_type' &&
+      isConfidentialEvmSigner(plan.signerId)
+    )
+  }
+
+  private async readSavedEvmShieldDeposit(
+    plan: ConfidentialFundingPlan,
+    order: OneClickOrder,
+    nearStatus: ConfidentialStatus
+  ): Promise<ConfidentialStatus | null> {
+    logShieldDepositStatusCategory(plan, 'evm-principal')
+    const evmStatus = await this.readOwnerStatus(plan, {
+      depositAddress: order.depositAddress,
+      ...(order.depositMemo === undefined ? {} : { depositMemo: order.depositMemo }),
+      viewer: {
+        chainFamily: 'evm',
+        walletAddress: plan.signerId.toLowerCase(),
+        signingMode: 'public'
+      }
+    }).catch(() => {
+      logShieldDepositStatusCategory(plan, 'evm-principal-unavailable')
+      return null
+    })
+    if (evmStatus && evmStatus.code !== 'unsupported_wallet_type') return evmStatus
+    return this.readArrivedShieldOrderStatus(plan, order.depositAddress, nearStatus)
+  }
+
+  private async readArrivedShieldOrderStatus(
+    plan: ConfidentialFundingPlan,
+    depositAddress: string,
+    fallback: ConfidentialStatus
+  ): Promise<ConfidentialStatus> {
+    logShieldDepositStatusCategory(plan, 'order-status')
+    try {
+      const status = await this.options.api.getStatus(depositAddress, plan.source.chainId)
+      if (
+        shieldDepositHasArrived({
+          protocolStatus: status.status,
+          settledAmountOutRaw: status.settledAmountOutRaw,
+          minimumOutputRaw: plan.minimumOutputRaw
+        })
+      ) {
+        return status
+      }
+      logShieldDepositStatusCategory(plan, 'order-status-pending')
+    } catch {
+      logShieldDepositStatusCategory(plan, 'order-status-unavailable')
+    }
+    return fallback
   }
 
   private isNearIncognitoCluster(value: {

@@ -236,7 +236,8 @@ export const TRANSACTION_TRANSITION_CAUSES = Object.freeze([
   'progress',
   'failure',
   'reorg',
-  'reconciliation'
+  'reconciliation',
+  'correction'
 ] as const)
 
 export type TransactionTransitionCause = (typeof TRANSACTION_TRANSITION_CAUSES)[number]
@@ -254,6 +255,8 @@ export interface TransactionRootReconciliation {
   readonly id: TransactionEventId
   readonly observedAt: number
   readonly allowReorg?: boolean
+  /** In-memory only. A later proven arrival may repair one failed root. */
+  readonly allowCorrection?: boolean
 }
 
 /** Expected network fee when the intent recorded one; otherwise the prepaid fee limit. */

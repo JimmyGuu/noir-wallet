@@ -52,6 +52,7 @@ export function canTransitionTransactionStatus(
   next: TransactionLifecycleStatus,
   cause: TransactionTransitionCause
 ): boolean {
+  if (cause === 'correction') return current === 'failed' && next === 'final'
   if (current === next) return cause !== 'reorg' || !isTerminalTransactionStatus(current)
   if (isTerminalTransactionStatus(current)) return false
 
@@ -244,7 +245,8 @@ export function applyTransactionGraphEvent(
   const root = reconcileTransactionRoot(graph.root, frozenSegments, {
     id: event.id,
     observedAt: event.observedAt,
-    ...(event.cause === 'reorg' ? { allowReorg: true } : {})
+    ...(event.cause === 'reorg' ? { allowReorg: true } : {}),
+    ...(event.cause === 'correction' ? { allowCorrection: true } : {})
   })
   validateTransactionGraph(root, frozenSegments)
   return Object.freeze({ root: Object.freeze(root), segments: frozenSegments })
@@ -329,7 +331,15 @@ export function reconcileTransactionRoot(
     root.status !== 'failed' &&
     STATUS_RANK[nextStatus] < STATUS_RANK[root.status]
   const cause: TransactionTransitionCause =
-    nextStatus === 'failed' ? 'failure' : isBackward ? 'reorg' : 'reconciliation'
+    nextStatus === 'failed'
+      ? 'failure'
+      : root.status === 'failed' &&
+          nextStatus === 'final' &&
+          reconciliation.allowCorrection === true
+        ? 'correction'
+        : isBackward
+          ? 'reorg'
+          : 'reconciliation'
 
   if (cause === 'reorg' && reconciliation.allowReorg !== true) {
     return root

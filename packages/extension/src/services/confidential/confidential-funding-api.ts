@@ -70,6 +70,7 @@ export interface ConfidentialBalance {
 
 export interface ConfidentialStatus {
   readonly status: string
+  readonly code?: string
   readonly transactionHash?: string
   readonly errorStatus?: string
   readonly amountOutRaw?: string
@@ -1246,11 +1247,20 @@ export function parseConfidentialOneClickStatus(
   const depositedAmountRaw = optionalRaw(details.depositedAmount)
   const errorStatus = optionalString(details, 'refundReason')
   const transactionHash = readRheaDestinationHash(value)
+  const code = confidentialStatusCode(value)
   return Object.freeze({
     status: requiredString(value, 'status', 'Shield swap status'),
+    ...(code ? { code } : {}),
     ...(transactionHash ? { transactionHash } : {}),
     ...(settledAmountOutRaw ? { amountOutRaw: settledAmountOutRaw, settledAmountOutRaw } : {}),
     ...(depositedAmountRaw ? { depositedAmountRaw } : {}),
     ...(errorStatus ? { errorStatus } : {})
   })
+}
+
+const CONFIDENTIAL_STATUS_CODE = /^[a-z0-9_]{1,64}$/
+
+function confidentialStatusCode(record: Record<string, unknown>): string | undefined {
+  const code = record.code
+  return typeof code === 'string' && CONFIDENTIAL_STATUS_CODE.test(code) ? code : undefined
 }

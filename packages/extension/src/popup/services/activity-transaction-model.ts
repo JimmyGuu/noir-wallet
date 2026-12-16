@@ -1,4 +1,5 @@
 import { getActivityAssetEffects, type ActivityItem } from '@/core/activity'
+import { displayedTransactionNetworkFee } from '@/core/transactions/domain/transaction'
 import { resolveActivityChainId } from '@/core/activity/activity-chain'
 import type { ConfidentialFundingPlan } from '@/core/services/confidential-funding'
 import { formatBaseUnitAmount } from '@/lib/number-format'
@@ -264,15 +265,19 @@ export function buildActivityTransactionView(input: {
     })
   }
   let fee: ActivityTransactionView['fee'] = null
-  const feeLimit = item.snapshot?.feeLimit
-  const feeMetadata = feeLimit
-    ? (assetMetadata.get(feeLimit.assetId)?.metadata ?? feeLimit.metadata)
+  const displayedFee = displayedTransactionNetworkFee(item.snapshot)
+  const feeMetadata = displayedFee
+    ? (assetMetadata.get(displayedFee.assetId)?.metadata ?? displayedFee.metadata)
     : undefined
-  if (feeLimit && feeMetadata) {
+  if (displayedFee && feeMetadata) {
     fee = {
-      value: formatBaseUnitAmount(feeLimit.amountRaw, feeMetadata.decimals),
+      value: formatBaseUnitAmount(displayedFee.amountRaw, feeMetadata.decimals),
       symbol: feeMetadata.symbol,
-      label: item.snapshot?.evm ? 'Max network fee' : 'Network fee'
+      label: item.snapshot?.networkFee
+        ? 'Network fee'
+        : item.snapshot?.evm
+          ? 'Max network fee'
+          : 'Network fee'
     }
   } else if (fallback?.fee) {
     fee = { ...fallback.fee, label: fallback.fee.label ?? 'Network fee' }

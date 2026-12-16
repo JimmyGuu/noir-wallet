@@ -15,7 +15,13 @@ export function isExternalShieldDepositActivity(item: ActivityItem): boolean {
 
 export function getActivityBalanceDomains(item: ActivityItem): readonly ActivityBalanceDomain[] {
   if (isExternalShieldDepositActivity(item)) return ['shield']
-  if (item.snapshot?.shield) return [item.snapshot.shield.sourceDomain]
+  const shield = item.snapshot?.shield
+  if (shield) {
+    const source = shield.sourceDomain
+    const destination = shield.destinationDomain
+    if (destination && destination !== source) return [source, destination]
+    return [source]
+  }
   if (item.assetDomains?.length) return item.assetDomains
   if (item.source === 'zcash-v1') return []
   if (

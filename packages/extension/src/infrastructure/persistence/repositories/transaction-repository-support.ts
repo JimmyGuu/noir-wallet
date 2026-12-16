@@ -539,7 +539,8 @@ export function applyParsedTransactionMutation(
   const nextRoot = reconcileTransactionRoot(graph.root, nextSegments, {
     id: input.event.id,
     observedAt: input.event.observedAt,
-    ...(input.event.cause === 'reorg' ? { allowReorg: true } : {})
+    ...(input.event.cause === 'reorg' ? { allowReorg: true } : {}),
+    ...(input.event.cause === 'correction' ? { allowCorrection: true } : {})
   })
   const nextGraph = parseTransactionGraph({ root: nextRoot, segments: nextSegments })
   return Object.freeze({ status: 'applied', graph: nextGraph })
