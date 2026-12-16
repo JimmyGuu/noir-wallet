@@ -8,13 +8,14 @@ const FT_TRANSFER_DEPOSIT = '1'
 const STORAGE_DEPOSIT_YOCTO = 1_250_000_000_000_000_000_000n
 /**
  * NEAR buys attached gas up front at min_gas_purchase_price (0.001 NEAR / TGas)
- * and refunds what the call does not burn. 300 TGas therefore locks 0.3 NEAR
- * per action. Caps stay at or above the gas these methods actually use.
+ * and refunds what the call does not burn. Caps for simple methods keep the
+ * required hold low; transfer calls must leave gas for receiver callbacks.
  */
 const ATTACHED_GAS_CAP: Readonly<Record<string, bigint>> = Object.freeze({
   storage_deposit: 50_000_000_000_000n,
   near_deposit: 50_000_000_000_000n,
-  ft_transfer: 30_000_000_000_000n
+  ft_transfer: 30_000_000_000_000n,
+  ft_transfer_call: 300_000_000_000_000n
 })
 const DEFAULT_ATTACHED_GAS_CAP = 150_000_000_000_000n
 type NearAction =
@@ -379,9 +380,9 @@ function capAttachedGas(
 
 /**
  * Native NEAR batch that will be signed. Quotes sometimes copy the swap amount
- * onto ft_transfer deposits and attach 300 TGas. At the minimum gas purchase
- * price that locks about 0.3 NEAR per call, so a 0.2 swap can be reported as
- * needing more NEAR than the account holds. The chain refunds unused gas.
+ * onto ft_transfer deposits and attach 300 TGas. Keep the transfer-call gas:
+ * the receiver may need it for downstream calls and callbacks, even when the
+ * initial token transfer burns very little. The chain refunds unused gas.
  */
 export function prepareRheaSwapNativeNearBatch(
   input: Readonly<{

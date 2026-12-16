@@ -713,7 +713,13 @@ function getActivitySegmentLabel(segment: ActivitySegment, item?: ActivityItem):
   }
   switch (segment.role) {
     case 'origin':
-      return isSignedOrderOrigin(segment) ? 'Order submitted' : 'Origin transaction'
+      return isSignedOrderOrigin(segment)
+        ? 'Order submitted'
+        : item?.snapshot?.protocol?.provider === 'rhea-cross-chain-dex' &&
+            segment.target.kind === 'onchain' &&
+            segment.target.chainId.startsWith('near:')
+          ? (segment.evidence?.progressLabel ?? 'NEAR transaction')
+          : 'Origin transaction'
     case 'relay': {
       if (segment.target.kind !== 'onchain' && isInternalSwapProvider(segment.target.provider)) {
         return 'Crosschain'
@@ -1071,8 +1077,8 @@ export function getDirectSwapOrigin(item: ActivityItem): ActivitySegment | undef
 }
 
 function directSwapProgressSegments(item: ActivityItem): readonly ActivitySegment[] | undefined {
-  const settling = getDirectSwapOrigin(item)
-  return settling ? [settling] : undefined
+  if (!getDirectSwapOrigin(item)) return undefined
+  return item.segments.filter(segment => segment.role === 'origin')
 }
 
 export function getActivityStatusPresentation(item: ActivityItem): ActivityStatusPresentation {
@@ -1197,11 +1203,30 @@ export function getActivityProgressSteps(
 ): readonly TransactionProgressStep[] {
   const origin = item.segments.find(segment => segment.role === 'origin')
   const segments = directSwapProgressSegments(item) ?? item.segments
+  const sourceHashes = new Set(
+    item.segments.flatMap(segment =>
+      segment.role === 'origin' &&
+      segment.target.kind === 'onchain' &&
+      segment.evidence?.transactionHash
+        ? [`${segment.target.chainId}:${segment.evidence.transactionHash.toLowerCase()}`]
+        : []
+    )
+  )
   const shieldSendAuthorization = resolveShieldAuthorizationOrigin(item, origin)
   return segments
     .filter(
       segment =>
         segment !== shieldSendAuthorization &&
+        !(
+          item.kind === 'swap' &&
+          item.snapshot?.protocol?.provider === 'rhea-cross-chain-dex' &&
+          segment.role === 'destination' &&
+          segment.target.kind === 'onchain' &&
+          segment.evidence?.transactionHash &&
+          sourceHashes.has(
+            `${segment.target.chainId}:${segment.evidence.transactionHash.toLowerCase()}`
+          )
+        ) &&
         (segment.role !== 'refund' ||
           segment.status !== 'created' ||
           segment.evidence?.transactionHash !== undefined) &&

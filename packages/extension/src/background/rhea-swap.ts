@@ -382,7 +382,24 @@ export class ChromeRheaSwapQuoteStore implements RheaSwapQuoteSessionStore {
     existing.sort((left, right) => left.record.receivedAt - right.record.receivedAt)
     const removeCount = Math.max(0, existing.length - MAXIMUM_RECORDS + 1)
     if (removeCount > 0) {
-      const removable = existing.filter(item => item.record.submission === undefined)
+      // A signed NEAR batch still needs its quote to record the eventual broadcast.
+      const signedNear = Object.entries(await chrome.storage.session.get(null))
+        .filter(([key]) => key.startsWith('rhea_swap_near:'))
+        .map(([, value]) => value)
+      const protectedHandles = new Set(
+        signedNear.flatMap(value =>
+          isRecord(value) &&
+          typeof value.quoteHandle === 'string' &&
+          Array.isArray(value.signedTransactions) &&
+          value.signedTransactions.length > 0
+            ? [value.quoteHandle]
+            : []
+        )
+      )
+      const removable = existing.filter(
+        item =>
+          item.record.submission === undefined && !protectedHandles.has(item.record.quoteHandle)
+      )
       if (removable.length < removeCount) {
         throw new Error('RHEA Swap recovery storage is full')
       }

@@ -55,6 +55,8 @@ import { openModal } from '../../provider/ModalManager'
 import { useWalletStore } from '@/store/wallet-store'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { buildAccountKey } from '@/core/wallet/account-scope'
+import { getNearSwapTransactionLabel } from '@/core/services/rhea-swap/near-swap-transaction-label'
+import { mapTransactionGraphToActivityItem } from '@/core/activity'
 import { useTransactionResultStore } from '@/store/transaction-result-store'
 import { useSettingsStore } from '@/store/settings-store'
 import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
@@ -199,7 +201,10 @@ import { Button } from '../../components/ui/button'
 import { Skeleton } from '../../components/ui/skeleton'
 import { SwapApprovalSubmittedView } from '@/popup/components/transaction/SwapApprovalSubmittedView'
 import { SwapStatusDisplay } from '@/popup/components/swap/SwapStatus'
-import type { SwapApprovalProgress } from '@/popup/services/transaction-progress'
+import type {
+  SwapApprovalProgress,
+  TransactionProgressStep
+} from '@/popup/services/transaction-progress'
 
 import {
   type TransactionGraph,
@@ -976,6 +981,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const [quoteRetryable, setQuoteRetryable] = useState(false)
   const [isPreparingReview, setIsPreparingReview] = useState(false)
   const [sendPhase, setSendPhase] = useState<'idle' | 'checking-fee' | 'submitting'>('idle')
+  const [nearSwapSubmissionSteps, setNearSwapSubmissionSteps] = useState<
+    readonly TransactionProgressStep[] | null
+  >(null)
   const isSending = sendPhase !== 'idle'
   const feeConfirmationInFlight = useRef(false)
   const [isPrivateFundingSubmitting, setIsPrivateFundingSubmitting] = useState(false)
@@ -4273,7 +4281,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       activityTransactionId?: string,
       signedOrder?: boolean,
       zcashTransaction?: { accountKey: string; transactionId?: string },
-      approvalProgress?: SwapApprovalProgress
+      approvalProgress?: SwapApprovalProgress,
+      initialActivity?: ReturnType<typeof mapTransactionGraphToActivityItem>
     ) => {
       setIsPrivateFundingSubmitting(false)
       setResult(
@@ -4294,6 +4303,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             getChainFromAssetId(swap.tokenIn?.assetId || ''),
           originTxHash: txHash,
           activityTransactionId,
+          ...(initialActivity ? { initialActivity, initialActivityNetwork: currentNetwork } : {}),
           reviewDetails,
           approvalProgress,
           ...(zcashTransaction
@@ -4328,6 +4338,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     },
     [
       activityDomain,
+      currentNetwork,
       networkFee,
       swap,
       quoteResult?.quoteHandle,
@@ -4664,6 +4675,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       return
     }
     if (reviewAction === 'wallet-signing' && rheaSigningReview) {
+      if (feeConfirmationInFlight.current) return
+      feeConfirmationInFlight.current = true
       const signingReview = rheaSigningReview.review
       const submitBase = swapEventBase()
       sendAnalyticsEvent(
@@ -4684,6 +4697,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           }
         }
       )
+      const beforeSubmission =
+        rheaSigningReview.kind === 'near-transaction-batch'
+          ? rheaSigningReview.review.summaries.map(
+              (summary, index): TransactionProgressStep => ({
+                id: `near-swap-origin-${index}`,
+                label:
+                  summary.schema === 'near.transaction.v1'
+                    ? getNearSwapTransactionLabel(summary)
+                    : 'NEAR transaction',
+                detail: 'NEAR',
+                state: index === 0 ? 'active' : 'pending',
+                statusLabel: index === 0 ? 'Submitting' : 'Pending'
+              })
+            )
+          : null
+      setNearSwapSubmissionSteps(beforeSubmission)
       setSendPhase('submitting')
       try {
         const signedOrder = await (rheaSigningReview.kind === 'evm-signature'
@@ -4717,7 +4746,12 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           origin?.evidence?.transactionHash,
           undefined,
           signedOrder.graph.root.id,
-          rheaSigningReview.kind === 'evm-signature'
+          rheaSigningReview.kind === 'evm-signature',
+          undefined,
+          undefined,
+          rheaSigningReview.kind === 'near-transaction-batch'
+            ? mapTransactionGraphToActivityItem(signedOrder.graph)
+            : undefined
         )
       } catch (error) {
         if (isPrivateFunding) {
@@ -4726,6 +4760,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         console.error(error)
         setTransferPreparationError(getSwapSubmissionErrorMessage(error))
       } finally {
+        feeConfirmationInFlight.current = false
         setSendPhase('idle')
       }
       return
@@ -5140,7 +5175,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         navigateToSwapResult(
           origin?.evidence?.transactionHash,
           undefined,
-          submission.value.graph.root.id
+          submission.value.graph.root.id,
+          undefined,
+          undefined,
+          undefined,
+          preparedQuoteTransfer.family === 'near'
+            ? mapTransactionGraphToActivityItem(submission.value.graph)
+            : undefined
         )
         return true
       } catch (error) {
@@ -6458,6 +6499,9 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                 : undefined
           }
           beforeSubmission={beforeSubmission}
+          initialProgressSteps={
+            showSwapSubmission ? (nearSwapSubmissionSteps ?? undefined) : undefined
+          }
           onClose={backgroundApprovalPending ? goBack : handleReturnToInput}
           onViewActivity={() => navigate(homeActivityPath(activityDomain, broadcast?.swapId))}
         />

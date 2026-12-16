@@ -33,6 +33,7 @@ import {
   type NearWrapTransaction
 } from '@/core/services/rhea-swap/rhea-swap-near-wrap'
 import { NEAR_INCOGNITO_UNFUNDED_ERROR } from '@/core/services/rhea-swap/rhea-swap-near-private-route'
+import { getNearSwapTransactionLabel } from '@/core/services/rhea-swap/near-swap-transaction-label'
 import { acceptNearDirectDeposit } from '@/core/chains/near/near-incognito-move'
 import {
   nearExpectedNetworkFeeFromConfig,
@@ -221,6 +222,7 @@ type PendingNearExecution = Readonly<{
   sender: string
   scope: TransactionAccountScope
   commands: readonly PendingNearCommand[]
+  sourceLabels?: readonly string[]
   signedTransactions: readonly PendingNearSignedTransaction[]
   payloadFingerprint: string
   expiresAt: number
@@ -277,15 +279,22 @@ function parsePending(value: unknown): PendingNearExecution {
   if (
     record.schemaVersion !== 1 ||
     Object.keys(record).length !==
-      required.length + (Object.prototype.hasOwnProperty.call(record, 'planFingerprint') ? 1 : 0) ||
+      required.length +
+        (Object.prototype.hasOwnProperty.call(record, 'planFingerprint') ? 1 : 0) +
+        (Object.prototype.hasOwnProperty.call(record, 'sourceLabels') ? 1 : 0) ||
     required.some(key => !Object.prototype.hasOwnProperty.call(record, key)) ||
-    Object.keys(record).some(key => ![...required, 'planFingerprint'].includes(key)) ||
+    Object.keys(record).some(
+      key => ![...required, 'planFingerprint', 'sourceLabels'].includes(key)
+    ) ||
     !record.scope ||
     typeof record.scope !== 'object' ||
     Array.isArray(record.scope) ||
     !Array.isArray(record.commands) ||
     record.commands.length === 0 ||
     record.commands.length > 16 ||
+    (record.sourceLabels !== undefined &&
+      (!Array.isArray(record.sourceLabels) ||
+        record.sourceLabels.length !== record.commands.length)) ||
     !Array.isArray(record.signedTransactions) ||
     record.signedTransactions.length > record.commands.length ||
     !Number.isSafeInteger(record.expiresAt) ||
@@ -373,6 +382,15 @@ function parsePending(value: unknown): PendingNearExecution {
       accountId: parseAccountId(scope.accountId)
     }),
     commands: Object.freeze(commands),
+    ...(Array.isArray(record.sourceLabels)
+      ? {
+          sourceLabels: Object.freeze(
+            record.sourceLabels.map((label, index) =>
+              readString(label, `Stored RHEA Swap NEAR source label ${index}`, 80)
+            )
+          )
+        }
+      : {}),
     signedTransactions: Object.freeze(signedTransactions),
     payloadFingerprint: parseFingerprint(
       record.payloadFingerprint,
@@ -475,7 +493,10 @@ export async function handleRheaSwapNearMessage(
 export class RheaSwapNearCoordinator {
   private readonly now: () => number
   private readonly createId: () => string
-  private readonly confirming = new Set<string>()
+  private readonly confirming = new Map<
+    string,
+    { fingerprint: string; promise: Promise<RheaSwapSignedOrderResult> }
+  >()
 
   constructor(private readonly options: RheaSwapNearCoordinatorOptions) {
     this.now = options.now ?? Date.now
@@ -647,6 +668,12 @@ export class RheaSwapNearCoordinator {
         commandId: command.commandId,
         payloadFingerprint: command.payloadFingerprint.digestHex
       })),
+      sourceLabels: prepared.map(command => {
+        if (command.summary.schema !== 'near.transaction.v1') {
+          throw new Error('RHEA Swap NEAR transaction summary is invalid')
+        }
+        return getNearSwapTransactionLabel(command.summary)
+      }),
       signedTransactions: [],
       payloadFingerprint: await fingerprintBatch(fingerprints),
       expiresAt: Math.min(binding.expiresAt, ...prepared.map(command => command.expiresAt)),
@@ -681,15 +708,28 @@ export class RheaSwapNearCoordinator {
     })
   }
 
-  async confirm(quoteHandle: string, fingerprint: string): Promise<RheaSwapSignedOrderResult> {
-    if (this.confirming.has(quoteHandle))
-      throw new Error('RHEA Swap NEAR confirmation is already in progress')
-    this.confirming.add(quoteHandle)
-    try {
-      return await this.confirmOnce(quoteHandle, fingerprint)
-    } finally {
-      this.confirming.delete(quoteHandle)
+  async hasSignedPending(quoteHandle: string): Promise<boolean> {
+    const pending = await this.options.pending.get(quoteHandle)
+    return pending !== null && pending.signedTransactions.length > 0
+  }
+
+  confirm(quoteHandle: string, fingerprint: string): Promise<RheaSwapSignedOrderResult> {
+    const current = this.confirming.get(quoteHandle)
+    if (current) {
+      if (current.fingerprint !== fingerprint) {
+        return Promise.reject(new Error('RHEA Swap NEAR review is unavailable or expired'))
+      }
+      return current.promise
     }
+    const promise = this.confirmOnce(quoteHandle, fingerprint)
+    this.confirming.set(quoteHandle, { fingerprint, promise })
+    void promise
+      .finally(() => {
+        if (this.confirming.get(quoteHandle)?.promise === promise)
+          this.confirming.delete(quoteHandle)
+      })
+      .catch(() => {})
+    return promise
   }
 
   private async confirmOnce(

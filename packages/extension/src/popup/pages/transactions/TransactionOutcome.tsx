@@ -159,7 +159,15 @@ export function TransactionOutcome() {
     originActivity.scope.keyDomainId === effectiveWalletId &&
     originActivity.scope.accountId === effectiveAccountId
       ? originActivity
-      : null
+      : data?.type === 'swap' &&
+          data.initialActivityNetwork === currentNetwork &&
+          data.initialActivity !== undefined &&
+          data.initialActivity.id === activityTransactionId &&
+          data.initialActivity.scope.keyDomainId === effectiveWalletId &&
+          data.initialActivity.scope.accountId === effectiveAccountId &&
+          data.initialActivity.snapshot?.protocol?.provider === 'rhea-cross-chain-dex'
+        ? data.initialActivity
+        : null
   const scopedConfidentialPlan =
     confidentialPlan &&
     confidentialPlan.planId === confidentialFundingPlanId &&

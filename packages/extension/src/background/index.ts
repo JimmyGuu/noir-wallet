@@ -5088,7 +5088,11 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                         message.routeIndex as number
                                       )
                                     )
-                                  : rheaSwapService.discard(message.quoteHandle as string)
+                                  : (async () => {
+                                      const handle = message.quoteHandle as string
+                                      if (await nearCoordinator?.hasSignedPending(handle)) return
+                                      await rheaSwapService.discard(handle)
+                                    })()
     void operation
       .then(result => {
         sendResponse(

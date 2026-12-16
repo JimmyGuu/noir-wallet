@@ -72,6 +72,13 @@ function assertStableEvidence(
   cause: TransactionTransitionCause
 ): void {
   if (
+    current.progressLabel != null &&
+    next.progressLabel != null &&
+    current.progressLabel !== next.progressLabel
+  ) {
+    throw new Error('progressLabel cannot change within one transaction segment')
+  }
+  if (
     current.transactionHash != null &&
     next.transactionHash != null &&
     current.transactionHash !== next.transactionHash
@@ -148,6 +155,7 @@ function mergeEvidence(
   assertStableEvidence(current, next, cause)
   if (cause === 'reorg') {
     return {
+      ...(current.progressLabel == null ? {} : { progressLabel: current.progressLabel }),
       ...(current.transactionHash == null ? {} : { transactionHash: current.transactionHash }),
       ...(current.replacementTransactionHash == null
         ? {}

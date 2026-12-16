@@ -553,7 +553,7 @@ test('cancels every unsigned NEAR command and discards the quote', async () => {
   expect(harness.store.values.size).toBe(0)
 })
 
-test('Ledger NEAR review binds the batch and prevents concurrent confirmation', async () => {
+test('Ledger NEAR review binds the batch and shares concurrent confirmation', async () => {
   let changed = false
   let releaseSigning
   const signingGate = new Promise(resolve => {
@@ -591,11 +591,14 @@ test('Ledger NEAR review binds the batch and prevents concurrent confirmation', 
 
   changed = false
   const first = harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+  const joined = harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+  expect(joined).toBe(first)
   await expect(
-    harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
-  ).rejects.toThrow(/already in progress/)
+    harness.coordinator.confirm(binding().quoteHandle, 'a'.repeat(64))
+  ).rejects.toThrow(/unavailable or expired/)
   releaseSigning()
   await expect(first).resolves.toMatchObject({ graph: { root: { status: 'broadcast' } } })
+  await expect(joined).resolves.toMatchObject({ graph: { root: { status: 'broadcast' } } })
   expect(harness.calls.filter(call => call.startsWith('confirm:'))).toHaveLength(2)
 })
 
@@ -1060,7 +1063,7 @@ test('native NEAR does not broadcast a signed wrap after the balance drops', asy
   expect(harness.store.values.size).toBe(0)
 })
 
-test('native NEAR swap of 0.2 ignores duplicated deposits and max attached gas', async () => {
+test('native NEAR swap of 0.2 ignores duplicated deposits without cutting transfer-call gas', async () => {
   const amount = '200000000000000000000000'
   const nativePlan = plan()
   nativePlan.tokenIn = 'near'
@@ -1119,7 +1122,7 @@ test('native NEAR swap of 0.2 ignores duplicated deposits and max attached gas',
   const actions = harness.preparedTransactions.flatMap(transaction => transaction.actions)
   expect(actions.map(action => action.methodName)).toEqual(['near_deposit', 'ft_transfer_call'])
   expect(actions[0]).toMatchObject({ depositYocto: amount, gas: '50000000000000' })
-  expect(actions[1]).toMatchObject({ depositYocto: '1', gas: '150000000000000' })
+  expect(actions[1]).toMatchObject({ depositYocto: '1', gas: '300000000000000' })
 })
 
 test('native NEAR accepts a sufficient first backend wrap without duplicating it', async () => {

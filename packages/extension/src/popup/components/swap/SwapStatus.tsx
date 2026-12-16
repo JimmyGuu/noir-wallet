@@ -30,7 +30,8 @@ import type { AccountNetworksView } from '@/popup/services/account-networks-clie
 import {
   getIntentsProgressPresentation,
   getSwapApprovalProgressStep,
-  type SwapApprovalProgress
+  type SwapApprovalProgress,
+  type TransactionProgressStep
 } from '@/popup/services/transaction-progress'
 import { formatChainTransactionExplorerUrl } from '@/popup/services/chain-explorer'
 import { TransactionProgressSteps } from '../transaction/TransactionProgressSteps'
@@ -94,6 +95,7 @@ interface SwapStatusDisplayProps {
         readonly onContinue: () => void
         readonly continueDisabled: boolean
       }
+  initialProgressSteps?: readonly TransactionProgressStep[]
   activeAccount?: AccountNetworksView | null
   portfolio?: PortfolioReadModel | null
 }
@@ -129,6 +131,7 @@ export function SwapStatusDisplay({
   reviewDetails,
   approvalProgress,
   beforeSubmission,
+  initialProgressSteps,
   activeAccount,
   portfolio
 }: SwapStatusDisplayProps) {
@@ -234,13 +237,15 @@ export function SwapStatusDisplay({
           submitting && (!approvalProgress || approvalProgress.status === 'confirmed')
       })
     : progress.steps
-  const downstreamSteps = approvalFailed
-    ? fallbackSteps.map(step => ({
-        ...step,
-        state: 'pending' as const,
-        statusLabel: 'Not started'
-      }))
-    : fallbackSteps
+  const downstreamSteps =
+    initialProgressSteps ??
+    (approvalFailed
+      ? fallbackSteps.map(step => ({
+          ...step,
+          state: 'pending' as const,
+          statusLabel: 'Not started'
+        }))
+      : fallbackSteps)
   const steps = approvalStep ? [approvalStep, ...downstreamSteps] : downstreamSteps
   const fallbackStatus = getSwapResultStatus(beforeSubmission?.kind, statusCopy, originTxHash)
   const txStatus = fallbackStatus.result

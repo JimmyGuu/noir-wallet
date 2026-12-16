@@ -4,6 +4,7 @@ import { selectActivityObservation } from '../../../src/popup/services/activity-
 import { getActivityAction } from '../../../src/popup/services/activity-action-label.ts'
 import { filterActivityItems } from '../../../src/popup/services/activity-list-model.ts'
 import { projectLegacyShieldWithdrawActivityGraph } from '../../../src/core/services/confidential-funding/confidential-funding-graph.ts'
+import { getNearSwapTransactionLabel } from '../../../src/core/services/rhea-swap/near-swap-transaction-label.ts'
 
 import {
   buildActivityExecutionAddressModes,
@@ -26,6 +27,23 @@ import {
   hasMatchingActivityTokenIcons,
   isAccountModeTransfer
 } from '../../../src/popup/services/multichain-activity-presentation.ts'
+
+test('NEAR swap origin names come from signed transaction actions', () => {
+  const summary = actions => ({ fields: { actions } })
+  const call = methodName => ({ kind: 'function-call', methodName })
+  expect(getNearSwapTransactionLabel(summary([call('storage_deposit')]))).toBe(
+    'Register token storage'
+  )
+  expect(
+    getNearSwapTransactionLabel(summary([call('storage_deposit'), call('near_deposit')]))
+  ).toBe('Wrap NEAR')
+  expect(getNearSwapTransactionLabel(summary([call('ft_transfer_call')]))).toBe(
+    'Swap token deposit'
+  )
+  expect(getNearSwapTransactionLabel(summary([call('unexpected')]))).toBe(
+    'NEAR contract transaction'
+  )
+})
 
 const transactionHash = `0x${'a'.repeat(64)}`
 const replacementTransactionHash = `0x${'b'.repeat(64)}`
@@ -1214,7 +1232,7 @@ test.describe('Multichain Activity presentation', () => {
   })
 
   test('labels NEAR key actions and app interactions', () => {
-    const nearItem = (snapshot) => ({
+    const nearItem = snapshot => ({
       id: 'rpc:near:row',
       source: 'rpc',
       scope: { keyDomainId: 'wallet:activity', accountId: 'account:activity' },
@@ -1258,12 +1276,16 @@ test.describe('Multichain Activity presentation', () => {
       recipient: { chainId: 'near:mainnet', address: 'usdt.tether-token.near' }
     })
 
-    expect(getActivityRowTextPresentation(addKey, undefined, undefined, 'NEAR', 'near:mainnet')).toEqual({
+    expect(
+      getActivityRowTextPresentation(addKey, undefined, undefined, 'NEAR', 'near:mainnet')
+    ).toEqual({
       title: 'Add Key',
       subtitle: 'ed25519:Aq...GETxy'
     })
     expect(getActivityDetailTitle(addKey, 'App Interaction')).toBe('Add Key')
-    expect(getActivityRowTextPresentation(deleteKey, undefined, undefined, 'NEAR', 'near:mainnet')).toEqual({
+    expect(
+      getActivityRowTextPresentation(deleteKey, undefined, undefined, 'NEAR', 'near:mainnet')
+    ).toEqual({
       title: 'Delete Key',
       subtitle: 'ed25519:Bd...GETxy'
     })
@@ -1276,7 +1298,7 @@ test.describe('Multichain Activity presentation', () => {
   })
 })
 
-test('same-chain NEAR batch swaps show only the settling origin', () => {
+test('same-chain NEAR batch swaps retain every origin without repeating settlement', () => {
   const chainId = 'near:mainnet'
   const onchain = { kind: 'onchain', chainId }
   const hashes = ['2mX7DqHWLKTh', 'CrxZVN2DGex2', '2FTh8GUquJEq']
@@ -1292,7 +1314,10 @@ test('same-chain NEAR batch swaps show only the settling origin', () => {
     role: 'origin',
     target: onchain,
     status: 'final',
-    evidence: { transactionHash: hash },
+    evidence: {
+      transactionHash: hash,
+      progressLabel: ['Register token storage', 'Wrap NEAR', 'Swap token deposit'][index]
+    },
     updatedAt: (index + 1) * 1_000
   }))
   const relay = {
@@ -1321,16 +1346,31 @@ test('same-chain NEAR batch swaps show only the settling origin', () => {
     snapshot: { protocol: binding },
     segments: [...origins, relay, destination, refund]
   }
-  expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.id)).toEqual(['origin-2'])
+  expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.id)).toEqual([
+    'origin-0',
+    'origin-1',
+    'origin-2'
+  ])
   expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.label)).toEqual([
-    'Origin transaction'
+    'Register token storage',
+    'Wrap NEAR',
+    'Swap token deposit'
+  ])
+  expect(getActivityProgressSteps(item, () => 'NEAR').map(step => step.state)).toEqual([
+    'complete',
+    'complete',
+    'complete'
   ])
 
   const intents = {
     ...item,
     snapshot: { protocol: { ...binding, router: 'near-intents', isCrossChain: true } }
   }
-  expect(getActivityProgressSteps(intents, () => 'NEAR').map(step => step.id)).toEqual(['origin-2'])
+  expect(getActivityProgressSteps(intents, () => 'NEAR').map(step => step.id)).toEqual([
+    'origin-0',
+    'origin-1',
+    'origin-2'
+  ])
 
   const pendingDestination = {
     ...intents,
@@ -1342,6 +1382,8 @@ test('same-chain NEAR batch swaps show only the settling origin', () => {
     ]
   }
   expect(getActivityProgressSteps(pendingDestination, () => 'NEAR').map(step => step.id)).toEqual([
+    'origin-0',
+    'origin-1',
     'origin-2'
   ])
 
@@ -1354,7 +1396,7 @@ test('same-chain NEAR batch swaps show only the settling origin', () => {
       refund
     ]
   }
-  expect(getActivityProgressSteps(independentDestination, () => 'NEAR').map(step => step.id)).toEqual(
-    ['origin-0', 'origin-1', 'origin-2', 'relay', 'destination']
-  )
+  expect(
+    getActivityProgressSteps(independentDestination, () => 'NEAR').map(step => step.id)
+  ).toEqual(['origin-0', 'origin-1', 'origin-2', 'relay', 'destination'])
 })

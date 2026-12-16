@@ -602,6 +602,7 @@ function graph() {
       }
     },
     sourceHashes,
+    sourceLabels: ['Wrap NEAR', 'Swap token deposit'],
     segmentIds: {
       origins: [
         parseTransactionSegmentId('segment:rhea-near:origin:0:monitor'),
@@ -636,6 +637,10 @@ async function broadcast(repository, current, segmentIndex, observedAt) {
 }
 
 test('waits for every NEAR origin before reporting the final batch hash', async () => {
+  const initialLabels = graph().segments
+    .filter(segment => segment.role === 'origin')
+    .map(segment => segment.evidence.progressLabel)
+  assert.deepEqual(initialLabels, ['Wrap NEAR', 'Swap token deposit'])
   const calls = []
   const service = {
     async recordTransactionSubmission(_handle, sourceHash) {

@@ -174,6 +174,8 @@ export interface TransactionFailure {
 
 export interface TransactionSegmentEvidence {
   readonly transactionHash?: string
+  /** Bounded display name of a signed source transaction in a NEAR swap batch. */
+  readonly progressLabel?: string
   readonly assetEffects?: TransactionAssetEffects
   readonly settledAmount?: TransactionAssetAmount
   readonly replacementTransactionHash?: string
