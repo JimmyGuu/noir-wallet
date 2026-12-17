@@ -270,9 +270,9 @@ describe('NEAR access key RPC', () => {
       [jimmygu2Hash, ed25519Key, secp256k1Key]
     )
     assert.deepEqual(nearChainAccessKeysFromList(listed), [
-      { publicKey: jimmygu2Hash, permission: 'full-access' },
-      { publicKey: ed25519Key, permission: 'full-access' },
-      { publicKey: secp256k1Key, permission: 'function-call' }
+      { publicKey: jimmygu2Hash, permission: 'full-access', nonce: '1' },
+      { publicKey: ed25519Key, permission: 'full-access', nonce: '2' },
+      { publicKey: secp256k1Key, permission: 'function-call', nonce: '3' }
     ])
     assert.equal(state.calls[0].params.request_type, 'view_access_key_list')
     assert.equal(state.calls[0].params.account_id, 'alice.near')

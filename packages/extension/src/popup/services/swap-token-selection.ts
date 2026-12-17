@@ -398,24 +398,22 @@ export function getSwapDestinationTokens<T extends SwapToken>(
   const sameChainSources = tokenIn
     ? sourceTokens.filter(token => token.blockchain === tokenIn.blockchain)
     : sourceTokens
-  const sameChainSourceIds = new Set(sameChainSources.map(token => token.assetId))
+  // Native NEAR and wNEAR share assetId. SwapToken does not declare isNative.
+  const holdingKey = (token: SwapToken): string =>
+    `${token.assetId}:${'isNative' in token && token.isNative ? 'native' : ''}`
+  const sameChainSourceIds = new Set(sameChainSources.map(holdingKey))
   const eligible = tokenIn
     ? [
         ...sameChainSources,
         ...crossChainTokens.filter(
-          token => token.blockchain === tokenIn.blockchain && !sameChainSourceIds.has(token.assetId)
+          token =>
+            token.blockchain === tokenIn.blockchain && !sameChainSourceIds.has(holdingKey(token))
         ),
         ...crossChainTokens.filter(token => token.blockchain !== tokenIn.blockchain)
       ]
     : [...sourceTokens, ...crossChainTokens]
   return [
-    ...new Map(
-      eligible.map(token => [
-        // Native NEAR and wNEAR share assetId. SwapToken does not declare isNative.
-        `${token.blockchain}:${token.assetId}:${'isNative' in token && token.isNative ? 'native' : ''}`,
-        token
-      ])
-    ).values()
+    ...new Map(eligible.map(token => [`${token.blockchain}:${holdingKey(token)}`, token])).values()
   ]
 }
 

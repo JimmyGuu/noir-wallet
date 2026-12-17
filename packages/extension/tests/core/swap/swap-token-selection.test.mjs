@@ -4,6 +4,7 @@ import {
   createSwapTokenPreferenceScope,
   filterTokenPickerRows,
   findSavedSwapToken,
+  getSwapDestinationTokens,
   isSameSwapHolding,
   resolveSharedSwapPair,
   resolveSwapTokenSelection,
@@ -325,4 +326,36 @@ test.describe('account-scoped Swap token selection', () => {
       })
     ).toMatchObject({ tokenIn: native, tokenOut: wrapped })
   })
+})
+
+test('keeps destination native NEAR beside source wNEAR that shares the wrap asset id', () => {
+  const wrappedNear = {
+    assetId: 'nep141:wrap.near',
+    blockchain: 'near',
+    contractAddress: 'wrap.near',
+    decimals: 24,
+    isNative: false,
+    symbol: 'wNEAR'
+  }
+  const nativeNear = {
+    ...wrappedNear,
+    contractAddress: null,
+    isNative: true,
+    symbol: 'NEAR'
+  }
+  const ethUsdc = {
+    assetId: 'nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near',
+    blockchain: 'eth',
+    contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    decimals: 6,
+    isNative: false,
+    symbol: 'USDC'
+  }
+
+  expect(
+    getSwapDestinationTokens(wrappedNear, [wrappedNear], [nativeNear]).map(row => row.symbol)
+  ).toEqual(['wNEAR', 'NEAR'])
+  expect(
+    getSwapDestinationTokens(ethUsdc, [ethUsdc], [nativeNear, wrappedNear]).map(row => row.symbol)
+  ).toEqual(['USDC', 'NEAR', 'wNEAR'])
 })

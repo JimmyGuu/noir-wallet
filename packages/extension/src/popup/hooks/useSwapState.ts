@@ -466,9 +466,7 @@ export function useSwapState(
 
   const destinationTokens = useMemo(() => {
     const catalog = getSwapDestinationTokens(tokenIn, sourceCatalog, crossChainDestinationCatalog)
-    return tokenOut &&
-      tokenOut.assetId !== tokenIn?.assetId &&
-      !findSwapTokenInCatalog(catalog, tokenOut)
+    return tokenOut && !findSwapTokenInCatalog(catalog, tokenOut)
       ? mergeTokenCatalogs(catalog, [tokenOut])
       : catalog
   }, [crossChainDestinationCatalog, sourceCatalog, tokenIn, tokenOut])

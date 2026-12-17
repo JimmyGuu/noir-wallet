@@ -96,11 +96,24 @@ test('shows native NEAR in the from catalog without storing a second wrap.near r
   const cached = await client.listTokens(request)
   expect(cached.tokens.map(token => token.symbol)).toEqual(['USDT', 'NEAR', 'wNEAR'])
   expect(sends).toBe(1)
-  const destination = await client.listTokens({
+  const destinationRequest = {
     direction: 'cross-chain-to',
     tokenListChainIds: [900001]
-  })
-  expect(destination.tokens.map(token => token.symbol)).toEqual(['USDT', 'wNEAR'])
+  }
+  const destinationIdentity = token => [token.symbol, token.isNative, token.contractAddress]
+  const destination = await client.listTokens(destinationRequest)
+  expect(destination.tokens.map(destinationIdentity)).toEqual([
+    ['USDT', false, 'usdt.tether-token.near'],
+    ['NEAR', true, null],
+    ['wNEAR', false, 'wrap.near']
+  ])
+  expect(sends).toBe(2)
+  const cachedDestination = await client.listTokens(destinationRequest)
+  expect(cachedDestination.tokens.map(destinationIdentity)).toEqual([
+    ['USDT', false, 'usdt.tether-token.near'],
+    ['NEAR', true, null],
+    ['wNEAR', false, 'wrap.near']
+  ])
   expect(sends).toBe(2)
 })
 

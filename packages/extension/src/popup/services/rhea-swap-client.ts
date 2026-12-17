@@ -191,10 +191,7 @@ function tokenCatalogKey(input: {
   ])
 }
 
-function presentFromCatalog(
-  _direction: 'from' | 'cross-chain-to',
-  result: RheaSwapCatalogResult
-): RheaSwapCatalogResult {
+function presentFromCatalog(result: RheaSwapCatalogResult): RheaSwapCatalogResult {
   const tokens = withNearNativeCatalogToken(result.tokens)
   if (tokens === result.tokens) return result
   return Object.freeze({
@@ -314,7 +311,7 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
       tokenCatalog.delete(key)
       return null
     }
-    return presentFromCatalog(input.direction, cached.value)
+    return presentFromCatalog(cached.value)
   }
   const listTokens = async (
     input: {
@@ -345,7 +342,7 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         tokenCatalog.delete(oldest)
       }
     }
-    return presentFromCatalog(input.direction, result)
+    return presentFromCatalog(result)
   }
 
   const getTokens = (
