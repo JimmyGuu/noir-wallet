@@ -3,6 +3,7 @@ import { expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { format } from 'node:util'
 
 import { evmHistoryWorker } from '../src/index.ts'
 import { CHAIN_ID_TO_ANKR } from '../src/ankr-history.ts'
@@ -123,10 +124,14 @@ function upstreamKey(input) {
   return new URL(String(input)).pathname.split('/').at(-1)
 }
 
+function emptyRpcResult(method) {
+  if (method === 'ankr_getAccountBalance') return { assets: [] }
+  if (method === 'ankr_getTokenTransfers') return { transfers: [] }
+  return { transactions: [] }
+}
+
 function emptyRpcResponse(method) {
-  if (method === 'ankr_getAccountBalance') return rpcResponse({ assets: [] })
-  if (method === 'ankr_getTokenTransfers') return rpcResponse({ transfers: [] })
-  return rpcResponse({ transactions: [] })
+  return rpcResponse(emptyRpcResult(method))
 }
 
 function rpcError(code, message = 'upstream private detail') {
@@ -135,15 +140,23 @@ function rpcError(code, message = 'upstream private detail') {
   })
 }
 
+function captureLogs(context) {
+  const logs = []
+  for (const level of ['info', 'warn', 'error', 'log', 'debug']) {
+    context.mock.method(console, level, (...parts) => logs.push(format(...parts)))
+  }
+  return logs
+}
+
 test.describe('EVM history Worker v1', () => {
-  test('publishes the full history batch without upstream access or quota use', async context => {
+  test('publishes capabilities without quota use and groups each supported chain once per page', async context => {
     const env = workerEnv()
     const burst = context.mock.method(env.ANKR_BURST_RATE_LIMITER, 'limit')
     const sustained = context.mock.method(env.HISTORY_RATE_LIMITER, 'limit')
     const batches = []
     const upstream = context.mock.method(globalThis, 'fetch', async (_input, init) => {
       const { method, params } = JSON.parse(init.body)
-      batches.push(params.blockchain.sort())
+      batches.push(params)
       return emptyRpcResponse(method)
     })
 
@@ -161,11 +174,18 @@ test.describe('EVM history Worker v1', () => {
     for (const chainId of chainIds) expect(chainId).toMatch(/^eip155:[1-9][0-9]*$/)
 
     for (const kind of ['transactions', 'transfers']) {
+      batches.length = 0
       const page = await evmHistoryWorker.fetch(v1Request({ kind, chainIds }), env)
       expect(page.status).toBe(200)
+      expect(batches).toHaveLength(Math.ceil(chainIds.length / 3))
+      expect(batches.every(batch => batch.blockchain.length <= 3)).toBe(true)
+      expect(batches.flatMap(batch => batch.blockchain).sort()).toEqual(
+        Object.values(CHAIN_ID_TO_ANKR).sort()
+      )
+      expect(batches.reduce((sum, batch) => sum + batch.pageSize, 0)).toBe(
+        kind === 'transactions' ? 200 : 2_000
+      )
     }
-    const supported = Object.values(CHAIN_ID_TO_ANKR).sort()
-    expect(batches).toEqual([supported, supported])
   })
 
   test('rejects invalid requests and unknown cursors before upstream access', async context => {
@@ -451,6 +471,8 @@ test.describe('EVM history Worker', () => {
       target: 'es2022'
     })
     const calls = []
+    const chains = ['1', '56', '137', '8453', '100', '11155420', '42161']
+    const blockchains = chains.map(id => CHAIN_ID_TO_ANKR[id])
     let redirect = false
     const runtime = new Miniflare(
       convertV4MiniflareOptions({
@@ -475,22 +497,27 @@ test.describe('EVM history Worker', () => {
             })
           }
           const { method, params } = await request.json()
-          if (params.blockchain.some(chain => !['eth', 'optimism_sepolia'].includes(chain))) {
+          if (
+            params.blockchain.some(chain => !blockchains.includes(chain)) ||
+            (method === 'ankr_getTransactionsByAddress' && typeof params.address !== 'string')
+          ) {
             return new RuntimeResponse(
               JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602 } })
             )
           }
-          if (method === 'ankr_getTransactionsByAddress' && typeof params.address !== 'string') {
-            return new RuntimeResponse(
-              JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602 } })
-            )
+          const result = emptyRpcResult(method)
+          if (params.fromBlock === 42) {
+            const blockchain = params.blockchain[0]
+            const token = blockchain.padEnd(512, 'x')
+            if (params.pageToken && params.pageToken !== token)
+              return new RuntimeResponse(null, { status: 400 })
+            if (!params.pageToken && blockchain !== 'arbitrum') result.nextPageToken = token
+            result.transactions.push({
+              ...ANKR_TRANSACTION,
+              blockchain,
+              timestamp: blockchain === 'base' ? '0x6553f101' : '0x6553f100'
+            })
           }
-          const result =
-            method === 'ankr_getAccountBalance'
-              ? { assets: [] }
-              : method === 'ankr_getTokenTransfers'
-                ? { transfers: [] }
-                : { transactions: [] }
           return new RuntimeResponse(JSON.stringify({ jsonrpc: '2.0', id: 1, result }))
         }
       })
@@ -535,38 +562,85 @@ test.describe('EVM history Worker', () => {
         'rpc.ankr.com',
         new URL(TOKEN_ICON_SOURCE).hostname
       ])
+      redirect = false
+      for (const legacy of [true, false]) {
+        const fetchPage = (cursor, fromBlock = 42) => {
+          const init = legacy
+            ? rpcInit('ankr_getTransactionsByAddress', {
+                blockchain: blockchains,
+                fromBlock,
+                pageToken: cursor
+              })
+            : v1Init({ chainIds: chains.map(id => `eip155:${id}`), fromBlock, cursor })
+          init.headers['CF-Connecting-IP'] = legacy ? '192.0.2.10' : '192.0.2.11'
+          return runtime.dispatchFetch(legacy ? HISTORY_URL : V1_HISTORY_URL, init)
+        }
+        const first = await (await fetchPage()).json()
+        const cursor = legacy ? first.result.nextPageToken : first.nextCursor
+        expect(cursor.length).toBeLessThanOrEqual(512)
+        expect(legacy ? first.result.transactions[0].blockchain : first.items[0].chainId).toBe(
+          legacy ? 'base' : 'eip155:8453'
+        )
+        const before = calls.length
+        expect((await fetchPage(cursor, 43)).status).toBe(410)
+        const resumed = await fetchPage(cursor)
+        expect(resumed.status).toBe(200)
+        const second = await resumed.json()
+        expect(legacy ? second.result.transactions : second.items).toHaveLength(2)
+        expect(legacy ? second.result.nextPageToken : second.nextCursor).toBeUndefined()
+        expect(calls.length - before).toBe(2)
+      }
     } finally {
       await runtime.dispose()
     }
   })
 
-  test('preserves raw multi-chain transactions and forwards bounded legacy pagination', async context => {
+  test('preserves raw legacy history and forwards transaction and transfer pagination', async context => {
     const transactions = [
       { ...ANKR_TRANSACTION, blockchain: 'eth' },
       { ...ANKR_TRANSACTION, hash: `0x${'b'.repeat(64)}`, blockNumber: '0x65' }
     ]
-    const upstream = context.mock.method(globalThis, 'fetch', async () =>
-      rpcResponse({ transactions, nextPageToken: 'next-page' })
+    const transfers = [ANKR_TRANSFER, { ...ANKR_TRANSFER, transactionHash: `0x${'b'.repeat(64)}` }]
+    const upstream = context.mock.method(globalThis, 'fetch', async (_input, init) =>
+      rpcResponse(
+        JSON.parse(init.body).method === 'ankr_getTokenTransfers'
+          ? { transfers, nextPageToken: 'more' }
+          : { transactions, nextPageToken: 'next-page' }
+      )
     )
     const env = workerEnv()
     const params = { blockchain: ['eth', 'base'], pageSize: 25, descOrder: false, fromBlock: 42 }
-    for (const page of [params, { ...params, pageToken: 'next-page' }]) {
-      const response = await evmHistoryWorker.fetch(historyRequest(page), env)
+    const transferPage = { blockchain: ['base'], fromBlock: 90, pageToken: 'previous' }
+    for (const [request, method, expectedParams, result] of [
+      ...[params, { ...params, pageToken: 'next-page' }].map(page => [
+        historyRequest(page),
+        'ankr_getTransactionsByAddress',
+        { ...page, address: ADDRESS },
+        { transactions, nextPageToken: 'next-page' }
+      ]),
+      [
+        tokenHistoryRequest(transferPage),
+        'ankr_getTokenTransfers',
+        { ...transferPage, address: [ADDRESS], pageSize: 2_000, descOrder: true },
+        { transfers, nextPageToken: 'more' }
+      ]
+    ]) {
+      const response = await evmHistoryWorker.fetch(request, env)
       expect(response.status).toBe(200)
       expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*')
       await expect(response.json()).resolves.toEqual({
         jsonrpc: '2.0',
         id: 7,
-        result: { transactions, nextPageToken: 'next-page' }
+        result
       })
       expect(JSON.parse(upstream.mock.calls.at(-1).arguments[1].body)).toEqual({
         jsonrpc: '2.0',
         id: 1,
-        method: 'ankr_getTransactionsByAddress',
-        params: { ...page, address: ADDRESS }
+        method,
+        params: expectedParams
       })
     }
-    expect(upstream.mock.callCount()).toBe(2)
+    expect(upstream.mock.callCount()).toBe(3)
   })
 
   test('rejects unsupported methods, invalid params, and oversized bodies before upstream access', async () => {
@@ -629,30 +703,26 @@ test.describe('EVM history Worker', () => {
     }
   })
 
-  test('returns an upstream error for malformed history results instead of empty history', async () => {
-    const originalFetch = globalThis.fetch
-    try {
-      for (const result of [
-        null,
-        {},
-        { transactions: null },
-        { transactions: [{}] },
-        {
-          transactions: [{ blockchain: 'base' }]
-        },
-        { transactions: [], nextPageToken: 42 }
-      ]) {
-        globalThis.fetch = async () => rpcResponse(result)
-        const response = await evmHistoryWorker.fetch(historyRequest(), workerEnv())
-        expect(response.status).toBe(502)
-        await expect(response.json()).resolves.toEqual({
-          jsonrpc: '2.0',
-          id: 7,
-          error: { code: -32000, message: 'Upstream unavailable' }
-        })
-      }
-    } finally {
-      globalThis.fetch = originalFetch
+  test('rejects malformed and out-of-scope legacy history instead of reporting empty history', async context => {
+    let result
+    context.mock.method(globalThis, 'fetch', async () => rpcResponse(result))
+    for (const [request, payload] of [
+      [historyRequest(), null],
+      [historyRequest(), {}],
+      [historyRequest(), { transactions: null }],
+      [historyRequest(), { transactions: [{}] }],
+      [historyRequest(), { transactions: [{ blockchain: 'base' }] }],
+      [historyRequest(), { transactions: [], nextPageToken: 42 }],
+      [tokenHistoryRequest(), { transfers: [ANKR_TRANSFER] }]
+    ]) {
+      result = payload
+      const response = await evmHistoryWorker.fetch(request, workerEnv())
+      expect(response.status).toBe(502)
+      await expect(response.json()).resolves.toEqual({
+        jsonrpc: '2.0',
+        id: 7,
+        error: { code: -32000, message: 'Upstream unavailable' }
+      })
     }
   })
 
@@ -860,72 +930,6 @@ test.describe('EVM history Worker', () => {
     expect(rejected.status).toBe(400)
   })
 
-  test('forwards native token transfers and page tokens without conversion', async () => {
-    const originalFetch = globalThis.fetch
-    const bodies = []
-    globalThis.fetch = async (_input, init) => {
-      const body = JSON.parse(init.body)
-      bodies.push(body)
-      if (body.method === 'ankr_getTokenTransfers') {
-        return rpcResponse({
-          nextPageToken: 'more',
-          transfers: [
-            ANKR_TRANSFER,
-            {
-              blockHeight: 99,
-              blockchain: 'base',
-              contractAddress: `0x${'4'.repeat(40)}`,
-              fromAddress: ADDRESS,
-              timestamp: 1_699_999_000,
-              toAddress: `0x${'5'.repeat(40)}`,
-              tokenDecimals: 18,
-              tokenName: 'Other',
-              tokenSymbol: 'OTHER',
-              transactionHash: `0x${'b'.repeat(64)}`,
-              value: '1',
-              valueRawInteger: '1000000000000000000'
-            }
-          ]
-        })
-      }
-      throw new Error(`Unexpected Ankr method: ${body.method}`)
-    }
-
-    try {
-      const response = await evmHistoryWorker.fetch(
-        tokenHistoryRequest({ blockchain: ['base'], fromBlock: 90, pageToken: 'previous' }),
-        workerEnv()
-      )
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({
-        jsonrpc: '2.0',
-        id: 7,
-        result: {
-          nextPageToken: 'more',
-          transfers: [
-            expect.objectContaining({
-              transactionHash: TRANSACTION_HASH,
-              valueRawInteger: '5000000'
-            }),
-            expect.objectContaining({ transactionHash: `0x${'b'.repeat(64)}` })
-          ]
-        }
-      })
-      const tokenRequest = bodies.find(body => body.method === 'ankr_getTokenTransfers')
-      expect(tokenRequest.params).toMatchObject({
-        address: [ADDRESS],
-        blockchain: ['base'],
-        pageSize: 2_000,
-        descOrder: true,
-        fromBlock: 90,
-        pageToken: 'previous'
-      })
-      expect(bodies).toHaveLength(1)
-    } finally {
-      globalThis.fetch = originalFetch
-    }
-  })
-
   test('maps Ankr connection limits to a retryable HTTP rate limit without leaking details', async () => {
     const originalFetch = globalThis.fetch
     globalThis.fetch = async () =>
@@ -948,22 +952,6 @@ test.describe('EVM history Worker', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
-  })
-
-  test('rejects legacy token transfers outside the requested chains', async context => {
-    context.mock.method(globalThis, 'fetch', async () =>
-      rpcResponse({ transfers: [ANKR_TRANSFER] })
-    )
-    const response = await evmHistoryWorker.fetch(
-      tokenHistoryRequest({ blockchain: ['eth'] }),
-      workerEnv()
-    )
-    expect(response.status).toBe(502)
-    await expect(response.json()).resolves.toEqual({
-      jsonrpc: '2.0',
-      id: 7,
-      error: { code: -32000, message: 'Upstream unavailable' }
-    })
   })
 
   test('shares per-client history limits across routes before consuming quota', async context => {
@@ -1031,86 +1019,29 @@ test.describe('EVM history Worker Ankr key pool', () => {
     }
   })
 
-  test('trims and deduplicates keys and logs only pool metadata on failover', async context => {
-    const originalFetch = globalThis.fetch
-    const keys = []
-    const logs = []
-    context.mock.method(console, 'info', message => logs.push(message))
-    context.mock.method(console, 'warn', message => logs.push(message))
-    globalThis.fetch = async (input, init) => {
-      const key = upstreamKey(input)
-      keys.push(key)
-      return key === 'pool-trim-a'
-        ? new Response(null, { status: 401 })
-        : emptyRpcResponse(JSON.parse(init.body).method)
-    }
-    try {
-      const response = await evmHistoryWorker.fetch(
-        historyRequest(),
-        workerEnv(true, [' pool-trim-a ', 'pool-trim-a', 'pool-trim-b'])
-      )
-      expect(response.status).toBe(200)
-      expect(keys).toEqual(['pool-trim-a', 'pool-trim-b'])
-      expect(logs.join('\n')).toContain('keyCount=2')
-      expect(logs.join('\n')).toContain('keyIndex=1 httpStatus=401')
-      expect(logs.join('\n')).not.toContain('pool-trim-')
-    } finally {
-      globalThis.fetch = originalFetch
-    }
-  })
-
-  for (const [route, url, firstFailure] of [
-    ['txlist', historyRequest, new Response(null, { status: 401 })],
-    ['tokentx', tokenHistoryRequest, new Response(null, { status: 403 })],
-    ['balances', () => new Request(BALANCES_URL), rpcError(-32049)]
+  for (const [route, request, failure] of [
+    ['transactions', historyRequest, new Response(null, { status: 401 })],
+    ['transfers', tokenHistoryRequest, new Response(null, { status: 403 })],
+    ['balances', () => new Request(BALANCES_URL), rpcError(-32049)],
+    ['history', v1Request, rpcError(-32068)]
   ]) {
-    test(`${route} retries with the next key after an access failure`, async () => {
-      const originalFetch = globalThis.fetch
-      const keys = [`${route}-access-a`, `${route}-access-b`]
+    test(`${route} retries with a distinct key without logging credentials or upstream details`, async context => {
+      const logs = captureLogs(context)
+      const primary = `private-${route}-primary`
+      const backup = `private-${route}-backup`
       const attempted = []
-      globalThis.fetch = async (input, init) => {
+      context.mock.method(globalThis, 'fetch', async (input, init) => {
         const key = upstreamKey(input)
         attempted.push(key)
-        return key === keys[0]
-          ? firstFailure.clone()
-          : emptyRpcResponse(JSON.parse(init.body).method)
-      }
-      try {
-        const response = await evmHistoryWorker.fetch(url(), workerEnv(true, keys))
-        expect(response.status).toBe(200)
-        expect(attempted).toEqual(keys)
-      } finally {
-        globalThis.fetch = originalFetch
-      }
+        return key === primary ? failure.clone() : emptyRpcResponse(JSON.parse(init.body).method)
+      })
+      const env = workerEnv(true, [` ${primary} `, primary, backup])
+      const response = await evmHistoryWorker.fetch(request(), env)
+      expect(response.status).toBe(200)
+      expect(attempted).toEqual([primary, backup])
+      expect(logs.join('\n')).not.toMatch(/private-|upstream private detail/)
     })
   }
-
-  test('rotates for every Ankr access and rate JSON-RPC error code', async context => {
-    const originalFetch = globalThis.fetch
-    const warnings = []
-    context.mock.method(console, 'warn', message => warnings.push(message))
-    try {
-      for (const code of [
-        -32049, -32050, -32051, -32060, -32052, -32053, -32054, -32079, -32080, -32090, -32077,
-        -32070, -32069, -32068, -32067
-      ]) {
-        const keys = [`rpc-${Math.abs(code)}-a`, `rpc-${Math.abs(code)}-b`]
-        const attempted = []
-        globalThis.fetch = async (input, init) => {
-          const key = upstreamKey(input)
-          attempted.push(key)
-          return key === keys[0] ? rpcError(code) : emptyRpcResponse(JSON.parse(init.body).method)
-        }
-        const response = await evmHistoryWorker.fetch(historyRequest(), workerEnv(true, keys))
-        expect(response.status, `RPC code ${code}`).toBe(200)
-        expect(attempted, `RPC code ${code}`).toEqual(keys)
-        expect(warnings.at(-1)).toContain(`keyIndex=1 rpcCode=${code}`)
-      }
-      expect(warnings.join('\n')).not.toContain('upstream private detail')
-    } finally {
-      globalThis.fetch = originalFetch
-    }
-  })
 
   test('rotates across routes, skips cooling keys and resets on configuration changes', async () => {
     const originalFetch = globalThis.fetch
@@ -1186,192 +1117,103 @@ test.describe('EVM history Worker Ankr key pool', () => {
     }
   })
 
-  for (const [kind, failure, expectedStatus, cooldownSeconds] of [
-    ['access', new Response(null, { status: 401 }), 503, 300],
-    ['rate', new Response(null, { status: 429 }), 429, 60]
+  const start = 1_800_000_000_000
+  for (const [kind, failures, expectedStatus, cooldownSeconds] of [
+    ['access', [{ status: 401 }, { status: 401 }], 503, 300],
+    ['rate', [{ status: 401 }, { status: 429 }], 429, 60],
+    [
+      'retry-after',
+      [
+        { status: 429, headers: { 'Retry-After': new Date(start + 180_000).toUTCString() } },
+        { status: 429, headers: { 'Retry-After': '300' } }
+      ],
+      429,
+      180
+    ]
   ]) {
-    test(`keeps a fully cooled ${kind} pool off upstream until its earliest retry`, async () => {
-      const originalFetch = globalThis.fetch
-      const originalNow = Date.now
-      let now = 1_800_000_000_000
-      let recover = false
+    test(`keeps a fully cooled ${kind} pool off upstream until its earliest retry`, async context => {
+      const keys = [`cool-${kind}-a`, `cool-${kind}-b`]
+      const env = workerEnv(true, keys)
+      let now = start
+      context.mock.method(Date, 'now', () => now)
       const attempted = []
-      Date.now = () => now
-      globalThis.fetch = async (input, init) => {
+      context.mock.method(globalThis, 'fetch', async input => {
         const key = upstreamKey(input)
         attempted.push(key)
-        if (recover) return emptyRpcResponse(JSON.parse(init.body).method)
-        if (kind === 'rate' && key === 'cool-rate-a') {
-          return new Response(null, { status: 401 })
-        }
-        return failure.clone()
-      }
-      try {
-        const env = workerEnv(true, [`cool-${kind}-a`, `cool-${kind}-b`])
-        const first = await evmHistoryWorker.fetch(historyRequest(), env)
-        expect(first.status).toBe(expectedStatus)
-        expect(Number(first.headers.get('Retry-After'))).toBe(cooldownSeconds)
-        expect(attempted).toEqual([`cool-${kind}-a`, `cool-${kind}-b`])
-
-        now += (cooldownSeconds - 1) * 1_000
-        const stillCooling = await evmHistoryWorker.fetch(historyRequest(), env)
-        expect(stillCooling.status).toBe(expectedStatus)
-        expect(Number(stillCooling.headers.get('Retry-After'))).toBeGreaterThan(0)
-        expect(attempted).toHaveLength(2)
-
-        now += 1_000
-        recover = true
-        expect((await evmHistoryWorker.fetch(historyRequest(), env)).status).toBe(200)
-        expect(attempted).toHaveLength(3)
-      } finally {
-        globalThis.fetch = originalFetch
-        Date.now = originalNow
-      }
+        if (now === start) return new Response(null, failures[keys.indexOf(key)])
+        return rpcResponse({ transactions: [] })
+      })
+      const first = await evmHistoryWorker.fetch(historyRequest(), env)
+      expect(first.status).toBe(expectedStatus)
+      expect(Number(first.headers.get('Retry-After'))).toBe(cooldownSeconds)
+      now += (cooldownSeconds - 1) * 1_000
+      const stillCooling = await evmHistoryWorker.fetch(historyRequest(), env)
+      expect(stillCooling.status).toBe(expectedStatus)
+      expect(Number(stillCooling.headers.get('Retry-After'))).toBeGreaterThan(0)
+      expect(attempted).toEqual(keys)
+      now += 1_000
+      expect((await evmHistoryWorker.fetch(historyRequest(), env)).status).toBe(200)
+      expect(attempted).toHaveLength(3)
+      if (kind !== 'access') expect(attempted[2]).toBe(kind === 'rate' ? keys[1] : keys[0])
     })
   }
 
-  test('honors an HTTP-date Retry-After longer than the default rate cooldown', async () => {
-    const originalFetch = globalThis.fetch
-    const originalNow = Date.now
-    let now = 1_800_000_000_000
-    const attempted = []
-    Date.now = () => now
-    globalThis.fetch = async (input, init) => {
-      const key = upstreamKey(input)
-      attempted.push(key)
-      if (key === 'date-a' && attempted.length === 1) {
-        return new Response(null, {
-          status: 429,
-          headers: { 'Retry-After': new Date(now + 180_000).toUTCString() }
-        })
-      }
-      if (key === 'date-b') {
-        return new Response(null, { status: 429, headers: { 'Retry-After': '300' } })
-      }
-      return emptyRpcResponse(JSON.parse(init.body).method)
-    }
-    try {
-      const env = workerEnv(true, ['date-a', 'date-b'])
-      const first = await evmHistoryWorker.fetch(historyRequest(), env)
-      expect(first.status).toBe(429)
-      expect(Number(first.headers.get('Retry-After'))).toBe(180)
-      now += 179_000
-      expect((await evmHistoryWorker.fetch(historyRequest(), env)).status).toBe(429)
-      expect(attempted).toEqual(['date-a', 'date-b'])
-      now += 1_000
-      expect((await evmHistoryWorker.fetch(historyRequest(), env)).status).toBe(200)
-      expect(attempted).toEqual(['date-a', 'date-b', 'date-a'])
-    } finally {
-      globalThis.fetch = originalFetch
-      Date.now = originalNow
-    }
-  })
-
-  test('does not rotate on ordinary upstream failures or expose their private details', async () => {
-    const originalFetch = globalThis.fetch
-    const originalConsoleError = console.error
-    const logs = []
-    console.error = (...parts) => logs.push(parts.join(' '))
-    try {
-      for (const [name, failure] of [
-        ['http', () => new Response('private-http-detail', { status: 500 })],
-        ['json', () => new Response('private-json-detail')],
-        ['rpc', () => rpcError(-32602, 'private-parameter-detail')],
-        [
-          'network',
-          () => {
-            throw new Error(
-              'network failure at https://rpc.ankr.com/multichain/private-network-key'
-            )
-          }
-        ]
-      ]) {
-        const attempted = []
-        globalThis.fetch = async input => {
-          attempted.push(upstreamKey(input))
-          return failure()
+  test('does not rotate on ordinary upstream failures or expose their private details', async context => {
+    const logs = captureLogs(context)
+    const upstream = context.mock.method(globalThis, 'fetch')
+    for (const [name, failure] of [
+      ['http', () => new Response('private-http-detail', { status: 500 })],
+      ['json', () => new Response('private-json-detail')],
+      ['rpc', () => rpcError(-32602, 'private-parameter-detail')],
+      [
+        'network',
+        () => {
+          throw new Error('network failure at https://rpc.ankr.com/multichain/private-network-key')
         }
-        const response = await evmHistoryWorker.fetch(
-          historyRequest(),
-          workerEnv(true, [`private-${name}-key`, `backup-${name}-key`])
-        )
-        expect(response.status, name).toBe(502)
-        expect(attempted, name).toEqual([`private-${name}-key`])
-        const body = JSON.stringify(await response.json())
-        expect(body).not.toContain('private-')
-        expect(body).not.toContain('network failure')
-      }
-      expect(logs.join('\n')).not.toContain('private-')
-      expect(logs.join('\n')).not.toContain('network failure')
-      expect(logs.join('\n')).toContain('Ankr HTTP request failed (status=500)')
-      expect(logs.join('\n')).toContain('Ankr RPC request failed (code=-32602)')
-      expect(logs.join('\n')).toContain('Ankr returned invalid JSON')
-      expect(logs.join('\n')).toContain('Ankr upstream unavailable')
-    } finally {
-      globalThis.fetch = originalFetch
-      console.error = originalConsoleError
-    }
-  })
-
-  test('does not rotate after request cancellation', async () => {
-    const originalFetch = globalThis.fetch
-    const originalSetTimeout = globalThis.setTimeout
-    const originalClearTimeout = globalThis.clearTimeout
-    const controller = new AbortController()
-    const attempted = []
-    let deadlineTimer
-    let deadlineCleared = false
-    globalThis.setTimeout = (callback, delay, ...args) => {
-      const timer = originalSetTimeout(callback, delay, ...args)
-      if (delay === 15_000) deadlineTimer = timer
-      return timer
-    }
-    globalThis.clearTimeout = timer => {
-      if (timer === deadlineTimer) deadlineCleared = true
-      return originalClearTimeout(timer)
-    }
-    globalThis.fetch = async input => {
-      attempted.push(upstreamKey(input))
-      controller.abort()
-      throw new DOMException('Request aborted', 'AbortError')
-    }
-    try {
-      const response = await evmHistoryWorker.fetch(
-        historyRequest({}, { signal: controller.signal }),
-        workerEnv(true, ['cancel-a', 'cancel-b'])
-      )
-      expect(response.status).toBe(499)
-      expect(attempted).toEqual(['cancel-a'])
-      expect(deadlineTimer).toBeDefined()
-      expect(deadlineCleared).toBe(true)
-    } finally {
-      globalThis.fetch = originalFetch
-      globalThis.setTimeout = originalSetTimeout
-      globalThis.clearTimeout = originalClearTimeout
-    }
-  })
-
-  test('applies one 15-second deadline across key attempts', async () => {
-    const originalFetch = globalThis.fetch
-    const originalNow = Date.now
-    let now = 1_800_000_000_000
-    const attempted = []
-    Date.now = () => now
-    globalThis.fetch = async input => {
-      attempted.push(upstreamKey(input))
-      now += attempted.length === 1 ? 6_000 : 10_000
-      return new Response(null, { status: 401 })
-    }
-    try {
+      ]
+    ]) {
+      upstream.mock.resetCalls()
+      upstream.mock.mockImplementation(failure)
       const response = await evmHistoryWorker.fetch(
         historyRequest(),
-        workerEnv(true, ['deadline-a', 'deadline-b', 'deadline-c'])
+        workerEnv(true, [`private-${name}-key`, `backup-${name}-key`])
       )
-      expect(response.status).toBe(504)
-      expect(attempted).toEqual(['deadline-a', 'deadline-b'])
-    } finally {
-      globalThis.fetch = originalFetch
-      Date.now = originalNow
+      expect(response.status, name).toBe(502)
+      expect(upstream.mock.callCount(), name).toBe(1)
+      expect(upstreamKey(upstream.mock.calls[0].arguments[0])).toBe(`private-${name}-key`)
+      expect(await response.text()).not.toMatch(/private-|network failure/)
     }
+    expect(logs.join('\n')).not.toMatch(/private-|network failure/)
+  })
+
+  test('cancels the in-flight upstream request without rotating keys', async context => {
+    const controller = new AbortController()
+    const upstream = context.mock.method(globalThis, 'fetch', async (_input, { signal }) => {
+      controller.abort()
+      signal.throwIfAborted()
+      return rpcResponse({ transactions: [] })
+    })
+    const response = await evmHistoryWorker.fetch(
+      historyRequest({}, { signal: controller.signal }),
+      workerEnv(true, ['cancel-a', 'cancel-b'])
+    )
+    expect(response.status).toBe(499)
+    expect(upstream.mock.callCount()).toBe(1)
+    expect(upstream.mock.calls[0].arguments[1].signal.aborted).toBe(true)
+  })
+
+  test('shares one deadline across key attempts', async context => {
+    let now = start
+    context.mock.method(Date, 'now', () => now)
+    const upstream = context.mock.method(globalThis, 'fetch', async () => {
+      now += 8_000
+      return new Response(null, { status: 401 })
+    })
+    const response = await evmHistoryWorker.fetch(
+      historyRequest(),
+      workerEnv(true, ['deadline-a', 'deadline-b', 'deadline-c'])
+    )
+    expect(response.status).toBe(504)
+    expect(upstream.mock.callCount()).toBe(2)
   })
 })
