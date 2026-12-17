@@ -116,8 +116,23 @@ export interface PqOverride {
   readonly checked: string
 }
 
-/** Empty while PQ Tracker agrees with the primary sources we check */
-export const PQ_OVERRIDES: readonly PqOverride[] = []
+/**
+ * Stages we checked against a primary source and found out of date on PQ Tracker. Each stops
+ * mattering once PQ Tracker agrees (applyOverrides skips a stage that already matches), and is
+ * reported to PQ Tracker's maintainers.
+ */
+export const PQ_OVERRIDES: readonly PqOverride[] = [
+  // NU8 activated on Mainnet at block 3,685,000 on 17 Dec 2026 (ZIP 280), with opt-in
+  // post-quantum transparent outputs spent with Bonsai signatures (ZIPs 273 and 274). That day
+  // PQ Tracker's text said so, but it still graded Zcash's accounts as Public testnet.
+  {
+    chain: 'zcash',
+    part: 'accounts',
+    stage: 'mainnet',
+    source: 'https://zips.z.cash/zip-0280',
+    checked: '2026-12-17'
+  }
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

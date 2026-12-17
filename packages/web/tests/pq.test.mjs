@@ -458,3 +458,15 @@ test('the tab shows when its data was last read, and marks it stale after two ho
   assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 2 * 60 * 60_000 + 1), true)
   assert.equal(isPqStale('soon', at), true)
 })
+
+test('Zcash’s accounts read as live on mainnet now that NU8 is active, citing ZIP 280', () => {
+  const zcash = PQ_OVERRIDES.find(override => override.chain === 'zcash')
+  assert.deepEqual(
+    { part: zcash.part, stage: zcash.stage, source: zcash.source },
+    { part: 'accounts', stage: 'mainnet', source: 'https://zips.z.cash/zip-0280' }
+  )
+  // PQ Tracker's file still says Public testnet: the page shows Live on mainnet and says why
+  const { data, applied } = applyOverrides(parsePqTracker(tracker(), AT))
+  assert.equal(data.chains.find(chain => chain.id === 'zcash').parts.accounts, 'mainnet')
+  assert.ok(applied.includes(zcash))
+})

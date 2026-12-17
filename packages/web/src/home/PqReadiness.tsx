@@ -405,7 +405,7 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
                 {index > 0 ? ', ' : null}
                 <a href={override.source} target="_blank" rel="noopener noreferrer">
                   {data.chains.find(chain => chain.id === override.chain)?.name ?? override.chain}{' '}
-                  {override.part}
+                  {METRIC_LABELS[override.part].toLowerCase()}
                 </a>
               </span>
             ))}
