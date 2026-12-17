@@ -272,6 +272,8 @@ Every hour the Worker checks PQ Tracker's stages against PQ Tracker's own milest
 
 The result is at `https://noir-privacy-data.aidai524.workers.dev/api/privacy/pq-checks`. With `SLACK_WEBHOOK_URL` set, new alerts are posted to Slack; one that Slack does not take is sent again on the next check.
 
+To look for yourself, run `pnpm --filter @noir-wallet/web privacy:pq-check` locally. It prints how fresh each of the Worker's sources is, whether our copy of PQ Tracker matches the file PQ Tracker serves, the same check run on PQ Tracker's current files, our chains as the tab shows them, PQ Tracker's latest updates and recent releases and merged pull requests in the repositories PQ Tracker watches for those chains (set `GITHUB_TOKEN` for a higher GitHub rate limit). It never fetches DefiLlama, whose terms forbid automated access: it lists the rows to compare on DefiLlama's page by hand, and `--open` opens that page. It exits with 1 when something needs a look.
+
 The check never changes a stage. To correct one, check the primary source, then add an entry to `PQ_OVERRIDES` in `packages/web/src/home/privacy/pq.ts` with the stage PQ Tracker shows (`was`), the corrected stage, the source and the day it was checked, and email PQ Tracker at maintainers@altresear.ch. A correction holds only while PQ Tracker still shows `was`. Once PQ Tracker changes it, the correction stops and the check asks for the entry to be removed.
 
 ## History Proxy Deployment
