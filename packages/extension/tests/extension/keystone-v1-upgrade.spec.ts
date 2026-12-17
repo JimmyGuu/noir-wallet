@@ -227,8 +227,12 @@ test('provisions a Ledger Zcash account into Storage V2 through the real backgro
 })
 
 test('adds Zcash to an existing Ledger EVM account at the selected birthday height', async () => {
-  test.setTimeout(120_000)
   const ledgerProfile = process.env.E2E_LEDGER_BUILD_PROFILE
+  test.skip(
+    !ledgerProfile && !process.env.ENABLED_CHAIN_FEATURE_FLAGS?.split(',').includes('chain.evm'),
+    'Requires a build with EVM Ledger accounts enabled'
+  )
+  test.setTimeout(120_000)
   const ledgerDir = ledgerProfile
     ? resolveExtensionDir(ledgerProfile, ['chain.zcash', 'chain.evm'])
     : extensionDir

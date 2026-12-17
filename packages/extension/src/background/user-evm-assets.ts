@@ -56,12 +56,10 @@ export async function createBackgroundUserEvmAssetRuntime(
   )
   const repository = new ChromeUserEvmAssetCatalogRepository(DEFAULT_NETWORK, chains)
   const detectedRepository = new ChromeDetectedEvmAssetCatalogRepository(DEFAULT_NETWORK, chains)
-  // Reads a token's own metadata, which says nothing about a transaction, so it stays direct:
-  // its `eth_getCode` has the shape of a send's recipient check that the policy routes.
   const rpcByChainId = new Map<string, ReturnType<typeof createConfiguredEvmRpcClient>>(
     evmNetworks.map(network => [
       network.chainId,
-      createConfiguredEvmRpcClient(DEFAULT_NETWORK, network, { direct: true })
+      createConfiguredEvmRpcClient(DEFAULT_NETWORK, network)
     ])
   )
   const resolveRpc = (chainId: string) => {

@@ -3,13 +3,15 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { mapWasmAccountBalanceToZcashBalance } from '../../../src/core/wallet/balance-summary.ts'
+import * as bonsai from '../../../src/core/zcash/bonsai.ts'
+import { WALLET_CONFIG } from '../../../src/config/wallet.ts'
 import {
   runSpendabilitySnapshotRefresh,
   runWithSpendabilityRecovery
 } from '../../../src/core/wallet/spendability-recovery.ts'
 import { safeBig } from '../../../src/lib/big.ts'
 import { isAccountNetworkEnabled } from '../../../src/core/wallet/account-network-selection.ts'
-import { fetchLatestBlockHeight } from '../../../src/infrastructure/chains/rpc-registry-client.ts'
+import { lightwalletd } from '../../../src/infrastructure/chains/zcash/lightwalletd-client.ts'
 import { isRpcEndpointError } from '../../../src/lib/errors.ts'
 import { getZcashRpcPoolKey } from '../../../src/lib/runtime-network.ts'
 import { isNu8QuoteCatchUpError } from '../../../src/core/zcash/wallet-rpc-errors.ts'
@@ -91,10 +93,11 @@ function createRuntime(overrides = {}) {
       getZcashRpcPoolKey
     },
     '@/core/zcash/wallet-rpc-errors': { isNu8QuoteCatchUpError },
+    '@/lib/errors': { isRpcEndpointError },
     '@/lib/async-utils': { waitForSharedPromise },
     '@/infrastructure/chains/rpc-endpoints': { async ensureRpcEndpointPreferencesLoaded() {} },
-    '@/infrastructure/chains/zcash/zcash-chain-tip': {
-      fetchZcashChainTip: overrides.fetchZcashChainTip ?? (async () => 100)
+    '@/infrastructure/chains/zcash/lightwalletd-client': {
+      lightwalletd: overrides.lightwalletd ?? (() => ({ getLatestBlockHeight: async () => 100 }))
     },
     '@/lib/logger': {
       logger: {
@@ -111,7 +114,13 @@ function createRuntime(overrides = {}) {
     },
     '@/lib/big': { safeBig },
     '@/core/wallet/account-network-selection': { isAccountNetworkEnabled },
-    '@/config/wallet': { ZEC_DECIMALS: 8 },
+    '@/config/wallet': { WALLET_CONFIG, ZEC_DECIMALS: 8 },
+    '@/core/zcash/bonsai': bonsai,
+    '@/lib/indexed-db': { loadTransactions: async () => [] },
+    '@/infrastructure/persistence/repositories/local-activity': {
+      writeLocalActivity: async () => ({ transactions: [] })
+    },
+    './zcash-mempool-activity': { reconcileMempoolReceives: async () => [] },
     './sync-status-policy': {
       isSyncOccupyingWallet: (operationActive, persistedSyncing, preflight) =>
         operationActive || persistedSyncing || preflight
@@ -137,6 +146,71 @@ function createRuntime(overrides = {}) {
   runtime.broadcastSyncProgress = () => {}
   return { runtime, walletState, accountData, oldBalance, events }
 }
+
+test('a mined Bonsai credit survives a history outage until discovery reconciles all receivers', async () => {
+  const fixture = createRuntime()
+  const { runtime, walletState, accountData } = fixture
+  const account = walletState.getAccount('wallet', 'account')
+  account.addresses = { bonsai: 'default' }
+  const { core, snapshot } = withSummary(fixture)
+  const confirmed = { totalBalance: '12', spendableBalance: '12', pendingBalance: '0' }
+  const credit = { totalBalance: '17', spendableBalance: '12', pendingBalance: '5' }
+  const receiver = { index: 0, address: 'default', balance: confirmed, history: [] }
+  const page = { height: 100, blockHash: 'block', receivers: [receiver] }
+  Object.assign(core, {
+    accountId: 7,
+    hasAccount: () => true,
+    getWalletSummary: async () => snapshot,
+    getBonsaiStatus: async () => 'ready',
+    getBonsaiAccountPage: async () => page,
+    getBonsaiBalance: async () => confirmed,
+    persistDb: async () => {}
+  })
+  runtime.broadcastBalanceUpdate = () => {}
+  runtime.prepareBonsaiSession = async () => ({
+    walletId: 'wallet',
+    network: 'mainnet',
+    account,
+    core,
+    canApply: () => true
+  })
+  const refreshBalance = () => runtime.refreshBonsaiBalance('wallet', new AbortController().signal)
+  const refresh = async () => (await refreshBalance())?.()
+  const balance = () => accountData.getBalance('mainnet', 'wallet', 'account')
+  await refreshBalance()
+  assert.equal(balance().confirmed.bonsai, '0.00000012')
+  core.getBonsaiAccountPage = async () => {
+    throw new Error('History unavailable')
+  }
+  await refresh()
+  assert.equal(balance().bonsai, '0.00000012')
+  core.getBonsaiBalance = async () => credit
+  await assert.rejects(refresh(), /History unavailable/)
+  assert.equal(balance().pending.bonsai, '0.00000005')
+  const settled = { ...credit, spendableBalance: '17', pendingBalance: '0' }
+  core.getBonsaiBalance = async () => settled
+  await assert.rejects(refresh(), /History unavailable/)
+  assert.equal(balance().confirmed.bonsai, '0.00000017')
+  assert.equal(balance().pending.bonsai, '0')
+  core.getBonsaiBalance = async () => {
+    throw new Error('RPC timeout')
+  }
+  core.getBonsaiAccountPage = async () => ({
+    ...page,
+    receivers: [
+      { ...receiver, balance: credit },
+      { ...receiver, index: 1, address: 'second' }
+    ]
+  })
+  await refreshBalance()
+  assert.equal(balance().bonsai, '0.00000029')
+  core.getBonsaiBalance = async () => settled
+  core.getBonsaiAccountPage = async () => {
+    throw new Error('History unavailable')
+  }
+  await assert.rejects(refresh(), /History unavailable/)
+  assert.equal(balance().bonsai, '0.00000029')
+})
 
 test('NU8 quote recovery requires scan progress and keeps the retried WASM verdict', async () => {
   const activationError = new Error(
@@ -350,10 +424,10 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
   const summary = deferred()
   let abortedTransport = false
   const fixture = createRuntime({
-    fetchZcashChainTip: (_network, config, signal) =>
-      fetchLatestBlockHeight(
-        config.rpcUrl,
-        async (_input, init) => {
+    lightwalletd: (config, { signal }) =>
+      lightwalletd(config, {
+        signal,
+        fetcher: async (_input, init) => {
           started.resolve()
           return new Promise((_resolve, reject) => {
             init.signal.addEventListener(
@@ -365,22 +439,15 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
               { once: true }
             )
           })
-        },
-        5000,
-        signal
-      )
+        }
+      })
   })
   const cached = { latestHeight: 90, summary: { fully_scanned_height: 89 }, fetchedAt: 1 }
   fixture.runtime.walletSummaryCache.set('wallet', cached)
   const controller = new AbortController()
   const read = fixture.runtime.getCachedWalletSummary(
     'wallet',
-    {
-      getLatestHeight() {
-        throw new Error('Network reads must not block the WASM queue')
-      },
-      getWalletSummary: () => summary.promise
-    },
+    { getWalletSummary: () => summary.promise },
     { force: true, signal: controller.signal }
   )
   const rejected = assert.rejects(read, { name: 'AbortError' })
@@ -406,12 +473,7 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
   const localSummary = { fully_scanned_height: 99 }
   const result = await fresh.runtime.getCachedWalletSummary(
     'wallet',
-    {
-      getLatestHeight() {
-        throw new Error('Network reads must not block the WASM queue')
-      },
-      getWalletSummary: async () => localSummary
-    },
+    { getWalletSummary: async () => localSummary },
     { force: true }
   )
   assert.equal(result.latestHeight, 100)
@@ -421,9 +483,7 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
 test('sync preflight reports a failed network tip even when the wallet was caught up', async () => {
   const networkError = new Error('RPC returned HTTP 503')
   const { runtime } = createRuntime({
-    fetchZcashChainTip: async () => {
-      throw networkError
-    }
+    lightwalletd: () => ({ getLatestBlockHeight: async () => Promise.reject(networkError) })
   })
   const core = {
     getWalletSummary: async () => ({ fully_scanned_height: 100, chain_tip_height: 100 })
@@ -436,8 +496,9 @@ test('sync preflight reports a failed network tip even when the wallet was caugh
   assert.equal(isRpcEndpointError(result.networkTipError), true)
 })
 
-test('startup returns before WASM init and refreshes after account cache hydration', async () => {
+test('startup preserves the current network and refreshes after WASM and cache hydration', async () => {
   const fixture = createRuntime()
+  fixture.walletState.setCurrentNetwork = () => assert.fail('Startup rewrote the active network')
   const initialized = deferred()
   const core = { initialize: () => initialized.promise }
   fixture.runtime.getOrCreateWalletCore = () => core

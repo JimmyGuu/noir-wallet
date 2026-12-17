@@ -1,6 +1,8 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { attestZcashLightwalletdEndpoint } from '@/infrastructure/chains/zcash/zcash-network-attestation'
-import { probeZeroIndexerEndpoint } from '@/infrastructure/chains/zcash/zero-indexer-probe'
+import {
+  attestZcashLightwalletdEndpoint,
+  probeZeroIndexerEndpoint
+} from '@/infrastructure/chains/zcash/lightwalletd-client'
 import {
   readZeroIndexerEnabled,
   ZERO_INDEXER_NODES_STORAGE_KEY,
@@ -8,11 +10,8 @@ import {
   ZERO_INDEXER_RUNTIME_STORAGE_KEY
 } from '@/infrastructure/chains/zero-indexer-preferences'
 import { DEFAULT_ZERO_INDEXER_REGISTRY, ZERO_INDEXER_REGISTRY_URL } from '@/config/zero-indexer'
-import { NYM_PRIVATE_BROADCAST } from '@/config/nym-private-broadcast'
-import { nymRoutedCategories } from '@/core/nym/private-broadcast-protocol'
-import { readNymRouting } from '@/infrastructure/chains/nym-private-broadcast-preferences'
 import { DedupPromise, SerialTaskQueue } from '@/lib/async-utils'
-import { fetchJsonWithTimeout } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 import {
   createCustomZeroIndexerEndpoint,
   normalizeZeroIndexerUrl,
@@ -28,22 +27,6 @@ import {
 
 const REGISTRY_TIMEOUT_MS = 3_000
 const PROBE_CACHE_MAX_AGE_MS = 5 * 60_000
-
-/** Broadcast and its ZeroIndexer transaction lookup share the WASM per-endpoint timeout. */
-async function nymSendTimeout(): Promise<Pick<ZeroIndexerOptions, 'sendTimeoutMs'>> {
-  if (!NYM_PRIVATE_BROADCAST.routes.broadcast && !NYM_PRIVATE_BROADCAST.routes.transactionLookup)
-    return {}
-  // Unreadable settings block the routed request anyway; keep the longer wait for them.
-  const routed = await readNymRouting().then(
-    routing => {
-      const routes = nymRoutedCategories(routing)
-      return routes.broadcast || routes.transactionLookup
-    },
-    () => NYM_PRIVATE_BROADCAST.available
-  )
-  return routed ? { sendTimeoutMs: NYM_PRIVATE_BROADCAST.zeroIndexerSendTimeoutMs } : {}
-}
-
 const mutationQueue = new SerialTaskQueue()
 const refreshDedup = new DedupPromise<ZeroIndexerNodeStatus>()
 let registrySuccessAt = 0
@@ -87,11 +70,7 @@ function preferCurrentRegistry(
 }
 
 async function fetchRegistry(): Promise<ZeroIndexerRegistryDocument> {
-  const document = await fetchJsonWithTimeout(ZERO_INDEXER_REGISTRY_URL, {
-    cache: 'no-store',
-    credentials: 'omit',
-    redirect: 'error',
-    referrerPolicy: 'no-referrer',
+  const document = await request(ZERO_INDEXER_REGISTRY_URL, {
     timeoutMs: REGISTRY_TIMEOUT_MS
   })
   const parsed = parseZeroIndexerRegistryDocument(document)
@@ -370,11 +349,11 @@ export async function getZeroIndexerBroadcastOptions(
     const selected = [...status.managedEndpoints, ...status.customEndpoints].find(
       endpoint => endpoint.id === status.selectedEndpointId
     )
-    return selected ? { urls: [selected.url], ...(await nymSendTimeout()) } : null
+    return selected ? { urls: [selected.url] } : null
   }
   const managedById = new Map(status.managedEndpoints.map(endpoint => [endpoint.id, endpoint]))
   const urls = status.orderedEndpointIds
     .map(id => managedById.get(id)?.url)
     .filter((url): url is string => typeof url === 'string')
-  return { urls, ...(await nymSendTimeout()) }
+  return { urls }
 }

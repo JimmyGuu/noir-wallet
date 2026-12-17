@@ -2,7 +2,7 @@ import { InFlightRequests, SerialTaskQueue } from '@/lib/async-utils'
 import type { Network } from '@/types'
 import type { DetectedEvmTokenCandidate } from './evm-token-discovery-client'
 
-const DISCOVERY_INTERVAL_MS = 60_000
+const DISCOVERY_INTERVAL_MS = 6 * 60 * 60_000
 const FAILURE_RETRY_INTERVAL_MS = 3 * 60_000
 const MAX_TIMING_ENTRIES = 256
 

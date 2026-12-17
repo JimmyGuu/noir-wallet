@@ -1,4 +1,3 @@
-import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '@/core/nym/failure-message'
 import { CONFIDENTIAL_SESSION_REQUIRED_ERROR } from '@/core/services/confidential-funding/confidential-funding-model'
 import {
   getRheaSwapMinimumAmountMessage,
@@ -108,12 +107,6 @@ export function getSwapQuoteFailureMessage(error: unknown, symbols?: ErrorBalanc
   const minimum = getRheaSwapMinimumAmountMessage(message)
   if (minimum) return minimum
   const reason = readSwapErrorReason(message)
-  if (
-    message === NYM_BROADCAST_UNAVAILABLE_MESSAGE ||
-    reason === NYM_BROADCAST_UNAVAILABLE_MESSAGE
-  ) {
-    return NYM_BROADCAST_UNAVAILABLE_MESSAGE
-  }
   if (message === CONFIDENTIAL_SESSION_REQUIRED_ERROR) return message
   if (isSwapQuotePriceMoved(error)) return 'The price changed. Get a new quote.'
   if (/\bquote (?:has )?expired\b/i.test(message) || /\bquote (?:has )?expired\b/i.test(reason)) {
@@ -128,8 +121,9 @@ export function getSwapQuoteFailureMessage(error: unknown, symbols?: ErrorBalanc
   if (/\b(?:crossChainTimeoutMs|sameChainTimeoutMs|quoteWaitingTimeMs)\b/i.test(reason)) {
     return 'Quote unavailable. Please try again.'
   }
-  if (hasSwapTimeoutReason(message)) return 'Request timed out.'
   const classified = classifyError(error, symbols)
+  if (classified.requestFailure) return classified.userMessage
+  if (hasSwapTimeoutReason(message)) return 'Request timed out.'
   return classified.balanceAsset || isWalletLockedError(error)
     ? classified.userMessage
     : NO_SWAP_ROUTE_NOTICE

@@ -1,7 +1,8 @@
-import { type AnkrClient, UpstreamError } from './ankr-client'
+import type { AnkrClient } from './ankr-client'
+import { UpstreamError } from './upstream'
+import { isGroupCursor, readHistoryGroups } from './history-groups'
 import {
   HISTORY_PAGE_SIZE,
-  isEvmAddress,
   isRecord,
   type ChainId,
   type HistoryKind,
@@ -11,6 +12,17 @@ import {
   type HistoryTransaction,
   type HistoryTransfer
 } from './history'
+import {
+  InvalidHistoryItem,
+  address,
+  calldata,
+  decimal,
+  hash,
+  safeNumber,
+  timestamp,
+  tokenMetadata,
+  transferFields
+} from './history-fields'
 
 export const CHAIN_ID_TO_ANKR: Readonly<Record<string, string>> = Object.freeze({
   '1': 'eth',
@@ -29,10 +41,11 @@ export const CHAIN_ID_TO_ANKR: Readonly<Record<string, string>> = Object.freeze(
   '43113': 'avalanche_fuji'
 })
 
-const HISTORY_CHAIN_IDS = Object.keys(CHAIN_ID_TO_ANKR).map(id => `eip155:${id}` as ChainId)
+export const ANKR_HISTORY_CHAIN_IDS = Object.keys(CHAIN_ID_TO_ANKR).map(
+  id => `eip155:${id}` as ChainId
+)
 export const MAX_PAGE_TOKEN_LENGTH = 512
-const UINT256_LIMIT = 1n << 256n
-const DISPLAY_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/
+const MAX_BATCH_CHAINS = 3
 const METHODS = {
   transactions: 'ankr_getTransactionsByAddress',
   transfers: 'ankr_getTokenTransfers'
@@ -49,7 +62,7 @@ export function isAnkrPageToken(value: unknown): value is string {
 
 type AnkrItem = Record<string, unknown> & { blockchain: string }
 
-export function parseAnkrHistoryResult(
+function parseAnkrHistoryResult(
   result: unknown,
   kind: HistoryKind,
   expected: Pick<ReadonlySet<string>, 'has'>
@@ -71,17 +84,58 @@ export function parseAnkrHistoryResult(
   return { items, nextPageToken }
 }
 
-class InvalidHistoryItem extends Error {}
-
-function address(value: unknown): string {
-  if (!isEvmAddress(value)) throw new InvalidHistoryItem()
-  return value.toLowerCase()
-}
-
-function hash(value: unknown): string {
-  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value))
-    throw new InvalidHistoryItem()
-  return value.toLowerCase()
+export async function readAnkrRpcHistory(
+  client: AnkrClient,
+  request: {
+    method: (typeof METHODS)[HistoryKind]
+    params: Record<string, unknown>
+    blockchains: ReadonlySet<string>
+  },
+  signal: AbortSignal,
+  origin: string
+) {
+  const { method, params, blockchains } = request
+  const kind = method === METHODS.transactions ? 'transactions' : 'transfers'
+  const { pageToken, descOrder, address, fromBlock } = params
+  if (blockchains.size <= MAX_BATCH_CHAINS) {
+    if (isGroupCursor(pageToken)) throw new UpstreamError(410, 'History cursor expired')
+    const result = await client.request(method, params, signal)
+    parseAnkrHistoryResult(result, kind, blockchains)
+    return result
+  }
+  if (pageToken !== undefined && !isGroupCursor(pageToken)) {
+    throw new UpstreamError(410, 'History cursor expired')
+  }
+  const { pages, nextCursor } = await readHistoryGroups(
+    {
+      origin,
+      scope: [method, address, fromBlock, descOrder],
+      chains: [...blockchains],
+      groupSize: MAX_BATCH_CHAINS,
+      pageSize: typeof params.pageSize === 'number' ? params.pageSize : HISTORY_PAGE_SIZE[kind],
+      cursor: pageToken
+    },
+    signal,
+    async (blockchain, pageSize, token, active) => {
+      const result = await client.request(
+        method,
+        { ...params, blockchain, pageSize, pageToken: token },
+        active
+      )
+      const page = parseAnkrHistoryResult(result, kind, new Set(blockchain))
+      if (
+        page.items.length > pageSize ||
+        (page.nextPageToken && !isAnkrPageToken(page.nextPageToken))
+      ) {
+        throw new UpstreamError(502, 'Ankr returned invalid history data')
+      }
+      return { items: page.items, nextCursor: page.nextPageToken || undefined }
+    }
+  )
+  const items = pages.flatMap(page => page.items)
+  const direction = descOrder === false ? 1 : -1
+  items.sort((left, right) => direction * (Number(left.timestamp) - Number(right.timestamp)))
+  return { [kind]: items, ...(nextCursor && { nextPageToken: nextCursor }) }
 }
 
 function quantity(value: unknown): bigint {
@@ -91,23 +145,8 @@ function quantity(value: unknown): bigint {
   return BigInt(value)
 }
 
-function safeNumber(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new InvalidHistoryItem()
-  }
-  return value
-}
-
-function timestamp(seconds: unknown): number {
-  return safeNumber(safeNumber(seconds) * 1_000)
-}
-
 function transaction(raw: AnkrItem, chainId: ChainId): HistoryTransaction {
-  if (
-    (raw.status !== '0x0' && raw.status !== '0x1') ||
-    typeof raw.input !== 'string' ||
-    !/^0x(?:[0-9a-fA-F]{2})*$/.test(raw.input)
-  ) {
+  if (raw.status !== '0x0' && raw.status !== '0x1') {
     throw new InvalidHistoryItem()
   }
   return {
@@ -123,43 +162,12 @@ function transaction(raw: AnkrItem, chainId: ChainId): HistoryTransaction {
     nonce: quantity(raw.nonce).toString(),
     timestamp: timestamp(Number(quantity(raw.timestamp))),
     failed: raw.status === '0x0',
-    input: raw.input.toLowerCase()
-  }
-}
-
-function tokenMetadata(symbol: unknown, decimals: unknown) {
-  if (typeof symbol !== 'string' || typeof decimals !== 'number') return
-  const normalized = symbol.normalize('NFC')
-  if (
-    normalized.length > 0 &&
-    normalized.length <= 64 &&
-    normalized.trim() === normalized &&
-    [...normalized].length <= 32 &&
-    !DISPLAY_CONTROLS.test(normalized) &&
-    Number.isSafeInteger(decimals) &&
-    decimals >= 0 &&
-    decimals <= 255
-  ) {
-    return { symbol: normalized, decimals }
+    input: calldata(raw.input)
   }
 }
 
 function transfer(raw: AnkrItem, chainId: ChainId): HistoryTransfer | null {
   if (typeof raw.tokenType === 'string' && raw.tokenType.toUpperCase() !== 'ERC20') return null
-  const contractAddress = address(raw.contractAddress)
-  const amountRaw = raw.valueRawInteger
-  if (
-    /^0x0{40}$/.test(contractAddress) ||
-    typeof amountRaw !== 'string' ||
-    !/^(0|[1-9][0-9]{0,77})$/.test(amountRaw) ||
-    BigInt(amountRaw) >= UINT256_LIMIT
-  ) {
-    throw new InvalidHistoryItem()
-  }
-  const logIndex =
-    typeof raw.logIndex === 'string' && /^\d+$/.test(raw.logIndex)
-      ? Number(raw.logIndex)
-      : raw.logIndex
   return {
     chainId,
     transactionHash: hash(raw.transactionHash),
@@ -167,12 +175,9 @@ function transfer(raw: AnkrItem, chainId: ChainId): HistoryTransfer | null {
     from: address(raw.fromAddress),
     to: address(raw.toAddress),
     timestamp: timestamp(raw.timestamp),
-    contractAddress,
-    amountRaw,
-    ...tokenMetadata(raw.tokenSymbol, raw.tokenDecimals),
-    ...(typeof logIndex === 'number' &&
-      Number.isSafeInteger(logIndex) &&
-      logIndex >= 0 && { logIndex })
+    amountRaw: decimal(raw.valueRawInteger),
+    ...transferFields(raw.contractAddress, raw.logIndex),
+    ...tokenMetadata(raw.tokenSymbol, raw.tokenDecimals)
   }
 }
 
@@ -187,8 +192,10 @@ export function createAnkrHistoryProvider(client: AnkrClient): HistoryProvider {
     signal: AbortSignal,
     normalize: (raw: AnkrItem, chainId: ChainId) => Item | null
   ): Promise<HistoryPage<Item>> {
+    if (query.chainIds.length > MAX_BATCH_CHAINS)
+      throw new UpstreamError(410, 'History cursor expired')
     const chainIds = new Map(query.chainIds.map(chainId => [blockchain(chainId), chainId]))
-    const pageSize = HISTORY_PAGE_SIZE[kind]
+    const pageSize = query.pageSize ?? HISTORY_PAGE_SIZE[kind]
     const result = await client.request(
       METHODS[kind],
       {
@@ -225,7 +232,8 @@ export function createAnkrHistoryProvider(client: AnkrClient): HistoryProvider {
 
   return {
     cursorPrefix: 'a:',
-    chainIds: HISTORY_CHAIN_IDS,
+    maxBatchChains: MAX_BATCH_CHAINS,
+    chainIds: ANKR_HISTORY_CHAIN_IDS,
     isPageToken: isAnkrPageToken,
     transactions: (query, signal) => readPage('transactions', query, signal, transaction),
     transfers: (query, signal) => readPage('transfers', query, signal, transfer)

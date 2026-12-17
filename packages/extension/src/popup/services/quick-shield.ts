@@ -18,6 +18,7 @@ import { calculateTokenFiatValue } from './token-balance-format'
 import { getConfidentialZcashTransferRecipients } from './zcash-self-transfer'
 import { canFundNativeZecConfidential } from './shield-swap-zec-sources'
 import type { AccountNetworksView } from './account-networks-client'
+import { canShieldSolanaFromPublic, listSolanaShieldDepositAssets } from './solana-shield-deposit'
 
 export interface QuickShieldAsset {
   readonly asset: PortfolioAssetView
@@ -113,6 +114,11 @@ export function getQuickShieldAssets({
         )
       : []
   )
+  const solanaAssets = new Set(
+    canShieldSolanaFromPublic(account, network, enabledFlags)
+      ? listSolanaShieldDepositAssets(model, catalog, network).map(item => item.asset.asset.id)
+      : []
+  )
   const zcashAddresses = getConfidentialZcashTransferRecipients(account, network)
   const hasTransparentAddress = zcashAddresses.some(address => address.privacy === 'transparent')
   const canShieldNativeZcash =
@@ -140,6 +146,7 @@ export function getQuickShieldAssets({
       ) {
         providers.push('near-confidential')
       }
+      if (solanaAssets.has(asset.asset.id)) providers.push('near-confidential')
       const [provider, ...otherProviders] = providers
       if (!provider) continue
 

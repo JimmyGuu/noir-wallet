@@ -32,6 +32,7 @@ const CAPABILITIES = Object.freeze(
     'account.near.ml-dsa-65.derive',
     'account.near.ml-dsa-65.imported',
     'account.pea-v1.derive',
+    'account.pea-v2-solana.derive',
     'account.solana.derive',
     'account.solana.imported',
     'bitcoin.bip322.full.sign',
@@ -64,6 +65,8 @@ const CAPABILITIES = Object.freeze(
     'near.transaction.sign',
     'solana.message.sign',
     'solana.message.verify',
+    'solana.pea-v2.message.sign',
+    'solana.pea-v2.transaction.sign',
     'solana.transaction.sign',
     'vault.argon2id-xchacha20poly1305',
     'vault.private-key-v2'

@@ -1,17 +1,18 @@
 import type { MessageCatalog } from '../translator'
 
 export const sendMessages = {
-  publicSend: ['Public Send', '공개 전송', '公開傳送'],
-  sendMode: ['Send mode', '전송 모드', '傳送模式'],
+  publicSend: ['Public Send', '공개 전송', '公開發送'],
+  modeSend: ['{mode} Send', '{mode} 전송', '{mode} 發送'],
+  sendMode: ['Send mode', '전송 모드', '發送模式'],
   sendAsset: [
     'Send {symbol} on {network}',
-    '{network}에서 {symbol} 보내기',
-    '在 {network} 傳送 {symbol}'
+    '{network}에서 {symbol} 전송',
+    '在 {network} 發送 {symbol}'
   ],
   sendCustomAsset: [
     'Send custom token {symbol} on {network}',
-    '{network}에서 사용자 지정 토큰 {symbol} 보내기',
-    '在 {network} 傳送自訂代幣 {symbol}'
+    '{network}에서 사용자 지정 토큰 {symbol} 전송',
+    '在 {network} 發送自訂代幣 {symbol}'
   ],
   customToken: ['Custom', '사용자 지정', '自訂'],
   loadingAccounts: ['Loading wallet accounts', '지갑 계정 불러오는 중', '正在載入錢包帳戶'],
@@ -36,8 +37,8 @@ export const sendMessages = {
   confirmedStatus: ['Confirmed', '확인 완료', '已確認'],
   submittedStatus: ['Submitted', '제출 완료', '已提交'],
   date: ['Date', '날짜', '日期'],
-  to: ['To', '받는 사람', '收款方'],
-  addAddress: ['Add address', '주소 추가', '新增地址'],
+  to: ['To', '받는 사람', '收款人'],
+  addAddress: ['Add address', '주소 추가', '新增位址'],
   feeTitle: ['Network Fee', '네트워크 수수료', '網路手續費'],
   chooseFee: ['Select a network fee', '네트워크 수수료 선택', '選擇網路手續費'],
   estimateFee: ['Estimating network fee', '네트워크 수수료 추정 중', '正在估算網路手續費'],
@@ -81,14 +82,14 @@ export const sendMessages = {
   ],
   invalidFee: ['Invalid network fee', '유효하지 않은 네트워크 수수료', '無效的網路手續費'],
   apply: ['Apply', '적용', '套用'],
-  sendPrivately: ['Send privately', '비공개 전송', '私密傳送'],
-  from: ['From', '보내는 사람', '傳送方'],
-  sendFrom: ['Send from', '보내는 주소', '傳送來源'],
-  sendTo: ['Send to', '받는 사람', '收款方'],
+  sendPrivately: ['Send privately', '비공개 전송', '私密發送'],
+  from: ['From', '보내는 사람', '發送人'],
+  sendFrom: ['Send from', '보내는 주소', '發送來源'],
+  sendTo: ['Send to', '받는 사람', '收款人'],
   recipient: ['Recipient', '받는 사람', '收款人'],
   selectRecipient: ['Select Recipient', '받는 사람 선택', '選擇收款人'],
-  recipientAddress: ['Recipient address', '받는 주소', '收款地址'],
-  enterAddress: ['Enter address', '주소 입력', '輸入地址'],
+  recipientAddress: ['Recipient address', '받는 주소', '收款位址'],
+  enterAddress: ['Enter address', '주소 입력', '輸入位址'],
   network: ['Network', '네트워크', '網路'],
   networksFor: ['Networks for {symbol}', '{symbol} 네트워크', '{symbol} 的網路'],
   selectNetwork: [
@@ -99,19 +100,20 @@ export const sendMessages = {
   selectAsset: [
     'Select send asset, {symbol} on {network}',
     '보낼 자산 선택, {network}의 {symbol}',
-    '選擇傳送資產，{network} 上的 {symbol}'
+    '選擇發送資產，{network} 上的 {symbol}'
   ],
-  amount: ['Amount', '금액', '金額'],
-  assetAmount: ['{symbol} amount', '{symbol} 금액', '{symbol} 金額'],
+  amount: ['Amount', '수량', '數量'],
+  assetAmount: ['{symbol} amount', '{symbol} 수량', '{symbol} 數量'],
   balance: ['Bal.', '잔액', '餘額'],
   max: ['Max', '최대', '最大'],
   continue: ['Continue', '계속', '繼續'],
   confirm: ['Confirm', '확인', '確認'],
-  confirmSend: ['Confirm Send', '보내기 확인', '確認傳送'],
+  confirmSend: ['Confirm Send', '전송 확인', '確認發送'],
   done: ['Done', '완료', '完成'],
   tryAgain: ['Try again', '다시 시도', '再試一次'],
-  sendAnyway: ['Send anyway', '그래도 보내기', '仍要傳送'],
+  sendAnyway: ['Send anyway', '그래도 전송', '仍要發送'],
   networkFee: ['Network fee', '네트워크 수수료', '網路手續費'],
+  fee: ['Fee', '수수료', '手續費'],
   registration: ['Registration', '등록', '登記'],
   retryBroadcast: ['Retry broadcast', '거래 다시 전파', '重新廣播'],
   retryBroadcastFailed: [
@@ -119,10 +121,20 @@ export const sendMessages = {
     '거래를 다시 전파하지 못했습니다. 네트워크를 확인한 후 다시 시도하세요.',
     '重新廣播失敗。請檢查網路後再試一次。'
   ],
-  fee: ['Fee', '수수료', '手續費'],
-  maximumTotal: ['Maximum total', '최대 합계', '最高總額'],
+  feeCoverage: ['Fee coverage', '수수료 부담 방식', '手續費支付方式'],
+  youCoverFee: ['You cover the fee', '수수료는 내가 부담', '由您支付手續費'],
+  feeDeducted: ['Fee deducted', '수수료 차감', '扣除手續費'],
+  recipientGets: [
+    'Recipient gets {amount}{symbol}',
+    '받는 사람 수령액 {amount}{symbol}',
+    '收款人收到 {amount}{symbol}'
+  ],
+  youReceive: ['You receive', '받는 금액', '您將收到'],
+  maximumTotal: ['Maximum total', '최대 총액', '最高總額'],
   provider: ['Provider', '제공업체', '服務提供者'],
   estimatedTime: ['Est. time', '예상 시간', '預估時間'],
+  estimatedReceive: ['Est. receive', '예상 수령', '預估收到'],
+  youPayAtMost: ['You pay at most', '최대 지불액', '您最多支付'],
   addMemo: ['Add a private memo', '비공개 메모 추가', '新增私人備註'],
   loadingTokens: ['Loading tokens', '토큰 불러오는 중', '正在載入代幣'],
   loadingAsset: ['Loading asset', '자산 불러오는 중', '正在載入資產'],
@@ -132,15 +144,15 @@ export const sendMessages = {
   addedToWallet: ['Added to wallet', '지갑에 추가됨', '已加入錢包'],
   sendZec: [
     'Send {source} ZEC on {network}',
-    '{network}에서 {source} ZEC 보내기',
-    '在 {network} 傳送 {source} ZEC'
+    '{network}에서 {source} ZEC 전송',
+    '在 {network} 發送 {source} ZEC'
   ],
   selectZecSource: [
     'Select send asset, {source} ZEC on {network}',
     '보낼 자산 선택, {network}의 {source} ZEC',
-    '選擇傳送資產，{network} 上的 {source} ZEC'
+    '選擇發送資產，{network} 上的 {source} ZEC'
   ],
-  searchRecipients: ['Search accounts or addresses', '계정 또는 주소 검색', '搜尋帳戶或地址'],
+  searchRecipients: ['Search accounts or addresses', '계정 또는 주소 검색', '搜尋帳戶或位址'],
   myWallets: ['My Wallets', '내 지갑', '我的錢包'],
   addressBook: ['Address Book', '주소록', '通訊錄'],
   noMatchingAccounts: ['No matching accounts', '일치하는 계정이 없습니다', '沒有符合的帳戶'],
@@ -150,16 +162,16 @@ export const sendMessages = {
     '일치하는 받는 사람이 없습니다',
     '沒有符合的收款人'
   ],
-  noSavedRecipients: ['No saved recipients', '저장된 받는 사람이 없습니다', '沒有已儲存的收款人'],
+  noSavedRecipients: ['No saved recipients', '저장된 수신자가 없습니다', '尚未儲存任何收款人'],
   reviewEvm: [
     'Review the asset, recipient, and maximum network fee before sending.',
-    '보내기 전에 자산, 받는 사람, 최대 네트워크 수수료를 확인하세요.',
-    '傳送前請確認資產、收款人和最高網路手續費。'
+    '전송하기 전에 자산, 받는 사람, 최대 네트워크 수수료를 확인하세요.',
+    '發送前請確認資產、收款人和最高網路手續費。'
   ],
   reviewCustomToken: [
     'This transfer uses a custom token contract you added. Verify the network, token, and recipient.',
-    '직접 추가한 토큰 계약을 사용하는 거래입니다. 네트워크, 토큰, 받는 사람을 확인하세요.',
-    '此筆交易使用您新增的自訂代幣合約。請確認網路、代幣和收款方。'
+    '직접 추가한 토큰 컨트랙트를 사용하는 거래입니다. 네트워크, 토큰, 받는 사람을 확인하세요.',
+    '此筆交易使用您新增的自訂代幣合約。請確認網路、代幣和收款人。'
   ],
   submitting: ['Transaction Submitting', '거래 제출 중', '正在提交交易'],
   reconfirming: ['Reconfirming Transaction', '거래 재확인 중', '正在重新確認交易'],
@@ -184,13 +196,13 @@ export const sendMessages = {
     '네트워크에서 전송을 완료할 수 없습니다.',
     '網路無法完成此筆交易。'
   ],
-  pending: ['Transaction Pending', '거래 대기 중', '交易等待中'],
+  pending: ['Transaction Pending', '거래 대기 중', '交易等待處理'],
   pendingDetail: [
     'The wallet is preparing this transaction.',
     '지갑에서 거래를 준비하는 중입니다.',
     '錢包正在準備交易。'
   ],
-  readyToSend: ['Ready to send', '전송 준비 완료', '可傳送'],
+  readyToSend: ['Ready to send', '전송 준비 완료', '可發送'],
   signedSaved: [
     'Your signed transaction is saved.',
     '서명된 거래가 저장되었습니다.',
@@ -207,15 +219,15 @@ export const sendMessages = {
     '네트워크 확인을 기다리는 중입니다.',
     '正在等待網路確認。'
   ],
-  viewExplorer: ['View on Explorer', '탐색기에서 보기', '在區塊瀏覽器查看'],
-  viewActivity: ['View Activity', '활동 보기', '查看活動'],
+  viewExplorer: ['View on Explorer', '블록 탐색기에서 보기', '在區塊鏈瀏覽器查看'],
+  viewActivity: ['View Activity', '활동 보기', '查看交易紀錄'],
   failureReason: ['Reason', '사유', '原因'],
-  expired: ['Expired before confirmation', '확인 전에 만료됨', '在確認前逾時'],
+  expired: ['Expired before confirmation', '확인 전에 만료됨', '交易在確認前已過期'],
   dropped: ['Dropped by the network', '네트워크에서 제거됨', '已被網路捨棄'],
   reverted: [
     'The network reversed the transaction',
     '네트워크에서 거래를 되돌렸습니다',
-    '此筆交易已在鏈上回復'
+    '交易執行失敗，狀態變更已撤銷'
   ],
   verificationFailed: [
     'Could not verify the transaction details',

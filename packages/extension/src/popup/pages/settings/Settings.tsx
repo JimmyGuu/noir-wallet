@@ -6,11 +6,19 @@ import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-
 import { SidebarModeToggle } from '@/popup/components/shell/SidebarModeToggle'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useTranslation } from '@/i18n'
+import { taskWalletsEnabled } from '@/popup/hooks/useTaskWallets'
+import { useHasTasks } from '@/popup/hooks/useHasTasks'
+import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 
 export function Settings() {
   const { navigate } = useNavigate()
   const { activeAccount } = useActiveAccountNetworks()
   const { t } = useTranslation()
+  // Only recovery-phrase accounts derive task addresses, and only one that has had a task shows
+  // the task settings: most people never start a task.
+  const hasTasks = useHasTasks(
+    taskFeaturesEnabled && activeAccount?.walletSource.kind === 'software'
+  )
 
   const menuItems = [
     {
@@ -23,6 +31,18 @@ export function Settings() {
       icon: 'lucide:link',
       action: () => navigate('/dapp-connections')
     },
+    ...(taskWalletsEnabled && hasTasks
+      ? [{ label: 'Tasks', icon: 'lucide:layers', action: () => navigate('/task-wallets') }]
+      : []),
+    ...(hasTasks
+      ? [
+          {
+            label: 'Task Authorizations',
+            icon: 'lucide:key-round',
+            action: () => navigate('/task-authorizations')
+          }
+        ]
+      : []),
     { label: t('settings.general'), icon: 'lucide:heart', action: () => navigate('/general') },
     {
       label: t('settings.securityPrivacy'),

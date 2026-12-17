@@ -1,6 +1,4 @@
 import '@/lib/buffer-polyfill'
-// Before every module that sends requests, so their fetch calls follow the Nym router.
-import '@/core/nym/install-fetch-router'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { addCollection } from '@iconify/react'

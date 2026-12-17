@@ -19,7 +19,7 @@
       "name": "ANKR_BURST_RATE_LIMITER",
       "namespace_id": "61337002",
       "simple": {
-        "limit": 10,
+        "limit": 5,
         "period": 10
       }
     },
@@ -27,8 +27,8 @@
       "name": "HISTORY_RATE_LIMITER",
       "namespace_id": "61337001",
       "simple": {
-        "limit": 120,
-        "period": 60
+        "limit": 3,
+        "period": 10
       }
     }
   ]

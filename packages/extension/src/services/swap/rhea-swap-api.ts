@@ -1,13 +1,11 @@
 import { RHEA_CATALOG_BASE_URL } from '@/config/intents'
-import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '@/core/nym/failure-message'
-import { isNymTunnelError, isNymUnsentError } from '@/core/nym/private-fetch-relay'
-import { isNymRoutedRequest, nymRequestTimeoutMs } from '@/core/nym/routing-state'
 import {
+  FetchError,
   FetchResponseTooLargeError,
   FetchTimeoutError,
-  fetchWithTimeout,
-  jsonRequestInit
-} from '@/lib/fetch-utils'
+  PUBLIC_ASSET_OPTIONS,
+  request
+} from '@/lib/fetch'
 import { classifyRheaBuildFailure, classifyRheaQuoteFailure } from './rhea-swap-quote-failure'
 import { logger } from '@/lib/logger'
 import {
@@ -122,22 +120,15 @@ export class RheaSwapApi {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.requestOnce(url, stage, method, options)
-      } catch (error) {
-        const failure =
-          error instanceof RheaSwapHttpError
-            ? error
-            : new RheaSwapHttpError('HTTP_ERROR', stage, 'Network request failed', true, error)
+      } catch (failure) {
+        if (!(failure instanceof RheaSwapHttpError)) throw failure
         if (!options.signal?.aborted)
           logger.error(`[Swap] ${stage} request failed`, undefined, undefined, failure)
         if (
           !options.retryable ||
           !failure.retryable ||
           attempt >= maxRetries ||
-          options.signal?.aborted ||
-          // The tunnel cannot withdraw the request that timed out; another one would wait as
-          // long again while the first may still be answered.
-          (failure.code === 'REQUEST_TIMEOUT' &&
-            isNymRoutedRequest({ url: url.toString(), method }))
+          options.signal?.aborted
         ) {
           throw failure
         }
@@ -160,56 +151,46 @@ export class RheaSwapApi {
     if (options.signal?.aborted) {
       throw new RheaSwapHttpError('REQUEST_ABORTED', stage, 'Request aborted')
     }
-    const timeoutMs = nymRequestTimeoutMs(
-      { url: url.toString(), method },
-      this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    )
+    const timeoutMs = this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS
     try {
-      const response = await fetchWithTimeout(url.toString(), {
-        ...jsonRequestInit(
-          {
-            method,
-            signal: options.signal,
-            ...(stage === 'tokens' ? { credentials: 'omit' } : {})
-          },
-          options.body,
+      const {
+        ok,
+        status,
+        body: payload,
+        byteLength,
+        parseError
+      } = await request(url.toString(), {
+        method,
+        signal: options.signal,
+        ...(stage === 'tokens' ? PUBLIC_ASSET_OPTIONS : {}),
+        headers:
           stage !== 'tokens' && this.config.apiKey
             ? { Authorization: `Bearer ${this.config.apiKey}` }
-            : undefined
-        ),
+            : undefined,
+        json: options.body,
+        responseType: 'jsonResponse',
         fetcher: this.config.fetch,
         timeoutMs,
-        maxBytes:
-          stage === 'tokens' ? MAXIMUM_TOKEN_CATALOG_RESPONSE_BYTES : MAXIMUM_RESPONSE_BYTES,
-        acceptHttpErrors: true
+        maxBytes: stage === 'tokens' ? MAXIMUM_TOKEN_CATALOG_RESPONSE_BYTES : MAXIMUM_RESPONSE_BYTES
       })
-      let payload: unknown
-      const bytes = await response.arrayBuffer()
-      const text = new TextDecoder().decode(bytes)
-      try {
-        payload = JSON.parse(text)
-      } catch (error) {
-        if (response.ok) {
-          throw new RheaSwapHttpError(
-            'INVALID_API_RESPONSE',
-            stage,
-            'RHEA Swap returned invalid JSON',
-            false,
-            error
-          )
-        }
-        payload = text
+      if (ok && parseError) {
+        throw new RheaSwapHttpError(
+          'INVALID_API_RESPONSE',
+          stage,
+          'RHEA Swap returned invalid JSON',
+          false,
+          parseError
+        )
       }
       if (stage === 'quote') {
-        const failure = classifyRheaQuoteFailure(payload, response.status, bytes.byteLength)
+        const failure = classifyRheaQuoteFailure(payload, status, byteLength)
         if (failure) throw failure
       } else if (stage === 'build') {
-        const failure = classifyRheaBuildFailure(payload, response.status)
+        const failure = classifyRheaBuildFailure(payload, status)
         if (failure) throw failure
       }
       const minimum = safeProviderMessage(payload)
-      if (!response.ok) {
-        const status = response.status
+      if (!ok) {
         const code =
           status === 401 || status === 403
             ? 'AUTH_FAILED'
@@ -274,18 +255,14 @@ export class RheaSwapApi {
           error
         )
       }
-      // A quote the tunnel never sent can be retried. A submit that may have arrived must not
-      // be repeated, and it keeps the generic network failure its own flow handles.
-      if (isNymTunnelError(error) && (options.retryable || isNymUnsentError(error))) {
-        throw new RheaSwapHttpError(
-          'HTTP_ERROR',
-          stage,
-          NYM_BROADCAST_UNAVAILABLE_MESSAGE,
-          false,
-          error
-        )
-      }
-      throw new RheaSwapHttpError('HTTP_ERROR', stage, 'Network request failed', true, error)
+      const message = error instanceof FetchError ? error.userMessage : undefined
+      throw new RheaSwapHttpError(
+        'HTTP_ERROR',
+        stage,
+        message ?? 'Network request failed',
+        FetchError.canRetry(error),
+        error
+      )
     }
   }
 

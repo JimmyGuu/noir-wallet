@@ -13,7 +13,7 @@ import {
   TransactionReviewDialog,
   TransactionReviewView
 } from '@/popup/components/transaction/TransactionReviewView'
-import nearLogo from '@/images/figma-near-confidential.svg'
+import { NearConfidentialProviderLabel } from '@/popup/components/transaction/NearConfidentialFeeChoice'
 import zcashShieldLogo from '@/images/figma-zcash-shield.svg'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
@@ -46,25 +46,20 @@ export function ZcashTransferRoute({
   return (
     <SendRouteInfoCard
       provider={
-        <span className="inline-flex items-center gap-1.5">
-          <img
-            src={route.confidential ? nearLogo : zcashShieldLogo}
-            alt=""
-            className="size-5 rounded"
-          />
-          {route.confidential ? 'NEAR Confidential Intents' : 'Zcash'}
-        </span>
+        route.confidential ? (
+          <NearConfidentialProviderLabel />
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <img src={zcashShieldLogo} alt="" className="size-5 rounded" />
+            Zcash
+          </span>
+        )
       }
       networkFee={
         route.fixedFee ? (
           <FixedNetworkFee {...route.fixedFee} />
         ) : route.feeControl ? (
-          <NetworkFeeTierPicker
-            chainFamily="zcash"
-            {...route.feeControl}
-            allowFallback={route.allowFeeFallback}
-            hideLabel
-          />
+          <NetworkFeeTierPicker chainFamily="zcash" {...route.feeControl} hideLabel />
         ) : undefined
       }
       networkFeeNotice={networkFeeNotice}
@@ -191,12 +186,7 @@ export function ZcashTransferReview({ transfer }: { readonly transfer: ZcashTran
             content: review.fixedFee ? (
               <FixedNetworkFee {...review.fixedFee} />
             ) : (
-              <NetworkFeeTierPicker
-                chainFamily="zcash"
-                {...review.feeControl}
-                allowFallback={false}
-                hideLabel
-              />
+              <NetworkFeeTierPicker chainFamily="zcash" {...review.feeControl} hideLabel />
             )
           }
         ]}

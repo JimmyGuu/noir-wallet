@@ -11,37 +11,13 @@ import {
   DialogTitle
 } from '../components/ui/dialog'
 import { useExtensionUpdate } from '../hooks/useExtensionUpdate'
-import { useLocation, useNavigate } from '../provider/Router'
-
-async function closeCurrentTab(): Promise<boolean> {
-  try {
-    const tab = await chrome.tabs.getCurrent()
-    if (tab?.id === undefined) return false
-    await chrome.tabs.remove(tab.id)
-    return true
-  } catch {
-    return false
-  }
-}
+import { useNavigate } from '../provider/Router'
 
 export function Update() {
   const { state, isLoading, applyUpdate } = useExtensionUpdate()
-  const { navigate } = useNavigate()
-  const location = useLocation()
+  const { goBack } = useNavigate()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const leavePage = async () => {
-    const openedFromWallet = new URLSearchParams(location.search).get('from') === 'wallet'
-    if (openedFromWallet) {
-      navigate('/')
-      return
-    }
-
-    if (!(await closeCurrentTab())) {
-      window.close()
-    }
-  }
 
   const handleUpdate = async () => {
     if (state?.status !== 'available') return
@@ -51,19 +27,6 @@ export function Update() {
       await applyUpdate(state.version)
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'The update could not start.')
-      setIsSubmitting(false)
-    }
-  }
-
-  const handleDone = async () => {
-    setIsSubmitting(true)
-    setError(null)
-    try {
-      await leavePage()
-    } catch (closeError) {
-      setError(
-        closeError instanceof Error ? closeError.message : 'The update page could not close.'
-      )
       setIsSubmitting(false)
     }
   }
@@ -123,7 +86,7 @@ export function Update() {
                 )}
 
                 <DialogFooter className="mt-5">
-                  <Button variant="outline" onClick={leavePage}>
+                  <Button variant="outline" onClick={goBack}>
                     Later
                   </Button>
                   <Button isLoading={isSubmitting} onClick={handleUpdate}>
@@ -143,19 +106,8 @@ export function Update() {
                   </DialogDescription>
                 </DialogHeader>
 
-                {error && (
-                  <div
-                    role="alert"
-                    className="mt-3 rounded-lg bg-danger/10 p-3 text-xs text-danger"
-                  >
-                    {error}
-                  </div>
-                )}
-
                 <DialogFooter className="mt-5">
-                  <Button isLoading={isSubmitting} onClick={handleDone}>
-                    Got it
-                  </Button>
+                  <Button onClick={goBack}>Got it</Button>
                 </DialogFooter>
               </>
             )}

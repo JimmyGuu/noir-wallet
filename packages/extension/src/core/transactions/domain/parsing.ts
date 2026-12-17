@@ -726,6 +726,16 @@ export function parseTransactionGraph(value: unknown): TransactionGraph {
   })
   const intent = graph.root.intent
   for (const segment of graph.segments) {
+    if (
+      segment.evidence?.progressLabel !== undefined &&
+      (intent?.protocol?.provider !== 'rhea-cross-chain-dex' ||
+        segment.role !== 'origin' ||
+        segment.target.kind !== 'onchain' ||
+        !segment.target.chainId.startsWith('near:') ||
+        segment.target.chainId !== intent.protocol.origin.chainId)
+    ) {
+      throw new Error('Progress label requires a NEAR RHEA origin')
+    }
     const settledAmount = segment.evidence?.settledAmount
     if (!settledAmount) continue
     if (segment.target.kind === 'onchain' && intent?.shield?.operation !== 'withdraw') {

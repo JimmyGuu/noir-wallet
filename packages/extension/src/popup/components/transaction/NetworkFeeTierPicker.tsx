@@ -24,7 +24,7 @@ import {
   networkFeeOptions,
   parseEvmFeeDraft,
   zcashFeeOptions,
-  zcashFeePresentation,
+  zcashFeeAmount,
   type EvmFeeDefaults,
   type FeeOption,
   type NetworkFeePreview,
@@ -63,20 +63,17 @@ interface ZcashFeePickerProps {
   readonly feeByTier: Record<FeeTier, number | null>
   readonly loading?: boolean
   readonly loadingByTier?: Record<FeeTier, boolean>
-  readonly allowFallback?: boolean
   readonly hideLabel?: boolean
 }
 
 export function NetworkFeeTierPicker(props: LiveFeePickerProps | ZcashFeePickerProps) {
   const { t } = useTranslation()
   if (props.chainFamily === 'zcash') {
-    const { amount, fees, approximate } = zcashFeePresentation(props)
+    const amount = zcashFeeAmount(props.tier, props.feeByTier[props.tier])
     const value = props.loading ? (
       <span role="status" aria-label={t('send.estimateFee')} className="inline-flex items-center">
         <Skeleton className="h-4 w-24" />
       </span>
-    ) : amount === null ? (
-      <span className="text-sm">{t('send.unavailable')}</span>
     ) : (
       <AmountDisplay value={amount} symbol="ZEC" profile="fee" prefix="≈ " className="text-sm" />
     )
@@ -85,8 +82,7 @@ export function NetworkFeeTierPicker(props: LiveFeePickerProps | ZcashFeePickerP
         {close => (
           <ZcashFeeOptions
             tier={props.tier}
-            fees={fees}
-            approximate={approximate}
+            fees={props.feeByTier}
             loading={props.loading}
             loadingByTier={props.loadingByTier}
             onTierChange={props.onTierChange}
@@ -189,7 +185,6 @@ function FeePickerDialog({
 function ZcashFeeOptions({
   tier,
   fees,
-  approximate,
   loading,
   loadingByTier,
   onTierChange,
@@ -197,7 +192,6 @@ function ZcashFeeOptions({
 }: {
   readonly tier: FeeTier
   readonly fees: ZcashFeePickerProps['feeByTier']
-  readonly approximate: boolean
   readonly loading?: boolean
   readonly loadingByTier?: ZcashFeePickerProps['loadingByTier']
   readonly onTierChange: ZcashFeePickerProps['onTierChange']
@@ -218,7 +212,9 @@ function ZcashFeeOptions({
         }}
         options={zcashFeeOptions({ selected: tier, fees, loading, loadingByTier })}
       />
-      {approximate && <p className="text-xs text-muted">{t('send.approximateFee')}</p>}
+      {!loading && (fees.standard === null || fees.fast === null) && (
+        <p className="text-xs text-muted">{t('send.approximateFee')}</p>
+      )}
     </>
   )
 }

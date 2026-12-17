@@ -351,11 +351,17 @@ function keyOrigin(
   }
 }
 
+export function bitcoinInputsNeedPreviousTransactions(
+  addressType: BitcoinCoinSelection['addressType']
+): boolean {
+  return addressType !== 'p2tr'
+}
+
 function parsePreviousTransactions(
   value: unknown,
   selection: BitcoinCoinSelection
 ): ReadonlyMap<string, Transaction> {
-  if (selection.addressType === 'p2tr') {
+  if (!bitcoinInputsNeedPreviousTransactions(selection.addressType)) {
     if (value !== undefined) {
       failInvalidBitcoinTransaction('Previous transactions are only valid for non-Taproot inputs')
     }
@@ -423,7 +429,7 @@ function addInput(
   )
   const value = Number(BigInt(utxo.valueSats))
   const previous = previousTransactions.get(utxo.transactionId)
-  if (selection.addressType !== 'p2tr') {
+  if (bitcoinInputsNeedPreviousTransactions(selection.addressType)) {
     const output = previous?.outs[utxo.outputIndex]
     if (!output || output.value !== value || !output.script.equals(script)) {
       failInvalidBitcoinTransaction('Bitcoin previous transaction output does not match discovery')

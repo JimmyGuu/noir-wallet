@@ -10,9 +10,9 @@ import {
   FetchHttpError,
   FetchResponseTooLargeError,
   FetchTimeoutError,
-  fetchJsonWithTimeout,
-  jsonRequestInit
-} from '@/lib/fetch-utils'
+  request,
+  type RequestOptions
+} from '@/lib/fetch'
 
 export const NEAR_ACCOUNT_CREATE_TIMEOUT_MS = 60_000
 const CREATE_MAX_BYTES = 4_096
@@ -89,10 +89,7 @@ export interface SubmitNearAccountCreationInput {
   readonly fetchImpl?: typeof fetch
 }
 
-type JsonRequest = (
-  input: RequestInfo | URL,
-  init?: Parameters<typeof fetchJsonWithTimeout>[1]
-) => Promise<unknown>
+type JsonRequest = (input: RequestInfo | URL, init?: RequestOptions) => Promise<unknown>
 
 export function assertNearAccountCreationTarget(input: {
   readonly kind: NearAccountCreationKind
@@ -182,20 +179,19 @@ export function parseNearAccountCreateResponse(
 
 export async function submitNearAccountCreation(
   input: SubmitNearAccountCreationInput,
-  request: JsonRequest = fetchJsonWithTimeout
+  send: JsonRequest = request
 ): Promise<NearAccountCreateReceipt> {
   const target = assertNearAccountCreationTarget(input)
   const url = input.url ?? nearAccountCreateUrl(input.channel)
   let body: unknown
   try {
-    body = await request(url, {
-      ...jsonRequestInit(
-        { method: 'POST', cache: 'no-store', credentials: 'omit' },
-        {
-          new_account_id: target.accountId,
-          new_public_keys: target.publicKeys.map(key => key.publicKey)
-        }
-      ),
+    body = await send(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        new_account_id: target.accountId,
+        new_public_keys: target.publicKeys.map(key => key.publicKey)
+      }),
       timeoutMs: NEAR_ACCOUNT_CREATE_TIMEOUT_MS,
       maxBytes: CREATE_MAX_BYTES,
       fetcher: input.fetchImpl

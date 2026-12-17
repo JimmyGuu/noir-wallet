@@ -20,7 +20,7 @@ import {
   isPrivateQuotePurpose,
   isRheaQuoteFundingScopeValid,
   parseRheaSwapQuoteRequest,
-  rheaSwapReferral,
+  rheaSwapQuoteReferral,
   samePrivateWithdrawAsset,
   sameQuotedAccount,
   toRheaSwapProtocolRequest,
@@ -152,7 +152,9 @@ function parseStoredRequest(value: unknown): QuoteRequest {
     slippageBps: value.slippageBps,
     sender: value.sender,
     recipient: value.recipient,
-    confidentiality: value.confidentiality
+    confidentiality: value.confidentiality,
+    // Near Intents quotes persist swapType. Dropping it fails the field-count check below.
+    ...(value.swapType === undefined ? {} : { swapType: value.swapType })
   })
   const extensions = value.extensions
   if (!isRecord(extensions) || typeof extensions.referral !== 'string') {
@@ -227,7 +229,7 @@ function parseStoredRecord(value: unknown): RheaSwapQuoteSessionRecord {
   const request = parseStoredRequest(value.request)
   const privateSwapScope = parseStoredQuoteScope(value.privateSwapScope, request.fromChain)
   const referral = request.extensions?.referral
-  const expectedReferral = rheaSwapReferral(privateSwapScope?.purpose)
+  const expectedReferral = rheaSwapQuoteReferral(privateSwapScope?.purpose, request)
   if (referral !== expectedReferral && referral !== NOIR_SWAP_REFERRAL) {
     throw new Error('Stored RHEA Swap referral does not match its route')
   }
@@ -549,17 +551,6 @@ export async function readBackgroundRheaSwapCatalog(
   const service = createBackgroundRheaSwapService()
   if (!service) throw new Error('RHEA Swap is unavailable')
   return service.listTokens(input)
-}
-
-export async function prewarmBackgroundRheaSwapCatalog(chainIds: readonly number[]): Promise<void> {
-  const unique = [...new Set(chainIds)]
-  for (let index = 0; index < unique.length; index += 2) {
-    const tokenListChainIds = unique.slice(index, index + 2)
-    await Promise.all([
-      readBackgroundRheaSwapCatalog({ direction: 'from', tokenListChainIds }),
-      readBackgroundRheaSwapCatalog({ direction: 'cross-chain-to', tokenListChainIds })
-    ])
-  }
 }
 
 export async function recordRheaSwapGraphBroadcast(graph: TransactionGraph): Promise<void> {

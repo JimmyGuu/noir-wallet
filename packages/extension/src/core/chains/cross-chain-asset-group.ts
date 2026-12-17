@@ -3,6 +3,7 @@ import { getEvmNetworkConfigs } from '@/config/networks'
 import { getAssetMarketMappings } from '@/core/prices/asset-market-mappings'
 import type { MarketAssetId } from '@/core/prices/market-asset'
 import { decodeNearContractId } from './near/near-portfolio-assets'
+import { SOLANA_USDC_MINT } from './solana/identifiers'
 import {
   createAssetRegistry,
   createInitialProductChainRegistry,
@@ -22,7 +23,6 @@ const marketByAssetId = new Map(
   ])
 )
 const USDT_SEND_GROUP = 'protocol:usdt' as const
-const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 // BNB bridged NEAR. Identity is this contract, the same pair Shield Receive groups with wrap.near.
 const BNB_NEAR_CONTRACT = '0x1fa4a73a3f0133f0025378af00236f3abdee5d63'
 const BNB_NEAR_ASSET_ID = `eip155:56/erc20:${BNB_NEAR_CONTRACT}`

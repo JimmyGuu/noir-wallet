@@ -1,9 +1,9 @@
 import type { EvmDAppReadMethod } from '@/core/dapp/eip1193'
 import type { RpcEndpointOption } from '@/config/rpc-endpoints'
+import { FetchError } from '@/lib/fetch'
 import {
   createEvmRpcClient,
   EvmRpcError,
-  isNymRoutedFailure,
   type EvmBalanceRpc,
   type EvmBroadcastRpc,
   type EvmContractRpc,
@@ -32,8 +32,6 @@ export interface EvmRpcFailoverClientConfig {
   readonly endpoints: readonly RpcEndpointOption[] | (() => readonly RpcEndpointOption[])
   readonly timeoutMs?: number
   readonly maximumResponseBytes?: number
-  /** See `EvmRpcClientConfig.direct`. */
-  readonly direct?: boolean
 }
 
 interface EndpointState {
@@ -82,8 +80,7 @@ function parseEndpoints(
           ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
           ...(config.maximumResponseBytes === undefined
             ? {}
-            : { maximumResponseBytes: config.maximumResponseBytes }),
-          ...(config.direct ? { direct: true } : {})
+            : { maximumResponseBytes: config.maximumResponseBytes })
         },
         fetchImplementation
       ),
@@ -106,7 +103,6 @@ function isRetryableEndpointFailure(error: unknown): error is EvmRpcError {
 
 export function createEvmRpcFailoverClient(
   config: EvmRpcFailoverClientConfig,
-  // Each endpoint's client picks its own default.
   fetchImplementation?: typeof fetch
 ): EvmRpc & EvmNonceQueueEndpointSelector {
   let endpointStates = parseEndpoints(config, fetchImplementation, new Map())
@@ -145,13 +141,12 @@ export function createEvmRpcFailoverClient(
         activeKey = state.key
         return result
       } catch (error) {
+        if (!FetchError.canRetry(error)) throw error
         if (retryUnsupportedMethod && error instanceof EvmRpcError && error.rpcCode === -32601) {
           lastRetryableError = error
           continue
         }
         if (!isRetryableEndpointFailure(error)) throw error
-        // The request waited on the mixnet, not on this endpoint.
-        if (isNymRoutedFailure(error)) throw error
         state.attested = false
         lastRetryableError = error
       }
@@ -180,14 +175,15 @@ export function createEvmRpcFailoverClient(
     requestDAppRead: (
       method: EvmDAppReadMethod,
       params: readonly unknown[] | Readonly<Record<string, unknown>>,
-      signal?: AbortSignal
-    ) => run(state => state.client.requestDAppRead(method, params, signal), signal),
+      signal?: AbortSignal,
+      purpose?: 'history'
+    ) => run(state => state.client.requestDAppRead(method, params, signal, purpose), signal),
     getNativeBalance: (address: string, signal?: AbortSignal) =>
       run(state => state.client.getNativeBalance(address, signal), signal),
     getErc20Balance: (contract: string, address: string, signal?: AbortSignal) =>
       run(state => state.client.getErc20Balance(contract, address, signal), signal),
-    getCode: (address: string, signal?: AbortSignal) =>
-      run(state => state.client.getCode(address, signal), signal),
+    getCode: (address: string, signal?: AbortSignal, purpose?: 'metadata') =>
+      run(state => state.client.getCode(address, signal, purpose), signal),
     callContract: (address: string, data: string, signal?: AbortSignal) =>
       run(state => state.client.callContract(address, data, signal), signal),
     call: (call: EvmDAppRpcCall, blockTag: EvmRpcBlockTag, signal?: AbortSignal) =>

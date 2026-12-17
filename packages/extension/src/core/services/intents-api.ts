@@ -1,6 +1,6 @@
 import Big from 'big.js'
 import type { QuoteBinding } from '@/types/wallet'
-import { fetchWithTimeout } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 import { assertMainnetProtocolFeature } from '@/lib/runtime-network'
 import type { OneClickViewer } from './near-intents/one-click-order'
 
@@ -233,13 +233,11 @@ export async function postExactNearIntentsQuote(
   signal?: AbortSignal
 ): Promise<unknown> {
   assertMainnetProtocolFeature('Swap')
-  const response = await fetchWithTimeout(`${INTENTS_API_BASE}/quote`, {
+  return request(`${INTENTS_API_BASE}/quote`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    json: body,
     timeoutMs: 20000,
     maxBytes: 1024 * 1024,
     signal
   })
-  return response.json() as unknown
 }

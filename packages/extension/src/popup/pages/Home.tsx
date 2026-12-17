@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '@iconify/react'
+import { findAssetPrice } from '@/core/prices'
 import { Tabs, TabsContent } from '../components/ui/tabs'
 import { PageTabsList, PageTabsTrigger } from '../components/common/PageTabs'
 import { DAppConnectPrompt } from '../components/dapp/DAppConnectPrompt'
@@ -36,8 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popove
 import { ExtensionUpdateBanner } from '../components/shell/ExtensionUpdateBanner'
 import { SidebarModeToggle } from '../components/shell/SidebarModeToggle'
 import { HomeAdBanner } from '../components/shell/HomeAdBanner'
-import { NymIntroSheet } from '../components/shell/NymIntroSheet'
-import { useNymIntroNotice } from '../hooks/useNymIntroNotice'
+import { TransportIntroSheet } from '../components/shell/TransportIntroSheet'
 import { WalletActionButton } from '@/popup/components/portfolio/WalletActionButton'
 import { WalletActionIcon } from '@/popup/components/portfolio/WalletActionIcon'
 import { InlineError } from '@/popup/components/common/InlineError'
@@ -102,8 +102,16 @@ import {
   isAccountNetworkEnabled,
   isRetainedV1ZcashOnlyAccount
 } from '@/core/wallet/account-network-selection'
+import { defaultProvider } from '@/config/private-transport'
 import { WALLET_CONFIG } from '@/config/wallet'
 import { useTranslation } from '@/i18n'
+import { taskWalletsEnabled, useTaskWallets } from '../hooks/useTaskWallets'
+import {
+  BNB_PRICE_ASSET_ID,
+  summarizeTaskWallets,
+  withTaskWalletsTotal
+} from '../services/task-wallets-presentation'
+import { TaskWalletsHomeRow } from '../components/portfolio/TaskWalletsHomeRow'
 
 const evmOperationsEnabled = resolveEvmFeatureRuntimePolicy(
   __ENABLED_CHAIN_FEATURE_FLAGS__
@@ -522,7 +530,6 @@ export function Home({
     navigate
   ])
   const network = currentNetwork
-  const nymIntroNotice = useNymIntroNotice(Boolean(currentWallet))
 
   const multichainFiat = useMemo(
     () => summarizePortfolioFiat(multichainPortfolio, assetPrices),
@@ -584,7 +591,16 @@ export function Home({
     setPortfolioValueFor
   ])
 
-  const balanceDisplay = resolveHomeAssetDomainDisplay({
+  const taskWallets = useTaskWallets({
+    enabled: taskWalletsEnabled && Boolean(effectiveWalletId && effectiveAccountId),
+    pollMs: 20_000,
+    scopeKey: modeScopeKey
+  })
+  // Task addresses on BSC hold BNB; the overview only prices SOL.
+  const taskWalletsSummary = summarizeTaskWallets(taskWallets.overview, {
+    bnbUsd: findAssetPrice(assetPrices, BNB_PRICE_ASSET_ID)?.priceUsd ?? null
+  })
+  const portfolioDisplay = resolveHomeAssetDomainDisplay({
     portfolio: multichainPortfolio,
     walletId: effectiveWalletId,
     accountId: effectiveAccountId,
@@ -604,6 +620,13 @@ export function Home({
         )
       : null
   })
+  const balanceDisplay = withTaskWalletsTotal(portfolioDisplay, taskWalletsSummary)
+
+  // Tasks open on the workbench; one it cannot show opens in the wallet.
+  const openTaskWorkbench = (url: string | null) => {
+    if (url === null) navigate.navigate('/task-wallets')
+    else void chrome.tabs.create({ url })
+  }
 
   const handleMultichainActivityClick = async (item: ActivityItem) => {
     setFocusTransactionId(null)
@@ -775,14 +798,7 @@ export function Home({
 
   return (
     <div className="page-container min-h-0 overflow-hidden" data-home-domain={assetDomain}>
-      <NymIntroSheet
-        open={nymIntroNotice.isOpen}
-        onDismiss={nymIntroNotice.dismiss}
-        onSetNow={() => {
-          nymIntroNotice.dismiss()
-          navigate.navigate('/security-privacy')
-        }}
-      />
+      {defaultProvider && <TransportIntroSheet eligible={Boolean(currentWallet)} />}
       <header className="home-wallet-header flex h-14 shrink-0 items-center justify-between gap-3 px-4">
         <AccountSwitcher
           key={modeScopeKey}
@@ -902,6 +918,14 @@ export function Home({
             onSelect={selectAssetDomain}
           />
         </div>
+
+        {taskWalletsSummary && (
+          <TaskWalletsHomeRow
+            summary={taskWalletsSummary}
+            hidden={balancesHidden}
+            onOpen={openTaskWorkbench}
+          />
+        )}
 
         <ExtensionUpdateBanner />
 
@@ -1057,7 +1081,7 @@ export function Home({
               <PageTabsList className="h-full flex-1 gap-9">
                 <PageTabsTrigger value="assets">{t('portfolio.tokens')}</PageTabsTrigger>
                 <PageTabsTrigger value={showProviders ? 'providers' : 'dapp'}>
-                  {showProviders ? 'Providers' : 'DApps'}
+                  {showProviders ? t('portfolio.providers') : 'DApps'}
                 </PageTabsTrigger>
                 <PageTabsTrigger value="activity">{t('portfolio.activity')}</PageTabsTrigger>
               </PageTabsList>

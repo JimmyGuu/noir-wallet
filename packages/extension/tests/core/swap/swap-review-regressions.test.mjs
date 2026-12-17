@@ -57,11 +57,14 @@ import {
   getSafeRheaSwapRuntimeErrorMessage
 } from '../../../src/core/services/rhea-swap/rhea-swap-error.ts'
 import { RheaSwapApi } from '../../../src/services/swap/rhea-swap-api.ts'
-import { NYM_BROADCAST_UNAVAILABLE_MESSAGE } from '../../../src/core/nym/failure-message.ts'
-import { NymPrivateFetchError } from '../../../src/core/nym/private-fetch-relay.ts'
+import { FetchError } from '../../../src/lib/fetch/index.ts'
 import { classifyError } from '../../../src/lib/errors.ts'
 import { reconcileLedgerSwapApproval } from '../../../src/popup/services/swap-approval-continuation-client.ts'
-import { resolveReviewedPayment, selectDepositFee } from '../../../src/core/zcash/fee-policy.ts'
+import {
+  marginalFeeForTier,
+  resolveReviewedPayment,
+  selectDepositFee
+} from '../../../src/core/zcash/fee-policy.ts'
 import {
   buildPublicPrivateSendPreviewRequest,
   createPublicPrivateSendPreviewKey,
@@ -714,9 +717,13 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
     nu8,
     feeQuoteId: feeQuote.id,
     feeTier: 'standard',
-    marginalFeeZats: 5000
+    marginalFeeZats: marginalFeeForTier('standard', feeQuote.standardMarginalFeeZats)
   })
-  const checked = { ...refreshed, feeQuote, marginalFeeZats: '5000' }
+  const checked = {
+    ...refreshed,
+    feeQuote,
+    marginalFeeZats: String(native.payment.marginalFeeZats)
+  }
   assert.equal(resolveReviewedPayment(native, native, checked, 1000).feeQuoteId, feeQuote.id)
   assert.equal(resolveReviewedPayment(native, native, checked, 2000), null)
   const renewed = { ...checked, feeQuote: { ...feeQuote, id: 'quote-2', expiresAt: 3000 } }
@@ -727,7 +734,7 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
   })
   for (const change of [
     { feeZats: '20000' },
-    { marginalFeeZats: '6000' },
+    { marginalFeeZats: String(native.payment.marginalFeeZats + 1) },
     { nu8: { ...nu8, sourceAddress: 'other' } }
   ]) {
     assert.equal(resolveReviewedPayment(native, native, { ...renewed, ...change }, 2000), null)
@@ -1340,15 +1347,15 @@ it('preserves the price-moved reason from a RHEA HTTP 400 build for re-quoting',
   }
 })
 
-it('does not retry a quote the Nym tunnel could not carry and says so', async () => {
+it('does not retry a private transport failure and distinguishes uncertain submissions', async () => {
   const calls = []
-  let tunnelError = 'Private broadcast network unavailable: exit unreachable'
+  let tunnelError = FetchError.transport('unsent')
   const api = new RheaSwapApi({
     baseUrl: 'https://api.rhea.finance/',
     retry: { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0, jitter: false },
     fetch: async url => {
       calls.push(new URL(url).pathname)
-      throw new NymPrivateFetchError(tunnelError)
+      throw tunnelError
     }
   })
 
@@ -1356,15 +1363,17 @@ it('does not retry a quote the Nym tunnel could not carry and says so', async ()
     const runtimeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
     assert.equal(
       getRheaSwapQuoteFailure(new RheaSwapClientError(runtimeMessage)).message,
-      NYM_BROADCAST_UNAVAILABLE_MESSAGE
+      'Could not complete the request over the private network.'
     )
     return true
   })
   assert.deepEqual(calls, ['/crosschain/swap/quote'])
 
   // An order that was sent and went unanswered may have arrived: no advice to send it again.
-  tunnelError = 'Private broadcast did not complete: Nym tunnel fetch timed out'
-  await assert.rejects(api.submitOrder({}), { message: 'Network request failed' })
+  tunnelError = FetchError.transport('unknown', { submission: true })
+  await assert.rejects(api.submitOrder({}), {
+    message: 'Submission not confirmed. Check Activity before trying again.'
+  })
   assert.deepEqual(calls, ['/crosschain/swap/quote', '/api/swap/order-submit'])
 })
 

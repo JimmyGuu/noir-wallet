@@ -532,6 +532,7 @@ export function parseActivityItem(value: unknown, scope: ActivityScope): Activit
         'snapshot',
         'failureCode',
         'reconfirming',
+        'provisional',
         'accountMode',
         'assetDomains',
         'cancellationStatus',
@@ -549,6 +550,11 @@ export function parseActivityItem(value: unknown, scope: ActivityScope): Activit
     !Array.isArray(value.segments) ||
     value.segments.length > 32 ||
     (value.reconfirming !== undefined && value.reconfirming !== true) ||
+    (value.provisional !== undefined &&
+      (value.provisional !== true ||
+        value.source !== 'zcash-v1' ||
+        value.kind !== 'receive' ||
+        value.status !== 'broadcast')) ||
     (value.cancellationStatus !== undefined &&
       !isActivityCancellationStatus(value.cancellationStatus))
   ) {
@@ -599,6 +605,7 @@ export function parseActivityItem(value: unknown, scope: ActivityScope): Activit
     updatedAt,
     ...(failureCode === undefined ? {} : { failureCode }),
     ...(value.reconfirming === true ? { reconfirming: true as const } : {}),
+    ...(value.provisional === true ? { provisional: true as const } : {}),
     ...(value.cancellationStatus === undefined
       ? {}
       : { cancellationStatus: value.cancellationStatus }),
@@ -690,15 +697,18 @@ export function parseActivityReadModel(value: unknown): ActivityReadModel {
 export function buildActivityReadModel(input: {
   readonly scope: ActivityScope
   readonly localGraphs: readonly TransactionGraph[]
+  readonly zcashItems?: readonly ActivityItem[]
   readonly supplementalItems?: readonly ActivityItem[]
   readonly privateExecutionAddresses?: readonly string[]
   readonly limit?: number
   readonly hasMore?: boolean
 }): ActivityReadModel {
   const scope = parseScope(input.scope)
+  const zcashItems = input.zcashItems ?? []
   const supplementalItems = input.supplementalItems ?? []
   if (
     input.localGraphs.length > ACTIVITY_READ_LIMITS.sourceItems ||
+    zcashItems.length > ACTIVITY_READ_LIMITS.sourceItems ||
     supplementalItems.length > ACTIVITY_READ_LIMITS.sourceItems
   ) {
     throw new Error('Activity source item limit exceeded')
@@ -881,8 +891,9 @@ export function buildActivityReadModel(input: {
         })
       })
       .filter(item => !isUnbroadcastUserCancellation(item)),
-    ...supplementalItems.filter(
+    ...[...zcashItems, ...supplementalItems].filter(
       item =>
+        !hiddenEvmReplacementKeys.size ||
         !scopesMatch(item.scope, scope) ||
         !itemIdentityKeys(item).some(key => hiddenEvmReplacementKeys.has(key))
     )

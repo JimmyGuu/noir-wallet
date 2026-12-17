@@ -148,6 +148,7 @@ import {
   listNearShieldPickerAssets,
   listShieldFundingAssets,
   listShieldMoveDestinations,
+  listShieldSolanaWithdrawAssets,
   listShieldTokenPickerNetworks,
   matchesShieldReview,
   resolveShieldManagedAsset,
@@ -168,7 +169,8 @@ import {
   openConfidentialActivity,
   type ConfidentialActivityDisplay
 } from '@/popup/components/transaction/ConfidentialActivitySheet'
-import { homeActivityPath, homeAssetDomainPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
+import { homeAssetDomainPath } from '@/popup/services/home-navigation'
 import {
   balanceTransferDomainLabel as domainLabel,
   balanceTransferLabel,
@@ -1013,6 +1015,13 @@ function DepositWithdrawForm({
     () => listShieldFundingAssets(portfolio, managedAssets, catalogTokens, currentNetwork),
     [portfolio, managedAssets, catalogTokens, currentNetwork]
   )
+  const shieldSolanaAssets = useMemo(
+    () =>
+      fixedDirection === 'unshield'
+        ? listShieldSolanaWithdrawAssets(portfolio, catalogTokens, currentNetwork)
+        : [],
+    [fixedDirection, portfolio, catalogTokens, currentNetwork]
+  )
   const assets = useMemo<TransferAsset[]>(() => {
     if (!portfolio) return []
     const chains = new Map(portfolio.chains.map(chain => [chain.chain.id, chain]))
@@ -1046,12 +1055,14 @@ function DepositWithdrawForm({
                 eligibleChainIds.length > 0)) &&
             !existing.has(item.asset.asset.id)
         )
-        .map(({ asset, chain }) => ({ asset, chain }))
+        .map(({ asset, chain }) => ({ asset, chain })),
+      ...shieldSolanaAssets.map(({ asset, chain }) => ({ asset, chain }))
     ]
   }, [
     portfolio,
     currentShieldBalances,
     shieldAssets,
+    shieldSolanaAssets,
     eligibleChainIds,
     nearMoveChainIds,
     moveChainIds,
@@ -1503,7 +1514,36 @@ function DepositWithdrawForm({
                   BigInt(fixedNearZecRaw ?? '0') > 0n ? undefined : 'No available balance'
               }
             ]
-          : [])
+          : []),
+        ...shieldSolanaAssets.map(item => {
+          const availableRaw =
+            (currentShieldBalances &&
+              getConfidentialAvailableForAsset(
+                currentShieldBalances,
+                item.managed.protocolAssetId
+              )) ??
+            '0'
+          return {
+            key: item.asset.asset.id,
+            assetId: item.asset.asset.id,
+            name: item.asset.metadata.name,
+            symbol: item.asset.metadata.symbol,
+            iconUrl: item.asset.metadata.iconUrl,
+            chainName: item.chain.chain.displayName,
+            subtitle: SHIELD_PROVIDERS['near-confidential'].name,
+            chainId: item.chain.chain.id,
+            badgeBlockchain: resolveChainIconAlias(
+              item.chain.chain.family,
+              item.chain.chain.displayName,
+              item.chain.chain.id
+            ),
+            ...(item.asset.asset.kind === 'native' ? { nativeIconChain: 'solana' } : {}),
+            availableRaw,
+            decimals: item.asset.metadata.decimals,
+            priceUsd: findAssetPrice(assetPrices, item.asset.asset.id)?.priceUsd,
+            disabledReason: BigInt(availableRaw) > 0n ? undefined : 'No available balance'
+          } satisfies ShieldTokenPickerItem
+        })
       ]
     : receiveEntry
       ? receivePickerRows
@@ -1536,9 +1576,13 @@ function DepositWithdrawForm({
   const fixedNearZecWithdraw = Boolean(
     fixedNearZecAsset && fixedZec && fixedProvider === 'near-confidential'
   )
+  // SOL and Solana USDC leave Shield only for this account's own Solana address.
+  const fixedSolanaAsset = shieldSolanaAssets.find(item => item.asset.asset.id === fixedAssetId)
+  const fixedSolanaWithdraw = Boolean(fixedSolanaAsset)
   const eligible = Boolean(
     selected &&
-    (moveChainIds.includes(selected.chain.chain.id) || (fixedNearZecWithdraw && canLoadShield))
+    (moveChainIds.includes(selected.chain.chain.id) ||
+      ((fixedNearZecWithdraw || fixedSolanaWithdraw) && canLoadShield))
   )
   const direction: PrivateBalanceTransferDirection =
     from === 'private' ? 'private-to-main' : 'main-to-private'
@@ -1626,6 +1670,7 @@ function DepositWithdrawForm({
     isShieldTransferRoute(from, to) &&
     (selected?.chain.chain.family === 'evm' ||
       fixedNearZecWithdraw ||
+      fixedSolanaWithdraw ||
       (selected?.chain.chain.family === 'near' &&
         nearMoveChainIds.includes(selected.chain.chain.id) &&
         (selected.asset.asset.id === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID ||
@@ -1692,39 +1737,34 @@ function DepositWithdrawForm({
   const fundingRoute = Boolean(shieldPair || clusterSelected)
   const fundingReady =
     !shieldPair || (from === 'shield' ? shieldConnection === 'connected' : canLoadShield)
-  const managedAsset = useMemo(
-    () =>
-      fixedNearZecWithdraw
-        ? (fixedNearZecAsset?.managed ?? null)
-        : selected
-          ? (resolveShieldManagedAsset(
-              selected.asset,
-              managedAssets,
-              catalogTokens,
-              currentNetwork
-            ) ??
-            (nearPublicPrivate && !receiveEntry
-              ? nearWrappedClusterAsset(
-                  {
-                    id: selected.asset.asset.id,
-                    chainId: selected.asset.asset.chainId,
-                    decimals: selected.asset.metadata.decimals
-                  },
-                  catalogTokens
-                )
-              : null))
-          : null,
-    [
-      fixedNearZecWithdraw,
-      fixedNearZecAsset,
-      selected?.asset,
-      managedAssets,
-      catalogTokens,
-      currentNetwork,
-      nearPublicPrivate,
-      receiveEntry
-    ]
-  )
+  const managedAsset = useMemo(() => {
+    if (fixedNearZecWithdraw) return fixedNearZecAsset?.managed ?? null
+    if (fixedSolanaAsset) return fixedSolanaAsset.managed
+    if (!selected) return null
+    return (
+      resolveShieldManagedAsset(selected.asset, managedAssets, catalogTokens, currentNetwork) ??
+      (nearPublicPrivate && !receiveEntry
+        ? nearWrappedClusterAsset(
+            {
+              id: selected.asset.asset.id,
+              chainId: selected.asset.asset.chainId,
+              decimals: selected.asset.metadata.decimals
+            },
+            catalogTokens
+          )
+        : null)
+    )
+  }, [
+    fixedNearZecWithdraw,
+    fixedNearZecAsset,
+    fixedSolanaAsset,
+    selected?.asset,
+    managedAssets,
+    catalogTokens,
+    currentNetwork,
+    nearPublicPrivate,
+    receiveEntry
+  ])
   const { available: receiveProviders, selected: receiveProvider } = resolveShieldReceiveProvider({
     nativeZec: receiveZec,
     preferred: preferredReceiveProvider,
@@ -1841,9 +1881,11 @@ function DepositWithdrawForm({
   )
   const targetAddress = fixedNearZecWithdraw
     ? (zcashPublicAddress ?? '')
-    : to === 'private'
-      ? (targetNetwork?.privateExecutionAddress ?? '')
-      : (targetNetwork?.addresses.find(address => address.preferredForReceive)?.value ?? '')
+    : fixedSolanaWithdraw
+      ? (targetNetwork?.addresses.find(address => address.privacy === 'transparent')?.value ?? '')
+      : to === 'private'
+        ? (targetNetwork?.privateExecutionAddress ?? '')
+        : (targetNetwork?.addresses.find(address => address.preferredForReceive)?.value ?? '')
   const hasShieldSnapshot = shieldBalances !== null
   const refreshedShieldRaw =
     managedAsset && hasShieldSnapshot
@@ -2547,7 +2589,8 @@ function DepositWithdrawForm({
             direction: fixedDirection,
             accountDomain:
               (fixedDirection === 'shield' ? from : to) === 'private' ? 'private' : 'public',
-            ownTransparentAddress: fixedNearZecWithdraw ? zcashPublicAddress : undefined
+            ownTransparentAddress: fixedNearZecWithdraw ? zcashPublicAddress : undefined,
+            ownSolanaAddress: fixedSolanaWithdraw ? targetAddress : undefined
           })
         : buildShieldTransferRequest({
             ...commonRequest,

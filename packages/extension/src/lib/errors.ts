@@ -4,12 +4,9 @@
  * Raw errors from WASM/gRPC/Worker are matched against patterns and
  * converted to actionable messages the user can understand.
  */
-import {
-  NYM_BROADCAST_UNAVAILABLE_MESSAGE,
-  nymFailureUserMessage
-} from '@/core/nym/failure-message'
 import { isWalletSnapshotIntegrityError } from './wallet-snapshot-errors'
 import { sanitizeDiagnosticMessage } from './logger'
+import { classifyRequestFailure } from './fetch/errors'
 import { NO_SWAP_ROUTE_NOTICE } from '@/core/services/rhea-swap/rhea-swap-error'
 import { readNearBalanceShortage } from '@/infrastructure/chains/near/near-rpc-client'
 import { formatInsufficientBalance } from './format'
@@ -72,6 +69,7 @@ export function isWalletLockedError(error: unknown): boolean {
 }
 
 export function isRpcEndpointError(error: unknown): boolean {
+  if (classifyRequestFailure(error)) return false
   const message = error instanceof Error ? error.message : String(error)
   if (LOCAL_WALLET_RPC_ERROR_PATTERN.test(message)) return false
   return RPC_ENDPOINT_ERROR_PATTERN.test(message) || /\b(?:request )?timed? ?out\b/i.test(message)
@@ -333,6 +331,7 @@ const ERROR_MAPPINGS: ErrorMapping[] = [
 ]
 
 export interface ClassifiedError {
+  requestFailure?: true
   balanceAsset?: ErrorMapping['balanceAsset']
   userMessage: string
   technicalMessage: string
@@ -347,7 +346,9 @@ export function isUnmappedError(error: unknown): boolean {
   if (isWalletSnapshotRecoveryError(error)) return false
   const raw = rawErrorMessage(error)
   if (readNearBalanceShortage(raw)) return false
-  return !ERROR_MAPPINGS.some(mapping => mapping.pattern.test(raw))
+  return (
+    !classifyRequestFailure(error) && !ERROR_MAPPINGS.some(mapping => mapping.pattern.test(raw))
+  )
 }
 
 export function classifyError(
@@ -378,15 +379,8 @@ export function classifyError(
     }
   }
 
-  // Before the network rules, whose patterns also match the tunnel's own failures.
-  const nymMessage = nymFailureUserMessage(raw)
-  if (nymMessage) {
-    return {
-      userMessage: nymMessage,
-      technicalMessage: raw,
-      retryable: nymMessage === NYM_BROADCAST_UNAVAILABLE_MESSAGE
-    }
-  }
+  const failure = classifyRequestFailure(error)
+  if (failure) return { ...failure, requestFailure: true, technicalMessage: raw }
 
   for (const mapping of ERROR_MAPPINGS) {
     if (mapping.pattern.test(raw)) {

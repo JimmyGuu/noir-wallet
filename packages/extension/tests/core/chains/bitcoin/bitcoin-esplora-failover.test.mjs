@@ -3,15 +3,13 @@ import { expect } from '@playwright/test'
 
 import { BITCOIN_NETWORKS } from '../../../../src/config/networks.ts'
 import { RPC_DEFAULT_ENDPOINTS } from '../../../../src/config/rpc-endpoints.ts'
+import { FetchError } from '../../../../src/lib/fetch/errors.ts'
 import { BitcoinRpcError } from '../../../../src/infrastructure/chains/bitcoin/bitcoin-esplora-client.ts'
 import { createBitcoinEsploraFailoverClient } from '../../../../src/infrastructure/chains/bitcoin/bitcoin-esplora-failover-client.ts'
 import {
   createConfiguredBitcoinEsploraClient,
   resolveConfiguredBitcoinEsploraEndpoints
 } from '../../../../src/infrastructure/chains/bitcoin/index.ts'
-import { NymPrivateFetchError } from '../../../../src/core/nym/private-fetch-relay.ts'
-import { noteNymRouting, setNymRoutingPolicy } from '../../../../src/core/nym/routing-state.ts'
-import { classifyNymRequest } from '../../../../src/core/nym/route-policy.ts'
 
 const MAINNET = 'bip122:000000000019d6689c085ae165831e93'
 const MAINNET_GENESIS = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
@@ -78,35 +76,6 @@ function createClient(transport, options = {}) {
       ...options.dependencies
     }
   )
-}
-
-/** Makes this context's router send broadcasts and their status lookups through Nym. */
-function routeBroadcastsThroughNym(t) {
-  setNymRoutingPolicy(classifyNymRequest)
-  noteNymRouting({
-    enabled: true,
-    routes: {},
-    groups: {
-      estimate: false,
-      broadcast: true,
-      history: false
-    }
-  })
-  t.after(() => {
-    setNymRoutingPolicy(null)
-    noteNymRouting(null)
-  })
-}
-
-/** Rejects once the request is aborted, like a connection that never answers. */
-function neverAnswers(init) {
-  return new Promise((_, reject) => {
-    init.signal.addEventListener(
-      'abort',
-      () => reject(new DOMException('The operation was aborted', 'AbortError')),
-      { once: true }
-    )
-  })
 }
 
 async function captureError(promise) {
@@ -460,71 +429,6 @@ test.describe('Bitcoin Esplora failover', () => {
     ])
   })
 
-  test('waits out a status lookup routed through Nym and neither fails over nor cools the endpoint down', async t => {
-    routeBroadcastsThroughNym(t)
-    t.mock.timers.enable({ apis: ['setTimeout'] })
-    const statusUrl = `https://primary.example/api/tx/${TXID}/status`
-    let primaryAnswers = false
-    const transport = createTransport((url, init) => {
-      if (url.endsWith('/block-height/0')) return new Response(MAINNET_GENESIS)
-      if (url === statusUrl) {
-        return primaryAnswers ? Response.json({ confirmed: false }) : neverAnswers(init)
-      }
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    const client = createClient(transport, {
-      config: { timeoutMs: 10 },
-      dependencies: { delay: async () => {} }
-    })
-    // Only setTimeout is mocked, so this lets every pending promise step run.
-    const settle = () => new Promise(resolve => setImmediate(resolve))
-
-    let settled = false
-    const failure = captureError(client.getTransactionStatus(TXID)).finally(() => {
-      settled = true
-    })
-    // The direct-connection timeout passes without ending the wait for the mixnet.
-    await settle()
-    t.mock.timers.tick(10_000)
-    await settle()
-    expect(settled).toBe(false)
-    t.mock.timers.tick(240_000)
-    expect(await failure).toMatchObject({ code: 'timeout' })
-
-    primaryAnswers = true
-    await expect(client.getTransactionStatus(TXID)).resolves.toEqual({ confirmed: false })
-    expect(transport.requests.map(request => request.url)).toEqual([
-      'https://primary.example/api/block-height/0',
-      statusUrl,
-      statusUrl
-    ])
-  })
-
-  test('neither fails over nor cools the endpoint down when the Nym tunnel could not carry a request', async () => {
-    const statusUrl = `https://primary.example/api/tx/${TXID}/status`
-    let tunnelWorks = false
-    const transport = createTransport(url => {
-      if (url.endsWith('/block-height/0')) return new Response(MAINNET_GENESIS)
-      if (url === statusUrl && tunnelWorks) return Response.json({ confirmed: false })
-      if (url === statusUrl) {
-        throw new NymPrivateFetchError('Private broadcast network unavailable: exit unreachable')
-      }
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    const client = createClient(transport, { dependencies: { delay: async () => {} } })
-
-    expect(await captureError(client.getTransactionStatus(TXID))).toMatchObject({
-      code: 'network-unavailable'
-    })
-    tunnelWorks = true
-    await expect(client.getTransactionStatus(TXID)).resolves.toEqual({ confirmed: false })
-    expect(transport.requests.map(request => request.url)).toEqual([
-      'https://primary.example/api/block-height/0',
-      statusUrl,
-      statusUrl
-    ])
-  })
-
   test('fails over credential-free authorization blocks to the fallback', async () => {
     // The bundled endpoints carry no credentials, so a 401/403 is a CDN/anti-bot
     // soft block (e.g. Cloudflare on blockstream.info), not a real auth failure.
@@ -602,6 +506,23 @@ test.describe('Bitcoin Esplora failover', () => {
     expect(error).toBeInstanceOf(BitcoinRpcError)
     expect(error.code).toBe('chain-mismatch')
     expect(transport.requests).toHaveLength(3)
+  })
+
+  test('does not replay or cool down the primary after a transport failure', async () => {
+    const failure = FetchError.transport('unsent')
+    const transport = createTransport(url => {
+      if (url.endsWith('/block-height/0')) return new Response(MAINNET_GENESIS)
+      if (url.endsWith('/tx')) throw failure
+      return new Response('123')
+    })
+    const client = createClient(transport)
+    expect((await captureError(client.broadcastRawTransaction('02000000'))).cause).toBe(failure)
+    await expect(client.getTipHeight()).resolves.toBe(123)
+    expect(transport.requests.map(request => request.url)).toEqual([
+      'https://primary.example/api/block-height/0',
+      'https://primary.example/api/tx',
+      'https://primary.example/api/blocks/tip/height'
+    ])
   })
 
   test('rebroadcasts the exact same raw transaction only after an explicit 429', async () => {

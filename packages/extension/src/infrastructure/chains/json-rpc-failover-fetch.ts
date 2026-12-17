@@ -1,6 +1,11 @@
-import { isNymTunnelError } from '@/core/nym/private-fetch-relay'
 import { waitForSharedPromise } from '@/lib/async-utils'
-import { FetchTimeoutError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
+import {
+  FetchError,
+  FetchTimeoutError,
+  request,
+  withFetchBatchTimeout,
+  type RequestPurpose
+} from '@/lib/fetch'
 
 const DEFAULT_RPC_COOLDOWN_MS = 60_000
 const MAX_RPC_COOLDOWN_MS = 300_000
@@ -20,6 +25,7 @@ interface JsonRpcRequestOptions {
   readonly timeoutMs: number
   readonly maxBytes: number
   readonly signal?: AbortSignal
+  readonly purpose?: RequestPurpose
 }
 
 type JsonRpcHttpResponse =
@@ -47,23 +53,15 @@ export type JsonRpcTransport = (
 
 export async function fetchJsonRpcResponse(
   url: string,
-  request: JsonRpcRequest,
+  payload: JsonRpcRequest,
   options: JsonRpcRequestOptions,
   fetcher?: typeof fetch
 ): Promise<JsonRpcHttpResponse> {
-  const response = await fetchWithTimeout(url, {
-    ...jsonRequestInit(
-      {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer'
-      },
-      request
-    ),
+  const response = await request(url, {
     ...options,
+    json: payload,
     fetcher,
+    responseType: 'response',
     acceptHttpErrors: 'status-only'
   })
   const retryAfter = retryAfterField(response.headers.get('retry-after'))
@@ -183,90 +181,65 @@ export function createJsonRpcFailoverFetch(
     return pending
   }
 
-  return async (_input, request, options, fetcher = fetchImplementation) => {
-    const startedAt = Date.now()
-    const overall = AbortSignal.timeout(options.timeoutMs)
-    const signal = options.signal ? AbortSignal.any([options.signal, overall]) : overall
-    // One hung endpoint must not spend the caller's whole deadline.
-    const endpointBudgetMs = Math.max(1, Math.floor(options.timeoutMs / endpoints.length))
-    const { method, id } = request
+  return async (_input, payload, options, fetcher = fetchImplementation) => {
+    const { method, id } = payload
     const mayRetry =
       method !== 'sendTransaction' &&
       method !== 'broadcast_tx_async' &&
       method !== 'broadcast_tx_commit'
-    let lastError: unknown
     const startIndex = cooldown ? 0 : activeIndex
-    const remainingMs = () => Math.max(0, options.timeoutMs - (Date.now() - startedAt))
-    const deadlineExhausted = () => overall.aborted || remainingMs() <= 0
-    const throwIfStopped = () => {
-      if (options.signal?.aborted) throw options.signal.reason
-      if (deadlineExhausted()) throw new FetchTimeoutError(options.timeoutMs)
-    }
-
-    try {
-      for (let offset = 0; offset < endpoints.length; offset += 1) {
-        throwIfStopped()
-        const index = (startIndex + offset) % endpoints.length
-        const url = endpoints[index].url
-        if (cooling(url)) continue
-        const attemptMs = Math.min(remainingMs(), endpointBudgetMs)
-        const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(attemptMs)])
-        try {
-          if (!verified.has(url)) {
-            if (attemptSignal.aborted) throw attemptSignal.reason
-            await waitForSharedPromise(attestUrl(url), attemptSignal)
-            throwIfStopped()
-            if (attemptSignal.aborted) {
-              lastError = attemptSignal.reason
+    const endpointBudgetMs = Math.max(1, Math.floor(options.timeoutMs / endpoints.length))
+    return withFetchBatchTimeout(
+      options.timeoutMs,
+      async signal => {
+        let lastError: unknown
+        for (let offset = 0; offset < endpoints.length; offset += 1) {
+          signal.throwIfAborted()
+          const index = (startIndex + offset) % endpoints.length
+          const url = endpoints[index].url
+          if (cooling(url)) continue
+          let dispatched = false
+          try {
+            const response = await withFetchBatchTimeout(
+              endpointBudgetMs,
+              async attemptSignal => {
+                if (!verified.has(url)) {
+                  await waitForSharedPromise(attestUrl(url), attemptSignal)
+                  attemptSignal.throwIfAborted()
+                  verified.add(url)
+                }
+                dispatched = true
+                return fetchJsonRpcResponse(
+                  url,
+                  payload,
+                  { ...options, timeoutMs: endpointBudgetMs, signal: attemptSignal },
+                  fetcher
+                )
+              },
+              signal
+            )
+            signal.throwIfAborted()
+            const limited = rateLimitDelay(response, id)
+            if (limited !== null) cool(url, limited)
+            if (mayRetry && isRetryableJsonRpcResponse(response, id)) {
+              lastError = new Error('RPC endpoint returned an invalid or unavailable response')
+              verified.delete(url)
               continue
             }
-            verified.add(url)
-          }
-        } catch (error) {
-          throwIfStopped()
-          if (!attemptSignal.aborted) verified.delete(url)
-          lastError = error
-          continue
-        }
-        try {
-          const response = await fetchJsonRpcResponse(
-            url,
-            request,
-            { ...options, timeoutMs: attemptMs, signal: attemptSignal },
-            fetcher
-          )
-          throwIfStopped()
-          if (attemptSignal.aborted) {
+            if (!cooldown) activeIndex = index
+            return response
+          } catch (error) {
+            signal.throwIfAborted()
+            if (!FetchError.canRetry(error)) throw error
             verified.delete(url)
-            lastError = attemptSignal.reason
-            if (!mayRetry) throw lastError
-            continue
+            if (dispatched && !mayRetry) throw error
+            lastError = error
           }
-          const limited = rateLimitDelay(response, id)
-          if (limited !== null) cool(url, limited)
-          if (mayRetry && isRetryableJsonRpcResponse(response, id)) {
-            lastError = new Error('RPC endpoint returned an invalid or unavailable response')
-            verified.delete(url)
-            continue
-          }
-          if (!cooldown) activeIndex = index
-          return response
-        } catch (error) {
-          throwIfStopped()
-          // The Nym tunnel failed, not this endpoint: the next one would wait on the same tunnel.
-          if (isNymTunnelError(error)) throw error
-          verified.delete(url)
-          if (!mayRetry) throw error
-          lastError = error
         }
-      }
-      throwIfStopped()
-      if (isTimeoutFailure(lastError)) throw new FetchTimeoutError(options.timeoutMs)
-      throw lastError ?? new Error('All RPC endpoints are unavailable')
-    } catch (error) {
-      if (isNymTunnelError(error)) throw error
-      throwIfStopped()
-      throw error
-    }
+        if (isTimeoutFailure(lastError)) throw new FetchTimeoutError(options.timeoutMs)
+        throw lastError ?? new Error('All RPC endpoints are unavailable')
+      },
+      options.signal
+    )
   }
 }

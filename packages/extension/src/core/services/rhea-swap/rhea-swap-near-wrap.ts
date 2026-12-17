@@ -89,6 +89,7 @@ export function withNearNativeCatalogToken(
   if (!wrapped) return tokens
   const native = Object.freeze({
     ...wrapped,
+    derivedFromWrap: true,
     isNative: true,
     contractAddress: null,
     symbol: 'NEAR'

@@ -44,6 +44,7 @@ import {
   ZcashTransferRoute,
   ZcashTransferSyncStatus
 } from '@/popup/components/zcash/ZcashTransferDetails'
+import { NearConfidentialFeeChoice } from '@/popup/components/transaction/NearConfidentialFeeChoice'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
 import { ShieldTokenPicker } from '@/popup/components/tokens/ShieldTokenPicker'
 import { canAuthorizeNearConfidentialShield } from '@/popup/services/shield-login'
@@ -102,7 +103,7 @@ import {
   getZcashTokenPickerChain,
   type ShieldTokenPickerItem
 } from '@/popup/services/shield-transfer'
-import { homeActivityPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
 
 type SendSubmission =
   | Readonly<{ family: 'evm'; value: EvmTransferSubmission }>
@@ -414,7 +415,7 @@ function ZcashSendForm({
     </label>
   )
   const canSelectDestination =
-    !recipient.transparentOnly &&
+    !recipient.restrictedRecipient &&
     funding.source !== 'shielded' &&
     destinationNetworks.length > 1 &&
     onSelectDestinationNetwork
@@ -542,16 +543,15 @@ function ZcashSendForm({
                   ? route.maximumError
                   : null
             },
-            memo:
-              recipient.memoAllowed && !recipient.transparentOnly && !transfer.privacy?.checked
-                ? {
-                    id: 'zcash-send-memo',
-                    ...memoField,
-                    notice: memoError
-                      ? { message: 'This recipient cannot receive a memo.', tone: 'warning' }
-                      : null
-                  }
-                : undefined,
+            memo: recipient.memoAllowed
+              ? {
+                  id: 'zcash-send-memo',
+                  ...memoField,
+                  notice: memoError
+                    ? { message: 'This recipient cannot receive a memo.', tone: 'warning' }
+                    : null
+                }
+              : undefined,
             asset: {
               symbol: 'ZEC',
               sourceLabel: <ZcashFundingLabel source={funding.source} />,
@@ -585,6 +585,9 @@ function ZcashSendForm({
             </>
           }
         >
+          {transfer.feeCoverage ? (
+            <NearConfidentialFeeChoice showProvider={false} {...transfer.feeCoverage} />
+          ) : null}
           <ZcashTransferRoute
             route={route}
             networkFeeNotice={showRouteNotices ? route.feeError : null}

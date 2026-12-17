@@ -2,7 +2,7 @@ import type { ActivityItem, ActivityScope, ActivitySegment } from '@/core/activi
 import { nearBlocksApiOrigin } from '@/core/chains/near/access-keys/nearblocks-public-key'
 import type { AssetId, ChainId } from '@/core/chains/domain'
 import { parseAssetId, parseChainId } from '@/core/chains/registry'
-import { FetchResponseTooLargeError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
+import { FetchResponseTooLargeError, request, type RequestOptions } from '@/lib/fetch'
 
 import {
   groupNearActivityLegs,
@@ -483,9 +483,10 @@ export function createNearActivityHistorySource(
   if (chain.namespace !== 'near' || chain.reference !== 'mainnet') {
     throw new Error('FastNear transfer history supports NEAR mainnet only')
   }
-  const readJson = async (url: string, init: RequestInit, label: string): Promise<unknown> => {
-    const response = await fetchWithTimeout(url, {
+  const readJson = async (url: string, init: RequestOptions, label: string): Promise<unknown> => {
+    const response = await request(url, {
       ...init,
+      responseType: 'response',
       timeoutMs: REQUEST_TIMEOUT_MS,
       maxBytes: MAXIMUM_RESPONSE_BYTES,
       fetcher: config.fetchImpl,
@@ -507,16 +508,15 @@ export function createNearActivityHistorySource(
   ): Promise<readonly NearActivityLeg[]> => {
     const decoded = await readJson(
       `${TRANSFERS_API_ORIGIN}/v0/transfers`,
-      jsonRequestInit(
-        { method: 'POST', cache: 'no-store', credentials: 'omit' },
-        {
+      {
+        json: {
           account_id: accountId,
           direction: direction === 'incoming' ? 'receiver' : 'sender',
           desc: true,
           limit: TRANSFERS_PER_DIRECTION,
           ignore_system: true
         }
-      ),
+      },
       'FastNear transfer'
     )
     return parseTransfers(decoded, direction)
@@ -530,12 +530,7 @@ export function createNearActivityHistorySource(
       const listed = parseListedKeyActions(
         await readJson(
           `${origin}/v1/account/${encodeURIComponent(accountId)}/txns?page=1&per_page=${KEY_TRANSACTIONS_PER_PAGE}&order=desc`,
-          {
-            method: 'GET',
-            cache: 'no-store',
-            credentials: 'omit',
-            headers: { Accept: 'application/json' }
-          },
+          { headers: { Accept: 'application/json' } },
           'NearBlocks'
         )
       )
@@ -546,12 +541,7 @@ export function createNearActivityHistorySource(
             publicKey = readActionPublicKey(
               await readJson(
                 `${origin}/v3/txns/${encodeURIComponent(entry.hash)}`,
-                {
-                  method: 'GET',
-                  cache: 'no-store',
-                  credentials: 'omit',
-                  headers: { Accept: 'application/json' }
-                },
+                { headers: { Accept: 'application/json' } },
                 'NearBlocks'
               ),
               entry.action
