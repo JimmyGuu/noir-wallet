@@ -315,19 +315,23 @@ test.describe('NEAR activity history source', () => {
     ])
 
     expect(items).toHaveLength(2)
-    expect(items.find(item => item.kind === 'transfer')).toMatchObject({
-      id: 'rpc:near:other-wrap:0',
+    expect(items.find(item => item.id === 'rpc:near:other-wrap')).toMatchObject({
+      kind: 'swap',
       snapshot: {
         direction: 'outgoing',
         primaryAmount: {
           assetId: `${chainId}/slip44:397`,
           amountRaw: DIFFERENT_NEAR
         },
-        recipient: { address: 'wrap.near' }
+        counterAmount: {
+          assetId: `${chainId}/nep141:wrap.near`,
+          amountRaw: DIFFERENT_NEAR
+        },
+        recipient: { address: 'alice.near' }
       }
     })
-    expect(items.find(item => item.kind === 'swap')).toMatchObject({
-      id: 'rpc:near:swap-hash',
+    expect(items.find(item => item.id === 'rpc:near:swap-hash')).toMatchObject({
+      kind: 'swap',
       snapshot: {
         primaryAmount: {
           assetId: `${chainId}/nep141:wrap.near`,
@@ -335,7 +339,146 @@ test.describe('NEAR activity history source', () => {
         }
       }
     })
-    expect(items.find(item => item.kind === 'swap').segments).toHaveLength(1)
+    expect(items.find(item => item.id === 'rpc:near:swap-hash').segments).toHaveLength(1)
+  })
+
+  test('records one near deposit with storage as a wrap swap', async () => {
+    const hash = 'wrap-hash'
+    const items = await readNear([
+      transfer({
+        hash,
+        direction: 'outgoing',
+        amount: HALF_NEAR,
+        assetId: 'native:near',
+        timestamp: 1_700_000_700_000,
+        otherAccountId: 'wrap.near',
+        methodName: 'near_deposit'
+      }),
+      transfer({
+        hash,
+        direction: 'outgoing',
+        amount: STORAGE_NEAR,
+        assetId: 'native:near',
+        timestamp: 1_700_000_700_000,
+        otherAccountId: 'wrap.near',
+        methodName: 'storage_deposit',
+        transferIndex: 1
+      }),
+      transfer({
+        hash,
+        direction: 'incoming',
+        amount: STORAGE_NEAR,
+        assetId: 'native:near',
+        timestamp: 1_700_000_700_000,
+        otherAccountId: 'wrap.near',
+        transferIndex: 2
+      })
+    ])
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      id: `rpc:near:${hash}`,
+      kind: 'swap',
+      snapshot: {
+        primaryAmount: { assetId: `${chainId}/slip44:397`, amountRaw: HALF_NEAR },
+        counterAmount: { assetId: `${chainId}/nep141:wrap.near`, amountRaw: HALF_NEAR },
+        recipient: { address: 'alice.near' }
+      }
+    })
+    expect(items[0].segments.map(segment => segment.evidence.transactionHash)).toEqual([hash])
+  })
+
+  test('records an incoming near withdraw as an unwrap swap', async () => {
+    const hash = 'unwrap-hash'
+    const items = await readNear([
+      transfer({
+        hash,
+        direction: 'incoming',
+        amount: HALF_NEAR,
+        assetId: 'native:near',
+        timestamp: 1_700_000_800_000,
+        otherAccountId: 'wrap.near',
+        methodName: 'near_withdraw'
+      })
+    ])
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      id: `rpc:near:${hash}`,
+      kind: 'swap',
+      snapshot: {
+        primaryAmount: { assetId: `${chainId}/nep141:wrap.near`, amountRaw: HALF_NEAR },
+        counterAmount: { assetId: `${chainId}/slip44:397`, amountRaw: HALF_NEAR },
+        recipient: { address: 'alice.near' }
+      }
+    })
+    expect(items[0].segments).toHaveLength(1)
+  })
+
+  test('groups a ref swap and its storage deposit as one swap', async () => {
+    const startedAt = 1_700_000_900_000
+    const items = await readNear([
+      transfer({
+        hash: 'ref-storage',
+        direction: 'outgoing',
+        amount: STORAGE_NEAR,
+        assetId: 'native:near',
+        timestamp: startedAt,
+        otherAccountId: 'wrap.near',
+        methodName: 'storage_deposit'
+      }),
+      transfer({
+        hash: 'ref-storage',
+        direction: 'incoming',
+        amount: STORAGE_NEAR,
+        assetId: 'native:near',
+        timestamp: startedAt,
+        otherAccountId: 'wrap.near',
+        transferIndex: 1
+      }),
+      transfer({
+        hash: 'ref-swap',
+        direction: 'outgoing',
+        amount: USDT_AMOUNT,
+        assetId: `nep141:${USDT}`,
+        timestamp: startedAt + 3_000,
+        otherAccountId: 'v2.ref-finance.near',
+        methodName: 'swap'
+      }),
+      transfer({
+        hash: 'ref-swap',
+        direction: 'incoming',
+        amount: HALF_NEAR,
+        assetId: 'nep141:wrap.near',
+        timestamp: startedAt + 3_000,
+        otherAccountId: 'v2.ref-finance.near',
+        methodName: 'swap',
+        transferIndex: 1
+      }),
+      transfer({
+        hash: 'ref-swap',
+        direction: 'incoming',
+        amount: '1',
+        assetId: 'native:near',
+        timestamp: startedAt + 3_000,
+        otherAccountId: 'v2.ref-finance.near',
+        transferIndex: 2
+      })
+    ])
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      kind: 'swap',
+      snapshot: {
+        primaryAmount: { assetId: `${chainId}/nep141:${USDT}`, amountRaw: USDT_AMOUNT },
+        counterAmount: { assetId: `${chainId}/nep141:wrap.near`, amountRaw: HALF_NEAR },
+        recipient: { address: 'alice.near' }
+      }
+    })
+    expect(items[0].segments.map(segment => segment.evidence.transactionHash).sort()).toEqual([
+      'ref-storage',
+      'ref-swap'
+    ])
   })
 
   test('keeps a later swap outside the preparation window', async () => {

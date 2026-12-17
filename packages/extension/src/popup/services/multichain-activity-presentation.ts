@@ -383,7 +383,11 @@ export function getActivitySwapPresentation(
     item.snapshot?.shield?.destinationDomain === 'shield'
       ? resolveShieldCreditDisplayAmount(quotedDestination, assetMetadata)
       : item.kind === 'swap'
-        ? resolveSwapDestinationDisplayAmount(quotedDestination, assetMetadata)
+        ? resolveSwapDestinationDisplayAmount(
+            quotedDestination,
+            assetMetadata,
+            item.snapshot?.primaryAmount?.assetId
+          )
         : resolveActivityDisplayAmount(quotedDestination, assetMetadata)
   const originSegment = item.segments.find(
     segment => segment.role === 'origin' && segment.target.kind === 'onchain'
@@ -419,7 +423,9 @@ export function getActivitySwapPresentation(
     confidentialDestination || shield?.destinationDomain === 'shield'
       ? undefined
       : (item.snapshot?.protocol?.destination.recipient ??
-        (item.source === 'zcash-v1' || shield ? item.snapshot?.recipient?.address : undefined))
+        (item.kind === 'swap' || item.source === 'zcash-v1' || shield
+          ? item.snapshot?.recipient?.address
+          : undefined))
   const senderAddress = item.snapshot?.sender?.address
   const shieldDomainLabel = (domain: 'public' | 'private' | 'shield') =>
     domain === 'shield' ? 'Shield' : domain === 'private' ? 'Confidential' : 'Public'
@@ -471,7 +477,13 @@ export function getActivitySwapPresentation(
   return Object.freeze({
     ...(source ? { source } : {}),
     ...(destination ? { destination } : {}),
-    ...(settledAmount ? { destinationIsSettled: true as const } : {}),
+    ...(settledAmount ||
+    (item.kind === 'swap' &&
+      item.status === 'final' &&
+      item.snapshot?.counterAmount &&
+      item.snapshot.protocol?.provider !== 'rhea-cross-chain-dex')
+      ? { destinationIsSettled: true as const }
+      : {}),
     ...(hideDestinationCredit ? { hideDestinationCredit: true as const } : {}),
     ...(isExternalDeposit ? { isExternalDeposit: true as const } : {}),
     ...(recipientAddress ? { recipientAddress } : {}),
@@ -695,16 +707,40 @@ function resolveShieldCreditDisplayAmount(
   })
 }
 
-/** A wrap.near swap credit is native NEAR. Chain wNEAR transfers keep their own asset. */
+function parsedNearAsset(assetId: string | undefined): ReturnType<typeof parseAssetId> | undefined {
+  if (!assetId) return undefined
+  try {
+    const parsed = parseAssetId(assetId)
+    return parsed.chainId.startsWith('near:') ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isNearNativeAsset(assetId: string | undefined): boolean {
+  const parsed = parsedNearAsset(assetId)
+  return parsed?.namespace === 'slip44' && parsed.reference === '397'
+}
+
+function isWrappedNearAsset(assetId: string | undefined): boolean {
+  const parsed = parsedNearAsset(assetId)
+  return parsed?.namespace === 'nep141' && parsed.reference === 'wrap.near'
+}
+
+/** A wrap.near swap credit is native NEAR. Wrapping NEAR itself stays wNEAR. */
 function resolveSwapDestinationDisplayAmount(
   amount: TransactionAssetAmount | undefined,
-  assetMetadata: ReadonlyMap<string, ActivityAssetMetadata>
+  assetMetadata: ReadonlyMap<string, ActivityAssetMetadata>,
+  sourceAssetId?: string
 ): ActivityDisplayAmount | undefined {
-  if (amount?.assetId !== NEAR_MAINNET_WRAPPED_ASSET_ID) {
+  if (!amount || !isWrappedNearAsset(amount.assetId) || isNearNativeAsset(sourceAssetId)) {
     return resolveActivityDisplayAmount(amount, assetMetadata)
   }
   const native = resolveActivityDisplayAmount(
-    { assetId: parseAssetId(NEAR_MAINNET_NATIVE_ASSET_ID).id, amountRaw: amount.amountRaw },
+    {
+      assetId: parseAssetId(`${parseAssetId(amount.assetId).chainId}/slip44:397`).id,
+      amountRaw: amount.amountRaw
+    },
     assetMetadata
   )
   return native ?? resolveActivityDisplayAmount(amount, assetMetadata)

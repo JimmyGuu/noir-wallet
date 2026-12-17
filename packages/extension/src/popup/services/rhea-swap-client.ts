@@ -203,22 +203,27 @@ function presentFromCatalog(result: RheaSwapCatalogResult): RheaSwapCatalogResul
 function parseNearWrapExchangeResult(value: unknown): {
   readonly exchangeId: string
   readonly sourceHash: string
+  readonly transactionId: string
 } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('NEAR wrap exchange result is invalid')
   }
   const exchangeId = Reflect.get(value, 'exchangeId')
   const sourceHash = Reflect.get(value, 'sourceHash')
+  const transactionId = Reflect.get(value, 'transactionId')
   if (
     typeof exchangeId !== 'string' ||
     !/^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(exchangeId) ||
     typeof sourceHash !== 'string' ||
     sourceHash.length === 0 ||
-    sourceHash.length > 128
+    sourceHash.length > 128 ||
+    typeof transactionId !== 'string' ||
+    transactionId.length === 0 ||
+    transactionId.length > 160
   ) {
     throw new Error('NEAR wrap exchange result is invalid')
   }
-  return Object.freeze({ exchangeId, sourceHash })
+  return Object.freeze({ exchangeId, sourceHash, transactionId })
 }
 
 function parseNearWrapSpendable(value: unknown): string {
@@ -541,7 +546,11 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
     confirmNearWrapExchange: async (
       exchangeId: string,
       payloadFingerprint: string
-    ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> =>
+    ): Promise<{
+      readonly exchangeId: string
+      readonly sourceHash: string
+      readonly transactionId: string
+    }> =>
       request(
         { type: 'CONFIRM_NEAR_WRAP_EXCHANGE', exchangeId, payloadFingerprint },
         parseNearWrapExchangeResult

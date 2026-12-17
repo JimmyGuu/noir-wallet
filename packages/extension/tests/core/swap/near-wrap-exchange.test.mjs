@@ -48,7 +48,7 @@ it('withdraws the input amount', () => {
   assert.equal(plan.outputAmountYocto, ONE)
   assert.equal(plan.actions.length, 1)
   assert.equal(plan.actions[0].methodName, 'near_withdraw')
-  assert.equal(plan.actions[0].depositYocto, '0')
+  assert.equal(plan.actions[0].depositYocto, '1')
   assert.deepEqual(plan.actions[0].args, { amount: ONE.toString() })
   assert.equal(
     plan.actions.some(action => action.methodName === 'near_deposit'),

@@ -40,6 +40,7 @@ import {
   getConfidentialFundingStatusCopy,
   getSwapTransactionReferences,
   getSwapResultAction,
+  directSwapResultIsComplete,
   getSwapResultStatus,
   waitsForSwapZcashDestination,
   getSwapActionLabels,
@@ -247,7 +248,19 @@ export function SwapStatusDisplay({
         }))
       : fallbackSteps)
   const steps = approvalStep ? [approvalStep, ...downstreamSteps] : downstreamSteps
-  const fallbackStatus = getSwapResultStatus(beforeSubmission?.kind, statusCopy, originTxHash)
+  const directComplete = directSwapResultIsComplete({
+    direct: directSwapResult,
+    activityStatus: activityItem?.status,
+    intentsStatus: status?.status
+  })
+  const completedStatus = {
+    result: 'success' as const,
+    label: 'Completed',
+    tone: 'success' as const
+  }
+  const fallbackStatus = directComplete
+    ? completedStatus
+    : getSwapResultStatus(beforeSubmission?.kind, statusCopy, originTxHash)
   const txStatus = fallbackStatus.result
   const resultAction = getSwapResultAction(
     txStatus,
@@ -309,6 +322,10 @@ export function SwapStatusDisplay({
         fallback
       })
     : null
+  const presentedActivity =
+    activityView && directComplete
+      ? { ...activityView, statusLabel: completedStatus.label, statusTone: completedStatus.tone }
+      : activityView
   const precedingProgress = approvalStep
     ? { step: approvalStep, reference: approvalReference }
     : undefined
@@ -344,14 +361,18 @@ export function SwapStatusDisplay({
             ? 'Submitting'
             : confidentialFunding
               ? statusCopy.title
-              : progress.title
+              : directComplete
+                ? 'Completed'
+                : progress.title
       }
       description={
         submitting || approvalFailed
           ? undefined
           : confidentialFunding
             ? statusCopy.description
-            : progress.description
+            : directComplete
+              ? undefined
+              : progress.description
       }
       footer={
         beforeSubmission?.kind === 'retry' ? (
@@ -414,8 +435,8 @@ export function SwapStatusDisplay({
     >
       {detailedResult ? (
         <ActivitySwapResultDetails
-          view={activityView}
-          parties={activityView ?? fallbackParties}
+          view={presentedActivity}
+          parties={presentedActivity ?? fallbackParties}
           fallback={fallback}
           sourceRoute={sourceNetwork ? { name: sourceNetwork, alias: originChainHint } : undefined}
           destinationRoute={
@@ -433,9 +454,9 @@ export function SwapStatusDisplay({
             (currentStatus === 'REFUNDED' || confidentialFunding?.phase === 'refunded')
           }
           progress={
-            activityView ? (
+            presentedActivity ? (
               <ActivityTransactionProgress
-                view={activityView}
+                view={presentedActivity}
                 precedingProgress={precedingProgress}
                 fallbackReferences={displayedReferences}
                 showProgress
@@ -449,9 +470,9 @@ export function SwapStatusDisplay({
             )
           }
         />
-      ) : activityView ? (
+      ) : presentedActivity ? (
         <ActivityTransactionBody
-          view={activityView}
+          view={presentedActivity}
           showAmountsAsDetails
           precedingProgress={precedingProgress}
         />

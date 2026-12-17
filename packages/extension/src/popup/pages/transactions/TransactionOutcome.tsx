@@ -438,6 +438,27 @@ export function TransactionOutcome() {
   }, [rheaQuoteHandle, swapStatusPollingProvider])
 
   useEffect(() => {
+    if (!activityTransactionId || rheaQuoteHandle) return
+    const activityStatus = scopedOriginActivity?.status
+    if (activityStatus === 'final' || activityStatus === 'failed') return
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const recheck = async () => {
+      try {
+        await chrome.runtime.sendMessage({ type: 'RECHECK_FAST_PENDING_TRANSACTIONS' })
+      } catch {
+        // The persistent alarm remains the fallback when the service worker is unavailable.
+      }
+      if (active) timer = setTimeout(() => void recheck(), RHEA_STATUS_RECHECK_INTERVAL_MS)
+    }
+    void recheck()
+    return () => {
+      active = false
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [activityTransactionId, rheaQuoteHandle, scopedOriginActivity?.status])
+
+  useEffect(() => {
     setDestinationConfirmations(null)
     if (!waitsForZcashDestination || !destinationZcashTxHash) return
 
@@ -854,9 +875,11 @@ export function TransactionOutcome() {
           originStatus={
             swapZcashTransaction
               ? getZcashIntentsOriginStatus(swapZcashTransaction)
-              : scopedOriginActivity
-                ? getActivityOriginStatus(scopedOriginActivity)
-                : undefined
+              : scopedOriginActivity?.status === 'final'
+                ? 'final'
+                : scopedOriginActivity
+                  ? getActivityOriginStatus(scopedOriginActivity)
+                  : undefined
           }
           originConfirmations={swapZcashTransaction?.confirmations}
           signedOrder={data.signedOrder}

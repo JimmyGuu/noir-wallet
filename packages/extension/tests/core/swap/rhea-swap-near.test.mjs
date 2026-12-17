@@ -1653,3 +1653,64 @@ test('resolves a direct wrap when the chain balance refresh rejects', async () =
   )
   expect(result.sourceHash).toBe(sourceHashes[0])
 })
+
+test('persists a direct wrap as one swap and reuses it on confirm', async () => {
+  const directPending = createStore()
+  const retained = []
+  const originalDelete = directPending.delete.bind(directPending)
+  directPending.delete = async handle => {
+    retained.push(directPending.values.get(handle))
+    return originalDelete(handle)
+  }
+  const harness = createHarness({ directPending })
+  const originalCreate = harness.repository.create.bind(harness.repository)
+  harness.repository.create = async value => {
+    assertPersistableTransactionGraph(value)
+    return originalCreate(value)
+  }
+  const review = await harness.coordinator.prepareDirectExchange(sender, 'direct-wrap', '1000')
+  const result = await harness.coordinator.confirmDirectExchange(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  const transactionId = `tx:near-wrap:${review.quoteHandle.slice('near-wrap:'.length)}`
+  const graph = await harness.repository.get(accountScope(), transactionId)
+  assertPersistableTransactionGraph(graph)
+
+  expect(result).toMatchObject({
+    exchangeId: review.quoteHandle,
+    sourceHash: sourceHashes[0],
+    transactionId
+  })
+  expect(graph?.root.kind).toBe('swap')
+  expect(graph?.root.status === 'broadcast' || graph?.root.status === 'confirming').toBe(true)
+  expect(graph?.root.intent).toMatchObject({
+    schemaVersion: 1,
+    direction: 'outgoing',
+    primaryAmount: { assetId: 'near:mainnet/slip44:397', amountRaw: '1000' },
+    counterAmount: { assetId: 'near:mainnet/nep141:wrap.near', amountRaw: '1000' },
+    sender: { chainId: 'near:mainnet', address: sender },
+    recipient: { chainId: 'near:mainnet', address: sender }
+  })
+  expect(graph?.root.intent.protocol).toBeUndefined()
+  expect(
+    graph?.segments.map(segment => ({
+      role: segment.role,
+      hash: segment.evidence?.transactionHash,
+      requiredForFinality: segment.requiredForFinality
+    }))
+  ).toEqual([{ role: 'origin', hash: sourceHashes[0], requiredForFinality: true }])
+  expect(harness.calls.some(call => call.startsWith('record:') || call === 'report')).toBe(false)
+  expect(directPending.values.size).toBe(0)
+
+  await directPending.put(retained[0])
+  const again = await harness.coordinator.confirmDirectExchange(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  const listed = await harness.repository.list({ scope: accountScope(), limit: 20 })
+
+  expect(again.transactionId).toBe(transactionId)
+  expect(listed).toHaveLength(1)
+  expect(listed[0].root.id).toBe(transactionId)
+})

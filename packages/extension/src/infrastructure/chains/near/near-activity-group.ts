@@ -122,7 +122,8 @@ function classify(hash: string, legs: readonly NearActivityLeg[]): ClassifiedGro
   )
   const timestamp = Math.min(...ordered.map(leg => leg.timestamp))
   const blockHeight = ordered[0]?.blockHeight ?? 0
-  const swap = swapPair(ordered)
+  const swap =
+    swapPair(ordered) ?? directWrap(ordered) ?? directUnwrap(ordered) ?? netTokenSwap(ordered)
   if (swap) {
     return Object.freeze({
       kind: 'swap',
@@ -155,6 +156,8 @@ function classify(hash: string, legs: readonly NearActivityLeg[]): ClassifiedGro
       recipientAccountId: storage[0].otherAccountId
     })
   }
+  const token = soleTokenLeg(ordered)
+  if (token) return Object.freeze({ kind: 'transfer', leg: token })
   if (ordered.length === 1) {
     return Object.freeze({ kind: 'transfer', leg: ordered[0] })
   }
@@ -179,6 +182,143 @@ function swapPair(
   if (outgoing.length !== 1 || incoming.length !== 1) return null
   if (outgoing[0].assetReference === incoming[0].assetReference) return null
   return { outgoing: outgoing[0], incoming: incoming[0] }
+}
+
+function syntheticLeg(
+  leg: NearActivityLeg,
+  patch: Partial<Pick<NearActivityLeg, 'direction' | 'assetReference' | 'amountRaw' | 'methodName'>>
+): NearActivityLeg {
+  return Object.freeze({
+    ...leg,
+    methodName: null,
+    ...patch
+  })
+}
+
+function tokenLegs(legs: readonly NearActivityLeg[]): readonly NearActivityLeg[] {
+  return legs.filter(leg => leg.assetReference !== null && leg.assetReference !== 'native')
+}
+
+function directWrap(
+  legs: readonly NearActivityLeg[]
+): { readonly outgoing: NearActivityLeg; readonly incoming: NearActivityLeg } | null {
+  const deposits = legs.filter(
+    leg =>
+      leg.direction === 'outgoing' &&
+      leg.methodName === 'near_deposit' &&
+      leg.assetReference === 'native'
+  )
+  const storage = legs.filter(
+    leg => leg.direction === 'outgoing' && leg.methodName === 'storage_deposit'
+  )
+  if (deposits.length !== 1 || storage.length === 0) return null
+  const consumed = new Set<NearActivityLeg>([deposits[0], ...storage])
+  if (
+    !legs.every(
+      leg => consumed.has(leg) || (leg.direction === 'incoming' && leg.assetReference === 'native')
+    )
+  ) {
+    return null
+  }
+  return {
+    outgoing: deposits[0],
+    incoming: syntheticLeg(deposits[0], {
+      direction: 'incoming',
+      assetReference: WRAPPED_NEAR_ACCOUNT
+    })
+  }
+}
+
+function directUnwrap(
+  legs: readonly NearActivityLeg[]
+): { readonly outgoing: NearActivityLeg; readonly incoming: NearActivityLeg } | null {
+  const withdrawals = legs.filter(
+    leg =>
+      leg.direction === 'incoming' &&
+      leg.methodName === 'near_withdraw' &&
+      leg.assetReference === 'native' &&
+      leg.otherAccountId === WRAPPED_NEAR_ACCOUNT
+  )
+  if (withdrawals.length !== 1) return null
+  const withdrawal = withdrawals[0]
+  const wrappedOut = tokenLegs(legs).filter(
+    leg =>
+      leg.direction === 'outgoing' &&
+      leg.assetReference === WRAPPED_NEAR_ACCOUNT &&
+      leg.amountRaw === withdrawal.amountRaw
+  )
+  const tokens = tokenLegs(legs)
+  if (wrappedOut.length === 1 && tokens.length === 1) {
+    return { outgoing: wrappedOut[0], incoming: withdrawal }
+  }
+  if (tokens.length === 0 && legs.every(leg => leg.assetReference === 'native')) {
+    return {
+      outgoing: syntheticLeg(withdrawal, {
+        direction: 'outgoing',
+        assetReference: WRAPPED_NEAR_ACCOUNT,
+        methodName: 'near_withdraw'
+      }),
+      incoming: withdrawal
+    }
+  }
+  return null
+}
+
+function netTokenSwap(
+  legs: readonly NearActivityLeg[]
+): { readonly outgoing: NearActivityLeg; readonly incoming: NearActivityLeg } | null {
+  const nets = new Map<
+    string,
+    { amount: bigint; outgoing?: NearActivityLeg; incoming?: NearActivityLeg }
+  >()
+  for (const leg of tokenLegs(legs)) {
+    if (leg.assetReference === null) continue
+    const current = nets.get(leg.assetReference) ?? { amount: 0n }
+    const amount = BigInt(leg.amountRaw)
+    if (leg.direction === 'outgoing') {
+      current.amount -= amount
+      current.outgoing = leg
+    } else {
+      current.amount += amount
+      current.incoming = leg
+    }
+    nets.set(leg.assetReference, current)
+  }
+  const active = [...nets.entries()].filter(([, net]) => net.amount !== 0n)
+  if (active.length !== 2) return null
+  const spent = active.find(([, net]) => net.amount < 0n)
+  const received = active.find(([, net]) => net.amount > 0n)
+  if (!spent || !received) return null
+  const [spentAsset, spentNet] = spent
+  const [receivedAsset, receivedNet] = received
+  const outgoingBase = spentNet.outgoing ?? spentNet.incoming
+  const incomingBase = receivedNet.incoming ?? receivedNet.outgoing
+  if (!outgoingBase || !incomingBase) return null
+  return {
+    outgoing: syntheticLeg(outgoingBase, {
+      direction: 'outgoing',
+      assetReference: spentAsset,
+      amountRaw: (-spentNet.amount).toString()
+    }),
+    incoming: syntheticLeg(incomingBase, {
+      direction: 'incoming',
+      assetReference: receivedAsset,
+      amountRaw: receivedNet.amount.toString()
+    })
+  }
+}
+
+function soleTokenLeg(legs: readonly NearActivityLeg[]): NearActivityLeg | null {
+  const tokens = tokenLegs(legs)
+  if (tokens.length !== 1) return null
+  const natives = legs.filter(leg => leg.assetReference === 'native')
+  if (natives.length + 1 !== legs.length) return null
+  if (
+    natives.some(leg => leg.methodName === 'near_deposit' || leg.methodName === 'near_withdraw')
+  ) {
+    return null
+  }
+  return tokens[0]
 }
 
 function nearDepositLeg(legs: readonly NearActivityLeg[]): NearActivityLeg | null {
@@ -243,7 +383,20 @@ function attachPrep(groups: readonly ClassifiedGroup[]): readonly NearActivityGr
     if (group.kind === 'near-deposit' || group.kind === 'storage-deposit') {
       if (consumed.has(group.hash)) continue
       if (group.kind === 'near-deposit') {
-        grouped.push(Object.freeze({ kind: 'transfer', leg: group.leg }))
+        grouped.push(
+          Object.freeze({
+            kind: 'swap',
+            transactionHash: group.hash,
+            outgoing: group.leg,
+            incoming: syntheticLeg(group.leg, {
+              direction: 'incoming',
+              assetReference: WRAPPED_NEAR_ACCOUNT
+            }),
+            attached: Object.freeze([]),
+            timestamp: group.timestamp,
+            blockHeight: group.leg.blockHeight
+          })
+        )
         continue
       }
       grouped.push(

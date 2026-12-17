@@ -261,7 +261,7 @@ function mapSwap(
           }
         : {}),
       sender: Object.freeze({ chainId, address: accountId }),
-      recipient: Object.freeze({ chainId, address: group.outgoing.otherAccountId })
+      recipient: Object.freeze({ chainId, address: accountId })
     }),
     segments: Object.freeze(segments),
     completeness: primaryAssetId && counterAssetId ? ('complete' as const) : ('partial' as const),

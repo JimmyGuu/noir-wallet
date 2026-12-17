@@ -68,6 +68,24 @@ export function getSwapResultStatus(
   }
 }
 
+export function directSwapResultIsComplete({
+  direct,
+  activityStatus,
+  intentsStatus
+}: {
+  readonly direct: boolean
+  readonly activityStatus?: string | null
+  readonly intentsStatus?: string | null
+}): boolean {
+  return (
+    direct &&
+    activityStatus === 'final' &&
+    (intentsStatus == null ||
+      intentsStatus === 'PENDING_DEPOSIT' ||
+      intentsStatus === 'KNOWN_DEPOSIT_TX')
+  )
+}
+
 export function isDirectSameChainSwapResult({
   sourceNetwork,
   destinationNetwork,

@@ -1,5 +1,6 @@
 import { parseNearAccountId } from './identifiers'
 import {
+  NEAR_FT_TRANSFER_DEPOSIT_YOCTO,
   NEAR_STORAGE_DEPOSIT_GAS,
   NEAR_STORAGE_DEPOSIT_YOCTO,
   NEAR_WRAP_DEPOSIT_GAS,
@@ -87,7 +88,7 @@ export function buildNearDirectUnwrapExchange(input: {
         methodName: 'near_withdraw' as const,
         args: Object.freeze({ amount: amountYocto.toString() }),
         gas: NEAR_WRAP_DEPOSIT_GAS.toString(),
-        depositYocto: '0'
+        depositYocto: NEAR_FT_TRANSFER_DEPOSIT_YOCTO.toString()
       })
     ]),
     amountYocto,

@@ -8,6 +8,7 @@ import {
   buildNearIntentsDepositActions,
   guardNearDirectUnwrap,
   nearConfidentialDepositContractId,
+  nearFungibleAssetId,
   NEAR_MAINNET_NATIVE_ASSET_ID,
   NEAR_MAINNET_WRAPPED_ASSET_ID,
   nearAccountStorageReserveYocto,
@@ -19,6 +20,7 @@ import {
   type NearIntentsDepositAction,
   type NearWrapExchangePlan
 } from '@/core/chains/near'
+import { parseAssetId } from '@/core/chains/registry'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import { parseSigningCommandId, type SigningCommandId } from '@/core/keyring/ports'
 import type {
@@ -46,10 +48,15 @@ import {
 import type { NearNativeTransferCostConfig } from '@/infrastructure/chains/near/near-rpc-types'
 import {
   parseRheaSwapTransactionBinding,
+  parseTransactionEventId,
+  parseTransactionGraph,
   parseTransactionId,
+  parseTransactionSegmentId,
   type RheaSwapTransactionBinding,
   type TransactionAccountScope,
-  type TransactionFailureCode
+  type TransactionFailureCode,
+  type TransactionGraph,
+  type TransactionSegmentId
 } from '@/core/transactions/domain'
 import {
   createConfiguredNearRpcClient,
@@ -67,6 +74,7 @@ import {
   IndexedDbStorageV2Repository,
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
+import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
 import type { TransactionRepository } from '@/ports/repositories'
 import { credentialSession } from './credential-session'
 import { nearLedgerSigningBridge } from './ledger-signing-bridge'
@@ -490,7 +498,7 @@ export async function handleRheaSwapNearMessage(
         | { holdRaw: string }
         | { networkFeeRaw: string }
         | { spendableRaw: string }
-        | { exchangeId: string; sourceHash: string }
+        | { exchangeId: string; sourceHash: string; transactionId: string }
     }
   | { success: true }
 > {
@@ -681,6 +689,129 @@ function parseDirectPending(value: unknown): PendingNearWrapExchange {
     actionFingerprint: fingerprint(record.actionFingerprint, 'NEAR wrap exchange actions'),
     expiresAt: record.expiresAt as number
   })
+}
+
+function nearWrapTransactionId(exchangeId: string) {
+  return parseTransactionId(`tx:near-wrap:${exchangeId.slice('near-wrap:'.length)}`)
+}
+
+function nearWrapOriginId(exchangeId: string, index: number): TransactionSegmentId {
+  return parseTransactionSegmentId(
+    `segment:near-wrap:origin:${index}:${exchangeId.slice('near-wrap:'.length)}`
+  )
+}
+
+function nearWrapExchangeGraph(
+  pending: PendingNearWrapExchange,
+  exchangeId: string,
+  now: number
+): TransactionGraph {
+  const transactionId = nearWrapTransactionId(exchangeId)
+  const nativeAssetId = parseAssetId(`${pending.chainId}/slip44:397`).id
+  const wrappedAssetId = parseAssetId(nearFungibleAssetId(pending.chainId, 'wrap.near')).id
+  const wrap = pending.kind === 'direct-wrap'
+  const party = Object.freeze({ chainId: pending.chainId, address: pending.sender })
+  const segmentIds = pending.signedTransactions.map((_, index) =>
+    nearWrapOriginId(exchangeId, index)
+  )
+  return parseTransactionGraph({
+    root: {
+      id: transactionId,
+      scope: pending.scope,
+      kind: 'swap',
+      status: 'broadcast',
+      segmentIds,
+      createdAt: now,
+      updatedAt: now,
+      revision: 0,
+      intent: {
+        schemaVersion: 1,
+        direction: 'outgoing',
+        primaryAmount: {
+          assetId: wrap ? nativeAssetId : wrappedAssetId,
+          amountRaw: pending.amountYocto
+        },
+        counterAmount: {
+          assetId: wrap ? wrappedAssetId : nativeAssetId,
+          amountRaw: pending.amountYocto
+        },
+        sender: party,
+        recipient: party
+      }
+    },
+    segments: pending.signedTransactions.map((signed, index) => ({
+      id: segmentIds[index],
+      transactionId,
+      role: 'origin',
+      target: { kind: 'onchain', chainId: pending.chainId },
+      status: 'broadcast',
+      requiredForFinality: true,
+      dependsOn: [],
+      evidence: { transactionHash: signed.sourceHash, requiredConfirmations: 1 },
+      createdAt: now,
+      updatedAt: now,
+      revision: 0
+    }))
+  })
+}
+
+function nearWrapOriginsMatch(graph: TransactionGraph, pending: PendingNearWrapExchange): boolean {
+  const origins = graph.segments.filter(segment => segment.role === 'origin')
+  return (
+    origins.length === pending.signedTransactions.length &&
+    origins.every(
+      (origin, index) =>
+        origin.evidence?.transactionHash === pending.signedTransactions[index]?.sourceHash
+    )
+  )
+}
+
+async function applyNearWrapOriginBroadcast(input: {
+  repository: Pick<TransactionRepository, 'get' | 'applySegmentEvent'>
+  graph: TransactionGraph
+  originId: TransactionSegmentId
+  sourceHash: string
+  createId: () => string
+  now: () => number
+}): Promise<TransactionGraph> {
+  const { repository, originId, sourceHash, createId, now } = input
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current =
+      attempt === 0
+        ? input.graph
+        : await repository.get(input.graph.root.scope, input.graph.root.id)
+    const origin = current?.segments.find(segment => segment.id === originId)
+    if (!current || !origin) throw new Error('NEAR wrap exchange graph was not found')
+    if (
+      origin.status === 'broadcast' ||
+      origin.status === 'confirming' ||
+      origin.status === 'final'
+    ) {
+      if (origin.evidence?.transactionHash !== sourceHash) {
+        throw new Error('NEAR wrap exchange conflicts with an existing transaction')
+      }
+      return current
+    }
+    const result = await writeLocalActivity('applySegmentEvent', repository, {
+      scope: current.root.scope,
+      transactionId: current.root.id,
+      segmentId: origin.id,
+      event: Object.freeze({
+        id: parseTransactionEventId(`event:near-wrap:broadcast:${createId()}`),
+        status: 'broadcast',
+        cause: 'progress',
+        observedAt: now(),
+        evidence: Object.freeze({ transactionHash: sourceHash, requiredConfirmations: 1 })
+      }),
+      expectedRootRevision: current.root.revision,
+      expectedSegmentRevision: origin.revision
+    })
+    if (result.status === 'applied' && result.graph) return result.graph
+    if (result.status !== 'revision-conflict') {
+      throw new Error('NEAR wrap exchange broadcast evidence could not be persisted')
+    }
+  }
+  throw new Error('NEAR wrap exchange broadcast evidence conflicted during persistence')
 }
 
 export class RheaSwapNearCoordinator {
@@ -1737,10 +1868,52 @@ export class RheaSwapNearCoordinator {
     })
   }
 
+  private async persistDirectExchange(
+    exchangeId: string,
+    pending: PendingNearWrapExchange
+  ): Promise<string> {
+    const transactionId = nearWrapTransactionId(exchangeId)
+    const repository = this.options.repository
+    const existing = await repository.get(pending.scope, transactionId)
+    let graph: TransactionGraph
+    if (existing) {
+      if (!nearWrapOriginsMatch(existing, pending)) {
+        throw new Error('NEAR wrap exchange conflicts with an existing transaction')
+      }
+      graph = existing
+    } else {
+      const created = await writeLocalActivity(
+        'create',
+        repository,
+        nearWrapExchangeGraph(pending, exchangeId, this.now())
+      )
+      if (created.status === 'id-conflict') {
+        throw new Error('NEAR wrap exchange conflicts with an existing transaction')
+      }
+      graph = created.graph
+    }
+    for (const [index, signed] of pending.signedTransactions.entries()) {
+      graph = await applyNearWrapOriginBroadcast({
+        repository,
+        graph,
+        originId: nearWrapOriginId(exchangeId, index),
+        sourceHash: signed.sourceHash,
+        createId: () => this.createId(),
+        now: () => this.now()
+      })
+    }
+    await this.options.scheduleMonitoring()
+    return transactionId
+  }
+
   async confirmDirectExchange(
     exchangeIdValue: unknown,
     fingerprintValue: unknown
-  ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> {
+  ): Promise<{
+    readonly exchangeId: string
+    readonly sourceHash: string
+    readonly transactionId: string
+  }> {
     const exchangeId = readString(exchangeIdValue, 'NEAR wrap exchange', 160)
     if (!/^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(exchangeId)) {
       throw new Error('NEAR wrap exchange is invalid')
@@ -1761,7 +1934,11 @@ export class RheaSwapNearCoordinator {
   private async confirmDirectExchangeOnce(
     exchangeId: string,
     fingerprint: string
-  ): Promise<{ readonly exchangeId: string; readonly sourceHash: string }> {
+  ): Promise<{
+    readonly exchangeId: string
+    readonly sourceHash: string
+    readonly transactionId: string
+  }> {
     const store = this.requireDirectPending()
     const loaded = await store.get(exchangeId)
     if (
@@ -1863,8 +2040,9 @@ export class RheaSwapNearCoordinator {
       const sourceHash =
         pending.signedTransactions[pending.signedTransactions.length - 1]?.sourceHash
       if (!sourceHash) throw new Error('NEAR wrap exchange signed transaction batch is incomplete')
+      const transactionId = await this.persistDirectExchange(exchangeId, pending)
       await store.delete(exchangeId)
-      return Object.freeze({ exchangeId, sourceHash })
+      return Object.freeze({ exchangeId, sourceHash, transactionId })
     } finally {
       if (accepted) {
         try {

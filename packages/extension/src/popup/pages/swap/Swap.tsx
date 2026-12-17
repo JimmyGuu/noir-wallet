@@ -4269,7 +4269,11 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       ? {
           accountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId),
           senderAddress: sourceAddress,
-          recipient: internalDestination ? undefined : quoteResult?.recipient,
+          recipient: internalDestination
+            ? undefined
+            : nearDirectExchange
+              ? (nearWrapSender ?? undefined)
+              : quoteResult?.recipient,
           privateRecipient: !requiresRecipientAddress && destinationMode === 'private',
           fee: swap.isZecSource
             ? { value: networkFee, symbol: 'ZEC' }
@@ -4338,7 +4342,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             : {}),
           signedOrder,
           sourceExecutionMode: executionSourceMode,
-          rheaQuoteHandle: quoteResult?.quoteHandle,
+          rheaQuoteHandle: nearDirectExchange ? undefined : quoteResult?.quoteHandle,
           ...(nativeIntentsQuote && swap.isZecSource
             ? {
                 nativeIntentsQuoteHandle: nativeIntentsQuote.review.quoteId,
@@ -4365,6 +4369,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       networkFee,
       swap,
       quoteResult?.quoteHandle,
+      nearDirectExchange,
       swapResultRouter,
       reviewDetails,
       internalDestination,
@@ -4489,7 +4494,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         )
         pendingRheaSigningQuote.current = null
         setRheaSigningReview(null)
-        navigateToSwapResult(result.sourceHash, 'near')
+        navigateToSwapResult(result.sourceHash, 'near', result.transactionId)
       } catch (error) {
         console.error(error)
         setTransferPreparationError(getSwapSubmissionErrorMessage(error))
