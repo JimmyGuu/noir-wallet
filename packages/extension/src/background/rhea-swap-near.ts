@@ -464,6 +464,10 @@ export interface RheaSwapNearCoordinatorOptions {
     Pick<NearCommitBroadcastRpc, 'broadcastSignedTransactionAndWait'>
   readonly pending: RheaSwapPendingStore<PendingNearExecution>
   readonly directPending?: RheaSwapPendingStore<PendingNearWrapExchange>
+  readonly refreshChainBalances?: (request: {
+    readonly scope: TransactionAccountScope
+    readonly chainIds: readonly string[]
+  }) => Promise<void> | void
   readonly repository: Pick<TransactionRepository, 'create' | 'get' | 'applySegmentEvent'>
   readonly loadContext: () => Promise<ActiveNearTransferContext | null>
   readonly deriveNearPea?: (
@@ -1822,33 +1826,57 @@ export class RheaSwapNearCoordinator {
         await store.put(pending)
       }
     }
-    for (const signed of pending.signedTransactions) {
-      try {
-        const result = await this.options.rpc.broadcastSignedTransactionAndWait(signed.transaction)
-        assertNearCommitSucceeded(result, signed.sourceHash)
-      } catch (error) {
-        if (error instanceof NearSwapCommitError) {
-          await store.delete(exchangeId)
-          throw error
+    let accepted = false
+    try {
+      for (const signed of pending.signedTransactions) {
+        try {
+          const result = await this.options.rpc.broadcastSignedTransactionAndWait(
+            signed.transaction
+          )
+          assertNearCommitSucceeded(result, signed.sourceHash)
+          accepted = true
+        } catch (error) {
+          if (error instanceof NearSwapCommitError) {
+            await store.delete(exchangeId)
+            throw error
+          }
+          const observed = await this.options.rpc
+            .getTransactionStatus(signed.sourceHash, sender)
+            .catch(() => null)
+          const status = observed?.status
+          if (status === 'final' || status === 'executed') {
+            accepted = true
+            continue
+          }
+          if (status === 'confirming' && !isRetryableNearBroadcastError(error)) {
+            accepted = true
+            continue
+          }
+          if (!isRetryableNearBroadcastError(error)) {
+            await store.delete(exchangeId)
+            throw error
+          }
+          await this.options.scheduleMonitoring().catch(() => {})
+          throw new Error('NEAR wrap exchange is signed and waiting to broadcast')
         }
-        const observed = await this.options.rpc
-          .getTransactionStatus(signed.sourceHash, sender)
-          .catch(() => null)
-        const status = observed?.status
-        if (status === 'final' || status === 'executed') continue
-        if (status === 'confirming' && !isRetryableNearBroadcastError(error)) continue
-        if (!isRetryableNearBroadcastError(error)) {
-          await store.delete(exchangeId)
-          throw error
+      }
+      const sourceHash =
+        pending.signedTransactions[pending.signedTransactions.length - 1]?.sourceHash
+      if (!sourceHash) throw new Error('NEAR wrap exchange signed transaction batch is incomplete')
+      await store.delete(exchangeId)
+      return Object.freeze({ exchangeId, sourceHash })
+    } finally {
+      if (accepted) {
+        try {
+          await this.options.refreshChainBalances?.({
+            scope: pending.scope,
+            chainIds: [pending.chainId]
+          })
+        } catch (error) {
+          console.error(error)
         }
-        await this.options.scheduleMonitoring().catch(() => {})
-        throw new Error('NEAR wrap exchange is signed and waiting to broadcast')
       }
     }
-    const sourceHash = pending.signedTransactions[pending.signedTransactions.length - 1]?.sourceHash
-    if (!sourceHash) throw new Error('NEAR wrap exchange signed transaction batch is incomplete')
-    await store.delete(exchangeId)
-    return Object.freeze({ exchangeId, sourceHash })
   }
 
   async cancelDirectExchange(exchangeIdValue: unknown): Promise<void> {
@@ -1949,7 +1977,8 @@ export class RheaSwapNearCoordinator {
 
 export function createBackgroundRheaSwapNearCoordinator(
   service: RheaSwapService,
-  settings?: ChainEndpointSettings
+  settings?: ChainEndpointSettings,
+  refreshChainBalances?: RheaSwapNearCoordinatorOptions['refreshChainBalances']
 ): RheaSwapNearCoordinator {
   const network = resolveNearRuntimeNetworkConfig(DEFAULT_NETWORK, settings)
   const storage = new IndexedDbStorageV2Repository()
@@ -1975,6 +2004,7 @@ export function createBackgroundRheaSwapNearCoordinator(
         chrome.alarms.create(RHEA_SWAP_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 }),
         chrome.alarms.create(NEAR_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 })
       ])
-    }
+    },
+    refreshChainBalances
   })
 }

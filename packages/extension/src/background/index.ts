@@ -1734,7 +1734,16 @@ async function reloadMultichainRuntime(
     : null
   rheaSwapNearCoordinator =
     nearOperationsEnabled && rheaSwapService
-      ? createBackgroundRheaSwapNearCoordinator(rheaSwapService, settings)
+      ? createBackgroundRheaSwapNearCoordinator(
+          rheaSwapService,
+          settings,
+          async ({ scope: { keyDomainId, accountId }, chainIds }) => {
+            await balanceStore.invalidate(
+              { network: DEFAULT_NETWORK, keyDomainId, accountId },
+              chainIds
+            )
+          }
+        )
       : null
   nearTransactionMonitor = nearTransferController
     ? createBackgroundNativeTransactionMonitor('near', nearTransferController)
