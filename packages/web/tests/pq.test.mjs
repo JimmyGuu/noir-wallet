@@ -324,6 +324,7 @@ test('a correction changes only the stage it names, and says so', () => {
   const override = {
     chain: 'polygon',
     part: 'accounts',
+    was: 'research',
     stage: 'devnet',
     source: 'https://example.com/polygon-pq-devnet',
     checked: '2026-12-14'
@@ -336,6 +337,21 @@ test('a correction changes only the stage it names, and says so', () => {
   const agreed = applyOverrides(corrected, [override])
   assert.deepEqual(agreed.applied, [])
   assert.equal(agreed.data, corrected)
+  // Nor once PQ Tracker has moved past it: a newer stage is never held back
+  const moved = {
+    ...data,
+    chains: data.chains.map(chain =>
+      chain.id === 'polygon'
+        ? { ...chain, parts: { ...chain.parts, accounts: 'public-testnet' } }
+        : chain
+    )
+  }
+  const later = applyOverrides(moved, [override])
+  assert.deepEqual(later.applied, [])
+  assert.equal(
+    later.data.chains.find(chain => chain.id === 'polygon').parts.accounts,
+    'public-testnet'
+  )
 })
 
 test('every correction names a chain, a stage, a primary source and the day it was checked', () => {
@@ -343,6 +359,18 @@ test('every correction names a chain, a stage, a primary source and the day it w
   for (const override of PQ_OVERRIDES) {
     assert.ok(ids.has(override.chain), override.chain)
     assert.ok(PQ_METRICS.includes(override.part), override.part)
+    const parts = [
+      'research',
+      'draft-spec',
+      'devnet',
+      'public-testnet',
+      'mainnet',
+      'default',
+      'not-applicable',
+      'follows-l1'
+    ]
+    assert.ok(parts.includes(override.was) && parts.includes(override.stage), override.chain)
+    assert.notEqual(override.was, override.stage)
     assert.ok(new URL(override.source).protocol === 'https:', override.source)
     assert.ok(isDay(override.checked), override.checked)
   }
@@ -462,8 +490,13 @@ test('the tab shows when its data was last read, and marks it stale after two ho
 test('Zcash’s accounts read as live on mainnet now that NU8 is active, citing ZIP 280', () => {
   const zcash = PQ_OVERRIDES.find(override => override.chain === 'zcash')
   assert.deepEqual(
-    { part: zcash.part, stage: zcash.stage, source: zcash.source },
-    { part: 'accounts', stage: 'mainnet', source: 'https://zips.z.cash/zip-0280' }
+    { part: zcash.part, was: zcash.was, stage: zcash.stage, source: zcash.source },
+    {
+      part: 'accounts',
+      was: 'public-testnet',
+      stage: 'mainnet',
+      source: 'https://zips.z.cash/zip-0280'
+    }
   )
   // PQ Tracker's file still says Public testnet: the page shows Live on mainnet and says why
   const { data, applied } = applyOverrides(parsePqTracker(tracker(), AT))

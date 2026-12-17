@@ -109,6 +109,8 @@ export interface PqOverride {
   /** PQ Tracker's chain id */
   readonly chain: string
   readonly part: PqMetric
+  /** What PQ Tracker showed when we checked: the correction holds only while it still does */
+  readonly was: PqPart
   readonly stage: PqPart
   /** The primary source that shows the stage */
   readonly source: string
@@ -117,9 +119,11 @@ export interface PqOverride {
 }
 
 /**
- * Stages we checked against a primary source and found out of date on PQ Tracker. Each stops
- * mattering once PQ Tracker agrees (applyOverrides skips a stage that already matches), and is
- * reported to PQ Tracker's maintainers.
+ * Stages we checked against a primary source and found out of date on PQ Tracker, each reported
+ * to its maintainers too. A correction holds only while PQ Tracker still shows the stage it
+ * corrected (`was`): once PQ Tracker changes that stage, whichever way, the correction stops, so
+ * it can never hold back a newer stage, and the hourly check (pq-checks.ts) asks for it to be
+ * reviewed and removed.
  */
 export const PQ_OVERRIDES: readonly PqOverride[] = [
   // NU8 activated on Mainnet at block 3,685,000 on 17 Dec 2026 (ZIP 280), with opt-in
@@ -128,6 +132,7 @@ export const PQ_OVERRIDES: readonly PqOverride[] = [
   {
     chain: 'zcash',
     part: 'accounts',
+    was: 'public-testnet',
     stage: 'mainnet',
     source: 'https://zips.z.cash/zip-0280',
     checked: '2026-12-17'
@@ -382,7 +387,11 @@ export function applyOverrides(
   const chains = data.chains.map(chain => {
     let next = chain
     for (const override of overrides) {
-      if (override.chain === chain.id && next.parts[override.part] !== override.stage) {
+      if (
+        override.chain === chain.id &&
+        override.was !== override.stage &&
+        next.parts[override.part] === override.was
+      ) {
         next = { ...next, parts: { ...next.parts, [override.part]: override.stage } }
         applied.push(override)
       }
