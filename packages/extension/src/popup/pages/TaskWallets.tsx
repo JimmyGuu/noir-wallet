@@ -262,7 +262,8 @@ function TaskCard({
             </Button>
           </div>
           <dl className="space-y-1">
-            <Row label={`${task.nativeSymbol} left to spend`}>{permissionLeft}</Row>
+            {/* The amount names its coin: BNB, or ZEC when the site buys with bnbZEC. */}
+            <Row label="Left to spend">{permissionLeft}</Row>
             <Row label="Ends">{clock(permission.expiresAt)}</Row>
           </dl>
         </section>
