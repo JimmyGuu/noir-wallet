@@ -6,6 +6,7 @@ import type { SoftwareWalletAddressPreview } from '@/background/software-wallet-
 import { getResponseErrorMessage } from '@/lib/errors'
 import { parseVotingProgress, votingProgressMessage } from '@/lib/voting'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
+import type { WalletRemovalNearAck } from '@/background/near/wallet-removal-near-ack'
 import type { WalletBackupVerification } from '@/core/wallet/secret-phrase-backup'
 import type { AccountAddresses, FundingSource, Nu8PaymentReview } from '@/types/wallet'
 import type { BirthdayHeightSource } from '@/lib/zcash-birthday'
@@ -147,6 +148,11 @@ async function expectSuccess(
     )
   }
   return response
+}
+
+function readWalletRemovalNearAck(value: unknown): WalletRemovalNearAck['status'] {
+  if (value === 'not-required' || value === 'required' || value === 'unavailable') return value
+  return 'unavailable'
 }
 
 function requireString(response: RuntimeResponse, key: string, fallback: string): string {
@@ -459,6 +465,23 @@ export const zcashWalletRuntimeClient = Object.freeze({
       throw new Error('Wallet Background returned invalid backup word positions')
     }
     return [indices[0], indices[1]]
+  },
+
+  async getWalletRemovalNearAck(
+    walletId: string,
+    accountId: string
+  ): Promise<WalletRemovalNearAck['status']> {
+    try {
+      const response = await send({
+        type: 'GET_WALLET_REMOVAL_NEAR_ACK',
+        walletId,
+        accountId
+      })
+      if (response.success !== true) return 'unavailable'
+      return readWalletRemovalNearAck(response.status)
+    } catch {
+      return 'unavailable'
+    }
   },
 
   async exportViewingKey(walletId: string, accountId: string, password: string): Promise<string> {

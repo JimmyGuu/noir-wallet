@@ -385,6 +385,7 @@ import {
   isNearAccessKeyRuntimeMessage,
   resumeNearAccessKeyWork
 } from './near/near-access-key-messages'
+import { getWalletRemovalNearAck } from './near/wallet-removal-near-ack'
 import { refreshPinnedNearIdentityAfterCreation } from './near/near-named-account'
 import { nearMnemonicWordCount } from '@/core/chains/near/mnemonic-create'
 import {
@@ -6503,6 +6504,14 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .catch(error =>
         sendResponse({ error: error instanceof Error ? error.message : 'Unable to verify backup' })
       )
+    return true
+  }
+
+  if (message.type === 'GET_WALLET_REMOVAL_NEAR_ACK') {
+    void getWalletRemovalNearAck(message.walletId, message.accountId)
+      .then(ack => sendResponse({ success: true, status: ack.status }))
+      // Failure text can include an account id. The page only receives the status.
+      .catch(() => sendResponse({ success: true, status: 'unavailable' }))
     return true
   }
 

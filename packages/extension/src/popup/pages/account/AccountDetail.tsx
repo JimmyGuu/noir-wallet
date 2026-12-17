@@ -406,6 +406,7 @@ function AccountDetails({
             </DialogHeader>
             <RemoveWalletContent
               walletId={walletId}
+              accountId={accountId}
               onRemove={async verification => {
                 await zcashWalletRuntimeClient.removeAccount(walletId, accountId, verification)
                 goBack()

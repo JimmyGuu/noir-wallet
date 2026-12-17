@@ -1,26 +1,58 @@
-import { useEffect } from 'react'
-import { Button } from '../ui/button'
-import { BackupWordInputs } from '../seed-phrase/BackupWordInputs'
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from '@/i18n'
 import { useWalletBackupVerification } from '@/popup/hooks/useWalletBackupVerification'
+import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import type { WalletBackupVerification } from '@/core/wallet/secret-phrase-backup'
+import { Button } from '../ui/button'
+import { Checkbox } from '../ui/checkbox'
+import { BackupWordInputs } from '../seed-phrase/BackupWordInputs'
+
+type NearRemovalAck = 'pending' | 'not-required' | 'required' | 'unavailable'
 
 export function RemoveWalletContent({
   walletId,
+  accountId,
   onRemove,
   onCancel,
   onViewBackup
 }: {
   walletId: string
+  accountId: string
   onRemove: (verification: WalletBackupVerification) => Promise<void>
   onCancel: () => void
   onViewBackup: () => void
 }) {
+  const { t } = useTranslation()
   const verification = useWalletBackupVerification(walletId)
   const { prepare, isSubmitting } = verification
+  const [nearAck, setNearAck] = useState<NearRemovalAck>('pending')
+  const [nearChecked, setNearChecked] = useState(false)
+  const nearGeneration = useRef(0)
 
   useEffect(() => {
     void prepare()
   }, [prepare])
+
+  useEffect(() => {
+    const generation = nearGeneration.current + 1
+    nearGeneration.current = generation
+    setNearAck('pending')
+    setNearChecked(false)
+    void zcashWalletRuntimeClient.getWalletRemovalNearAck(walletId, accountId).then(status => {
+      if (nearGeneration.current !== generation) return
+      if (status === 'required') setNearChecked(false)
+      setNearAck(status)
+    })
+    return () => {
+      nearGeneration.current += 1
+    }
+  }, [accountId, walletId])
+
+  const removeDisabled =
+    !verification.canSubmit ||
+    nearAck === 'pending' ||
+    nearAck === 'unavailable' ||
+    (nearAck === 'required' && !nearChecked)
 
   return (
     <form
@@ -37,6 +69,20 @@ export function RemoveWalletContent({
           View secret phrase
         </button>
       </p>
+      {nearAck === 'required' ? (
+        <label className="flex items-start gap-2 text-left">
+          <Checkbox
+            checked={nearChecked}
+            onCheckedChange={value => setNearChecked(value === true)}
+          />
+          <span className="min-w-0 text-sm text-warning">
+            {t('recovery.removeWalletNearPhraseAck')}
+          </span>
+        </label>
+      ) : null}
+      {nearAck === 'unavailable' ? (
+        <p className="text-sm text-warning">{t('recovery.removeWalletNearCheckFailed')}</p>
+      ) : null}
       <BackupWordInputs verification={verification} />
       <div className="flex gap-3">
         <Button
@@ -51,8 +97,8 @@ export function RemoveWalletContent({
         <Button
           type="submit"
           variant="destructive"
-          disabled={!verification.canSubmit}
-          isLoading={isSubmitting}
+          disabled={removeDisabled}
+          isLoading={nearAck === 'pending' || isSubmitting}
           className="flex-1"
         >
           Remove

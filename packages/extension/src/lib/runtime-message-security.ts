@@ -1279,6 +1279,9 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   GET_WALLET_BACKUP_WORD_INDICES: {
     required: { walletId: isShortString }
   },
+  GET_WALLET_REMOVAL_NEAR_ACK: {
+    required: { walletId: isShortString, accountId: isShortString }
+  },
   CONFIRM_WALLET_BACKUP: {
     required: { walletId: isShortString, verification: isWalletBackupVerification }
   },
@@ -1603,6 +1606,7 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     SWITCH_ACCOUNT: ['extension-page'],
     REMOVE_ACCOUNT: ['extension-page'],
     GET_WALLET_BACKUP_WORD_INDICES: ['extension-page'],
+    GET_WALLET_REMOVAL_NEAR_ACK: ['extension-page'],
     CONFIRM_WALLET_BACKUP: ['extension-page'],
     RENAME_ACCOUNT: ['extension-page'],
     SET_ACCOUNT_PINNED: ['extension-page'],
