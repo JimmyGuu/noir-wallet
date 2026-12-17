@@ -27,6 +27,11 @@ import {
   createNearIdentityPinStore
 } from '../../../../src/background/near/near-identity-pin.ts'
 import {
+  NEAR_CHAIN_OPEN_RECEIPT_SESSION_KEY,
+  createNearChainOpener,
+  type NearChainOpenKeys
+} from '../../../../src/background/near/near-chain-open.ts'
+import {
   NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY,
   NEAR_ACCOUNT_CREATION_POLL_INTERVAL_MS,
   createNearAccountCreationController,
@@ -1237,6 +1242,267 @@ function createHarness(input: {
     access,
     get notifies() {
       return notifies
+    }
+  }
+}
+
+describe('NEAR chain open before a local wallet', () => {
+  const namedKeys: NearChainOpenKeys = {
+    kind: 'named',
+    accountId: 'alice.near',
+    publicKeys: [PUBLIC_KEY],
+    implicitAddress: IMPLICIT,
+    privateExecutionAddress: null
+  }
+
+  it('posts when the account is missing and does not post when the keys already have full access', async () => {
+    const missing = openHarness({
+      view: calls => (calls === 1 ? 'missing-account' : 'full-access')
+    })
+    try {
+      const created = await missing.opener.open(namedKeys)
+      assert.deepEqual(created, { status: 'created', accountId: 'alice.near' })
+      assert.equal(missing.fetchCalls.length, 1)
+      assert.deepEqual(missing.fetchCalls[0]?.body, {
+        new_account_id: 'alice.near',
+        new_public_keys: [PUBLIC_KEY]
+      })
+      assert.equal(missing.receipt(), undefined)
+      assert.deepEqual(missing.localWrites, [])
+    } finally {
+      missing.restore()
+    }
+
+    const ready = openHarness({ view: () => 'full-access' })
+    try {
+      const created = await ready.opener.open(namedKeys)
+      assert.deepEqual(created, { status: 'created', accountId: 'alice.near' })
+      assert.equal(ready.fetchCalls.length, 0)
+      assert.equal(ready.receipt(), undefined)
+      assert.deepEqual(ready.localWrites, [])
+    } finally {
+      ready.restore()
+    }
+  })
+
+  it('writes no vault, intent, or pin when opening fails', async () => {
+    const unknown = openHarness({ view: () => 'unknown' })
+    try {
+      const result = await unknown.opener.open(namedKeys)
+      assert.deepEqual(result, { status: 'unavailable' })
+      assert.equal(unknown.fetchCalls.length, 0)
+      assert.equal(unknown.receipt(), undefined)
+      assert.deepEqual(unknown.localWrites, [])
+    } finally {
+      unknown.restore()
+    }
+
+    const rejected = openHarness({
+      view: () => 'missing-account',
+      rejectSubmit: true
+    })
+    try {
+      const result = await rejected.opener.open(namedKeys)
+      assert.deepEqual(result, { status: 'rejected' })
+      assert.equal(rejected.fetchCalls.length, 0)
+      assert.equal(rejected.submitCalls, 1)
+      assert.equal(rejected.receipt(), undefined)
+      assert.deepEqual(rejected.localWrites, [])
+    } finally {
+      rejected.restore()
+    }
+  })
+
+  it('stops the poll on abort and keeps the receipt so the same name does not post twice', async () => {
+    let seen = 0
+    const controller = new AbortController()
+    const harness = openHarness({
+      view: () => {
+        seen += 1
+        return seen >= 4 ? 'full-access' : 'missing-account'
+      },
+      onSleep(posts) {
+        if (posts === 1) controller.abort()
+      }
+    })
+    try {
+      const abandoned = await harness.opener.open(namedKeys, controller.signal)
+      assert.deepEqual(abandoned, { status: 'abandoned' })
+      assert.equal(harness.fetchCalls.length, 1)
+      assert.equal(harness.sleeps.length, 1)
+      const receipt = harness.receipt()
+      assert.equal(isRecord(receipt), true)
+      if (!isRecord(receipt)) return
+      assert.equal(receipt.accountId, 'alice.near')
+      assert.deepEqual(receipt.publicKeys, [PUBLIC_KEY])
+      assert.equal('mnemonic' in receipt, false)
+      assert.deepEqual(Object.keys(receipt).sort(), [
+        'accountId',
+        'publicKeys',
+        'signerId',
+        'submittedAt',
+        'transactionHash'
+      ])
+      assert.deepEqual(harness.localWrites, [])
+
+      const created = await harness.opener.open(namedKeys)
+      assert.deepEqual(created, { status: 'created', accountId: 'alice.near' })
+      assert.equal(harness.fetchCalls.length, 1)
+      assert.equal(harness.receipt(), undefined)
+    } finally {
+      harness.restore()
+    }
+  })
+
+  it('posts again for a different account id', async () => {
+    let resume = false
+    const harness = openHarness({
+      view: (_calls, accountId) =>
+        resume && accountId === 'bob.near' ? 'full-access' : 'missing-account',
+      onSleep(accountPosts) {
+        if (accountPosts === 1) harness.abort?.()
+        if (accountPosts === 2) resume = true
+      }
+    })
+    const controller = new AbortController()
+    harness.abort = () => controller.abort()
+    try {
+      const abandoned = await harness.opener.open(namedKeys, controller.signal)
+      assert.deepEqual(abandoned, { status: 'abandoned' })
+      const created = await harness.opener.open({ ...namedKeys, accountId: 'bob.near' })
+      assert.deepEqual(created, { status: 'created', accountId: 'bob.near' })
+      assert.deepEqual(
+        harness.fetchCalls.map(call => call.body.new_account_id),
+        ['alice.near', 'bob.near']
+      )
+      assert.deepEqual(harness.localWrites, [])
+    } finally {
+      harness.restore()
+    }
+  })
+})
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function openHarness(input: {
+  readonly view: (calls: number, accountId: string) => NearAccountAccessObservation
+  readonly rejectSubmit?: boolean
+  readonly onSleep?: (posts: number) => void
+}) {
+  const localWrites: string[] = []
+  const globalChrome = globalThis as { chrome?: unknown }
+  const previousChrome = globalChrome.chrome
+  globalChrome.chrome = {
+    storage: {
+      local: {
+        async get() {
+          return {}
+        },
+        async set(values: Record<string, unknown>) {
+          localWrites.push(...Object.keys(values))
+        }
+      },
+      session: {
+        async get() {
+          throw new Error('chain open must use the injected session')
+        },
+        async set() {
+          throw new Error('chain open must use the injected session')
+        },
+        async remove() {
+          throw new Error('chain open must use the injected session')
+        }
+      }
+    }
+  }
+  const sessionData = new Map<string, unknown>()
+  const fetchCalls: { body: { new_account_id?: string; new_public_keys?: readonly string[] } }[] =
+    []
+  const sleeps: number[] = []
+  let now = 1_700_000_000_000
+  let submitCalls = 0
+  let calls = 0
+  const opener = createNearChainOpener({
+    now: () => now,
+    async sleep(ms, signal) {
+      sleeps.push(ms)
+      input.onSleep?.(fetchCalls.length)
+      now += ms
+      if (signal.aborted) return
+    },
+    chain: {
+      viewAccessKey: async accountId => {
+        calls += 1
+        return input.view(calls, accountId)
+      },
+      transactionStatus: async () => 'confirming'
+    },
+    submit: request => {
+      submitCalls += 1
+      if (input.rejectSubmit) return Promise.reject(new NearAccountCreateResponseError(400))
+      return submitNearAccountCreation({
+        ...request,
+        url: TEST_URL,
+        fetchImpl: async (url, init) => {
+          assertNotLive(String(url))
+          fetchCalls.push({
+            body: JSON.parse(String(init?.body ?? '{}')) as {
+              new_account_id?: string
+              new_public_keys?: readonly string[]
+            }
+          })
+          return successResponse({
+            code: 0,
+            data: {
+              account_id: request.accountId,
+              new_public_keys: request.publicKeys,
+              tx_hash: TRANSACTION_HASH,
+              signer_id: SIGNER_ID
+            }
+          })
+        }
+      })
+    },
+    session: {
+      async get(key) {
+        if (
+          key === NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY ||
+          key === NEAR_IDENTITY_PIN_STORAGE_KEY
+        ) {
+          throw new Error('chain open read a local wallet record')
+        }
+        return sessionData.has(key) ? structuredClone(sessionData.get(key)) : undefined
+      },
+      async set(key, value) {
+        if (
+          key === NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY ||
+          key === NEAR_IDENTITY_PIN_STORAGE_KEY
+        ) {
+          throw new Error('chain open wrote a local wallet record')
+        }
+        sessionData.set(key, structuredClone(value))
+      },
+      async remove(key) {
+        sessionData.delete(key)
+      }
+    }
+  })
+  return {
+    opener,
+    fetchCalls,
+    sleeps,
+    localWrites,
+    get submitCalls() {
+      return submitCalls
+    },
+    receipt() {
+      return sessionData.get(NEAR_CHAIN_OPEN_RECEIPT_SESSION_KEY)
+    },
+    abort: undefined as (() => void) | undefined,
+    restore() {
+      globalChrome.chrome = previousChrome
     }
   }
 }
