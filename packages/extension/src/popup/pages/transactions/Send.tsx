@@ -414,7 +414,7 @@ function ZcashSendForm({
     </label>
   )
   const canSelectDestination =
-    !recipient.texRecipient &&
+    !recipient.restrictedRecipient &&
     funding.source !== 'shielded' &&
     destinationNetworks.length > 1 &&
     onSelectDestinationNetwork
@@ -542,16 +542,15 @@ function ZcashSendForm({
                   ? route.maximumError
                   : null
             },
-            memo:
-              recipient.memoAllowed && !transfer.privacy?.checked
-                ? {
-                    id: 'zcash-send-memo',
-                    ...memoField,
-                    notice: memoError
-                      ? { message: 'This recipient cannot receive a memo.', tone: 'warning' }
-                      : null
-                  }
-                : undefined,
+            memo: recipient.memoAllowed
+              ? {
+                  id: 'zcash-send-memo',
+                  ...memoField,
+                  notice: memoError
+                    ? { message: 'This recipient cannot receive a memo.', tone: 'warning' }
+                    : null
+                }
+              : undefined,
             asset: {
               symbol: 'ZEC',
               sourceLabel: <ZcashFundingLabel source={funding.source} />,

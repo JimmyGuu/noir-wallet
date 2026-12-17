@@ -53,7 +53,7 @@ import { FeeQuoteRegistry } from '../zcash/fee-quotes'
 import { supportsBonsaiDiscovery } from '../zcash/bonsai'
 import { estimateNativeTransferMaximum, quoteNativeTransferMaximum } from '../zcash/nu8-payment'
 import {
-  bonsaiTransferOutputAddress,
+  assertZcashTransferFunding,
   requireTransferFundingSource,
   zcashTransferOutputAddress
 } from '../zcash/address'
@@ -1073,9 +1073,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
         }
         if (!isZcashAccountIndex(accountIndex)) throw new Error('Invalid Zcash account index')
         if (!isZcashAccountIndex(receiverIndex)) throw new Error('Invalid Bonsai receiver index')
-        if (typeof to !== 'string' || !to || /\s/u.test(to)) {
-          throw new Error('Invalid Bonsai recipient')
-        }
+        assertZcashTransferFunding(to, 'bonsai')
         const valueZats =
           amountZats === undefined
             ? undefined
@@ -1088,7 +1086,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           const quote = await wallet.bonsai_estimate_transfer(
             accountId,
             receiverIndex,
-            bonsaiTransferOutputAddress(to, getWalletEntry(walletId).network),
+            to,
             valueZats,
             DEFAULT_EXPIRY_DELTA_BLOCKS
           )
@@ -1839,18 +1837,18 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
             ) {
               throw new Error('Invalid Bonsai payment review')
             }
+            assertZcashTransferFunding(to, requestedFundingSource)
             const accountId = await resolveRequestedAccountId(walletId, w, undefined, accountIndex)
             const seed = resolveWalletMnemonic(walletId, seedPhrase)
             const source = await w.bonsai_receive_address(accountId, seed, '', nu8.receiverIndex)
             if (source !== nu8.sourceAddress) throw new ZcashFeeQuoteExpiredError()
             const amountZats = parsePositiveZats(amount, 'Invalid approved Bonsai amount')
             const value = nu8.max ? undefined : amountZats
-            const outputAddress = bonsaiTransferOutputAddress(to, getWalletEntry(walletId).network)
             try {
               const quote = await w.bonsai_estimate_transfer(
                 accountId,
                 nu8.receiverIndex,
-                outputAddress,
+                to,
                 value,
                 DEFAULT_EXPIRY_DELTA_BLOCKS
               )
@@ -1870,7 +1868,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
                   seed,
                   '',
                   nu8.receiverIndex,
-                  outputAddress,
+                  to,
                   nu8.quoteId,
                   value,
                   DEFAULT_EXPIRY_DELTA_BLOCKS

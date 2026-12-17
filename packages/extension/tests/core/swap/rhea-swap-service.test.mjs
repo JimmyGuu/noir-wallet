@@ -50,6 +50,7 @@ const destinationAsset = Object.freeze({
   isNative: true
 })
 const zcashDeposit = 't1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs'
+const tex = 'tex16dn6q2he97g552dq5e8ll8p6cnecatcnh8jxqp'
 const quantumSafe = 'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
 const shielded = 'u1nvgt6yr35mhc9wdf4wckvl38476vqy96dx3cwkfdwy4jet9300l5v8l2yg27ql7w9qwm0lf8kncnj9nus4mgete06j3cu3mhrqvstg6swvdya6xgzwhh6a9xxdhxkavvvmztqeuaurjtqfk3dzetuzgnu0zjvmdpe8ehvj53sy6yhzxj'
 const quoteRequest = Object.freeze({
@@ -371,21 +372,21 @@ test('Quantum-Safe RHEA funding uses the selected receiver for refunds and the e
     tokenIn: zecToken,
     tokenOut: zecToken,
     sender,
-    recipient: quantumSafe,
     confidentiality: 'basic'
   }
-  const refundRoute = { signerId: sender, refundType: 'ORIGIN_CHAIN', recipient: quantumSafe }
-  for (const purpose of ['wallet-swap', 'public-private-send']) {
+  for (const [purpose, recipient] of [['wallet-swap', quantumSafe], ['public-private-send', tex]]) {
     const quoteScope = { ...scope, purpose }
-    const checkRoute = (route = request, scopedQuote = quoteScope) =>
-      assertPrivateQuoteRoute(route, account, purpose, scopedQuote, zcashChecks)
+    const route = { ...request, recipient }
+    const refundRoute = { signerId: sender, refundType: 'ORIGIN_CHAIN', recipient }
+    const checkRoute = (candidate = route, scopedQuote = quoteScope) =>
+      assertPrivateQuoteRoute(candidate, account, purpose, scopedQuote, zcashChecks)
     expect(resolveNewRheaQuoteFundingSource('zcash', purpose, 'bonsai')).toBe('bonsai')
     expect(() => checkRoute()).not.toThrow()
-    expect(() => assertPrivateQuoteRoute(request, account, purpose, quoteScope)).toThrow(/funding source/)
-    expect(() => checkRoute({ ...request, sender: shield })).toThrow(/funding source/)
-    expect(() => checkRoute(request, { ...quoteScope, walletId: 'other' })).toThrow(/account changed/)
+    expect(() => assertPrivateQuoteRoute(route, account, purpose, quoteScope)).toThrow(/funding source/)
+    expect(() => checkRoute({ ...route, sender: shield })).toThrow(/funding source/)
+    expect(() => checkRoute(route, { ...quoteScope, walletId: 'other' })).toThrow(/account changed/)
 
-    const { quoteHandle } = await service.quote(request, undefined, quoteScope)
+    const { quoteHandle } = await service.quote(route, undefined, quoteScope)
     const { executionId } = await service.prepare(quoteHandle)
     expect(pricingRequests.splice(0)).toMatchObject([
       { ...refundRoute, dry: true },
@@ -1030,7 +1031,6 @@ test('Private Swap quote remains bound to the same Account and its managed desti
   expect(() =>
     assertPrivateQuoteRoute(publicZcash, publicZcashAccount, 'public-private-send')
   ).not.toThrow()
-  const tex = 'tex16dn6q2he97g552dq5e8ll8p6cnecatcnh8jxqp'
   for (const recipient of [`t3${'B'.repeat(33)}`, tex]) {
     expect(() =>
       assertPrivateQuoteRoute(
