@@ -3,6 +3,7 @@
 declare const __APP_VERSION__: string
 declare const __BUILD_TIME__: string
 declare const __BUILD_CHANNEL__: string
+declare const __BONSAI_TEX_PREVIEW__: boolean
 declare const __NETWORK_MODE__: string
 declare const __DEBUG_LOGS__: boolean
 declare const __TRANSPORT_PROVIDERS__:

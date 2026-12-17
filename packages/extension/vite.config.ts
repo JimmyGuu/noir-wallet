@@ -148,6 +148,12 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(version),
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     __BUILD_CHANNEL__: JSON.stringify(buildChannel),
+    __BONSAI_TEX_PREVIEW__: JSON.stringify(
+      (buildChannel === 'development' &&
+        isLocalInstall &&
+        process.env.BONSAI_TEX_PREVIEW === '1') ||
+        (buildChannel === 'beta' && process.env.GITHUB_REF === 'refs/pull/264/merge')
+    ),
     __NETWORK_MODE__: JSON.stringify(networkMode),
     __DEBUG_LOGS__: JSON.stringify(debugLogsEnabled),
     __TRANSPORT_PROVIDERS__: providers.length ? JSON.stringify(providers) : 'undefined',

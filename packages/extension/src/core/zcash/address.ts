@@ -4,6 +4,10 @@ import type { FundingSource, Network } from '../../types/wallet'
 
 export const TEX_TRANSPARENT_ONLY_MESSAGE = 'This TEX address only accepts transparent ZEC.'
 
+export function isBonsaiTexPreview(): boolean {
+  return typeof __BONSAI_TEX_PREVIEW__ !== 'undefined' && __BONSAI_TEX_PREVIEW__
+}
+
 const BASE58_RECEIVER = /^[a-km-zA-HJ-NP-Z1-9]{33}$/
 const UNIFIED_RECEIVER = /^[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/
 const TRANSPARENT_INCLUDING_UNIFIED_PREFIX = /^tu(?:test)?1/i
@@ -237,6 +241,12 @@ export function resolveZcashTransferFundingSource(
     throw new Error(TEX_TRANSPARENT_ONLY_MESSAGE)
   }
   return source
+}
+
+export function bonsaiTransferOutputAddress(address: string, network: Network): string {
+  if (getAddressFormat(address)?.scheme !== 'zcash-tex') return address
+  if (!isBonsaiTexPreview()) throw new Error(TEX_TRANSPARENT_ONLY_MESSAGE)
+  return parseZcashRecipient(address, network).outputAddress
 }
 
 export function zcashTransferOutputAddress(

@@ -52,7 +52,11 @@ import { withFetchBatchTimeout } from '@/lib/fetch'
 import { FeeQuoteRegistry } from '../zcash/fee-quotes'
 import { supportsBonsaiDiscovery } from '../zcash/bonsai'
 import { estimateNativeTransferMaximum, quoteNativeTransferMaximum } from '../zcash/nu8-payment'
-import { requireTransferFundingSource, zcashTransferOutputAddress } from '../zcash/address'
+import {
+  bonsaiTransferOutputAddress,
+  requireTransferFundingSource,
+  zcashTransferOutputAddress
+} from '../zcash/address'
 import { resolveOneClickExpiryDeltaBlocks } from '../zcash/transaction-expiry'
 import { SIGNING_ACCOUNT_INDEX, WALLET_CONFIG, ZEC_DECIMALS } from '../../config/wallet'
 import { runWithCommitmentTreeRecovery } from './commitment-tree-recovery'
@@ -1084,7 +1088,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           const quote = await wallet.bonsai_estimate_transfer(
             accountId,
             receiverIndex,
-            to,
+            bonsaiTransferOutputAddress(to, getWalletEntry(walletId).network),
             valueZats,
             DEFAULT_EXPIRY_DELTA_BLOCKS
           )
@@ -1841,11 +1845,12 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
             if (source !== nu8.sourceAddress) throw new ZcashFeeQuoteExpiredError()
             const amountZats = parsePositiveZats(amount, 'Invalid approved Bonsai amount')
             const value = nu8.max ? undefined : amountZats
+            const outputAddress = bonsaiTransferOutputAddress(to, getWalletEntry(walletId).network)
             try {
               const quote = await w.bonsai_estimate_transfer(
                 accountId,
                 nu8.receiverIndex,
-                to,
+                outputAddress,
                 value,
                 DEFAULT_EXPIRY_DELTA_BLOCKS
               )
@@ -1865,7 +1870,7 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
                   seed,
                   '',
                   nu8.receiverIndex,
-                  to,
+                  outputAddress,
                   nu8.quoteId,
                   value,
                   DEFAULT_EXPIRY_DELTA_BLOCKS

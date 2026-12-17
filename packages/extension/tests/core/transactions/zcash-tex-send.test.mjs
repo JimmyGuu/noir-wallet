@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bech32, bech32m } from '@scure/base'
 import {
+  bonsaiTransferOutputAddress,
   hasTransparentIncludingUnifiedEncoding,
   parseZcashRecipient,
   resolveZcashTransferFundingSource,
@@ -118,6 +119,20 @@ test('TEX permits only transparent funding and maps to the matching P2PKH output
     zcashTransferOutputAddress(transparentMainnet, 'mainnet', 'shielded'),
     transparentMainnet
   )
+})
+
+test('Bonsai TEX preview uses the reviewed P2PKH destination only on the matching network', () => {
+  assert.throws(() => bonsaiTransferOutputAddress(mainnet, 'mainnet'), /transparent/)
+  assert.equal(bonsaiTransferOutputAddress(bonsaiMainnet, 'mainnet'), bonsaiMainnet)
+  globalThis.__BONSAI_TEX_PREVIEW__ = true
+  try {
+    assert.equal(bonsaiTransferOutputAddress(mainnet.toUpperCase(), 'mainnet'), transparentMainnet)
+    assert.throws(() => bonsaiTransferOutputAddress(testnet, 'mainnet'))
+    assert.throws(() => bonsaiTransferOutputAddress(`${mainnet.slice(0, -1)}q`, 'mainnet'))
+    assert.throws(() => zcashTransferOutputAddress(mainnet, 'mainnet', 'shielded'), /transparent/)
+  } finally {
+    delete globalThis.__BONSAI_TEX_PREVIEW__
+  }
 })
 
 test('omitted funding defaults to transparent only for a TEX recipient', () => {

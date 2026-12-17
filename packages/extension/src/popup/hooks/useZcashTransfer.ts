@@ -57,6 +57,7 @@ import { useSwapPreferences } from '@/store/swap-store'
 import { selectDepositFee, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
 import {
   hasTransparentIncludingUnifiedEncoding,
+  isBonsaiTexPreview,
   isFundingSource,
   normalizeZcashTransparentRecipient,
   TEX_TRANSPARENT_ONLY_MESSAGE
@@ -459,12 +460,13 @@ export function useZcashTransfer({
       : (selfMove?.toAddress ?? '')
     : externalAddress
   const paymentRecipient = extendedRecipient ? toAddress.trim() : effectiveToAddress
+  const previewBonsaiTex = texRecipient && isBonsai && !sendPrivately && isBonsaiTexPreview()
   const recipientFundingError =
     isNu8 && !canQuoteNu8
       ? 'This account cannot send to or from a Quantum-Safe address.'
       : !isSelfMove && !sendPrivately && fromAddress && fromAddress === paymentRecipient
         ? 'Choose a different recipient.'
-        : texRecipient && fundingSource !== 'transparent'
+        : texRecipient && fundingSource !== 'transparent' && !previewBonsaiTex
           ? TEX_TRANSPARENT_ONLY_MESSAGE
           : undefined
   const recipientFormatError = isSelfMove || extendedRecipient ? null : recipientInput.formatError
@@ -758,7 +760,9 @@ export function useZcashTransfer({
           balance,
           feeReady ? feeAdjustedAvailable : shieldableBalance
         )
-      : texRecipient && (effectiveAmountError === 'insufficient' || effectiveAmountError === 'fee')
+      : texRecipient &&
+          !previewBonsaiTex &&
+          (effectiveAmountError === 'insufficient' || effectiveAmountError === 'fee')
         ? formatInsufficientBalance('transparent ZEC')
         : getFundingAmountErrorCopy(effectiveAmountError)) ??
     (estimateInsufficient ? feeErrorMessage : undefined)
@@ -1345,6 +1349,7 @@ export function useZcashTransfer({
       setRecipient,
       formatError: recipientFormatError,
       fundingError: recipientFundingError,
+      previewBonsaiTex,
       transparentOnly: texRecipient,
       memoAllowed: !isNu8,
       zns,

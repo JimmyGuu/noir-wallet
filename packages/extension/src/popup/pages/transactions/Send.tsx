@@ -505,7 +505,13 @@ function ZcashSendForm({
                           : undefined,
                       retrying: recipient.zns.loading
                     }
-                  : null,
+                  : recipient.previewBonsaiTex
+                    ? {
+                        message:
+                          'Experimental: the recipient may not credit this Quantum-Safe deposit.',
+                        tone: 'warning'
+                      }
+                    : null,
               feedback: (
                 <>
                   {recipient.znsInput && recipient.zns.loading && (
