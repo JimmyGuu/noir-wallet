@@ -310,6 +310,7 @@ test('NEAR Shield deposit preparation requires a 64-hex deposit address', async 
   expect(prepared[0].signerId).toBe(nearAccount)
   expect(prepared[0].chainId).toBe('near:mainnet')
   expect(prepared[0].wrapShortfall).toBe(true)
+  expect(prepared[0].wrappedBalanceRaw).toBe('0')
   expect(Object.hasOwn(prepared[0], 'memo')).toBe(false)
   await expect(
     adapter.prepareDeposit({ ...base, chainId: 'near:testnet', recipient: nearAccount })
@@ -323,6 +324,7 @@ test('NEAR Shield deposit preparation requires a 64-hex deposit address', async 
   expect(prepared).toHaveLength(2)
   expect(prepared[1].amountRaw).toBe('1')
   expect(prepared[1].wrapShortfall).toBe(false)
+  expect(prepared[1].wrappedBalanceRaw).toBeUndefined()
 })
 
 test('NEAR Shield USDT deposit transfers the token contract instead of wrap.near', async () => {
@@ -877,8 +879,16 @@ test('NEAR Incognito cluster preview accepts wNEAR and rejects a wNEAR shield de
         operation: 'deposit',
         destinationDomain: 'shield'
       })
-    ).rejects.toThrow('Confidential funding request is invalid')
+    ).rejects.toThrow('Confidential preview route is invalid')
     expect(state.quotes).toEqual([])
+    await expect(
+      coordinator.preview({
+        ...route,
+        operation: 'withdraw',
+        sourceDomain: 'shield',
+        destinationDomain: 'public'
+      })
+    ).rejects.toThrow('Confidential funding request is invalid')
 
     const preview = await coordinator.preview(route)
     expect(preview).toEqual({

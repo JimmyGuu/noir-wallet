@@ -242,7 +242,7 @@ export function SwapCatalogTokenPicker({
         token.blockchain === 'zec' && zcashFundingSource ? (
           <ZcashFundingBadge source={zcashFundingSource} />
         ) : undefined,
-      icon: <TokenIcon token={token} size={32} />,
+      icon: <TokenIcon token={token} size={32} nativeReceipt={formatListSymbol !== undefined} />,
       subtitle: chainName,
       ariaLabel:
         symbol +

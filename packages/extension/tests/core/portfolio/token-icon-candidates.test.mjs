@@ -141,37 +141,66 @@ test('uses trusted built-in native assets only for a branded fallback', () => {
 })
 
 test('prefers the bundled native NEAR icon over provider artwork', () => {
-  const providerIcon =
+  const whiteNear =
     'https://ref-new-1.s3.amazonaws.com/token/7ed44e2efd01104e008d40a3a2269240.jpg'
+  const greenProvider =
+    'https://ref-new-1.s3.amazonaws.com/token/30c6d25381569047197b438656d22c7b.jpg'
   const bundledNear =
     'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
-  const token = {
+  const wrappedToken = {
     blockchain: 'near',
     contractAddress: 'wrap.near',
-    icon: providerIcon
+    icon: whiteNear,
+    isNative: false
+  }
+  const nativeToken = {
+    blockchain: 'near',
+    contractAddress: null,
+    icon: whiteNear,
+    isNative: true
   }
 
   expect(
     getTokenIconCandidates({
       assetId: 'near:mainnet/slip44:397',
-      icon: providerIcon,
-      token
+      icon: whiteNear,
+      token: nativeToken
     })[0]
   ).toBe(bundledNear)
   expect(
     getTokenIconCandidates({
       assetId: 'nep141:wrap.near',
-      icon: 'https://ref-new-1.s3.amazonaws.com/token/30c6d25381569047197b438656d22c7b.jpg',
-      token
+      icon: greenProvider,
+      token: { ...wrappedToken, icon: greenProvider }
+    })[0]
+  ).toBe(whiteNear)
+  expect(
+    getTokenIconCandidates({
+      assetId: 'nep141:wrap.near',
+      icon: whiteNear,
+      token: wrappedToken
+    }).filter(icon => icon === whiteNear)
+  ).toEqual([whiteNear])
+  expect(
+    getTokenIconCandidates({
+      assetId: 'near:mainnet/nep141:wrap.near',
+      icon: bundledNear
+    })[0]
+  ).toBe(whiteNear)
+  expect(
+    getTokenIconCandidates({
+      assetId: 'nep141:wrap.near',
+      icon: whiteNear
     })[0]
   ).toBe(bundledNear)
   expect(
     getTokenIconCandidates({
-      assetId: 'near:mainnet/nep141:wrap.near',
-      icon: providerIcon,
-      token
+      assetId: 'nep141:wrap.near',
+      icon: whiteNear,
+      token: wrappedToken,
+      nativeReceipt: true
     })[0]
-  ).toBe(providerIcon)
+  ).toBe(bundledNear)
 })
 
 test('uses a cached CoinGecko metadata icon without deriving another image URL', () => {

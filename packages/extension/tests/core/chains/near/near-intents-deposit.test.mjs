@@ -987,5 +987,113 @@ test('previews the NEAR cluster network fee without an access key', async () => 
     rpc: rpc(registeredRecipient)
   })
   expect(registeredFee).toBe(expectedSimpleFee(1))
+
+  const heldWrapped = (5n * oneNear).toString()
+  const shieldAmount = oneNear.toString()
+  const heldState = () => ({
+    calls: [],
+    balance: (20n * oneNear).toString(),
+    wrapped: heldWrapped,
+    registered: new Map([
+      [signerId, true],
+      [depositAddress, true]
+    ])
+  })
+  const shortfall = await prepareNearIntentsDeposit({
+    chainId,
+    accountIndex: 4,
+    signerId,
+    publicKey,
+    depositAddress,
+    amountRaw: shieldAmount,
+    rpc: rpc(heldState())
+  })
+  expect(shortfall.transaction.actions.some(action => action.methodName === 'near_deposit')).toBe(
+    false
+  )
+  const nativeShield = await prepareNearIntentsDeposit({
+    chainId,
+    accountIndex: 4,
+    signerId,
+    publicKey,
+    depositAddress,
+    amountRaw: shieldAmount,
+    wrappedBalanceRaw: '0',
+    rpc: rpc(heldState())
+  })
+  expect(
+    nativeShield.transaction.actions.find(action => action.methodName === 'near_deposit')
+      ?.depositYocto
+  ).toBe(shieldAmount)
+  const nativeFee = await estimateNearConfidentialDepositNetworkFee({
+    chainId,
+    assetId: NEAR_MAINNET_NATIVE_ASSET_ID,
+    signerId,
+    depositAddress,
+    amountRaw: shieldAmount,
+    rpc: rpc(heldState())
+  })
+  expect(nativeFee).toBe(nativeShield.expectedFeeYocto)
+  expect(nativeFee).not.toBe(shortfall.expectedFeeYocto)
+  const wrappedShield = await prepareNearIntentsDeposit({
+    chainId,
+    accountIndex: 4,
+    signerId,
+    publicKey,
+    depositAddress,
+    amountRaw: shieldAmount,
+    wrapShortfall: false,
+    rpc: rpc(heldState())
+  })
+  expect(wrappedShield.transaction.actions.map(action => action.methodName)).toEqual(['ft_transfer'])
+  const wrappedFee = await estimateNearConfidentialDepositNetworkFee({
+    chainId,
+    assetId: `${chainId}/nep141:wrap.near`,
+    signerId,
+    depositAddress,
+    amountRaw: shieldAmount,
+    rpc: rpc(heldState())
+  })
+  expect(wrappedFee).toBe(wrappedShield.expectedFeeYocto)
+  await expect(
+    prepareNearIntentsDeposit({
+      chainId,
+      accountIndex: 4,
+      signerId,
+      publicKey,
+      depositAddress,
+      amountRaw: (6n * oneNear).toString(),
+      wrapShortfall: false,
+      rpc: rpc(heldState())
+    })
+  ).rejects.toThrow('wNEAR balance is insufficient')
+  const scarceNative = heldState()
+  scarceNative.balance = (15n * oneNear / 10n).toString()
+  await expect(
+    prepareNearIntentsDeposit({
+      chainId,
+      accountIndex: 4,
+      signerId,
+      publicKey,
+      depositAddress,
+      amountRaw: (2n * oneNear).toString(),
+      wrappedBalanceRaw: '0',
+      rpc: rpc(scarceNative)
+    })
+  ).rejects.toMatchObject({ code: 'insufficient-funds' })
+  const scarceDefault = heldState()
+  scarceDefault.balance = (15n * oneNear / 10n).toString()
+  const toppedUp = await prepareNearIntentsDeposit({
+    chainId,
+    accountIndex: 4,
+    signerId,
+    publicKey,
+    depositAddress,
+    amountRaw: (2n * oneNear).toString(),
+    rpc: rpc(scarceDefault)
+  })
+  expect(toppedUp.transaction.actions.some(action => action.methodName === 'near_deposit')).toBe(
+    false
+  )
   expect(BigInt(registeredFee) < NEAR_FT_TRANSFER_GAS * minimumGasPrice).toBe(true)
 })

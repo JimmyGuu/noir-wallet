@@ -203,6 +203,39 @@ export function isSameSavedSwapHolding(selection: SavedSwapTokenSelection | unde
   return selection.tokenInNative === selection.tokenOutNative
 }
 
+const NEAR_WRAP_PROTOCOL_ASSET_ID = 'nep141:wrap.near'
+
+function isNearWrapSavedAsset(assetId: string | null | undefined): boolean {
+  return typeof assetId === 'string' && isSameSwapAsset(assetId, NEAR_WRAP_PROTOCOL_ASSET_ID)
+}
+
+function withoutSavedSwapDestination(selection: SavedSwapTokenSelection): SavedSwapTokenSelection {
+  return {
+    ...selection,
+    tokenOutId: null,
+    tokenOutSymbol: undefined,
+    tokenOutNative: undefined
+  }
+}
+
+/** Private swap has one confidential NEAR balance, so NEAR and wNEAR cannot both stay selected. */
+export function presentSharedSwapPair(
+  selection: SavedSwapTokenSelection,
+  shieldSwapSelected: boolean
+): SavedSwapTokenSelection {
+  if (!shieldSwapSelected && isSameSavedSwapHolding(selection)) {
+    return withoutSavedSwapDestination(selection)
+  }
+  if (
+    shieldSwapSelected &&
+    isNearWrapSavedAsset(selection.tokenInId) &&
+    isNearWrapSavedAsset(selection.tokenOutId)
+  ) {
+    return withoutSavedSwapDestination(selection)
+  }
+  return selection
+}
+
 export function matchesSavedSwapHolding(
   token: SwapToken | null | undefined,
   assetId: string | null | undefined,

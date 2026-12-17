@@ -68,32 +68,61 @@ export function isNearWrapSwapSource(
   return native
 }
 
+function isNearWrapCatalogRow(token: RheaSwapToken): boolean {
+  return (
+    token.rheaChainId === 'near' &&
+    token.tokenListChainId === NEAR_TOKEN_LIST_CHAIN_ID &&
+    token.assetId === WRAP_PROTOCOL_ASSET_ID &&
+    token.decimals === 24 &&
+    (token.rheaAddress === WRAP_NEAR ||
+      token.rheaAddress === WRAP_PROTOCOL_ASSET_ID ||
+      token.contractAddress === WRAP_NEAR)
+  )
+}
+
+function isPresentedNativeNear(token: RheaSwapToken): boolean {
+  return token.symbol === 'NEAR' && token.name === 'NEAR' && token.contractAddress == null
+}
+
 /**
- * From-quote view of wrap.near. It shares wNEAR's chain address, so callers must
+ * From-quote view of wrap.near. It shares wNEAR's protocol asset, so callers must
  * apply it after catalog parsing and must not write the result back to the cache.
+ * An API row with isNative set still has to be renamed; the flag alone is not the
+ * native holding.
  */
 export function withNearNativeCatalogToken(
   tokens: readonly RheaSwapToken[]
 ): readonly RheaSwapToken[] {
-  if (tokens.some(token => token.rheaChainId === 'near' && token.isNative)) return tokens
-  const index = tokens.findIndex(
-    token =>
-      token.rheaChainId === 'near' &&
-      token.tokenListChainId === NEAR_TOKEN_LIST_CHAIN_ID &&
-      token.assetId === WRAP_PROTOCOL_ASSET_ID &&
-      token.rheaAddress === WRAP_NEAR &&
-      token.decimals === 24 &&
-      token.isNative === false
+  let changed = false
+  const normalized = tokens.map(token => {
+    if (!token.isNative || !isNearWrapCatalogRow(token) || isPresentedNativeNear(token)) {
+      return token
+    }
+    changed = true
+    return Object.freeze({
+      ...token,
+      isNative: true,
+      contractAddress: null,
+      symbol: 'NEAR',
+      name: 'NEAR'
+    })
+  })
+  if (normalized.some(token => token.isNative && isNearWrapCatalogRow(token))) {
+    return changed ? normalized : tokens
+  }
+  const index = normalized.findIndex(
+    token => isNearWrapCatalogRow(token) && token.rheaAddress === WRAP_NEAR && !token.isNative
   )
-  const wrapped = index < 0 ? undefined : tokens[index]
-  if (!wrapped) return tokens
+  const wrapped = index < 0 ? undefined : normalized[index]
+  if (!wrapped) return normalized
   const native = Object.freeze({
     ...wrapped,
     isNative: true,
     contractAddress: null,
-    symbol: 'NEAR'
+    symbol: 'NEAR',
+    name: 'NEAR'
   })
-  return [...tokens.slice(0, index), native, ...tokens.slice(index)]
+  return [...normalized.slice(0, index), native, ...normalized.slice(index)]
 }
 
 function isFunctionArgs(

@@ -206,6 +206,7 @@ interface SwapAssetCardProps {
   amountErrorId?: string
   balanceHelp?: boolean
   pendingBalance?: string
+  nativeReceipt?: boolean
 }
 
 interface SwapDestinationPanelProps extends Omit<SwapAssetCardProps, 'direction' | 'isReadOnly'> {
@@ -288,7 +289,8 @@ export function SwapAssetCard({
   isAmountLoading = false,
   amountErrorId,
   balanceHelp = false,
-  pendingBalance
+  pendingBalance,
+  nativeReceipt = false
 }: SwapAssetCardProps) {
   const hasAccountDetails = Boolean(accountAddress || accountFallbackLabel || accountBadge)
   const amountField = useRef<HTMLInputElement>(null)
@@ -412,6 +414,7 @@ export function SwapAssetCard({
               assetId={fallbackAssetId}
               symbol={symbol}
               blockchain={tokenBadgeBlockchain ?? blockchain}
+              nativeReceipt={nativeReceipt}
               size={30}
             />
           </span>
@@ -717,6 +720,7 @@ export function SwapInputView({
             fallbackAssetId={tokenOutAssetId}
             fallbackSymbol={tokenOutSymbol}
             displaySymbol={outputSymbol(tokenOut, tokenOutSymbol) || undefined}
+            nativeReceipt={!catalogSymbols}
             zcashFundingSource={
               isZecDestination && !destinationIsConfidential ? addressType : undefined
             }

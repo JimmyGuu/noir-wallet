@@ -96,6 +96,11 @@ export interface PrepareNearIntentsDepositInput {
   readonly memo?: string
   /** Omitted means wrap the shortfall. False spends only existing wNEAR. */
   readonly wrapShortfall?: boolean
+  /**
+   * When set, the plan uses this wNEAR balance instead of the chain balance.
+   * Shield native NEAR passes 0 so near_deposit covers the full amount.
+   */
+  readonly wrappedBalanceRaw?: string
   readonly rpc: Pick<
     NearReadRpc,
     | 'assertExpectedChain'
@@ -265,7 +270,11 @@ export async function prepareNearIntentsDeposit(
   ) {
     throw new Error('wNEAR balance does not match the signer')
   }
-  const wrapped = parseUnsigned(wrappedBalance.amountRaw, MAXIMUM_U128, 'wNEAR balance')
+  const reportedWrapped = parseUnsigned(wrappedBalance.amountRaw, MAXIMUM_U128, 'wNEAR balance')
+  const wrapped =
+    input.wrappedBalanceRaw === undefined
+      ? reportedWrapped
+      : parseUnsigned(input.wrappedBalanceRaw, MAXIMUM_U128, 'wNEAR balance')
   const plan = buildNearIntentsDepositActions({
     signerId,
     depositAddress,
@@ -665,11 +674,12 @@ export async function estimateNearConfidentialDepositNetworkFee(input: {
     ) {
       throw new Error('wNEAR balance does not match the signer')
     }
+    const reportedWrapped = parseUnsigned(wrappedBalance.amountRaw, MAXIMUM_U128, 'wNEAR balance')
     const plan = buildNearIntentsDepositActions({
       signerId,
       depositAddress,
       amountYocto: amount,
-      wrappedBalanceYocto: parseUnsigned(wrappedBalance.amountRaw, MAXIMUM_U128, 'wNEAR balance'),
+      wrappedBalanceYocto: asset.wrapShortfall ? 0n : reportedWrapped,
       signerRegistered,
       recipientRegistered,
       wrapShortfall: asset.wrapShortfall

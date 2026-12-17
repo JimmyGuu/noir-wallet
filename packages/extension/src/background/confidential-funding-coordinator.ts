@@ -997,10 +997,11 @@ function nearConfidentialProtocolAccepted(
   operation?: string
 ): boolean {
   if (protocolAssetId === NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID) {
-    // Native NEAR and wNEAR share nep141:wrap.near. wNEAR is a cluster move only.
+    // Native NEAR and wNEAR share nep141:wrap.near. wNEAR can fund a cluster move or a Shield deposit.
     return (
       nearConfidentialPortfolioAssetId(protocolAssetId) === assetId ||
-      (operation === 'cluster' && isNearWrappedProtocolAsset(assetId, protocolAssetId))
+      ((operation === 'cluster' || operation === 'deposit') &&
+        isNearWrappedProtocolAsset(assetId, protocolAssetId))
     )
   }
   return nearCatalogProtocolMapped(assetId, protocolAssetId)
@@ -1433,7 +1434,7 @@ export class ConfidentialFundingCoordinator {
         mapping => mapping.assetId === assetId && mapping.protocolAssetId === protocolAssetId
       ) ||
       nearCatalogProtocolMapped(assetId, protocolAssetId) ||
-      (operation === 'cluster' &&
+      ((operation === 'cluster' || operation === 'deposit') &&
         readEnabledChainFeatureFlags().includes(NEAR_CHAIN_FEATURE_FLAG) &&
         isNearWrappedProtocolAsset(assetId, protocolAssetId))
     )

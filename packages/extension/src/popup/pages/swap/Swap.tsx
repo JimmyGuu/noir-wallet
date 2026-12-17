@@ -255,6 +255,7 @@ import {
   getSwapDestinationTokens,
   isRheaSwapPickerToken,
   isSameSavedSwapHolding,
+  presentSharedSwapPair,
   isSameSwapAsset,
   matchesSavedSwapHolding,
   resolveSharedSwapPair,
@@ -804,14 +805,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   )
   const displaySharedPair = useMemo(() => {
     if (!useSharedSwapPair || !swapPreferencesHydrated || !swapAccountScope) return undefined
-    if (!shieldSwapSelected && isSameSavedSwapHolding(sharedSwapPair))
-      return {
-        ...sharedSwapPair,
-        tokenOutId: null,
-        tokenOutSymbol: undefined,
-        tokenOutNative: undefined
-      }
-    return sharedSwapPair
+    return presentSharedSwapPair(sharedSwapPair, shieldSwapSelected)
   }, [
     useSharedSwapPair,
     swapPreferencesHydrated,

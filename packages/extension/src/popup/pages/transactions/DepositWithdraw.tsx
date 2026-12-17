@@ -151,8 +151,10 @@ import {
   listShieldTokenPickerNetworks,
   matchesShieldReview,
   resolveShieldManagedAsset,
+  shieldTransferSearchFields,
   shieldFundingSources,
   shieldPortfolioBalances,
+  shieldCreditDisplaySymbol,
   shieldQuoteFeeRaw
 } from '@/popup/services/shield-transfer'
 import {
@@ -246,16 +248,7 @@ type TransferPickerRow =
 const transferAssetSearch: TokenPickerAdapter<TransferPickerRow> = {
   chainId: item => ('key' in item ? shieldTokenPickerAdapter.chainId(item) : item.chain.chain.id),
   searchFields: item =>
-    'key' in item
-      ? shieldTokenPickerAdapter.searchFields(item)
-      : {
-          symbol: item.asset.metadata.symbol,
-          name: item.asset.metadata.name,
-          contractAddress:
-            item.asset.asset.namespace === 'erc20' ? item.asset.asset.reference : null,
-          assetId: item.asset.asset.id,
-          searchTerms: [item.chain.chain.displayName]
-        }
+    'key' in item ? shieldTokenPickerAdapter.searchFields(item) : shieldTransferSearchFields(item)
 }
 
 function TransferBalanceOption({
@@ -2849,6 +2842,17 @@ function DepositWithdrawForm({
   }
 
   if (activeShieldReview && selected && draftScope === scopeKey) {
+    const creditSymbol =
+      to === 'shield' && managedAsset
+        ? shieldCreditDisplaySymbol({
+            to,
+            assetId: selected.asset.asset.id,
+            protocolAssetId: managedAsset.protocolAssetId,
+            sourceSymbol: selected.asset.metadata.symbol
+          })
+        : targetAsset
+          ? formatSymbol(targetAsset.asset.metadata.symbol)
+          : symbol
     const output = formatBaseUnitAmount(
       activeShieldReview.expectedOutputRaw,
       targetAsset?.asset.metadata.decimals ?? selected.asset.metadata.decimals
@@ -2871,7 +2875,7 @@ function DepositWithdrawForm({
         <QuoteFeeAmount
           sourceAmountRaw={activeShieldReview.sourceAmountRaw}
           decimals={selected.asset.metadata.decimals}
-          symbol={symbol}
+          symbol={to === 'shield' ? creditSymbol : symbol}
           bps={appFeeBps}
           fallbackAmount={routeFee}
         />
@@ -2937,21 +2941,11 @@ function DepositWithdrawForm({
             },
             {
               label: 'Estimated receive',
-              content: (
-                <AmountDisplay
-                  value={output}
-                  symbol={targetAsset ? formatSymbol(targetAsset.asset.metadata.symbol) : symbol}
-                />
-              )
+              content: <AmountDisplay value={output} symbol={creditSymbol} />
             },
             {
               label: 'Minimum receive',
-              content: (
-                <AmountDisplay
-                  value={minimum}
-                  symbol={targetAsset ? formatSymbol(targetAsset.asset.metadata.symbol) : symbol}
-                />
-              )
+              content: <AmountDisplay value={minimum} symbol={creditSymbol} />
             },
             ...(Number.isSafeInteger(activeShieldReview.quoteTimeEstimateSeconds) &&
             (activeShieldReview.quoteTimeEstimateSeconds ?? 0) > 0
@@ -3064,6 +3058,10 @@ function DepositWithdrawForm({
       }
       symbol={assetSymbol}
       icon={selected?.asset.metadata.iconUrl ?? pendingAssetHint?.iconUrl}
+      isNative={selected?.asset.asset.kind === 'native'}
+      contractAddress={
+        selected?.asset.asset.kind === 'token' ? selected.asset.asset.reference : null
+      }
       nativeChain={receiveZec || fixedZec ? 'zcash' : undefined}
       blockchain={
         receiveZec || fixedZec
@@ -3668,6 +3666,10 @@ function DepositWithdrawForm({
                   assetId={item.asset.asset.id}
                   symbol={formatSymbol(item.asset.metadata.symbol)}
                   icon={item.asset.metadata.iconUrl}
+                  isNative={item.asset.asset.kind === 'native'}
+                  contractAddress={
+                    item.asset.asset.kind === 'token' ? item.asset.asset.reference : null
+                  }
                   blockchain={resolveChainIconAlias(
                     item.chain.chain.family,
                     item.chain.chain.displayName,

@@ -17,7 +17,14 @@ import {
   resolveShieldSwapZecRouteSource,
   shieldConfidentialSwapActive
 } from '../../../src/popup/services/swap-page-model.ts'
-import { resolveNativeShieldDestination } from '../../../src/popup/services/swap-token-selection.ts'
+import {
+  rankTokenSearchFields,
+  resolveNativeShieldDestination
+} from '../../../src/popup/services/swap-token-selection.ts'
+import {
+  shieldTokenPickerAdapter,
+  shieldTokenSelectionItem
+} from '../../../src/popup/components/tokens/ShieldTokenPicker.tsx'
 import {
   canReviewQuote,
   compareQuoteTerms,
@@ -37,9 +44,11 @@ import {
   buildShieldSwapRequest,
   matchesShieldSwapReview,
   resolveShieldFormCatalogToken,
+  resolveShieldFormDisplayToken,
   shieldFormDisplaySymbol,
   sortShieldSwapPickerRows
 } from '../../../src/popup/services/shield-swap-form.ts'
+import { getTokenIconCandidates } from '../../../src/popup/services/token-icon-candidates.ts'
 import {
   getRheaSwapErrorMessage,
   getRheaSwapQuoteFailure,
@@ -1839,4 +1848,166 @@ it('shows native NEAR on the shield form when the catalog row is wNEAR', () => {
   assert.equal(shieldFormDisplaySymbol(asset), 'NEAR')
   assert.equal(resolveShieldFormCatalogToken([wrapped], asset)?.symbol, 'wNEAR')
   assert.equal(resolveShieldFormCatalogToken([wrapped, native], asset), native)
+  const nearOption = {
+    asset: {
+      asset: {
+        id: 'near:mainnet/slip44:397',
+        chainId: 'near:mainnet',
+        kind: 'native',
+        reference: '397'
+      },
+      metadata: { name: 'NEAR', symbol: 'NEAR', decimals: 24 },
+      balance: {}
+    },
+    chain: {
+      chain: {
+        id: 'near:mainnet',
+        family: 'near',
+        displayName: 'NEAR',
+        capabilities: { transaction: { status: 'available' } }
+      }
+    },
+    managed: {
+      assetId: 'near:mainnet/slip44:397',
+      chainId: 'near:mainnet',
+      protocolAssetId: 'nep141:wrap.near',
+      blockchain: 'near'
+    }
+  }
+  const rows = buildShieldDestinationPickerRows({
+    options: [nearOption],
+    prices: null,
+    balances: [{ tokenId: 'nep141:wrap.near', available: '5' }],
+    network: 'mainnet'
+  })
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].symbol, 'NEAR')
+  assert.equal(rows[0].name, 'NEAR')
+  const selected = shieldTokenSelectionItem(rows[0], false)
+  assert.equal(selected.symbol, 'NEAR')
+  assert.equal(selected.balance.props.symbol, 'NEAR')
+  assert.equal(
+    getTokenIconCandidates({
+      assetId: rows[0].assetId,
+      symbol: selected.symbol,
+      icon: rows[0].iconUrl
+    })[0],
+    'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
+  )
+  const fields = shieldTokenPickerAdapter.searchFields(rows[0])
+  assert.ok(rankTokenSearchFields(fields, 'wnear') < 99)
+  assert.ok(rankTokenSearchFields(fields, 'wrap.near') < 99)
+  assert.equal(rankTokenSearchFields({ symbol: 'NEAR', name: 'NEAR' }, 'wnear'), 99)
+})
+
+it('titles the on-chain wNEAR wallet asset wNEAR and keeps confidential NEAR searchable', () => {
+  const onChain = shieldTokenSelectionItem(
+    {
+      key: 'near:mainnet/nep141:wrap.near',
+      assetId: 'near:mainnet/nep141:wrap.near',
+      symbol: 'wNEAR',
+      name: 'Wrapped NEAR',
+      chainName: 'NEAR',
+      chainId: 'near:mainnet',
+      decimals: 24,
+      displayBalance: '0.05'
+    },
+    false
+  )
+  assert.equal(onChain.symbol, 'wNEAR')
+  assert.equal(onChain.balance.props.symbol, 'wNEAR')
+  assert.equal(onChain.balance.props.amount, '0.05')
+
+  const confidential = {
+    key: 'near:mainnet/slip44:397',
+    assetId: 'near:mainnet/slip44:397',
+    symbol: 'NEAR',
+    name: 'NEAR',
+    chainName: 'NEAR',
+    chainId: 'near:mainnet',
+    decimals: 24,
+    displayBalance: '1.2',
+    searchTerms: ['wnear', 'wrap.near']
+  }
+  const unshield = shieldTokenSelectionItem(confidential, false)
+  assert.equal(unshield.symbol, 'NEAR')
+  assert.equal(unshield.balance.props.symbol, 'NEAR')
+  const wrappedSymbolOnConfidential = shieldTokenSelectionItem(
+    { ...confidential, symbol: 'wNEAR' },
+    false
+  )
+  assert.equal(wrappedSymbolOnConfidential.symbol, 'NEAR')
+  assert.equal(wrappedSymbolOnConfidential.balance.props.symbol, 'NEAR')
+  const fields = shieldTokenPickerAdapter.searchFields(confidential)
+  assert.ok(rankTokenSearchFields(fields, 'wnear') < 99)
+})
+
+it('uses the green NEAR icon for a confidential NEAR form row', () => {
+  const whiteNear =
+    'https://ref-new-1.s3.amazonaws.com/token/7ed44e2efd01104e008d40a3a2269240.jpg'
+  const greenNear =
+    'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
+  const holding = {
+    asset: {
+      asset: {
+        id: 'near:mainnet/slip44:397',
+        chainId: 'near:mainnet',
+        kind: 'native',
+        reference: '397'
+      },
+      metadata: { symbol: 'NEAR', name: 'NEAR', iconUrl: greenNear }
+    },
+    managed: { protocolAssetId: 'nep141:wrap.near' }
+  }
+  const wrapped = {
+    assetId: 'nep141:wrap.near',
+    blockchain: 'near',
+    contractAddress: 'wrap.near',
+    isNative: false,
+    symbol: 'wNEAR',
+    icon: whiteNear
+  }
+  const native = {
+    assetId: 'nep141:wrap.near',
+    blockchain: 'near',
+    contractAddress: null,
+    isNative: true,
+    symbol: 'NEAR',
+    icon: greenNear
+  }
+  const formIcon = token =>
+    getTokenIconCandidates({
+      token: {
+        blockchain: token.blockchain,
+        contractAddress: token.contractAddress ?? null,
+        icon: token.icon,
+        isNative: token.isNative
+      },
+      assetId: token.assetId,
+      symbol: token.symbol
+    })[0]
+  const onlyWrapped = resolveShieldFormDisplayToken([wrapped], holding)
+  assert.equal(formIcon(onlyWrapped), greenNear)
+  const withNativeSibling = resolveShieldFormDisplayToken([wrapped, native], holding)
+  assert.equal(formIcon(withNativeSibling), greenNear)
+  const usdt = {
+    assetId: 'nep141:usdt.tether-token.near',
+    blockchain: 'near',
+    contractAddress: 'usdt.tether-token.near',
+    isNative: false,
+    symbol: 'USDT'
+  }
+  const usdtHolding = {
+    asset: {
+      asset: {
+        id: 'near:mainnet/nep141:usdt.tether-token.near',
+        chainId: 'near:mainnet',
+        kind: 'token',
+        reference: 'usdt.tether-token.near'
+      },
+      metadata: { symbol: 'USDT', name: 'USDT' }
+    },
+    managed: { protocolAssetId: 'nep141:usdt.tether-token.near' }
+  }
+  assert.equal(resolveShieldFormDisplayToken([usdt, wrapped], usdtHolding), usdt)
 })

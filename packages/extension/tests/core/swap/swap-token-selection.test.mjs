@@ -6,6 +6,7 @@ import {
   findSavedSwapToken,
   getSwapDestinationTokens,
   isSameSwapHolding,
+  presentSharedSwapPair,
   resolveSharedSwapPair,
   resolveSwapTokenSelection,
   selectSwapCatalogCandidates
@@ -22,6 +23,36 @@ function token(assetId, blockchain, symbol, contractAddress) {
     symbol
   }
 }
+
+test('clears a private NEAR and wNEAR pair down to one confidential side', () => {
+  const pair = {
+    tokenInId: 'nep141:wrap.near',
+    tokenOutId: 'nep141:wrap.near',
+    tokenInSymbol: 'NEAR',
+    tokenOutSymbol: 'wNEAR',
+    tokenInNative: true,
+    tokenOutNative: false
+  }
+  expect(presentSharedSwapPair(pair, true)).toMatchObject({
+    tokenInId: 'nep141:wrap.near',
+    tokenInSymbol: 'NEAR',
+    tokenOutId: null
+  })
+  expect(presentSharedSwapPair(pair, true).tokenOutSymbol).toBeUndefined()
+  expect(presentSharedSwapPair(pair, false).tokenOutId).toBe('nep141:wrap.near')
+  expect(
+    presentSharedSwapPair(
+      {
+        tokenInId: 'nep141:usdt.tether-token.near',
+        tokenOutId: 'nep141:wrap.near',
+        tokenInSymbol: 'USDC',
+        tokenOutSymbol: 'NEAR',
+        tokenOutNative: true
+      },
+      true
+    ).tokenOutId
+  ).toBe('nep141:wrap.near')
+})
 
 const NEAR = token('nep141:wrap.near', 'near', 'NEAR')
 const NEAR_USDT = token('nep141:usdt.tether-token.near', 'near', 'USDT', 'usdt.tether-token.near')

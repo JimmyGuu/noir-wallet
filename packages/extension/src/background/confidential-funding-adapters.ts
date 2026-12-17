@@ -367,6 +367,7 @@ export class NearConfidentialDepositAdapter implements ConfidentialDepositAdapte
         depositAddress: binding.depositAddress,
         amountRaw: input.amountRaw,
         wrapShortfall: binding.asset.wrapShortfall,
+        ...(binding.asset.wrapShortfall ? { wrappedBalanceRaw: '0' } : {}),
         rpc: this.rpc
       })
       if (

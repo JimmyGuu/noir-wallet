@@ -14,6 +14,8 @@ import {
   SWAP_AWAITING_BROADCAST_MESSAGE
 } from '../../../src/popup/services/rhea-swap-client.ts'
 import { RHEA_SWAP_CHAIN_CATALOG } from '../../../src/core/services/rhea-swap/index.ts'
+import { withNearNativeCatalogToken } from '../../../src/core/services/rhea-swap/rhea-swap-near-wrap.ts'
+import { rankTokenSearchFields } from '../../../src/popup/services/swap-token-selection.ts'
 import {
   createEvmWalletClient,
   EvmWalletClientError
@@ -115,6 +117,61 @@ test('shows native NEAR in the from catalog without storing a second wrap.near r
     ['wNEAR', false, 'wrap.near']
   ])
   expect(sends).toBe(2)
+})
+
+test('presents an API-native wrap row as NEAR and keeps the on-chain wNEAR row', async () => {
+  let sends = 0
+  const flagged = {
+    assetId: 'nep141:wrap.near',
+    blockchain: 'near',
+    contractAddress: null,
+    decimals: 24,
+    icon: null,
+    price: 5,
+    priceUpdatedAt: '2026-09-02T00:00:00.000Z',
+    symbol: 'wNEAR',
+    rheaChainId: 'near',
+    tokenListChainId: 900001,
+    rheaAddress: 'nep141:wrap.near',
+    isNative: true,
+    sources: ['nearintents']
+  }
+  const wrapped = {
+    ...flagged,
+    contractAddress: 'wrap.near',
+    price: 4,
+    symbol: 'wNEAR',
+    rheaAddress: 'wrap.near',
+    isNative: false
+  }
+  const stored = [Object.freeze({ ...flagged }), Object.freeze({ ...wrapped })]
+  const presented = withNearNativeCatalogToken(stored)
+  expect(stored[0].symbol).toBe('wNEAR')
+  expect(stored[0].name).toBeUndefined()
+  expect(presented.map(token => [token.symbol, token.name, token.isNative, token.contractAddress])).toEqual([
+    ['NEAR', 'NEAR', true, null],
+    ['wNEAR', undefined, false, 'wrap.near']
+  ])
+  expect(presented[1]).toBe(stored[1])
+  expect(presented[0]).not.toBe(stored[0])
+  const searchable = query => presented.map(token => rankTokenSearchFields(token, query) < 99)
+  expect(searchable('wnear')).toEqual([false, true])
+  expect(searchable('near')[0]).toBe(true)
+  expect(presented[0].searchTerms ?? []).toEqual([])
+
+  const client = createRheaSwapClient(async () => {
+    sends += 1
+    return { result: { tokens: [flagged, wrapped], failedChainIds: [] } }
+  })
+  const request = { direction: 'from', tokenListChainIds: [900001] }
+  const listed = await client.listTokens(request)
+  expect(listed.tokens.map(token => [token.symbol, token.name, token.isNative, token.contractAddress])).toEqual([
+    ['NEAR', 'NEAR', true, null],
+    ['wNEAR', undefined, false, 'wrap.near']
+  ])
+  const cached = await client.listTokens(request)
+  expect(cached.tokens.map(token => token.symbol)).toEqual(['NEAR', 'wNEAR'])
+  expect(sends).toBe(1)
 })
 
 test('shows the useful minimum from RHEA quote and swap errors', () => {

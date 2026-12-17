@@ -89,6 +89,7 @@ import {
   selectDefaultShieldWithdrawSource,
   shieldPortfolioBalances,
   shieldFundingSources,
+  nearConfidentialHoldingSearchTerms,
   shieldFundingAvailableRaw,
   type ShieldFundingAsset,
   type ShieldTokenPickerItem
@@ -101,6 +102,7 @@ import {
   matchesShieldSwapReview,
   nativeZecDestinationKey,
   resolveShieldFormCatalogToken,
+  resolveShieldFormDisplayToken,
   shieldFormDisplaySymbol,
   shieldSwapFormAmountError,
   shieldSwapFormBalance,
@@ -360,8 +362,8 @@ function ShieldSwapForm({
         ) ??
         options.find(asset => asset.asset.asset.id !== from?.asset.asset.id) ??
         null)
-  const fromToken = tokens.find(token => token.assetId === from?.managed.protocolAssetId) ?? null
-  const toToken = tokens.find(token => token.assetId === to?.managed.protocolAssetId) ?? null
+  const fromToken = resolveShieldFormDisplayToken(tokens, from)
+  const toToken = resolveShieldFormDisplayToken(tokens, to)
   const fromPriceId = fromToken
     ? resolveCatalogPriceAssetId(fromToken, network, 'confidential')
     : from?.asset.asset.id
@@ -580,7 +582,11 @@ function ShieldSwapForm({
           assetId: asset.asset.asset.id,
           symbol: asset.asset.metadata.symbol,
           contractAddress: asset.asset.asset.reference,
-          searchTerms: [asset.asset.metadata.name, asset.asset.asset.reference],
+          searchTerms: [
+            asset.asset.metadata.name,
+            asset.asset.asset.reference,
+            ...nearConfidentialHoldingSearchTerms(asset.asset.asset.id)
+          ],
           iconUrl: asset.asset.metadata.iconUrl,
           ...shieldSwapPickerChain(asset),
           availableRaw: displayBalances

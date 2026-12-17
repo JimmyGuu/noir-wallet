@@ -26,7 +26,9 @@ import {
   buildExternalShieldWithdrawRequest,
   buildShieldTransferRequest,
   createShieldSendRoutes,
+  shieldCreditDisplaySymbol,
   listNearShieldPickerAssets,
+  shieldTransferSearchFields,
   listShieldFundingAssets,
   listShieldMoveDestinations,
   listShieldSendDestinations,
@@ -47,12 +49,52 @@ import {
 } from '../../../src/popup/services/shield-swap-form.ts'
 import { initialBalanceTransferDraft } from '../../../src/popup/services/balance-transfer-draft.ts'
 import { estimateDirectTransfer } from '../../../src/popup/services/balance-transfer-estimate.ts'
-import { listPrivateTransferDestinationAssets } from '../../../src/popup/services/balance-transfer-asset-picker.ts'
+import {
+  listBalanceTransferAssetPickerRows,
+  listPrivateTransferDestinationAssets
+} from '../../../src/popup/services/balance-transfer-asset-picker.ts'
+import { rankTokenSearchFields } from '../../../src/popup/services/swap-token-selection.ts'
+import { getTokenIconCandidates } from '../../../src/popup/services/token-icon-candidates.ts'
 import {
   readShieldTransferPreference,
   selectShieldTransferAssetId,
   shieldTransferPreferenceKey
 } from '../../../src/popup/services/shield-transfer-preference.ts'
+
+test('labels a wNEAR Shield credit as NEAR and leaves other credits unchanged', () => {
+  expect(
+    shieldCreditDisplaySymbol({
+      to: 'shield',
+      assetId: 'near:mainnet/nep141:wrap.near',
+      protocolAssetId: 'nep141:wrap.near',
+      sourceSymbol: 'wNEAR'
+    })
+  ).toBe('NEAR')
+  expect(
+    shieldCreditDisplaySymbol({
+      to: 'shield',
+      assetId: 'near:mainnet/slip44:397',
+      protocolAssetId: 'nep141:wrap.near',
+      sourceSymbol: 'NEAR'
+    })
+  ).toBe('NEAR')
+  expect(
+    shieldCreditDisplaySymbol({
+      to: 'public',
+      assetId: 'near:mainnet/slip44:397',
+      protocolAssetId: 'nep141:wrap.near',
+      sourceSymbol: 'NEAR'
+    })
+  ).toBe('NEAR')
+  expect(
+    shieldCreditDisplaySymbol({
+      to: 'shield',
+      assetId: 'near:mainnet/nep141:usdt.tether-token.near',
+      protocolAssetId: 'nep141:usdt.tether-token.near',
+      sourceSymbol: 'USDT'
+    })
+  ).toBe('USDT')
+})
 
 test('keeps Incognito address family labels in lowercase chain family form', () => {
   expect(incognitoAddressFamilyLabel('near')).toBe('near')
@@ -2060,6 +2102,78 @@ test('includes funded public NEAR in the Shield picker without changing EVM sele
         from: 'public'
       })
     ).toBe(usdcAssetId)
+
+    const wrappedAsset = mainRaw => ({
+      asset: {
+        asset: {
+          id: 'near:mainnet/nep141:wrap.near',
+          chainId: 'near:mainnet',
+          namespace: 'nep141',
+          reference: 'wrap.near',
+          kind: 'token'
+        },
+        metadata: { name: 'Wrapped NEAR', symbol: 'wNEAR', decimals: 24 },
+        balance: { mainRaw, availableRaw: mainRaw, totalRaw: mainRaw }
+      },
+      chain: nearChain
+    })
+    const nativeRaw = '1000000000000000000000000'
+    const wrappedRaw = '2000000000000000000000000'
+    const shieldSources = listNearShieldPickerAssets({
+      ...pickerInput,
+      assets: [funded, wrappedAsset(wrappedRaw)]
+    })
+    expect(shieldSources.map(item => item.asset.asset.id)).toEqual([
+      nearAssetId,
+      'near:mainnet/nep141:wrap.near'
+    ])
+    const sourceRows = listBalanceTransferAssetPickerRows({
+      assets: shieldSources,
+      from: 'public',
+      network: 'mainnet',
+      prices: null,
+      portfolio: null,
+      shieldBalances: null,
+      managedAssets: [],
+      catalogTokens: tokens
+    })
+    expect(sourceRows.map(item => [item.asset.asset.id, item.sourceRaw])).toEqual([
+      [nearAssetId, nativeRaw],
+      ['near:mainnet/nep141:wrap.near', wrappedRaw]
+    ])
+    const greenNear =
+      'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
+    const whiteNear =
+      'https://ref-new-1.s3.amazonaws.com/token/7ed44e2efd01104e008d40a3a2269240.jpg'
+    expect(
+      getTokenIconCandidates({
+        assetId: nearAssetId,
+        icon: greenNear,
+        token: { contractAddress: null, isNative: true, icon: greenNear }
+      })[0]
+    ).toBe(greenNear)
+    expect(
+      getTokenIconCandidates({
+        assetId: 'near:mainnet/nep141:wrap.near',
+        icon: greenNear,
+        token: { contractAddress: 'wrap.near', isNative: false, icon: greenNear }
+      })[0]
+    ).toBe(whiteNear)
+    expect(
+      listNearShieldPickerAssets({
+        assets: [funded, wrappedAsset(wrappedRaw)],
+        managedAssets: [],
+        catalogTokens: tokens,
+        network: 'mainnet',
+        from: 'shield',
+        shieldBalances: [{ tokenId: 'nep141:wrap.near', available: '9' }]
+      }).map(item => item.asset.asset.id)
+    ).toEqual([nearAssetId])
+    const unshield = shieldTransferSearchFields(funded)
+    expect(unshield.symbol).toBe('NEAR')
+    expect(unshield.name).toBe('NEAR')
+    expect(rankTokenSearchFields(unshield, 'wnear')).toBeLessThan(99)
+    expect(rankTokenSearchFields(unshield, 'wrap.near')).toBeLessThan(99)
   } finally {
     globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
   }
@@ -2144,7 +2258,10 @@ test('builds a direct NEAR USDT Shield request and keeps wNEAR on cluster', () =
         protocolAssetId: 'nep141:usdt.tether-token.near',
         amountRaw: '10000'
       },
-      destination: { protocolAssetId: 'nep141:usdt.tether-token.near' }
+      destination: {
+        assetId: usdt.managed.assetId,
+        protocolAssetId: 'nep141:usdt.tether-token.near'
+      }
     })
     expect(
       buildShieldTransferRequest({
@@ -2168,21 +2285,75 @@ test('builds a direct NEAR USDT Shield request and keeps wNEAR on cluster', () =
         asset: near.asset,
         chain: near.chain,
         managed: near.managed
-      }).source.protocolAssetId
-    ).toBe('nep141:wrap.near')
-    for (const rejected of [wrapped, bridged]) {
-      expect(() =>
-        buildShieldTransferRequest({
-          ...request,
-          from: 'public',
-          to: 'shield',
-          method: 'directly',
-          asset: rejected.asset,
-          chain: rejected.chain,
-          managed: rejected.managed
-        })
-      ).toThrow('Shield transfer is unavailable')
-    }
+      })
+    ).toMatchObject({
+      source: {
+        assetId: 'near:mainnet/slip44:397',
+        protocolAssetId: 'nep141:wrap.near'
+      },
+      destination: {
+        assetId: 'near:mainnet/slip44:397',
+        protocolAssetId: 'nep141:wrap.near'
+      }
+    })
+    expect(
+      buildShieldTransferRequest({
+        ...request,
+        from: 'shield',
+        to: 'public',
+        method: 'directly',
+        asset: near.asset,
+        chain: near.chain,
+        managed: near.managed
+      }).destination
+    ).toMatchObject({
+      assetId: 'near:mainnet/slip44:397',
+      protocolAssetId: 'nep141:wrap.near'
+    })
+    expect(
+      buildShieldTransferRequest({
+        ...request,
+        from: 'public',
+        to: 'shield',
+        method: 'directly',
+        asset: wrapped.asset,
+        chain: wrapped.chain,
+        managed: wrapped.managed
+      })
+    ).toMatchObject({
+      operation: 'deposit',
+      source: {
+        assetId: 'near:mainnet/nep141:wrap.near',
+        protocolAssetId: 'nep141:wrap.near',
+        amountRaw: '10000'
+      },
+      destination: {
+        assetId: 'near:mainnet/slip44:397',
+        protocolAssetId: 'nep141:wrap.near'
+      }
+    })
+    expect(() =>
+      buildShieldTransferRequest({
+        ...request,
+        from: 'shield',
+        to: 'public',
+        method: 'directly',
+        asset: wrapped.asset,
+        chain: wrapped.chain,
+        managed: wrapped.managed
+      })
+    ).toThrow('Shield transfer is unavailable')
+    expect(() =>
+      buildShieldTransferRequest({
+        ...request,
+        from: 'public',
+        to: 'shield',
+        method: 'directly',
+        asset: bridged.asset,
+        chain: bridged.chain,
+        managed: bridged.managed
+      })
+    ).toThrow('Shield transfer is unavailable')
     const sendRoutes = createShieldSendRoutes([usdt, near, wrapped, bridged], 'mainnet')
     expect(sendRoutes.networks.map(chain => chain.id)).toEqual(['near:mainnet'])
     expect(sendRoutes.getDestination(usdt, 'near:mainnet')).toBe(usdt)

@@ -380,9 +380,11 @@ export function getActivitySwapPresentation(
     )
   const quotedDestination = settledAmount ?? item.snapshot?.counterAmount
   const destination =
-    item.kind === 'swap'
-      ? resolveSwapDestinationDisplayAmount(quotedDestination, assetMetadata)
-      : resolveActivityDisplayAmount(quotedDestination, assetMetadata)
+    item.snapshot?.shield?.destinationDomain === 'shield'
+      ? resolveShieldCreditDisplayAmount(quotedDestination, assetMetadata)
+      : item.kind === 'swap'
+        ? resolveSwapDestinationDisplayAmount(quotedDestination, assetMetadata)
+        : resolveActivityDisplayAmount(quotedDestination, assetMetadata)
   const originSegment = item.segments.find(
     segment => segment.role === 'origin' && segment.target.kind === 'onchain'
   )
@@ -667,6 +669,30 @@ export function getConfirmedFailedActivityAmount(
     )
   })
   return amounts.length === 1 ? resolveActivityDisplayAmount(amounts[0], assetMetadata) : undefined
+}
+
+/** A stored Shield credit of on-chain wNEAR is the confidential NEAR balance. */
+function resolveShieldCreditDisplayAmount(
+  amount: TransactionAssetAmount | undefined,
+  assetMetadata: ReadonlyMap<string, ActivityAssetMetadata>
+): ActivityDisplayAmount | undefined {
+  if (amount?.assetId !== NEAR_MAINNET_WRAPPED_ASSET_ID) {
+    return resolveActivityDisplayAmount(amount, assetMetadata)
+  }
+  const nativeId = parseAssetId(NEAR_MAINNET_NATIVE_ASSET_ID).id
+  const native = resolveActivityDisplayAmount(
+    { assetId: nativeId, amountRaw: amount.amountRaw },
+    assetMetadata
+  )
+  if (native) return native
+  const wrapped = resolveActivityDisplayAmount(amount, assetMetadata)
+  if (!wrapped) return undefined
+  return Object.freeze({
+    assetId: nativeId,
+    symbol: 'NEAR',
+    formatted: wrapped.formatted,
+    exact: wrapped.exact
+  })
 }
 
 /** A wrap.near swap credit is native NEAR. Chain wNEAR transfers keep their own asset. */

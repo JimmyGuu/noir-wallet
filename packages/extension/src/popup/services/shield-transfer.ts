@@ -7,6 +7,7 @@ import { isDeprecatedIntentsToken } from '@/core/services/intents-evm-assets'
 import { findAssetPrice, type AssetPriceReadModel } from '@/core/prices'
 import { getEvmNetworkConfigs } from '@/config/networks'
 import Big from '@/lib/big'
+import { formatSymbol } from '@/lib/format'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import {
   createAssetRegistry,
@@ -42,6 +43,8 @@ import {
   isNearBridgeFungibleContract,
   isNearWrappedProtocolAsset,
   NEAR_MAINNET_CHAIN_ID,
+  NEAR_MAINNET_NATIVE_ASSET_ID,
+  NEAR_MAINNET_WRAPPED_ASSET_ID,
   nearConfidentialPortfolioAssetId,
   nearFungibleAssetId,
   nearOperationProtocolAssetId,
@@ -543,6 +546,27 @@ export function resolveShieldManagedAsset(
   }
   if (
     nearShieldEnabled() &&
+    asset.asset.chainId === NEAR_MAINNET_CHAIN_ID &&
+    asset.metadata.decimals === 24 &&
+    isNearWrappedProtocolAsset(asset.asset.id, NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID) &&
+    decodeNearContractId(asset.asset.reference) === 'wrap.near'
+  ) {
+    const token = tokens.find(
+      item =>
+        item.assetId === NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID &&
+        item.decimals === 24 &&
+        !isDeprecatedIntentsToken(item)
+    )
+    if (!token) return null
+    return Object.freeze({
+      assetId: asset.asset.id,
+      chainId: asset.asset.chainId,
+      protocolAssetId: NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID,
+      blockchain: token.blockchain
+    })
+  }
+  if (
+    nearShieldEnabled() &&
     asset.asset.chainId === 'near:mainnet' &&
     asset.asset.kind === 'token'
   ) {
@@ -638,6 +662,9 @@ export function listNearShieldPickerAssets(input: {
       input.network
     )
     if (!managed) return false
+    if (input.from === 'shield' && item.asset.asset.id === NEAR_MAINNET_WRAPPED_ASSET_ID) {
+      return false
+    }
     if (input.from === 'shield') {
       return (
         input.shieldBalances != null &&
@@ -689,9 +716,55 @@ function isValidShieldFundingAsset(item: ShieldFundingAsset): boolean {
   )
 }
 
-// wrap.near maps to native NEAR. A wNEAR token id does not match, so it stays a cluster move.
+const NEAR_CONFIDENTIAL_SEARCH_TERMS = Object.freeze(['wnear', 'wrap.near'])
+
+/** Unshield and private swap can be found as wNEAR. The visible title stays NEAR. */
+export function nearConfidentialHoldingSearchTerms(assetId: string | undefined): readonly string[] {
+  return assetId === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID ? NEAR_CONFIDENTIAL_SEARCH_TERMS : []
+}
+
+export function shieldTransferSearchFields(item: {
+  readonly asset: PortfolioAssetView
+  readonly chain: PortfolioChainView
+}) {
+  return {
+    symbol: item.asset.metadata.symbol,
+    name: item.asset.metadata.name,
+    contractAddress: item.asset.asset.namespace === 'erc20' ? item.asset.asset.reference : null,
+    assetId: item.asset.asset.id,
+    searchTerms: [
+      item.chain.chain.displayName,
+      ...nearConfidentialHoldingSearchTerms(item.asset.asset.id)
+    ]
+  }
+}
+
+// wrap.near maps to native NEAR for Unshield. Shield deposit can also spend on-chain wNEAR.
 function isNearDirectShieldAsset(assetId: string, protocolAssetId: string): boolean {
   return nearOperationWalletAssetId(protocolAssetId) === assetId
+}
+
+function isNearShieldDepositSource(assetId: string, protocolAssetId: string): boolean {
+  return (
+    isNearDirectShieldAsset(assetId, protocolAssetId) ||
+    isNearWrappedProtocolAsset(assetId, protocolAssetId)
+  )
+}
+
+function shieldWnearCreditAssetId(assetId: string, protocolAssetId: string): string | null {
+  return isNearWrappedProtocolAsset(assetId, protocolAssetId) ? NEAR_MAINNET_NATIVE_ASSET_ID : null
+}
+
+export function shieldCreditDisplaySymbol(input: {
+  readonly to: TransferDomain
+  readonly assetId: string
+  readonly protocolAssetId: string
+  readonly sourceSymbol: string
+}): string {
+  if (input.to === 'shield' && shieldWnearCreditAssetId(input.assetId, input.protocolAssetId)) {
+    return 'NEAR'
+  }
+  return formatSymbol(input.sourceSymbol)
 }
 
 function isNearDirectShieldRoute(
@@ -1099,7 +1172,9 @@ export function buildShieldTransferRequest(
     (input.chain.chain.family !== 'evm' && input.chain.chain.family !== 'near') ||
     (input.chain.chain.family === 'near' &&
       !nearCluster &&
-      !isNearDirectShieldAsset(input.asset.asset.id, input.managed.protocolAssetId)) ||
+      !(input.to === 'shield'
+        ? isNearShieldDepositSource(input.asset.asset.id, input.managed.protocolAssetId)
+        : isNearDirectShieldAsset(input.asset.asset.id, input.managed.protocolAssetId))) ||
     input.managed.assetId !== input.asset.asset.id ||
     input.managed.chainId !== input.chain.chain.id ||
     (input.destination !== undefined &&
@@ -1120,7 +1195,11 @@ export function buildShieldTransferRequest(
   const destinationRoute = Object.freeze({
     chainId: destination.chain.chain.id,
     chainName: destination.managed.blockchain,
-    assetId: destination.managed.assetId,
+    assetId:
+      input.destination === undefined && input.to === 'shield'
+        ? (shieldWnearCreditAssetId(input.managed.assetId, input.managed.protocolAssetId) ??
+          destination.managed.assetId)
+        : destination.managed.assetId,
     protocolAssetId: destination.managed.protocolAssetId
   })
   return Object.freeze({

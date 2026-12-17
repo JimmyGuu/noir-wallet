@@ -562,7 +562,11 @@ function QuoteAssetRow({
 }) {
   return (
     <section className="flex min-w-0 items-start gap-4">
-      <TokenIcon token={token} size={42} />
+      <TokenIcon
+        token={token}
+        size={42}
+        nativeReceipt={direction === 'receive' && !catalogSymbols}
+      />
       <div className="min-w-0 flex-1">
         {loading && !amount ? (
           <div className="space-y-2 py-1" role="status" aria-label="Refreshing quote">

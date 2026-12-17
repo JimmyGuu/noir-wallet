@@ -9,6 +9,10 @@ import {
   nearDirectCatalogToken,
   nearDirectQuoteAsset
 } from '@/core/chains/near/near-incognito-move'
+import {
+  NEAR_MAINNET_NATIVE_ASSET_ID,
+  NEAR_WRAPPED_PROTOCOL_ASSET_ID
+} from '@/core/chains/near/near-portfolio-assets'
 import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import type { ConfidentialFundingReview } from '@/core/services/confidential-funding'
 import Big from '@/lib/big'
@@ -26,6 +30,7 @@ import {
   buildExternalShieldWithdrawRequest,
   getZcashTokenPickerChain,
   matchesExternalShieldWithdrawReview,
+  nearConfidentialHoldingSearchTerms,
   shieldFundingAvailableRaw,
   shieldTokenPickerBalance,
   type ShieldFundingAsset,
@@ -60,6 +65,41 @@ export function resolveShieldFormCatalogToken<T extends ShieldCatalogMatch>(
     if (matched) return matched
   }
   return tokens.find(token => token.assetId === asset.managed.protocolAssetId) ?? null
+}
+
+function isOnChainWrappedNearCatalogToken(token: {
+  readonly assetId: string
+  readonly contractAddress?: string | null
+  readonly isNative?: boolean
+}): boolean {
+  if (token.isNative === true && token.contractAddress == null) return false
+  return token.contractAddress === 'wrap.near' || token.assetId === NEAR_WRAPPED_PROTOCOL_ASSET_ID
+}
+
+export function resolveShieldFormDisplayToken<
+  T extends ShieldCatalogMatch & {
+    readonly contractAddress?: string | null
+    readonly isNative?: boolean
+    readonly icon?: string | null
+    readonly symbol?: string
+  }
+>(tokens: readonly T[], asset: ShieldFundingAsset | null | undefined): T | null {
+  const matched = resolveShieldFormCatalogToken(tokens, asset)
+  if (!matched || asset?.asset.asset.id !== NEAR_MAINNET_NATIVE_ASSET_ID) return matched
+  if (!isOnChainWrappedNearCatalogToken(matched)) return matched
+  const native = tokens.find(
+    token =>
+      token.assetId === matched.assetId && token.isNative === true && token.contractAddress == null
+  )
+  if (native) return native
+  const icon = asset.asset.metadata.iconUrl
+  return {
+    ...matched,
+    isNative: true,
+    contractAddress: null,
+    symbol: asset.asset.metadata.symbol || matched.symbol,
+    ...(icon ? { icon } : {})
+  }
 }
 
 /** Shield spends native NEAR, so a wNEAR catalog symbol still displays as NEAR. */
@@ -178,6 +218,7 @@ export function buildShieldDestinationPickerRows({
       .map(asset => {
         const { id, reference } = asset.asset.asset
         const { symbol, name, iconUrl, decimals } = asset.asset.metadata
+        const searchTerms = nearConfidentialHoldingSearchTerms(id)
         return {
           kind: 'confidential' as const,
           key: id,
@@ -185,6 +226,7 @@ export function buildShieldDestinationPickerRows({
           contractAddress: reference,
           symbol,
           name,
+          ...(searchTerms.length > 0 ? { searchTerms } : {}),
           iconUrl,
           decimals,
           ...shieldSwapPickerChain(asset),
