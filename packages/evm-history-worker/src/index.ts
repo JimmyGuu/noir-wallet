@@ -1,6 +1,6 @@
 import { getAnkrClient, type AnkrClient } from './ankr-client'
 import { getBlockscoutHistoryProvider, getEtherscanHistoryProvider } from './explorer-history'
-import { UpstreamError } from './upstream'
+import { UpstreamError, withDeadline } from './upstream'
 import {
   ANKR_HISTORY_CHAIN_IDS,
   CHAIN_ID_TO_ANKR,
@@ -26,6 +26,7 @@ interface Env {
   ANKR_API_KEYS?: string
   BLOCKSCOUT_API_KEY?: string
   ETHERSCAN_API_KEY?: string
+  ETHERSCAN_PAID_CHAINS?: string
   ALLOWED_ORIGIN: string
   ANKR_BURST_RATE_LIMITER: RateLimit
   HISTORY_RATE_LIMITER: RateLimit
@@ -366,13 +367,48 @@ function mapDetectedToken(asset: AnkrAccountAsset, publicOrigin: string) {
   }
 }
 
+function discoveryResult(
+  detected: NonNullable<ReturnType<typeof mapDetectedToken>>[],
+  partial = false
+) {
+  if (
+    new Set(detected.map(asset => `${asset.chainId}/${asset.contractAddress}`)).size !==
+    detected.length
+  ) {
+    throw new UpstreamError(502, 'Duplicate token balances')
+  }
+  return {
+    version: 1,
+    assets: detected.slice(0, MAX_DISCOVERED_TOKEN_COUNT),
+    partial: detected.length > MAX_DISCOVERED_TOKEN_COUNT || partial
+  }
+}
+
 async function handleAccountBalances(
   blockchains: readonly string[],
   address: string,
-  client: AnkrClient,
+  client: AnkrClient | undefined,
+  explorer: ReturnType<typeof getBlockscoutHistoryProvider>,
   publicOrigin: string,
   signal: AbortSignal
 ): Promise<unknown> {
+  const networks = blockchains.map(chain => ANKR_TO_CHAIN_ID[chain])
+  if (explorer && networks.every(id => explorer.chainIds.some(chain => chain === `eip155:${id}`))) {
+    try {
+      return await withDeadline(signal, 8_000, async active => {
+        const detected: NonNullable<ReturnType<typeof mapDetectedToken>>[] = []
+        for (const network of networks) {
+          active.throwIfAborted()
+          detected.push(...(await explorer.tokenList(network, address, active)))
+          if (detected.length > MAX_DISCOVERED_TOKEN_COUNT) break
+        }
+        return discoveryResult(detected)
+      })
+    } catch (error) {
+      if (!client || signal.aborted) throw error
+    }
+  }
+  if (!client) throw new UpstreamError(503, 'Balance provider unavailable')
   const result = await client.request(
     'ankr_getAccountBalance',
     {
@@ -401,19 +437,7 @@ async function handleAccountBalances(
   const detected = assets
     .map(asset => mapDetectedToken(asset, publicOrigin))
     .filter((asset): asset is NonNullable<ReturnType<typeof mapDetectedToken>> => asset !== null)
-  if (
-    new Set(detected.map(asset => `${asset.chainId}/${asset.contractAddress}`)).size !==
-    detected.length
-  ) {
-    throw new UpstreamError(502, 'Ankr returned duplicate token balances')
-  }
-  return {
-    version: 1,
-    assets: detected.slice(0, MAX_DISCOVERED_TOKEN_COUNT),
-    partial:
-      detected.length > MAX_DISCOVERED_TOKEN_COUNT ||
-      (typeof result.nextPageToken === 'string' && result.nextPageToken.length > 0)
-  }
+  return discoveryResult(detected, Boolean(result.nextPageToken))
 }
 
 export const evmHistoryWorker = {
@@ -478,7 +502,7 @@ export const evmHistoryWorker = {
       if (!isHealth && url.search) return jsonResponse({ error: 'Invalid request' }, 400, cors)
       const providers = [
         getBlockscoutHistoryProvider(env.BLOCKSCOUT_API_KEY),
-        getEtherscanHistoryProvider(env.ETHERSCAN_API_KEY),
+        getEtherscanHistoryProvider(env.ETHERSCAN_API_KEY, env.ETHERSCAN_PAID_CHAINS === 'true'),
         client && createAnkrHistoryProvider(client)
       ].filter(provider => provider !== undefined)
       if (!providers.length) return jsonResponse({ error: 'Service unavailable' }, 503, cors)
@@ -525,7 +549,8 @@ export const evmHistoryWorker = {
 
     if (url.pathname === '/balances') {
       if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, cors)
-      if (!client) return jsonResponse({ error: 'Service unavailable' }, 503, cors)
+      const explorer = getBlockscoutHistoryProvider(env.BLOCKSCOUT_API_KEY)
+      if (!client && !explorer) return jsonResponse({ error: 'Service unavailable' }, 503, cors)
       const address = url.searchParams.get('address')
       const chainIds = (url.searchParams.get('chainIds') ?? '').split(',').filter(Boolean)
       if (!isEvmAddress(address)) {
@@ -551,6 +576,7 @@ export const evmHistoryWorker = {
           blockchains,
           address.toLowerCase(),
           client,
+          explorer,
           url.origin,
           request.signal
         )

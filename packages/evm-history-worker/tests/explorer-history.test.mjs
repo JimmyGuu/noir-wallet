@@ -76,7 +76,9 @@ test.describe('Explorer history routing', () => {
       (await evmHistoryWorker.fetch(new Request('https://history.example/health'), env)).status,
       200
     )
-    const balances = new Request(`https://history.example/balances?address=${ADDRESS}&chainIds=1`)
+    const balances = new Request(
+      `https://history.example/balances?address=${ADDRESS}&chainIds=1,56`
+    )
     assert.equal((await evmHistoryWorker.fetch(balances, env)).status, 503)
     assert.equal(
       (await evmHistoryWorker.fetch(v1Request({ chainIds: ['eip155:8453'] }), env)).status,
@@ -100,7 +102,70 @@ test.describe('Explorer history routing', () => {
     assert.equal(upstream.mock.callCount(), 2)
   })
 
-  test('splits a failed batch and resumes only unfinished chains at the same page size and head', async context => {
+  test('discovers tokens without Ankr and retries the whole inventory on a damaged chain', async context => {
+    const env = { ...workerEnv(), BLOCKSCOUT_API_KEY: 'proapi_discovery' }
+    const request = () =>
+      new Request(`https://history.example/balances?address=${ADDRESS}&chainIds=1,42161`)
+    const token = {
+      type: 'ERC-20',
+      balance: '9007199254740993',
+      contractAddress: CONTRACT,
+      decimals: '6',
+      symbol: 'USD',
+      name: 'Dollar'
+    }
+    const batches = []
+    let damaged = false
+    context.mock.method(globalThis, 'fetch', async (input, init) => {
+      const url = new URL(input)
+      if (url.hostname === 'rpc.ankr.com') {
+        batches.push(JSON.parse(init.body).params.blockchain)
+        return rpcResponse({ assets: [] })
+      }
+      assert.equal(url.searchParams.get('action'), 'tokenlist')
+      assert.equal(url.searchParams.get('address'), ADDRESS)
+      if (url.searchParams.get('chain_id') === '1') {
+        return Response.json({ status: '1', message: 'OK', result: [token, { type: 'ERC-721' }] })
+      }
+      return Response.json(
+        damaged
+          ? { status: '1', message: 'OK', result: [{ ...token, chainId: '1' }] }
+          : { status: '0', message: 'No tokens found', result: [] }
+      )
+    })
+    const response = await evmHistoryWorker.fetch(request(), { ...env, ANKR_API_KEYS: undefined })
+    assert.deepEqual(await response.json(), {
+      version: 1,
+      partial: false,
+      assets: [
+        {
+          chainId: 'eip155:1',
+          contractAddress: CONTRACT,
+          balanceRawInteger: token.balance,
+          metadata: { name: 'Dollar', symbol: 'USD', decimals: 6 }
+        }
+      ]
+    })
+    damaged = true
+    assert.deepEqual(await (await evmHistoryWorker.fetch(request(), env)).json(), {
+      version: 1,
+      partial: false,
+      assets: []
+    })
+    assert.deepEqual(batches, [['eth', 'arbitrum']])
+  })
+
+  test('prefers explorers and resumes only unfinished chains at the same page size and head', async context => {
+    const pages = new Map()
+    globalThis.caches = {
+      open: async () => ({
+        put: (key, response) => pages.set(key, response),
+        match: key => pages.get(key)?.clone()
+      })
+    }
+    context.after(() => {
+      delete globalThis.caches
+    })
     const env = {
       ...workerEnv(),
       BLOCKSCOUT_API_KEY: 'proapi_split',
@@ -136,11 +201,10 @@ test.describe('Explorer history routing', () => {
     assert.ok(items.slice(1).every(item => item.chainId === 'eip155:1'))
     assert.ok(nextCursor)
     const mismatch = v1Request({ chainIds: ['eip155:1', 'eip155:10'], cursor: nextCursor })
-    assert.equal((await evmHistoryWorker.fetch(mismatch, env)).status, 400)
+    assert.equal((await evmHistoryWorker.fetch(mismatch, env)).status, 410)
     const next = await evmHistoryWorker.fetch(v1Request({ ...params, cursor: nextCursor }), env)
     assert.deepEqual(await next.json(), { version: 1, items: [] })
     assert.deepEqual(calls, [
-      ['eth', 'polygon'],
       ['api.blockscout.com', '42', '100', '1', null],
       ['api.etherscan.io', '42', '100', '1', null],
       ['api.blockscout.com', '42', '100', '2', '100']
@@ -293,7 +357,7 @@ test.describe('Explorer history routing', () => {
     }
   })
 
-  test('keeps the last valid token page before low credits and preserves Ankr batches', async context => {
+  test('batches only uncovered chains and keeps the last valid token page before low credits', async context => {
     const env = {
       ...workerEnv(),
       BLOCKSCOUT_API_KEY: 'proapi_credits',
@@ -324,12 +388,10 @@ test.describe('Explorer history routing', () => {
       )
     })
     const params = { kind: 'transfers', chainIds: ['eip155:10'] }
-    await evmHistoryWorker.fetch(
-      v1Request({ ...params, chainIds: ['eip155:1', 'eip155:42161'] }),
+    const response = await evmHistoryWorker.fetch(
+      v1Request({ ...params, chainIds: ['eip155:56', 'eip155:10', 'eip155:8453'] }),
       env
     )
-    await evmHistoryWorker.fetch(v1Request({ ...params, chainIds: ['eip155:8453'] }), env)
-    const response = await evmHistoryWorker.fetch(v1Request(params), env)
     assert.deepEqual(await response.json(), {
       version: 1,
       items: [
@@ -348,12 +410,7 @@ test.describe('Explorer history routing', () => {
       ]
     })
     await evmHistoryWorker.fetch(v1Request(params), env)
-    assert.deepEqual(calls, [
-      ['eth', 'arbitrum'],
-      ['base'],
-      ['tokentx', '10', '2000'],
-      ['optimism']
-    ])
+    assert.deepEqual(calls, [['tokentx', '10', '667'], ['bsc', 'base'], ['optimism']])
   })
 
   test('retries invalid first pages, honors Ankr cursors and cools down on throttling', async context => {
