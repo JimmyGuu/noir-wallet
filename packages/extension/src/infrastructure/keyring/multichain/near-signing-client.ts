@@ -604,11 +604,14 @@ export class NearMultichainSigningClient {
     execution?: SigningExecution,
     resume?: LedgerSigningResume<NearSigningPreparePayload>,
     purpose?: LedgerConfidentialSigningPurpose,
-    hostTabId?: number
+    hostTabId?: number,
+    hostDocumentId?: string
   ): Promise<SigningResult> {
     if (this.confirming.has(commandId)) {
       const error = new Error('NEAR signing command is already confirming')
-      if (hostTabId !== undefined) await reportLedgerInlineFailure(hostTabId, error)
+      if (hostTabId !== undefined || hostDocumentId !== undefined) {
+        await reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+      }
       throw error
     }
     this.confirming.add(commandId)
@@ -702,7 +705,8 @@ export class NearMultichainSigningClient {
           ...(confidentialPurpose !== undefined && pending.request.kind === 'near-nep413-message'
             ? { purpose: confidentialPurpose }
             : {}),
-          ...(hostTabId === undefined ? {} : { hostTabId })
+          ...(hostTabId === undefined ? {} : { hostTabId }),
+          ...(hostDocumentId === undefined ? {} : { hostDocumentId })
         })
         await validate()
         if (
@@ -757,7 +761,9 @@ export class NearMultichainSigningClient {
         parseSignedNearResult
       )
     } catch (error) {
-      if (hostTabId !== undefined && !handedOff) await reportLedgerInlineFailure(hostTabId, error)
+      if ((hostTabId !== undefined || hostDocumentId !== undefined) && !handedOff) {
+        await reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+      }
       throw error
     } finally {
       this.confirming.delete(commandId)

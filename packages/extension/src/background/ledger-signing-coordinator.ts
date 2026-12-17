@@ -15,6 +15,7 @@ import type {
   LedgerPendingSigning
 } from '@/core/keyring/protocol/ledger-signing'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
+import { sidePanelApprovalDocumentMatches } from './extension-prompt-surface'
 
 export interface LedgerSigningBinding {
   readonly scope: LedgerPendingSigning['scope']
@@ -27,6 +28,7 @@ export interface LedgerSigningBinding {
   readonly validate: () => Promise<void>
   readonly signal?: AbortSignal
   readonly hostTabId?: number
+  readonly hostDocumentId?: string
 }
 interface WaitingRequest {
   record: LedgerPendingSigning
@@ -88,7 +90,7 @@ export async function cancelLedgerSigning(
   const item = cleanup(id)
   item?.reject(new Error(reason))
   await chrome.storage.session.remove(storageKey(id)).catch(() => {})
-  if (item?.record.tabId !== undefined) {
+  if (item?.record.tabId !== undefined || item?.record.hostDocumentId !== undefined) {
     void chrome.runtime
       .sendMessage({ type: 'LEDGER_SIGNING_CANCELLED', requestId: id })
       .catch(() => {})
@@ -99,6 +101,16 @@ export async function cancelAllLedgerSigning(reason: string): Promise<void> {
   // Native EVM/Bitcoin tabs resume durable transfer records without an in-memory request.
   await chrome.runtime.sendMessage({ type: 'LEDGER_SIGNING_CANCELLED' }).catch(() => {})
 }
+
+export function ledgerInlineHost(host: {
+  readonly ledgerHostTabId?: number
+  readonly ledgerHostDocumentId?: string
+}): { readonly hostTabId?: number; readonly hostDocumentId?: string } {
+  if (host.ledgerHostTabId !== undefined) return { hostTabId: host.ledgerHostTabId }
+  if (host.ledgerHostDocumentId !== undefined) return { hostDocumentId: host.ledgerHostDocumentId }
+  return {}
+}
+
 export function requestLedgerSignature(
   request: LedgerEvmSigningRequest,
   binding: LedgerSigningBinding
@@ -120,12 +132,22 @@ export async function requestLedgerSignature(
   binding: LedgerSigningBinding
 ): Promise<LedgerDeviceSigningResponse> {
   const hostTabId = binding.hostTabId
+  const hostDocumentId = binding.hostDocumentId
   let delivered = false
   let requestId: string | undefined
   let result: Promise<LedgerDeviceSigningResponse> | undefined
   try {
     if (hostTabId !== undefined && (!Number.isSafeInteger(hostTabId) || hostTabId < 0)) {
       throw new Error('Invalid Ledger approval tab')
+    }
+    if (
+      hostDocumentId !== undefined &&
+      (hostDocumentId.length === 0 || hostDocumentId.length > 200)
+    ) {
+      throw new Error('Invalid Ledger approval surface')
+    }
+    if (hostTabId !== undefined && hostDocumentId !== undefined) {
+      throw new Error('Invalid Ledger approval surface')
     }
     if (
       !Number.isSafeInteger(binding.expiresAt) ||
@@ -194,7 +216,16 @@ export async function requestLedgerSignature(
       await chrome.storage.session.remove(storageKey(signingId)).catch(() => {})
       return result
     }
-    if (hostTabId !== undefined) {
+    if (hostDocumentId !== undefined) {
+      item.record = Object.freeze({ ...record, hostDocumentId })
+      await chrome.storage.session.set({ [storageKey(signingId)]: item.record })
+      if (!waiting.has(signingId)) return result
+      await chrome.runtime.sendMessage({
+        type: 'LEDGER_INLINE_SIGNING',
+        requestId: signingId
+      })
+      delivered = true
+    } else if (hostTabId !== undefined) {
       item.record = Object.freeze({ ...record, tabId: hostTabId })
       await chrome.storage.session.set({ [storageKey(signingId)]: item.record })
       if (!waiting.has(signingId)) return result
@@ -220,25 +251,45 @@ export async function requestLedgerSignature(
         error instanceof Error ? error.message : 'Unable to open Ledger signing tab'
       )
     }
-    if (hostTabId !== undefined && !delivered) await reportLedgerInlineFailure(hostTabId, error)
+    if (hostDocumentId !== undefined && !delivered) {
+      await reportLedgerInlineFailure(undefined, error, hostDocumentId)
+    } else if (hostTabId !== undefined && !delivered) {
+      await reportLedgerInlineFailure(hostTabId, error)
+    }
     if (!result) throw error
   }
   if (!result) throw new Error('Unable to open Ledger signing tab')
   return result
 }
 
+function ledgerCallerMatches(
+  record: LedgerPendingSigning,
+  tabId: number | undefined,
+  sender?: chrome.runtime.MessageSender
+): boolean {
+  if (record.tabId !== undefined && tabId !== undefined && record.tabId === tabId) return true
+  return (
+    record.hostDocumentId !== undefined &&
+    sender !== undefined &&
+    sidePanelApprovalDocumentMatches(sender, record.hostDocumentId)
+  )
+}
+
 export async function openLedgerSigningTab(
   requestId: unknown,
-  approvalTabId: number | undefined
+  approvalTabId: number | undefined,
+  sender?: chrome.runtime.MessageSender
 ): Promise<void> {
   if (typeof requestId !== 'string') throw new Error('Invalid Ledger request')
   const item = waiting.get(requestId)
   if (!item) throw new Error('Ledger signing was interrupted. Review this action again.')
-  if (
-    approvalTabId === undefined ||
-    item.record.tabId === undefined ||
-    item.record.tabId !== approvalTabId
-  ) {
+  const matchesTab =
+    approvalTabId !== undefined &&
+    item.record.tabId !== undefined &&
+    item.record.tabId === approvalTabId
+  const matchesPanel =
+    item.record.tabId === undefined && ledgerCallerMatches(item.record, undefined, sender)
+  if (!matchesTab && !matchesPanel) {
     throw new Error('Ledger signing tab does not match request')
   }
   if (item.submitting) throw new Error('Ledger signing is already being submitted')
@@ -258,7 +309,8 @@ export async function openLedgerSigningTab(
 
 export async function getLedgerSigningRequest(
   requestId: unknown,
-  tabId: number | undefined
+  tabId: number | undefined,
+  sender?: chrome.runtime.MessageSender
 ): Promise<LedgerPendingSigning> {
   if (typeof requestId !== 'string') throw new Error('Invalid Ledger request')
   const item = waiting.get(requestId)
@@ -266,7 +318,7 @@ export async function getLedgerSigningRequest(
     await chrome.storage.session.remove(storageKey(requestId))
     throw new Error('Ledger signing was interrupted. Review this action again.')
   }
-  if (tabId === undefined || item.record.tabId === undefined || item.record.tabId !== tabId)
+  if (!ledgerCallerMatches(item.record, tabId, sender))
     throw new Error('Ledger signing tab does not match request')
   if (item.submitting) throw new Error('Ledger signing is already being submitted')
   await validate(item)
@@ -278,9 +330,10 @@ export async function getLedgerSigningRequest(
 export async function submitLedgerSigningResponse(
   requestId: unknown,
   response: unknown,
-  tabId: number | undefined
+  tabId: number | undefined,
+  sender?: chrome.runtime.MessageSender
 ): Promise<void> {
-  const record = await getLedgerSigningRequest(requestId, tabId)
+  const record = await getLedgerSigningRequest(requestId, tabId, sender)
   const item = waiting.get(record.requestId)
   if (
     !item ||

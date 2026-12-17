@@ -217,7 +217,8 @@ export function mapTransactionGraphToActivityItem(
                       : segment.evidence
                 }),
             ...(segment.failure === undefined ? {} : { failureCode: segment.failure.code }),
-            ...(segment.reconfirming === true ? { reconfirming: true as const } : {})
+            ...(segment.reconfirming === true ? { reconfirming: true as const } : {}),
+            updatedAt: segment.updatedAt
           })
         )
     ),
@@ -468,7 +469,7 @@ function parseActivitySegment(value: unknown): ActivityItem['segments'][number] 
     !hasExactKeys(
       value,
       ['id', 'role', 'target', 'status'],
-      ['evidence', 'failureCode', 'reconfirming']
+      ['evidence', 'failureCode', 'reconfirming', 'updatedAt']
     ) ||
     typeof value.role !== 'string' ||
     !TRANSACTION_SEGMENT_ROLES.includes(value.role as TransactionSegmentRole) ||
@@ -504,7 +505,10 @@ function parseActivitySegment(value: unknown): ActivityItem['segments'][number] 
     status,
     ...(evidence === undefined ? {} : { evidence }),
     ...(failureCode === undefined ? {} : { failureCode }),
-    ...(value.reconfirming === true ? { reconfirming: true as const } : {})
+    ...(value.reconfirming === true ? { reconfirming: true as const } : {}),
+    ...(value.updatedAt === undefined
+      ? {}
+      : { updatedAt: parseNonNegativeInteger(value.updatedAt, 'Activity segment updatedAt') })
   })
 }
 

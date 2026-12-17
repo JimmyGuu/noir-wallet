@@ -6,6 +6,18 @@ const NEAR_TOKEN_LIST_CHAIN_ID = 900001
 const WRAP_GAS = '50000000000000'
 const FT_TRANSFER_DEPOSIT = '1'
 const STORAGE_DEPOSIT_YOCTO = 1_250_000_000_000_000_000_000n
+/**
+ * NEAR buys attached gas up front at min_gas_purchase_price (0.001 NEAR / TGas)
+ * and refunds what the call does not burn. Caps for simple methods keep the
+ * required hold low; transfer calls must leave gas for receiver callbacks.
+ */
+const ATTACHED_GAS_CAP: Readonly<Record<string, bigint>> = Object.freeze({
+  storage_deposit: 50_000_000_000_000n,
+  near_deposit: 50_000_000_000_000n,
+  ft_transfer: 30_000_000_000_000n,
+  ft_transfer_call: 300_000_000_000_000n
+})
+const DEFAULT_ATTACHED_GAS_CAP = 150_000_000_000_000n
 type NearAction =
   | Readonly<{ type: 'transfer'; deposit: string }>
   | Readonly<{
@@ -218,7 +230,7 @@ export function nearDirectNativeHoldYocto(
 ): bigint {
   if (input.storageReserveYocto < 0n) throw new Error('RHEA Swap NEAR storage reserve is invalid')
   const amount = unsigned(input.amountIn, 'source amount')
-  const batch = prependRheaSwapNearWrap({
+  const batch = prepareRheaSwapNativeNearBatch({
     transactions: input.transactions,
     amountIn: input.amountIn,
     wrappedBalanceRaw: '0',
@@ -271,7 +283,7 @@ export function prependRheaSwapNearWrap(
     }
   }
   if (existingDeposit !== null) {
-    if (existingDeposit >= required) return input.transactions
+    if (existingDeposit === required) return input.transactions
     const [wrapTransaction, ...rest] = input.transactions
     const [wrapAction, ...extraActions] = wrapTransaction?.actions ?? []
     if (
@@ -314,4 +326,84 @@ export function prependRheaSwapNearWrap(
     }),
     ...input.transactions
   ])
+}
+
+function hasSwapCall(transactions: readonly NearWrapTransaction[]): boolean {
+  return transactions.some(transaction =>
+    transaction.actions.some(
+      action =>
+        action.type === 'functionCall' &&
+        action.methodName !== 'near_deposit' &&
+        action.methodName !== 'storage_deposit'
+    )
+  )
+}
+
+/**
+ * Drop native funding that duplicates the wrap. NEP-141 transfers attach one
+ * yoctoNEAR; the token amount stays in the arguments. A second Transfer of the
+ * swap amount is not part of the swap.
+ */
+function stripProviderNativeFunding(
+  transactions: readonly NearWrapTransaction[]
+): readonly NearWrapTransaction[] {
+  const dropNativeFunding = hasSwapCall(transactions)
+  const next = transactions.flatMap((transaction): readonly NearWrapTransaction[] => {
+    const actions = transaction.actions.flatMap((action): readonly NearAction[] => {
+      if (action.type === 'transfer') return dropNativeFunding ? [] : [action]
+      if (
+        action.type === 'functionCall' &&
+        (action.methodName === 'ft_transfer' || action.methodName === 'ft_transfer_call') &&
+        action.deposit !== FT_TRANSFER_DEPOSIT
+      ) {
+        return [Object.freeze({ ...action, deposit: FT_TRANSFER_DEPOSIT })]
+      }
+      return [action]
+    })
+    if (actions.length === 0) return []
+    return [Object.freeze({ ...transaction, actions: Object.freeze(actions) })]
+  })
+  return Object.freeze(next)
+}
+
+function capAttachedGas(
+  transactions: readonly NearWrapTransaction[]
+): readonly NearWrapTransaction[] {
+  return Object.freeze(
+    transactions.map(transaction =>
+      Object.freeze({
+        ...transaction,
+        actions: Object.freeze(
+          transaction.actions.map(action => {
+            if (action.type !== 'functionCall') return action
+            const cap = ATTACHED_GAS_CAP[action.methodName] ?? DEFAULT_ATTACHED_GAS_CAP
+            if (BigInt(action.gas) <= cap) return action
+            return Object.freeze({ ...action, gas: cap.toString() })
+          })
+        )
+      })
+    )
+  )
+}
+
+/**
+ * Native NEAR batch that will be signed. Quotes sometimes copy the swap amount
+ * onto ft_transfer deposits and attach 300 TGas. Keep the transfer-call gas:
+ * the receiver may need it for downstream calls and callbacks, even when the
+ * initial token transfer burns very little. The chain refunds unused gas.
+ */
+export function prepareRheaSwapNativeNearBatch(
+  input: Readonly<{
+    transactions: readonly NearWrapTransaction[]
+    amountIn: string
+    wrappedBalanceRaw: string
+    registered: boolean
+  }>
+): readonly NearWrapTransaction[] {
+  return capAttachedGas(
+    prependRheaSwapNearWrap({
+      ...input,
+      transactions: stripProviderNativeFunding(input.transactions)
+    })
+  )
 }

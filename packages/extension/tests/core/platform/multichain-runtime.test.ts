@@ -490,13 +490,15 @@ function expectedVaultPassword(password: string): string {
 test.describe('Multichain Worker runtime boundaries', () => {
   test('accepts only the WASM hex vault representation', () => {
     expect(parseRawEncryptedVault(VAULT)).toEqual(VAULT)
-    expect(
-      parseRawEncryptedVault({
-        ...VAULT,
-        kdfParams: { memoryKib: 64 * 1024, iterations: 3, parallelism: 1 }
-      }).kdfParams
-    ).toEqual({ memoryKib: 64 * 1024, iterations: 3, parallelism: 1 })
-    expect(() => parseRawEncryptedVault({ ...VAULT, salt: 'EREREREREREREREREREREREQ==' })).toThrow()
+    // The pinned engine writes 64 MiB / 3 passes; earlier vaults keep 19 MiB / 2 passes.
+    const strongerVault = {
+      ...VAULT,
+      kdfParams: { memoryKib: 64 * 1024, iterations: 3, parallelism: 1 }
+    }
+    expect(parseRawEncryptedVault(strongerVault)).toEqual(strongerVault)
+    expect(() =>
+      parseRawEncryptedVault({ ...VAULT, salt: 'EREREREREREREREREREREREREQ==' })
+    ).toThrow()
     expect(() => parseRawEncryptedVault({ ...VAULT, nonce: 'AA'.repeat(24) })).toThrow()
     for (const kdfParams of [
       { memoryKib: 19 * 1024, iterations: 3, parallelism: 1 },

@@ -19,7 +19,9 @@ export function getActivityBalanceDomains(item: ActivityItem): readonly Activity
   if (shield) {
     const source = shield.sourceDomain
     const destination = shield.destinationDomain
-    if (destination && destination !== source) return [source, destination]
+    // A deposit is visible on the account that funded it and in Shield.
+    // A withdrawal stays on Shield. The destination list uses the observed credit.
+    if (destination === 'shield' && destination !== source) return [source, destination]
     return [source]
   }
   if (item.assetDomains?.length) return item.assetDomains

@@ -209,6 +209,11 @@ test.describe('Unified transaction lifecycle', () => {
       assetEffects: effects
     })
     expect(evidence.assetEffects).toEqual(effects)
+    expect(parseTransactionSegmentEvidence({
+      transactionHash: 'near-hash',
+      progressLabel: 'Wrap NEAR'
+    }).progressLabel).toBe('Wrap NEAR')
+    expect(() => parseTransactionSegmentEvidence({ progressLabel: 'x'.repeat(81) })).toThrow()
     expect(() => parseTransactionSegmentEvidence({ assetEffects: effects })).toThrow(/hash/)
     expect(() =>
       parseTransactionSegmentEvidence({

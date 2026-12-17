@@ -69,7 +69,7 @@ import {
   type DAppSessionAccountSelection
 } from './dapp-session-accounts'
 import { toHex, type Hex } from 'viem'
-import { requestLedgerSignature } from './ledger-signing-coordinator'
+import { ledgerInlineHost, requestLedgerSignature } from './ledger-signing-coordinator'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import {
   digestLedgerPayload,
@@ -100,6 +100,7 @@ export interface EvmDAppApprovalPort {
     readonly selectedIds?: readonly string[]
     readonly transferPrivacyRevision?: number
     readonly ledgerHostTabId?: number
+    readonly ledgerHostDocumentId?: string
   }>
   readonly broadcastProviderEvent: (
     origin: string,
@@ -1163,6 +1164,7 @@ export class BackgroundEvmDAppHandler {
     }
     let submitted = false
     let ledgerHostTabId: number | undefined
+    let ledgerHostDocumentId: string | undefined
     let ledgerSigningStarted = false
     let approvalActive = true
     let sendPrivately = false
@@ -1437,6 +1439,7 @@ export class BackgroundEvmDAppHandler {
         throw new Eip1193ProviderError(4001, 'User rejected the transaction request.')
       }
       ledgerHostTabId = decision.ledgerHostTabId
+      ledgerHostDocumentId = decision.ledgerHostDocumentId
       if (privateTransferInput && decision.transferPrivacyRevision !== transferPrivacyRevision) {
         throw new Eip1193ProviderError(-32000, 'The transfer review changed. Review it again.')
       }
@@ -1507,7 +1510,7 @@ export class BackgroundEvmDAppHandler {
           expiresAt: external.expiresAt,
           origin,
           summary: prepared.review.summary,
-          ...(ledgerHostTabId === undefined ? {} : { hostTabId: ledgerHostTabId }),
+          ...ledgerInlineHost({ ledgerHostTabId, ledgerHostDocumentId }),
           ...(displayTokenMetadata.length > 0 ? { displayTokenMetadata } : {}),
           validate: async () => {
             await this.requireUnchangedExecutionIdentity(origin, active)
@@ -1551,8 +1554,11 @@ export class BackgroundEvmDAppHandler {
       await this.options.onTransactionSubmitted?.().catch(() => {})
       return transactionHash.toLowerCase()
     } catch (error) {
-      if (ledgerHostTabId !== undefined && !ledgerSigningStarted) {
-        await reportLedgerInlineFailure(ledgerHostTabId, error)
+      if (
+        (ledgerHostTabId !== undefined || ledgerHostDocumentId !== undefined) &&
+        !ledgerSigningStarted
+      ) {
+        await reportLedgerInlineFailure(ledgerHostTabId, error, ledgerHostDocumentId)
       }
       if (!(typeof error === 'object' && error !== null && Reflect.get(error, 'code') === 4001)) {
         void new IndexedDbTransactionRepository()
@@ -1804,7 +1810,7 @@ export class BackgroundEvmDAppHandler {
       expiresAt,
       origin,
       summary,
-      ...(decision.ledgerHostTabId === undefined ? {} : { hostTabId: decision.ledgerHostTabId }),
+      ...ledgerInlineHost(decision),
       ...(displayTokenMetadata.length > 0 ? { displayTokenMetadata } : {}),
       validate: async () => {
         await this.requireUnchangedExecutionIdentity(origin, active)

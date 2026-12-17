@@ -28,6 +28,7 @@ type GraphRecord = Readonly<{
   binding: RheaSwapTransactionBinding
   graphSuffix: string
   graphCreatedAt: number
+  sourceLabels?: readonly string[]
 }>
 
 export function rheaNearOriginSegmentId(suffix: string, index: number): TransactionSegmentId {
@@ -63,6 +64,7 @@ export async function persistRheaSwapNativeGraph(
       ? createRheaSwapSignedBatchGraph({
           ...graphInput,
           sourceHashes: source.hashes,
+          sourceLabels: pending.sourceLabels,
           segmentIds: {
             ...segmentIds,
             origins: source.hashes.map((_, index) => rheaNearOriginSegmentId(graphSuffix, index))

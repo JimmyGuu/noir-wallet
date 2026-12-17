@@ -73,6 +73,7 @@ export interface BackgroundSolanaDAppHandlerOptions {
     readonly approved: boolean
     readonly requestId: string
     readonly ledgerHostTabId?: number
+    readonly ledgerHostDocumentId?: string
   }>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly signer: Pick<SolanaMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
@@ -323,7 +324,11 @@ export class BackgroundSolanaDAppHandler {
             4100,
             'The active Solana account changed. Review the transaction again.'
           )
-          await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+          await reportLedgerInlineFailure(
+            decision.ledgerHostTabId,
+            error,
+            decision.ledgerHostDocumentId
+          )
           throw error
         }
         return this.options.signer.confirm(
@@ -333,7 +338,8 @@ export class BackgroundSolanaDAppHandler {
           origin,
           undefined,
           undefined,
-          decision.ledgerHostTabId
+          decision.ledgerHostTabId,
+          decision.ledgerHostDocumentId
         )
       })
       confirmed = true

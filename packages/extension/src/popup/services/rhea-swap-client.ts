@@ -41,8 +41,11 @@ export function isInternalSwapProvider(router: string): boolean {
   return /\brhea(?:\b|_|swap|finance)/i.test(router)
 }
 
-const NEAR_SMARTX_ICON =
-  'https://ref-new-1.s3.amazonaws.com/token/bb4bb7cf14c755976c71067df68bd8b3.png'
+const SWAP_PROVIDER_ICON_OVERRIDES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'near-smartx': Object.freeze([
+    'https://ref-new-1.s3.amazonaws.com/token/bb4bb7cf14c755976c71067df68bd8b3.png'
+  ])
+})
 
 export function getRheaSwapProviderPresentation(router: string, routerName?: string) {
   const id = router.trim()
@@ -54,7 +57,7 @@ export function getRheaSwapProviderPresentation(router: string, routerName?: str
     : []
   return {
     name: slug === 'near-confidential' ? 'NEAR Confidential Intents' : routerName || id,
-    iconUrls: slug === 'near-smartx' ? [NEAR_SMARTX_ICON, ...generatedIcons] : generatedIcons
+    iconUrls: [...(SWAP_PROVIDER_ICON_OVERRIDES[slug] ?? []), ...generatedIcons]
   }
 }
 

@@ -106,6 +106,7 @@ export interface LedgerPendingSigning {
   readonly requestDigest: string
   readonly displayTokenMetadata?: readonly DisplayedErc20Metadata[]
   readonly tabId?: number
+  readonly hostDocumentId?: string
 }
 
 function bounded(value: unknown, label: string, maximum = 1_500_000): string {
@@ -247,7 +248,7 @@ export function parseLedgerPendingSigning(value: unknown, now = Date.now()): Led
       'summary',
       'requestDigest'
     ],
-    ['origin', 'purpose', 'tabId', 'displayTokenMetadata'],
+    ['origin', 'purpose', 'tabId', 'hostDocumentId', 'displayTokenMetadata'],
     'Ledger pending signing'
   )
   const requestId = bounded(item.requestId, 'Ledger request ID', 128)
@@ -315,6 +316,13 @@ export function parseLedgerPendingSigning(value: unknown, now = Date.now()): Led
   }
   const tabId =
     item.tabId === undefined ? undefined : readSafeInteger(item.tabId, 'Ledger signing tab ID')
+  const hostDocumentId =
+    item.hostDocumentId === undefined
+      ? undefined
+      : bounded(item.hostDocumentId, 'Ledger approval document', 200)
+  if (hostDocumentId !== undefined && hostDocumentId.length === 0) {
+    throw new Error('Invalid Ledger approval document')
+  }
   const evmRequest =
     parsedRequest.kind === 'transaction' ||
     parsedRequest.kind === 'personal-sign' ||
@@ -341,6 +349,7 @@ export function parseLedgerPendingSigning(value: unknown, now = Date.now()): Led
     summary: parsedSummary,
     requestDigest,
     ...(displayTokenMetadata === undefined ? {} : { displayTokenMetadata }),
-    ...(tabId === undefined ? {} : { tabId })
+    ...(tabId === undefined ? {} : { tabId }),
+    ...(hostDocumentId === undefined ? {} : { hostDocumentId })
   })
 }

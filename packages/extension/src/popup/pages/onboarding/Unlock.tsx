@@ -10,6 +10,7 @@ import {
   namedAccountRecoveryPath,
   readRecoverableNamedAccount
 } from '@/popup/pages/near/near-named-account-client'
+import { finishExtensionPrompt } from '@/popup/services/extension-prompt-surface'
 
 export function Unlock() {
   const { replace } = useNavigate()
@@ -59,7 +60,7 @@ export function Unlock() {
         console.warn('[Unlock] Failed to send message:', error)
       }
       // Close the unlock window, dApp will retry its request
-      window.close()
+      finishExtensionPrompt()
       return
     }
 

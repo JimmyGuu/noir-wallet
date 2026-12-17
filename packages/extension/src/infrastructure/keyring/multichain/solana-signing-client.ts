@@ -378,11 +378,14 @@ export class SolanaMultichainSigningClient {
     origin?: string,
     execution?: SigningExecution,
     resume?: LedgerSigningResume<SolanaTransactionSigningPreparePayload>,
-    hostTabId?: number
+    hostTabId?: number,
+    hostDocumentId?: string
   ): Promise<SigningResult> {
     if (this.confirming.has(commandId)) {
       const error = new Error('Solana signing command is already confirming')
-      if (hostTabId !== undefined) await reportLedgerInlineFailure(hostTabId, error)
+      if (hostTabId !== undefined || hostDocumentId !== undefined) {
+        await reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+      }
       throw error
     }
     this.confirming.add(commandId)
@@ -472,7 +475,8 @@ export class SolanaMultichainSigningClient {
           validate,
           ...(origin === undefined ? {} : { origin }),
           ...(signal === undefined ? {} : { signal }),
-          ...(hostTabId === undefined ? {} : { hostTabId })
+          ...(hostTabId === undefined ? {} : { hostTabId }),
+          ...(hostDocumentId === undefined ? {} : { hostDocumentId })
         })
         await validate()
         if (
@@ -547,7 +551,9 @@ export class SolanaMultichainSigningClient {
         parseSignedSolanaResult
       )
     } catch (error) {
-      if (hostTabId !== undefined && !handedOff) await reportLedgerInlineFailure(hostTabId, error)
+      if ((hostTabId !== undefined || hostDocumentId !== undefined) && !handedOff) {
+        await reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+      }
       throw error
     } finally {
       this.confirming.delete(commandId)

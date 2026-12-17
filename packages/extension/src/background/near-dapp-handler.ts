@@ -74,6 +74,7 @@ export interface BackgroundNearDAppHandlerOptions {
     readonly approved: boolean
     readonly requestId: string
     readonly ledgerHostTabId?: number
+    readonly ledgerHostDocumentId?: string
   }>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
   readonly signer: Pick<NearMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
@@ -286,7 +287,11 @@ export class BackgroundNearDAppHandler {
               4100,
               'The active NEAR account changed. Review the transaction again.'
             )
-            await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+            await reportLedgerInlineFailure(
+              decision.ledgerHostTabId,
+              error,
+              decision.ledgerHostDocumentId
+            )
             throw error
           }
           const result = await this.options.signer.confirm(
@@ -297,7 +302,8 @@ export class BackgroundNearDAppHandler {
             undefined,
             undefined,
             undefined,
-            decision.ledgerHostTabId
+            decision.ledgerHostTabId,
+            decision.ledgerHostDocumentId
           )
           confirmed = true
           if (result.kind !== 'signed-payload' || result.payload.encoding !== 'base64') {
@@ -427,7 +433,11 @@ export class BackgroundNearDAppHandler {
             4100,
             'The active NEAR account changed. Review the message again.'
           )
-          await reportLedgerInlineFailure(decision.ledgerHostTabId, error)
+          await reportLedgerInlineFailure(
+            decision.ledgerHostTabId,
+            error,
+            decision.ledgerHostDocumentId
+          )
           throw error
         }
         return this.options.signer.confirm(
@@ -438,7 +448,8 @@ export class BackgroundNearDAppHandler {
           undefined,
           undefined,
           undefined,
-          decision.ledgerHostTabId
+          decision.ledgerHostTabId,
+          decision.ledgerHostDocumentId
         )
       })
       confirmed = true

@@ -35,6 +35,8 @@ import {
 
 export const CREDENTIAL_REPOSITORY_DATABASE = Object.freeze({
   name: 'noir-wallet-credential-db',
+  // Version 2 adds nearAttachedKeySlots. Builds that already created this
+  // database at version 2 cannot be opened again at version 1.
   version: 2
 })
 

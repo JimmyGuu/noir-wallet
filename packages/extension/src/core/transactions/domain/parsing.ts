@@ -463,6 +463,7 @@ export function parseTransactionSegmentEvidence(value: unknown): TransactionSegm
       [],
       [
         'transactionHash',
+        'progressLabel',
         'assetEffects',
         'settledAmount',
         'replacementTransactionHash',
@@ -480,6 +481,9 @@ export function parseTransactionSegmentEvidence(value: unknown): TransactionSegm
     throw new Error('Transaction asset effects require a transaction hash')
   }
   return Object.freeze({
+    ...(value.progressLabel === undefined
+      ? {}
+      : { progressLabel: parseString(value.progressLabel, 'progressLabel', 80) }),
     ...(value.transactionHash === undefined
       ? {}
       : {
