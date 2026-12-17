@@ -118,6 +118,25 @@ export function nearChainOpenAbortMessage(): NearChainOpenAbortMessage {
   return { type: 'NEAR_CHAIN_OPEN_ABORT' }
 }
 
+export interface NearChainOpenAccountMessage {
+  readonly type: 'NEAR_CHAIN_OPEN_ACCOUNT'
+  readonly walletId: string
+  readonly derivationIndex: number
+  readonly kind: 'named' | 'implicit'
+  readonly nearAccountId: string
+  readonly wordCount: 12 | 24
+}
+
+export function nearChainOpenAccountMessage(input: {
+  readonly walletId: string
+  readonly derivationIndex: number
+  readonly kind: 'named' | 'implicit'
+  readonly nearAccountId: string
+  readonly wordCount: 12 | 24
+}): NearChainOpenAccountMessage {
+  return { type: 'NEAR_CHAIN_OPEN_ACCOUNT', ...input }
+}
+
 export function nearNamedMlDsaDeleteMessage(
   scope: NearNamedAccountMessageScope
 ): NearNamedMlDsaDeleteMessage {
@@ -222,6 +241,12 @@ export function requestNearChainOpenAbort(): Promise<NearAccountCreationResult> 
   return requestNearNamedAccount(nearChainOpenAbortMessage())
 }
 
+export function requestNearChainOpenAccount(
+  input: Parameters<typeof nearChainOpenAccountMessage>[0]
+): Promise<NearAccountCreationResult> {
+  return requestNearNamedAccount(nearChainOpenAccountMessage(input))
+}
+
 export function requestNearNamedMlDsaDelete(
   scope: NearNamedAccountMessageScope
 ): Promise<NearAccountCreationResult> {
@@ -236,6 +261,7 @@ export async function requestNearNamedAccount(
     | NearImplicitAccountCreateMessage
     | NearChainOpenPhraseMessage
     | NearChainOpenAbortMessage
+    | NearChainOpenAccountMessage
     | NearNamedMlDsaDeleteMessage
 ): Promise<NearAccountCreationResult> {
   const response = await chrome.runtime.sendMessage(message)

@@ -24,6 +24,7 @@ import {
   discoverNearAccountsForPublicKeys,
   type NearImportAccountDiscovery
 } from './near-import-account-page'
+import { openNearChainForExistingWallet } from './near-account-messages'
 import { deriveNearChoiceKeys, withNearImportTools } from './near-mnemonic-import'
 
 export interface NearAccountChoiceRuntime {
@@ -128,6 +129,16 @@ export async function handleNearAccountChoiceMessage(
           })
         },
         writeChainAccount: runtime.writeChainAccount,
+        async openChain(open) {
+          const opened = await openNearChainForExistingWallet({
+            walletId: open.walletId,
+            accountIndex: open.accountIndex,
+            kind: open.kind,
+            nearAccountId: open.nearAccountId,
+            wordCount
+          })
+          return opened.status === 'created'
+        },
         startOnChainAccount: runtime.startOnChainAccount,
         async setSelection(selection) {
           await setAccountNetworkSelection(

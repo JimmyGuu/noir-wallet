@@ -4,6 +4,7 @@ import {
   applyNearMnemonicImportPlan,
   clearNearImportAccountPage,
   planNearMnemonicImport,
+  planNearMnemonicImportAfterChainOpen,
   stageNearImportAccountPage,
   type NearMnemonicImportChoice,
   type NearMnemonicImportEffect,
@@ -11,8 +12,10 @@ import {
 } from '@/core/chains/near/mnemonic-import'
 import {
   NEAR_SHORT_ACCOUNT_INDEX,
+  nearCreateDuplicateForOpenedChain,
   nearMnemonicWordCount,
-  readNearDerivedPublicAccount
+  readNearDerivedPublicAccount,
+  takeNearChainOpened
 } from '@/core/chains/near/mnemonic-create'
 import type {
   NearMnemonicCreateRouteName,
@@ -42,16 +45,19 @@ export async function prepareImportedMnemonicNearAccount(input: {
 }): Promise<NearMnemonicCreateRouteName> {
   const account = readWalletAccount(input.walletId)
   const network = DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
-  const plan = planNearMnemonicImport({
-    source: account?.source ?? 'mnemonic',
-    mode: 'import',
-    network,
-    nearSelected: input.nearSelected,
-    wordCount: input.mnemonic.split(' ').length,
-    duplicate: input.duplicate,
-    accountIndex: account?.accountIndex ?? -1,
-    choice: input.choice ?? { kind: 'skip' }
-  })
+  const opened = await takeNearChainOpened()
+  const plan = planNearMnemonicImportAfterChainOpen(
+    planNearMnemonicImport({
+      source: account?.source ?? 'mnemonic',
+      mode: 'import',
+      network,
+      nearSelected: input.nearSelected,
+      wordCount: input.mnemonic.split(' ').length,
+      duplicate: nearCreateDuplicateForOpenedChain(input.duplicate, opened),
+      accountIndex: account?.accountIndex ?? -1,
+      choice: input.choice ?? { kind: 'skip' }
+    })
+  )
   if ((plan.keys.length > 0 || plan.pin !== null || plan.startImplicit) && !account) {
     throw new Error('Wallet setup produced no account')
   }

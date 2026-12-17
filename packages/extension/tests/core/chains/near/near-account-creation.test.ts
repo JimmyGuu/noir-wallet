@@ -1004,6 +1004,18 @@ describe('NEAR account creation messages and key selection', () => {
     assert.throws(() =>
       parseTrustedExtensionRuntimeMessage({ ...dropMlDsa, publicKey: PUBLIC_KEY })
     )
+    const openAccount = {
+      type: 'NEAR_CHAIN_OPEN_ACCOUNT',
+      walletId: 'wallet-1',
+      derivationIndex: 0,
+      kind: 'implicit',
+      nearAccountId: IMPLICIT,
+      wordCount: 12
+    }
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage(openAccount), openAccount)
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...openAccount, mnemonic: 'abandon abandon' })
+    )
   })
 
   it('uses a stored ML-DSA key for named creation and ed25519 for implicit creation', () => {

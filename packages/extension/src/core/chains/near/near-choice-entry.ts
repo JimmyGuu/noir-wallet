@@ -74,6 +74,12 @@ export interface NearAccountChoiceEffects {
     readonly identity: string
     readonly implicitAddress: string
   }): Promise<void>
+  openChain(input: {
+    readonly walletId: string
+    readonly accountIndex: number
+    readonly kind: 'implicit' | 'named'
+    readonly nearAccountId: string
+  }): Promise<boolean>
   startOnChainAccount(input: {
     readonly walletId: string
     readonly accountId: string
@@ -356,6 +362,15 @@ export async function executeNearAccountChoiceCommit(
 ): Promise<
   { readonly status: 'committed'; readonly accountId: string } | { readonly status: 'unavailable' }
 > {
+  if (input.plan.startOnChain !== null) {
+    const opened = await effects.openChain({
+      walletId: input.entry.walletId,
+      accountIndex: input.plan.accountIndex,
+      kind: input.plan.startOnChain,
+      nearAccountId: input.plan.identity
+    })
+    if (!opened) return { status: 'unavailable' }
+  }
   let accountId = input.plan.reuseAccountId
   if (input.plan.allocateAccount) {
     if (input.entry.kind !== 'add-account') return { status: 'unavailable' }

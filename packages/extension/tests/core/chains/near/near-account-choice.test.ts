@@ -228,7 +228,7 @@ describe('NEAR account choice', () => {
     assert.equal(wallet.session, null)
   })
 
-  it('shows the chooser for a missing testnet account and still shortcuts onboarding import', () => {
+  it('shows the chooser for a missing testnet account and still shortcuts onboarding import', async () => {
     assert.deepEqual(
       nearImportContinueIntent({
         network: 'testnet',
@@ -263,6 +263,33 @@ describe('NEAR account choice', () => {
     })
     assert.equal(explicit?.startOnChain, 'implicit')
     assert.equal(explicit?.accountIndex, 2)
+    const wallet = memoryWallet([{ id: 'account-0', derivationIndex: 0 }])
+    const before = wallet.accounts.length
+    const missing = planNearAccountChoiceCommit({
+      ...planInput({ kind: 'add-account', walletId: 'wallet-1', derivationIndex: 4 }, 4, null),
+      selection: 'implicit',
+      implicitExists: false,
+      nearAccountId: IMPLICIT,
+      ed25519FullAccess: false
+    })
+    assert.equal(missing?.startOnChain, 'implicit')
+    assert.ok(missing)
+    wallet.openResult = false
+    const blocked = await executeNearAccountChoiceCommit(
+      {
+        entry: { kind: 'add-account', walletId: 'wallet-1', derivationIndex: 4 },
+        plan: missing
+      },
+      wallet.effects
+    )
+    assert.equal(blocked.status, 'unavailable')
+    assert.equal(wallet.accounts.length, before)
+    assert.equal(wallet.created, 0)
+    assert.equal(wallet.opens, 1)
+    assert.equal(
+      wallet.accounts.some(account => account.pin !== undefined),
+      false
+    )
     const nearOnly = planNearAccountChoiceCommit({
       ...planInput(
         { kind: 'enable', walletId: 'wallet-1', accountId: 'account-1', nearOnly: true },
@@ -362,6 +389,8 @@ function memoryWallet(
   }))
   let created = 0
   let failSaves = 0
+  let opens = 0
+  let openResult = true
   let session: NearAddAccountEntry | null = null
   const birthdays: number[] = []
   let selectionBeforePin = false
@@ -408,6 +437,10 @@ function memoryWallet(
       if (!account) throw new Error('missing account')
       account.near = { identity: input.identity, implicitAddress: input.implicitAddress }
     },
+    async openChain() {
+      opens += 1
+      return openResult
+    },
     async startOnChainAccount() {
       return true
     },
@@ -433,6 +466,12 @@ function memoryWallet(
     effects,
     get created() {
       return created
+    },
+    get opens() {
+      return opens
+    },
+    set openResult(value: boolean) {
+      openResult = value
     },
     get session() {
       return session

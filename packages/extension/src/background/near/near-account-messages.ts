@@ -30,6 +30,7 @@ import { readNearCreationAccessKey } from './near-account-access-observation'
 import { createNearIdentityPinStore } from './near-identity-pin'
 import { createNearChainOpener, type NearChainOpener } from './near-chain-open'
 import { deriveNearChainOpenKeys } from './near-chain-open-keys'
+import { deriveNearChoiceKeys } from './near-mnemonic-import'
 import {
   createNearAccountCreationController,
   createNearAccountCreationIntentStore,
@@ -42,6 +43,14 @@ import {
 const NAMED_MESSAGE_KEYS = ['type', 'walletId', 'accountId', 'nearAccountId']
 const SCOPE_MESSAGE_KEYS = ['type', 'walletId', 'accountId']
 const CHAIN_OPEN_PHRASE_KEYS = ['type', 'mnemonic', 'kind', 'accountId']
+const CHAIN_OPEN_ACCOUNT_KEYS = [
+  'type',
+  'walletId',
+  'derivationIndex',
+  'kind',
+  'nearAccountId',
+  'wordCount'
+]
 
 let controllerPromise: Promise<NearAccountCreationController> | null = null
 let chainOpenerSingleton: NearChainOpener | null = null
@@ -61,7 +70,11 @@ export function handleNearNamedAccountMessage(
   if (message.type === 'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE') {
     return readNearNamedAccountAvailability(message)
   }
-  if (message.type === 'NEAR_CHAIN_OPEN_PHRASE' || message.type === 'NEAR_CHAIN_OPEN_ABORT') {
+  if (
+    message.type === 'NEAR_CHAIN_OPEN_PHRASE' ||
+    message.type === 'NEAR_CHAIN_OPEN_ABORT' ||
+    message.type === 'NEAR_CHAIN_OPEN_ACCOUNT'
+  ) {
     return handleNearChainOpenMessage(message).catch(() => ({ status: 'unavailable' as const }))
   }
   return controller()
@@ -258,6 +271,25 @@ function chainOpener(): NearChainOpener {
 async function handleNearChainOpenMessage(
   message: Readonly<Record<string, unknown>>
 ): Promise<NearAccountCreationResult> {
+  if (message.type === 'NEAR_CHAIN_OPEN_ACCOUNT') {
+    if (
+      !exactKeys(message, CHAIN_OPEN_ACCOUNT_KEYS) ||
+      typeof message.walletId !== 'string' ||
+      typeof message.derivationIndex !== 'number' ||
+      (message.kind !== 'named' && message.kind !== 'implicit') ||
+      typeof message.nearAccountId !== 'string' ||
+      (message.wordCount !== 12 && message.wordCount !== 24)
+    ) {
+      return { status: 'invalid', reason: 'named-account' }
+    }
+    return openNearChainForExistingWallet({
+      walletId: message.walletId,
+      accountIndex: message.derivationIndex,
+      kind: message.kind,
+      nearAccountId: message.nearAccountId,
+      wordCount: message.wordCount
+    })
+  }
   if (message.type === 'NEAR_CHAIN_OPEN_ABORT') {
     if (!exactKeys(message, ['type'])) return { status: 'invalid', reason: 'named-account' }
     chainOpener().abort()
@@ -281,6 +313,43 @@ async function handleNearChainOpenMessage(
       accountId: message.accountId
     })
     const opened = await chainOpener().open(keys)
+    if (opened.status === 'invalid') return { status: 'invalid', reason: 'named-account' }
+    if (opened.status === 'created') return opened
+    return { status: opened.status }
+  } catch {
+    return { status: 'unavailable' }
+  }
+}
+
+export async function openNearChainForExistingWallet(input: {
+  readonly walletId: string
+  readonly accountIndex: number
+  readonly kind: 'named' | 'implicit'
+  readonly nearAccountId: string
+  readonly wordCount: 12 | 24
+}): Promise<NearAccountCreationResult> {
+  if (!isRuntimeNetworkInitialized()) await initializeRuntimeNetwork()
+  if (DEFAULT_NETWORK !== 'mainnet') return { status: 'unsupported' }
+  try {
+    const derived = await deriveNearChoiceKeys({
+      walletId: input.walletId,
+      accountIndex: input.accountIndex,
+      wordCount: input.wordCount
+    })
+    if (input.kind === 'implicit' && input.nearAccountId !== derived.implicitAddress) {
+      return { status: 'invalid', reason: 'named-account' }
+    }
+    const publicKeys =
+      input.kind === 'named' && derived.mlDsaPublicKey !== null
+        ? [derived.publicKey, derived.mlDsaPublicKey]
+        : [derived.publicKey]
+    const opened = await chainOpener().open({
+      kind: input.kind,
+      accountId: input.kind === 'implicit' ? derived.implicitAddress : input.nearAccountId,
+      publicKeys,
+      implicitAddress: derived.implicitAddress,
+      privateExecutionAddress: null
+    })
     if (opened.status === 'invalid') return { status: 'invalid', reason: 'named-account' }
     if (opened.status === 'created') return opened
     return { status: opened.status }

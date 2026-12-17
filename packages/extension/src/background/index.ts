@@ -4037,6 +4037,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'NEAR_IMPLICIT_ACCOUNT_CREATE' ||
     message.type === 'NEAR_CHAIN_OPEN_PHRASE' ||
     message.type === 'NEAR_CHAIN_OPEN_ABORT' ||
+    message.type === 'NEAR_CHAIN_OPEN_ACCOUNT' ||
     message.type === 'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE'
   ) {
     void handleNearNamedAccountMessage(message)

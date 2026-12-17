@@ -1111,6 +1111,15 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     required: { mnemonic: isMnemonicPhrase, kind: isNearChainOpenKind, accountId: isShortString }
   },
   NEAR_CHAIN_OPEN_ABORT: { required: {} },
+  NEAR_CHAIN_OPEN_ACCOUNT: {
+    required: {
+      walletId: isShortString,
+      derivationIndex: isDerivationIndex,
+      kind: isNearChainOpenKind,
+      nearAccountId: isShortString,
+      wordCount: isMnemonicWordCount
+    }
+  },
   NEAR_NAMED_ACCOUNT_NAME_AVAILABLE: { required: { nearAccountId: isShortString } },
   NEAR_IMPORT_ACCOUNT_DISCOVER: {
     required: { walletId: isShortString, accountId: isShortString, wordCount: isMnemonicWordCount }
@@ -1583,6 +1592,7 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     NEAR_IMPLICIT_ACCOUNT_CREATE: ['extension-page'],
     NEAR_CHAIN_OPEN_PHRASE: ['extension-page'],
     NEAR_CHAIN_OPEN_ABORT: ['extension-page'],
+    NEAR_CHAIN_OPEN_ACCOUNT: ['extension-page'],
     NEAR_NAMED_ACCOUNT_NAME_AVAILABLE: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_DISCOVER: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_DISCOVER_PHRASE: ['extension-page'],

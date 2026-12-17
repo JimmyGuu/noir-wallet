@@ -17,6 +17,7 @@ import {
 } from '../../../../src/background/near/near-identity-pin.ts'
 import {
   NEAR_NAMED_ACCOUNT_PATH,
+  nearCreateDuplicateForOpenedChain,
   nearMnemonicCreatePath,
   planNearMnemonicCreate
 } from '../../../../src/core/chains/near/mnemonic-create.ts'
@@ -31,6 +32,7 @@ import {
   parseNearImportAccountPage,
   planNearImportAccountCommit,
   planNearMnemonicImport,
+  planNearMnemonicImportAfterChainOpen,
   resolveNearMnemonicImportChoice,
   shouldSyncImportedSoftwareWallet,
   type NearMnemonicImportInput,
@@ -624,6 +626,35 @@ describe('NEAR mnemonic import', () => {
         assert.deepEqual(outcome.saves, [])
       }
     }
+  })
+
+  it('keeps the implicit pin and does not start creation again after the chain account is open', () => {
+    const skipped = planNearMnemonicImport({
+      ...base,
+      wordCount: 12,
+      duplicate: true,
+      choice: { kind: 'implicit' }
+    })
+    assert.equal(skipped.pin, null)
+    assert.equal(skipped.startImplicit, false)
+    const opened = planNearMnemonicImportAfterChainOpen(
+      planNearMnemonicImport({
+        ...base,
+        wordCount: 12,
+        duplicate: nearCreateDuplicateForOpenedChain(true, true),
+        choice: { kind: 'implicit' }
+      })
+    )
+    assert.equal(opened.pin, 'implicit')
+    assert.equal(opened.startImplicit, false)
+    const testnet = planNearMnemonicImport({
+      ...base,
+      network: 'testnet',
+      wordCount: 12,
+      choice: { kind: 'implicit' }
+    })
+    assert.equal(testnet.startImplicit, false)
+    assert.equal(testnet.pin, null)
   })
 
   it('saves a later implicit account without starting creation', async () => {
