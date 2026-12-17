@@ -420,6 +420,8 @@ const isPrivateKey: RuntimeFieldValidator = value =>
   typeof value === 'string' && value.length > 0 && value.length <= PRIVATE_KEY_IMPORT_MAX_CHARACTERS
 const isNearAccessKeyScheme: RuntimeFieldValidator = value =>
   value === 'ed25519' || value === 'ml-dsa-65'
+const isNearChainOpenKind: RuntimeFieldValidator = value =>
+  value === 'named' || value === 'implicit'
 const isNearAccessKeySource: RuntimeFieldValidator = value =>
   value === 'wallet-seed' || value === 'draft'
 const isNearAccessKeyAnswers: RuntimeFieldValidator = value =>
@@ -1103,7 +1105,12 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   },
   NEAR_NAMED_ACCOUNT_STATUS: { required: { walletId: isShortString, accountId: isShortString } },
   NEAR_NAMED_ACCOUNT_ABANDON: { required: { walletId: isShortString, accountId: isShortString } },
+  NEAR_NAMED_ML_DSA_DELETE: { required: { walletId: isShortString, accountId: isShortString } },
   NEAR_IMPLICIT_ACCOUNT_CREATE: { required: { walletId: isShortString, accountId: isShortString } },
+  NEAR_CHAIN_OPEN_PHRASE: {
+    required: { mnemonic: isMnemonicPhrase, kind: isNearChainOpenKind, accountId: isShortString }
+  },
+  NEAR_CHAIN_OPEN_ABORT: { required: {} },
   NEAR_NAMED_ACCOUNT_NAME_AVAILABLE: { required: { nearAccountId: isShortString } },
   NEAR_IMPORT_ACCOUNT_DISCOVER: {
     required: { walletId: isShortString, accountId: isShortString, wordCount: isMnemonicWordCount }
@@ -1572,7 +1579,10 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     NEAR_NAMED_ACCOUNT_CREATE: ['extension-page'],
     NEAR_NAMED_ACCOUNT_STATUS: ['extension-page'],
     NEAR_NAMED_ACCOUNT_ABANDON: ['extension-page'],
+    NEAR_NAMED_ML_DSA_DELETE: ['extension-page'],
     NEAR_IMPLICIT_ACCOUNT_CREATE: ['extension-page'],
+    NEAR_CHAIN_OPEN_PHRASE: ['extension-page'],
+    NEAR_CHAIN_OPEN_ABORT: ['extension-page'],
     NEAR_NAMED_ACCOUNT_NAME_AVAILABLE: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_DISCOVER: ['extension-page'],
     NEAR_IMPORT_ACCOUNT_DISCOVER_PHRASE: ['extension-page'],

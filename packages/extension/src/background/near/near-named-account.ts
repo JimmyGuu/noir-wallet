@@ -28,7 +28,6 @@ import {
   orderNearAccessKeyPublicKeys,
   rememberNearAccessKeyOrdinals
 } from '@/core/chains/near/access-keys/labels'
-import { revertNamedMnemonicKeys } from '@/core/chains/near/mnemonic-create'
 import { pollNearAccountCreation, readNearCreationObservation } from './near-account-creation-poll'
 
 export const NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY = 'nearAccountCreationIntents.v1'
@@ -537,33 +536,6 @@ export function createNearAccountCreationController(
     abortScope(key)
     if (current?.kind === 'named') await current.promise.catch(() => undefined)
     await deps.intents.delete(scope)
-    if (!(await mainnet())) return { status: 'abandoned' }
-    try {
-      const records = await deps.keys.read({
-        walletId: scope.walletId,
-        accountId: scope.accountId,
-        chainId: 'near:mainnet'
-      })
-      await revertNamedMnemonicKeys({
-        records,
-        implicitAddress: intent?.implicitAddress ?? null,
-        deleteRecord: publicKey =>
-          deps.keys.deleteRecord(scope.walletId, scope.accountId, 'near:mainnet', publicKey),
-        setPrimary: publicKey =>
-          deps.keys.setPrimary(scope.walletId, scope.accountId, 'near:mainnet', publicKey),
-        pinImplicit: implicitAddress =>
-          deps.pins.write(
-            createNearIdentityPin({
-              walletId: scope.walletId,
-              accountId: scope.accountId,
-              address: implicitAddress,
-              implicitAddress
-            })
-          )
-      })
-    } catch {
-      return { status: 'unavailable' }
-    }
     return { status: 'abandoned' }
   }
 

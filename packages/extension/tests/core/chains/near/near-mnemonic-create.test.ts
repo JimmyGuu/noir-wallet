@@ -16,9 +16,10 @@ import {
   readNearNamedAccountScope,
   planNearMnemonicCreate,
   readNearDerivedPublicAccount,
+  deleteNearMlDsaRecords,
+  nearCreateDuplicateForOpenedChain,
+  planNearMnemonicCreateAfterChainOpen,
   recoverableNamedAccount,
-  revertNamedMnemonicKeys,
-  startImplicitAfterNamedAbandon,
   type NearMnemonicCreateEffect,
   type NearMnemonicCreateInput,
   type NearMnemonicSavedKey
@@ -224,57 +225,33 @@ describe('NEAR mnemonic account creation', () => {
     assert.throws(() => readNearDerivedPublicAccount(publicAccount("m/44'/397'/0'/0'/1'"), 0))
   })
 
-  it('reverts a named account to the local ed25519 key and implicit pin', async () => {
+  it('deletes only ML-DSA records and leaves the primary and pin untouched', async () => {
     const deleted: string[] = []
-    const primaries: string[] = []
-    const pins: string[] = []
-    await revertNamedMnemonicKeys({
+    await deleteNearMlDsaRecords({
       records: [
-        { scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY, nearAccountId: IMPLICIT },
-        { scheme: 'ed25519', publicKey: PUBLIC_KEY, nearAccountId: IMPLICIT }
+        { scheme: 'ml-dsa-65', publicKey: ML_DSA_KEY },
+        { scheme: 'ed25519', publicKey: PUBLIC_KEY }
       ],
-      implicitAddress: IMPLICIT,
       async deleteRecord(publicKey) {
         deleted.push(publicKey)
-      },
-      async setPrimary(publicKey) {
-        primaries.push(publicKey)
-      },
-      async pinImplicit(address) {
-        pins.push(address)
       }
     })
     assert.deepEqual(deleted, [ML_DSA_KEY])
-    assert.deepEqual(primaries, [PUBLIC_KEY])
-    assert.deepEqual(pins, [IMPLICIT])
   })
 
-  it('starts implicit creation once after a mainnet abandon and does not wait for it', () => {
-    let starts = 0
-    const hanging = new Promise<void>(() => undefined)
-    startImplicitAfterNamedAbandon('abandoned', 'mainnet', () => {
-      starts += 1
-      return hanging
-    })
-    startImplicitAfterNamedAbandon('abandoned', 'testnet', () => {
-      starts += 1
-      return Promise.resolve()
-    })
-    startImplicitAfterNamedAbandon('unavailable', 'mainnet', () => {
-      starts += 1
-      return Promise.resolve()
-    })
-    assert.equal(starts, 1)
-    startImplicitAfterNamedAbandon(
-      'abandoned',
-      'mainnet',
-      () => {
-        starts += 1
-        return Promise.resolve()
-      },
-      1
+  it('keeps the implicit pin when a chain-opened account is already the current wallet', () => {
+    const skipped = planNearMnemonicCreate({ ...base, kind: 'implicit', duplicate: true })
+    assert.equal(skipped.pinImplicit, false)
+    assert.equal(skipped.startImplicit, false)
+    const opened = planNearMnemonicCreateAfterChainOpen(
+      planNearMnemonicCreate({
+        ...base,
+        kind: 'implicit',
+        duplicate: nearCreateDuplicateForOpenedChain(true, true)
+      })
     )
-    assert.equal(starts, 1)
+    assert.equal(opened.pinImplicit, true)
+    assert.equal(opened.startImplicit, false)
   })
 
   it('keeps popup named-account messages free of keys and secrets', () => {
@@ -397,21 +374,29 @@ describe('NEAR mnemonic account creation', () => {
     assert.equal(readNearNamedAccountScope(''), null)
   })
 
-  it('abandons a named account by deleting ML-DSA and pinning the implicit address', async () => {
+  it('abandons a named account by deleting the intent without changing keys or the pin', async () => {
     const deleted: string[] = []
     const primaries: string[] = []
     const pins: string[] = []
-    const controller = controllerWith(deleted, primaries, pins, null)
+    const intentDeletes: string[] = []
+    const controller = controllerWith(deleted, primaries, pins, null, intentDeletes)
     const abandoned = await controller.abandon({ walletId: 'wallet', accountId: 'account' })
     assert.equal(abandoned.status, 'abandoned')
-    assert.deepEqual(deleted, [ML_DSA_KEY])
-    assert.deepEqual(primaries, [PUBLIC_KEY])
-    assert.deepEqual(pins, [IMPLICIT])
+    assert.deepEqual(deleted, [])
+    assert.deepEqual(primaries, [])
+    assert.deepEqual(pins, [])
+    assert.deepEqual(intentDeletes, ['account'])
 
-    const blocked = await controllerWith([], [], [], {
-      kind: 'implicit'
-    } as NearAccountCreationIntent).abandon({ walletId: 'wallet', accountId: 'account' })
+    const blockedDeletes: string[] = []
+    const blocked = await controllerWith(
+      [],
+      [],
+      [],
+      { kind: 'implicit' } as NearAccountCreationIntent,
+      blockedDeletes
+    ).abandon({ walletId: 'wallet', accountId: 'account' })
     assert.equal(blocked.status, 'unsupported')
+    assert.deepEqual(blockedDeletes, [])
   })
 })
 
@@ -616,7 +601,8 @@ function controllerWith(
   deleted: string[],
   primaries: string[],
   pins: string[],
-  intent: NearAccountCreationIntent | null
+  intent: NearAccountCreationIntent | null,
+  intentDeletes: string[] = []
 ) {
   return createNearAccountCreationController({
     now: () => 1,
@@ -643,7 +629,9 @@ function controllerWith(
         return intent
       },
       async write() {},
-      async delete() {},
+      async delete() {
+        intentDeletes.push('account')
+      },
       async list() {
         return []
       }

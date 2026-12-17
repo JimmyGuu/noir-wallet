@@ -19,7 +19,7 @@ import {
 import { withMetadataLock } from '@/lib/wallet-metadata-storage'
 
 import { isNearNamedAccountId } from '@/core/chains/near/account-name'
-import { startImplicitAfterNamedAbandon } from '@/core/chains/near/mnemonic-create'
+import { deleteNearMlDsaRecords } from '@/core/chains/near/mnemonic-create'
 import { credentialSession } from '../credential-session'
 import { createBackgroundNearDAppHandler } from '../near-dapp'
 import {
@@ -28,9 +28,12 @@ import {
 } from './near-account-creation-key'
 import { readNearCreationAccessKey } from './near-account-access-observation'
 import { createNearIdentityPinStore } from './near-identity-pin'
+import { createNearChainOpener, type NearChainOpener } from './near-chain-open'
+import { deriveNearChainOpenKeys } from './near-chain-open-keys'
 import {
   createNearAccountCreationController,
   createNearAccountCreationIntentStore,
+  type NearAccountCreationChain,
   type NearAccountCreationController,
   type NearAccountCreationResult,
   type NearAccountScope
@@ -38,8 +41,10 @@ import {
 
 const NAMED_MESSAGE_KEYS = ['type', 'walletId', 'accountId', 'nearAccountId']
 const SCOPE_MESSAGE_KEYS = ['type', 'walletId', 'accountId']
+const CHAIN_OPEN_PHRASE_KEYS = ['type', 'mnemonic', 'kind', 'accountId']
 
 let controllerPromise: Promise<NearAccountCreationController> | null = null
+let chainOpenerSingleton: NearChainOpener | null = null
 let nearRpc: ReturnType<typeof createConfiguredNearRpcClient> | undefined
 
 function sharedNearRpc(): ReturnType<typeof createConfiguredNearRpcClient> {
@@ -55,6 +60,9 @@ export function handleNearNamedAccountMessage(
 ): Promise<NearAccountCreationResult> {
   if (message.type === 'NEAR_NAMED_ACCOUNT_NAME_AVAILABLE') {
     return readNearNamedAccountAvailability(message)
+  }
+  if (message.type === 'NEAR_CHAIN_OPEN_PHRASE' || message.type === 'NEAR_CHAIN_OPEN_ABORT') {
+    return handleNearChainOpenMessage(message).catch(() => ({ status: 'unavailable' as const }))
   }
   return controller()
     .then(item => dispatch(item, message))
@@ -110,15 +118,12 @@ async function dispatch(
   if (message.type === 'NEAR_NAMED_ACCOUNT_ABANDON') {
     if (!exactKeys(message, SCOPE_MESSAGE_KEYS))
       return { status: 'invalid', reason: 'named-account' }
-    const result = await item.abandon(scope)
-    const accountIndex = await readSoftwareAccountIndex(scope)
-    startImplicitAfterNamedAbandon(
-      result.status,
-      DEFAULT_NETWORK,
-      () => startImplicitNearAccountCreation(scope),
-      accountIndex
-    )
-    return result
+    return item.abandon(scope)
+  }
+  if (message.type === 'NEAR_NAMED_ML_DSA_DELETE') {
+    if (!exactKeys(message, SCOPE_MESSAGE_KEYS))
+      return { status: 'invalid', reason: 'named-account' }
+    return deleteMlDsaRecords(scope)
   }
   if (message.type === 'NEAR_IMPLICIT_ACCOUNT_CREATE') {
     if (!exactKeys(message, SCOPE_MESSAGE_KEYS)) {
@@ -187,30 +192,7 @@ function productionDeps() {
         privateExecutionAddress
       })
     },
-    chain: {
-      async viewAccount(accountId: string, signal?: AbortSignal) {
-        try {
-          const account = await rpc.getAccount(accountId, signal)
-          return account === null ? 'missing-account' : 'present'
-        } catch (error) {
-          if (signal?.aborted) throw error
-          return 'unknown'
-        }
-      },
-      viewAccessKey(accountId: string, publicKey: string, signal?: AbortSignal) {
-        return readNearCreationAccessKey(rpc, accountId, publicKey, signal)
-      },
-      async transactionStatus(transactionHash: string, signerId: string, signal?: AbortSignal) {
-        try {
-          const status = (await rpc.getTransactionStatus(transactionHash, signerId, signal)).status
-          // Optimistic execution is not final. Account creation keeps polling.
-          return status === 'executed' ? 'confirming' : status
-        } catch (error) {
-          if (signal?.aborted) throw error
-          return 'unavailable' as const
-        }
-      }
-    },
+    chain: creationChain(rpc),
     submit: submitNearAccountCreation,
     intents: createNearAccountCreationIntentStore(storage, withMetadataLock),
     keys: keyStore,
@@ -224,15 +206,105 @@ function productionDeps() {
   }
 }
 
-async function readSoftwareAccountIndex(scope: NearAccountScope): Promise<number> {
+function creationChain(rpc: ReturnType<typeof sharedNearRpc>): NearAccountCreationChain {
+  return {
+    async viewAccount(accountId: string, signal?: AbortSignal) {
+      try {
+        const account = await rpc.getAccount(accountId, signal)
+        return account === null ? 'missing-account' : 'present'
+      } catch (error) {
+        if (signal?.aborted) throw error
+        return 'unknown'
+      }
+    },
+    viewAccessKey(accountId: string, publicKey: string, signal?: AbortSignal) {
+      return readNearCreationAccessKey(rpc, accountId, publicKey, signal)
+    },
+    async transactionStatus(transactionHash: string, signerId: string, signal?: AbortSignal) {
+      try {
+        const status = (await rpc.getTransactionStatus(transactionHash, signerId, signal)).status
+        // Optimistic execution is not final. Account creation keeps polling.
+        return status === 'executed' ? 'confirming' : status
+      } catch (error) {
+        if (signal?.aborted) throw error
+        return 'unavailable' as const
+      }
+    }
+  }
+}
+
+function chainOpener(): NearChainOpener {
+  chainOpenerSingleton ??= createNearChainOpener({
+    now: () => Date.now(),
+    sleep: waitForDelayOrAbort,
+    chain: creationChain(sharedNearRpc()),
+    submit: submitNearAccountCreation,
+    session: {
+      async get(key) {
+        const stored = await chrome.storage.session.get(key)
+        return Object.prototype.hasOwnProperty.call(stored, key) ? stored[key] : undefined
+      },
+      async set(key, value) {
+        await chrome.storage.session.set({ [key]: value })
+      },
+      async remove(key) {
+        await chrome.storage.session.remove(key)
+      }
+    }
+  })
+  return chainOpenerSingleton
+}
+
+async function handleNearChainOpenMessage(
+  message: Readonly<Record<string, unknown>>
+): Promise<NearAccountCreationResult> {
+  if (message.type === 'NEAR_CHAIN_OPEN_ABORT') {
+    if (!exactKeys(message, ['type'])) return { status: 'invalid', reason: 'named-account' }
+    chainOpener().abort()
+    return { status: 'abandoned' }
+  }
+  if (
+    message.type !== 'NEAR_CHAIN_OPEN_PHRASE' ||
+    !exactKeys(message, CHAIN_OPEN_PHRASE_KEYS) ||
+    typeof message.mnemonic !== 'string' ||
+    (message.kind !== 'named' && message.kind !== 'implicit') ||
+    typeof message.accountId !== 'string'
+  ) {
+    return { status: 'invalid', reason: 'named-account' }
+  }
+  if (!isRuntimeNetworkInitialized()) await initializeRuntimeNetwork()
+  if (DEFAULT_NETWORK !== 'mainnet') return { status: 'unsupported' }
   try {
-    const snapshot = await readActiveStorageV2Snapshot(new IndexedDbStorageV2Repository())
-    const account = snapshot?.accounts.find(
-      item => item.keyDomainId === scope.walletId && item.id === scope.accountId
-    )
-    return account?.accountIndex ?? -1
+    const keys = await deriveNearChainOpenKeys({
+      mnemonic: message.mnemonic,
+      kind: message.kind,
+      accountId: message.accountId
+    })
+    const opened = await chainOpener().open(keys)
+    if (opened.status === 'invalid') return { status: 'invalid', reason: 'named-account' }
+    if (opened.status === 'created') return opened
+    return { status: opened.status }
   } catch {
-    return -1
+    return { status: 'unavailable' }
+  }
+}
+
+async function deleteMlDsaRecords(scope: NearAccountScope): Promise<NearAccountCreationResult> {
+  try {
+    const keyStore = createNearAccessKeyStore(chromeAccessKeyStorage())
+    const records = await keyStore.read({
+      walletId: scope.walletId,
+      accountId: scope.accountId,
+      chainId: 'near:mainnet'
+    })
+    await deleteNearMlDsaRecords({
+      records,
+      deleteRecord: publicKey =>
+        keyStore.deleteRecord(scope.walletId, scope.accountId, 'near:mainnet', publicKey)
+    })
+    return { status: 'idle' }
+  } catch {
+    return { status: 'unavailable' }
   }
 }
 

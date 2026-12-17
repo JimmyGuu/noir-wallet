@@ -86,6 +86,44 @@ export function nearNamedAccountAbandonMessage(
   }
 }
 
+export interface NearChainOpenPhraseMessage {
+  readonly type: 'NEAR_CHAIN_OPEN_PHRASE'
+  readonly mnemonic: string
+  readonly kind: 'named' | 'implicit'
+  readonly accountId: string
+}
+
+export interface NearChainOpenAbortMessage {
+  readonly type: 'NEAR_CHAIN_OPEN_ABORT'
+}
+
+export interface NearNamedMlDsaDeleteMessage extends NearNamedAccountMessageScope {
+  readonly type: 'NEAR_NAMED_ML_DSA_DELETE'
+}
+
+export function nearChainOpenPhraseMessage(input: {
+  readonly mnemonic: string
+  readonly kind: 'named' | 'implicit'
+  readonly accountId: string
+}): NearChainOpenPhraseMessage {
+  return {
+    type: 'NEAR_CHAIN_OPEN_PHRASE',
+    mnemonic: input.mnemonic,
+    kind: input.kind,
+    accountId: input.accountId
+  }
+}
+
+export function nearChainOpenAbortMessage(): NearChainOpenAbortMessage {
+  return { type: 'NEAR_CHAIN_OPEN_ABORT' }
+}
+
+export function nearNamedMlDsaDeleteMessage(
+  scope: NearNamedAccountMessageScope
+): NearNamedMlDsaDeleteMessage {
+  return { type: 'NEAR_NAMED_ML_DSA_DELETE', walletId: scope.walletId, accountId: scope.accountId }
+}
+
 export function nearImplicitAccountCreateMessage(
   scope: NearNamedAccountMessageScope
 ): NearImplicitAccountCreateMessage {
@@ -174,12 +212,31 @@ export function requestNearImplicitAccountCreate(
   return requestNearNamedAccount(nearImplicitAccountCreateMessage(scope))
 }
 
+export function requestNearChainOpenPhrase(
+  input: Parameters<typeof nearChainOpenPhraseMessage>[0]
+): Promise<NearAccountCreationResult> {
+  return requestNearNamedAccount(nearChainOpenPhraseMessage(input))
+}
+
+export function requestNearChainOpenAbort(): Promise<NearAccountCreationResult> {
+  return requestNearNamedAccount(nearChainOpenAbortMessage())
+}
+
+export function requestNearNamedMlDsaDelete(
+  scope: NearNamedAccountMessageScope
+): Promise<NearAccountCreationResult> {
+  return requestNearNamedAccount(nearNamedMlDsaDeleteMessage(scope))
+}
+
 export async function requestNearNamedAccount(
   message:
     | NearNamedAccountCreateMessage
     | NearNamedAccountCheckMessage
     | NearNamedAccountScopeMessage
     | NearImplicitAccountCreateMessage
+    | NearChainOpenPhraseMessage
+    | NearChainOpenAbortMessage
+    | NearNamedMlDsaDeleteMessage
 ): Promise<NearAccountCreationResult> {
   const response = await chrome.runtime.sendMessage(message)
   return readNearNamedAccountResult(response)

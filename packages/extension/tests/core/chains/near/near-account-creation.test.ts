@@ -972,6 +972,38 @@ describe('NEAR account creation messages and key selection', () => {
     assert.throws(() =>
       parseTrustedExtensionRuntimeMessage({ type: phrase.type, mnemonic: phrase.mnemonic })
     )
+
+    const openPhrase = {
+      type: 'NEAR_CHAIN_OPEN_PHRASE',
+      mnemonic: 'alpha '.repeat(12).trim(),
+      kind: 'named',
+      accountId: 'alice.near'
+    }
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage(openPhrase), openPhrase)
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage({ ...openPhrase, kind: 'implicit' }), {
+      ...openPhrase,
+      kind: 'implicit'
+    })
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...openPhrase, publicKey: PUBLIC_KEY })
+    )
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...openPhrase, privateKey: 'secret' })
+    )
+    const abort = { type: 'NEAR_CHAIN_OPEN_ABORT' }
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage(abort), abort)
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...abort, mnemonic: openPhrase.mnemonic })
+    )
+    const dropMlDsa = {
+      type: 'NEAR_NAMED_ML_DSA_DELETE',
+      walletId: 'wallet-1',
+      accountId: 'account-1'
+    }
+    assert.deepEqual(parseTrustedExtensionRuntimeMessage(dropMlDsa), dropMlDsa)
+    assert.throws(() =>
+      parseTrustedExtensionRuntimeMessage({ ...dropMlDsa, publicKey: PUBLIC_KEY })
+    )
   })
 
   it('uses a stored ML-DSA key for named creation and ed25519 for implicit creation', () => {
