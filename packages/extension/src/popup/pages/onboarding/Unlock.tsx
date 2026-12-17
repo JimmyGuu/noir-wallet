@@ -3,7 +3,6 @@ import { PageHeader } from '../../components/common/PageHeader'
 import { UnlockForm } from '../../components/auth/UnlockForm'
 import { useNavigate, useLocation } from '../../provider/Router'
 import { SecureStorage } from '@/core/wallet/secure-storage'
-import { ANALYTICS_EVENTS, PAGE_IDS, sendAnalyticsEvent } from '@/lib/analytics'
 import { readNearImportAccountPage } from '@/core/chains/near/mnemonic-import'
 import {
   NEAR_NAMED_ACCOUNT_PATH,
@@ -47,10 +46,6 @@ export function Unlock() {
 
   const handleUnlockSuccess = async () => {
     await SecureStorage.saveLastActivityTime()
-    sendAnalyticsEvent(ANALYTICS_EVENTS.WALLET_UNLOCKED, {
-      pageId: PAGE_IDS.UNLOCK,
-      extra: { from_dapp: fromDapp }
-    })
 
     // For dApp unlock windows, close after sending success message
     if (fromDapp) {

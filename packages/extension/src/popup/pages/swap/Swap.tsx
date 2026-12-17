@@ -125,15 +125,7 @@ import {
   openMultichainHardwareSignTab
 } from '@/lib/hardware-tab'
 import { isSidePanelSurface } from '@/lib/extension-display-mode'
-import { ANALYTICS_EVENTS, PAGE_IDS, sendAnalyticsEvent, type TrackOptions } from '@/lib/analytics'
-import {
-  hasSubmittedRheaOrigin,
-  projectSwapCollector,
-  resolveSwapAnalyticsAction,
-  resolveSwapAnalyticsContext
-} from '@/popup/services/swap-event-model'
 import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
-import { transactionFailedBeforeBroadcast } from '@/core/transactions/transaction-analytics'
 
 import { SwapTokenSelector } from '../../components/swap/SwapTokenSelector'
 import { isBundledWalletAsset } from '@/core/prices/bundled-market-assets'
@@ -527,13 +519,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const balanceAction = privateBalanceTransferRequested
     ? balanceTransferLabel(privateTransferRequested ? 'withdraw' : 'deposit')
     : null
-  const { isTransfer: isTransferAnalyticsFlow, kind: transferAnalyticsKind } =
-    resolveSwapAnalyticsAction({
-      privateTransferRequested,
-      privateBalanceTransferRequested,
-      crossChainSendRequested,
-      isPrivateFunding
-    })
   const currentAccount = useWalletStore(state => state.getCurrentAccount())
   const currentWallet = useWalletStore(state => state.getCurrentWallet())
   const requestedFundingSourceParam = searchParams.get('fundingSource')
@@ -3466,65 +3451,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     walletSourcesScope
   ])
 
-  const swapEventBase = useCallback((): TrackOptions => {
-    const sourcePrice = swap.tokenIn
-      ? findCatalogPrice(cachedAssetPrices, swap.tokenIn, currentNetwork)
-      : null
-    const context = resolveSwapAnalyticsContext({
-      sourceFamily: walletOwnedSource?.family,
-      sourceBlockchain: swap.tokenIn?.blockchain,
-      destinationBlockchain: swap.tokenOut?.blockchain,
-      sourceChainId: swap.tokenIn?.rheaChainId,
-      destinationChainId: swap.tokenOut?.rheaChainId,
-      isTransfer: isTransferAnalyticsFlow,
-      executionSourceMode
-    })
-    return {
-      pageId: PAGE_IDS.SWAP,
-      chain: context.chain,
-      inputSymbol: swap.tokenIn?.symbol,
-      outputSymbol: swap.tokenOut?.symbol,
-      collector: projectSwapCollector({
-        amountIn: swap.amountIn,
-        sourcePrice: sourcePrice ? Number(sourcePrice.priceUsd) : undefined,
-        sourcePriceUpdatedAt: sourcePrice
-          ? new Date(sourcePrice.sourceUpdatedAt).toISOString()
-          : undefined,
-        now: Date.now(),
-        purpose: quotePurpose,
-        confidentiality: liveQuoteRequest?.request.confidentiality,
-        isTransfer: isTransferAnalyticsFlow,
-        isZecSource: swap.isZecSource,
-        isZecDestination,
-        fundingSource,
-        zecDestinationType,
-        executionSourceMode,
-        destinationMode,
-        hasExternalRecipient: requiresRecipientAddress && !crossChainWithdrawRequested
-      }),
-      extra: {
-        direction: context.direction,
-        ...(context.chain ? { sourceFamily: context.chain } : {}),
-        ...(context.fundingSource ? { funding_source: context.fundingSource } : {})
-      }
-    }
-  }, [
-    swap,
-    cachedAssetPrices,
-    currentNetwork,
-    walletOwnedSource?.family,
-    isTransferAnalyticsFlow,
-    executionSourceMode,
-    fundingSource,
-    isZecDestination,
-    zecDestinationType,
-    destinationMode,
-    quotePurpose,
-    liveQuoteRequest?.request.confidentiality,
-    requiresRecipientAddress,
-    crossChainWithdrawRequested
-  ])
-
   useRheaSwapQuote({
     viewStep,
     recoveringApproval,
@@ -3956,12 +3882,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             tokenOut,
             quote: result,
             review,
-            ...(isPrivateFunding ||
-            privateTransferRequested ||
-            privateBalanceTransferRequested ||
-            crossChainSendRequested
-              ? { userAction: 'transfer' as const }
-              : {}),
+            ...(ordinarySwapRequested ? {} : { userAction: 'transfer' as const }),
             ...(liveQuoteRequest.request.confidentiality === undefined
               ? {}
               : { confidentiality: liveQuoteRequest.request.confidentiality })
@@ -4123,11 +4044,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         if (requiresRecipientAddress && resolvedRecipientAddress) {
           addRecentRecipientAddress(tokenOut.blockchain, resolvedRecipientAddress)
         }
-        if (!isTransferAnalyticsFlow) {
-          sendAnalyticsEvent(ANALYTICS_EVENTS.SWAP_QUOTED, {
-            ...swapEventBase()
-          })
-        }
         setViewStep('review')
       } catch (error) {
         if (requestSequence === quoteRequestSequence.current) {
@@ -4237,8 +4153,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       ordinarySwapRequested,
       addRecentRecipientAddress,
       discardPreparedQuoteTransfer,
-      swapEventBase,
-      isTransferAnalyticsFlow,
       isPrivateFunding,
       crossChainSendRequested,
       quotePurpose,
@@ -4817,25 +4731,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       if (feeConfirmationInFlight.current) return
       feeConfirmationInFlight.current = true
       const signingReview = rheaSigningReview.review
-      const submitBase = swapEventBase()
-      sendAnalyticsEvent(
-        isTransferAnalyticsFlow ? ANALYTICS_EVENTS.SEND_SUBMITTED : ANALYTICS_EVENTS.SWAP_SUBMITTED,
-        {
-          ...submitBase,
-          hasTransaction: 1,
-          idempotencyKey: `quote-submitted:${signingReview.quoteHandle}`,
-          extra: {
-            ...submitBase.extra,
-            sourceFamily:
-              rheaSigningReview.kind === 'evm-signature'
-                ? 'evm'
-                : rheaSigningReview.kind === 'solana-transaction'
-                  ? 'solana'
-                  : 'near',
-            ...(isTransferAnalyticsFlow ? { kind: transferAnalyticsKind } : {})
-          }
-        }
-      )
       const beforeSubmission =
         rheaSigningReview.kind === 'near-transaction-batch'
           ? rheaSigningReview.review.summaries.map(
@@ -4870,14 +4765,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
               ))
         pendingRheaSigningQuote.current = null
         setRheaSigningReview(null)
-        if (!isTransferAnalyticsFlow && hasSubmittedRheaOrigin(signedOrder.graph)) {
-          sendAnalyticsEvent(ANALYTICS_EVENTS.SWAP_DEPOSIT_SENT, {
-            ...submitBase,
-            collector: { ...submitBase.collector, settlement: 'broadcast' },
-            hasTransaction: 1,
-            idempotencyKey: `rhea-initiated:${signingReview.quoteHandle}`
-          })
-        }
         const origin = signedOrder.graph.segments
           .filter(segment => segment.role === 'origin')
           .at(-1)
@@ -4950,7 +4837,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           quoteResult && rheaReview
             ? {
                 provider: 'rhea-cross-chain-dex' as const,
-                ...(isTransferAnalyticsFlow ? { userAction: 'transfer' as const } : {}),
+                ...(ordinarySwapRequested ? {} : { userAction: 'transfer' as const }),
                 quoteHandle: quoteResult.quoteHandle,
                 executionId: rheaReview.executionId,
                 router: rheaReview.router,
@@ -4970,23 +4857,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           await refreshExpiredReview()
           return
         }
-
-        const submitBase = swapEventBase()
-        sendAnalyticsEvent(
-          isTransferAnalyticsFlow
-            ? ANALYTICS_EVENTS.SEND_SUBMITTED
-            : ANALYTICS_EVENTS.SWAP_SUBMITTED,
-          {
-            ...submitBase,
-            hasTransaction: 1,
-            extra: {
-              ...submitBase.extra,
-              hardware: isHardwareWallet,
-              funding_source: swapFundingSource,
-              ...(isTransferAnalyticsFlow ? { kind: transferAnalyticsKind } : {})
-            }
-          }
-        )
 
         setSendPhase('submitting')
         // Hardware wallets sign the deposit transfer via QR in a dedicated tab
@@ -5042,19 +4912,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             displayTo: quoteResult.recipient,
             quoteBinding,
             ...payment,
-            fee: networkFee,
-            analytics: {
-              pageId: PAGE_IDS.SWAP,
-              fundingSource: swapFundingSource,
-              outputSymbol: swap.tokenOut?.symbol,
-              direction: resolveSwapAnalyticsContext({
-                sourceFamily: 'zcash',
-                destinationBlockchain: swap.tokenOut?.blockchain,
-                destinationChainId: swap.tokenOut?.rheaChainId,
-                isTransfer: isTransferAnalyticsFlow,
-                executionSourceMode
-              }).direction
-            }
+            fee: networkFee
           })
         } catch (cause) {
           console.error(cause)
@@ -5141,24 +4999,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     } else if (reviewAction === 'wallet-transfer' && preparedQuoteTransfer) {
       if (feeConfirmationInFlight.current) return
       feeConfirmationInFlight.current = true
-      const submitBase = swapEventBase()
-      if (!pendingRheaEvmAfterApproval) {
-        sendAnalyticsEvent(
-          isTransferAnalyticsFlow
-            ? ANALYTICS_EVENTS.SEND_SUBMITTED
-            : ANALYTICS_EVENTS.SWAP_SUBMITTED,
-          {
-            ...submitBase,
-            hasTransaction: 1,
-            idempotencyKey: `quote-submitted:${quoteResult.quoteHandle}`,
-            extra: {
-              ...submitBase.extra,
-              sourceFamily: preparedQuoteTransfer.family,
-              ...(isTransferAnalyticsFlow ? { kind: transferAnalyticsKind } : {})
-            }
-          }
-        )
-      }
       setSendPhase('submitting')
       try {
         const reviewedCombined = pendingRheaEvmAfterApproval?.combined
@@ -5300,14 +5140,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
           setViewStep('approval-pending')
           return
         }
-        if (!isTransferAnalyticsFlow && hasSubmittedRheaOrigin(submission.value.graph)) {
-          sendAnalyticsEvent(ANALYTICS_EVENTS.SWAP_DEPOSIT_SENT, {
-            ...submitBase,
-            collector: { ...submitBase.collector, settlement: 'broadcast' },
-            hasTransaction: 1,
-            idempotencyKey: `rhea-initiated:${quoteResult.quoteHandle}`
-          })
-        }
         const origin = submission.value.graph.segments
           .filter(segment => segment.role === 'origin')
           .at(-1)
@@ -5324,26 +5156,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
         )
         return true
       } catch (error) {
-        if (!pendingRheaEvmAfterApproval) {
-          const reviewGraph = preparedQuoteTransfer.review.graph
-          const latest = await new IndexedDbTransactionRepository()
-            .get(reviewGraph.root.scope, reviewGraph.root.id)
-            .catch(() => null)
-          if (latest && transactionFailedBeforeBroadcast(latest)) {
-            sendAnalyticsEvent(
-              isTransferAnalyticsFlow ? ANALYTICS_EVENTS.SEND_FAILED : ANALYTICS_EVENTS.SWAP_FAILED,
-              {
-                ...submitBase,
-                idempotencyKey: `quote-submission-failed:${quoteResult.quoteHandle}`,
-                extra: {
-                  ...submitBase.extra,
-                  sourceFamily: preparedQuoteTransfer.family,
-                  ...(isTransferAnalyticsFlow ? { kind: transferAnalyticsKind } : {})
-                }
-              }
-            )
-          }
-        }
         if (isPrivateFunding) {
           setIsPrivateFundingSubmitting(false)
         }
@@ -5385,7 +5197,6 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     navigateToSwapResult,
     setResult,
     sendTransaction,
-    swapEventBase,
     preparedQuoteTransfer,
     preparedFeeUnaffordable,
     hasInsufficientFunds,

@@ -25,7 +25,6 @@ import { isNymTunnelStatusTime } from '@/core/nym/tunnel-status'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { PRIVATE_KEY_IMPORT_MAX_CHARACTERS } from '@/core/keyring/application/private-key-import-detection'
 import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
-import { isZcashOperationAnalyticsContext } from './analytics/operations'
 import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
 import { isBonsaiNativeZecIntentsSwap } from '@/core/services/native-zec-intents-swap'
@@ -522,8 +521,7 @@ function backgroundZcashTxSchema(message: Record<string, unknown>): RuntimeMessa
   const optional = {
     marginalFeeZats: isFiniteNumber,
     feeQuoteId: isShortString,
-    feeTier: (value: unknown) => value === 'standard' || value === 'fast',
-    analytics: isZcashOperationAnalyticsContext
+    feeTier: (value: unknown) => value === 'standard' || value === 'fast'
   }
   if (message.nu8 !== undefined) {
     return {
@@ -589,23 +587,6 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     optional: { walletId: isShortString, accountId: isShortString }
   },
   EXPORT_DIAGNOSTIC_LOGS: {},
-  ANALYTICS_EVENT: {
-    required: { name: isShortString },
-    optional: {
-      options: isRecord,
-      timestamp: isFiniteNumber,
-      engagementTimeMsec: value =>
-        isFiniteNumber(value) && Number(value) >= 0 && Number(value) <= 3_600_000
-    }
-  },
-  ANALYTICS_PAGE_VIEW: {
-    required: { page: isShortString },
-    optional: {
-      timestamp: isFiniteNumber,
-      engagementTimeMsec: value =>
-        isFiniteNumber(value) && Number(value) >= 0 && Number(value) <= 3_600_000
-    }
-  },
   WALLET_UNLOCK: { required: { password: isLegacyPasswordString } },
   CHANGE_WALLET_PASSWORD: {
     required: { currentPassword: isLegacyPasswordString, newPassword: isShortString }
@@ -1428,8 +1409,6 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     FORWARD_WALLET_LOG: ['offscreen-document'],
     APPEND_DIAGNOSTIC_LOG: ['extension-page', 'offscreen-document'],
     EXPORT_DIAGNOSTIC_LOGS: ['extension-page'],
-    ANALYTICS_EVENT: ['extension-page'],
-    ANALYTICS_PAGE_VIEW: ['extension-page'],
     WALLET_UNLOCK: ['extension-page'],
     CHANGE_WALLET_PASSWORD: ['extension-page'],
     GET_CONNECTED_DAPPS: ['extension-page'],

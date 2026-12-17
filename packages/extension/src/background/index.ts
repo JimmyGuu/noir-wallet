@@ -1,14 +1,6 @@
 import '@/lib/buffer-polyfill'
 // Before every module that sends requests, so their fetch calls follow the Nym router.
 import '@/core/nym/install-fetch-router'
-import {
-  initializeAnalyticsReporting,
-  handleAnalyticsAlarm,
-  ANALYTICS_OUTBOX_ALARM,
-  ANALYTICS_EVENTS,
-  handleAnalyticsMessage,
-  trackEvent
-} from '@/background/analytics/reporter'
 import { lookupTokenContractIcon } from './token-contract-icon'
 import { openTokenManager } from './token-manager-window'
 import { handleEvmWalletChoiceMessage } from './evm-wallet-choice'
@@ -39,13 +31,6 @@ import { resolveEvmAddressRole } from '@/core/accounts/evm-address-role'
 import { parseEvmTransferIntent } from '@/infrastructure/chains/evm'
 import { isNoirPublicConfidentialTransferReferral } from '@/config/intents'
 
-import {
-  projectZcashOperationEvent,
-  resolveZcashAnalyticsOperation,
-  zcashOperationCollector,
-  type ZcashAnalyticsOperation,
-  type ZcashOperationAnalyticsContext
-} from '@/lib/analytics/operations'
 import { dappHandler } from './dapp-handler'
 import {
   attachShieldFundingRuntime,
@@ -247,11 +232,6 @@ import {
   readZcashTransparentDiscoveries,
   refreshZcashReceiveConfirmations
 } from './zcash-receive-confirmations'
-import {
-  observeActivityReceipts,
-  observePortfolioBalances,
-  setObservationPriceReader
-} from './analytics/observations'
 import {
   createBackgroundRheaSwapService,
   readBackgroundRheaSwapCatalog,
@@ -625,11 +605,8 @@ const balanceStore = new BalanceStore({
     ])
   }),
   discoverTokens: refreshDetectedEvmAssetsForActiveAccount,
-  observe: model => {
+  observe: () => {
     void assetPriceStore.then(store => store.onPortfolioChanged()).catch(() => {})
-    void readAssetPrices()
-      .then(prices => observePortfolioBalances(model, prices))
-      .catch(() => {})
   }
 })
 let activityCoordinator!: ReturnType<typeof createBackgroundActivityCoordinator>
@@ -806,8 +783,6 @@ observeLegacyTransactionCommits((accountKey, previous, current) => {
 const assetPriceStore = runtimeNetworkReady.then(network =>
   createBackgroundAssetPriceStore(network, () => balanceStore.readCachedActive())
 )
-const readAssetPrices = () => assetPriceStore.then(store => store.readCached())
-setObservationPriceReader(readAssetPrices)
 const rheaSwapService =
   DEFAULT_NETWORK === 'mainnet'
     ? createBackgroundRheaSwapService(resolvePrivateWithdrawViewer)
@@ -1830,7 +1805,6 @@ async function reloadMultichainRuntime(
           enabled: true
         }))
     },
-    analytics: trackEvent,
     network: DEFAULT_NETWORK,
     evmNetworks: catalog,
     readFirstPartySnapshot: () => readFirstPartyDAppSessionSnapshot(accountNetworksCoordinator),
@@ -2560,6 +2534,18 @@ const trustedStorageAccessReady = Promise.all([
     return false
   })
 
+void Promise.allSettled([
+  chrome.alarms.clear('analytics-collector-outbox'),
+  chrome.storage.local.remove([
+    'analytics_collector_outbox_v1',
+    'pmf_observations_v1',
+    'ga_client_id',
+    'anonymous_analytics_enabled',
+    'rhea_analytics_consent'
+  ]),
+  chrome.storage.session.remove(['ga_session_state', 'ga_session_id', 'ga_country_cache'])
+])
+
 const LEGACY_EXTENSION_PERMISSIONS = [
   'clipboardRead',
   'windows',
@@ -2792,14 +2778,6 @@ void resumeNearAccountCreation()
 void resumeNearAccessKeyWork()
 
 chrome.runtime.onInstalled.addListener(details => {
-  if (details.reason === 'install') {
-    trackEvent(ANALYTICS_EVENTS.EXTENSION_INSTALLED)
-  } else if (details.reason === 'update') {
-    trackEvent(ANALYTICS_EVENTS.EXTENSION_UPDATED, {
-      params: { previous_version: details.previousVersion }
-    })
-  }
-
   if (details.reason === 'install' || details.reason === 'update') {
     silentInitializeWasm().catch(console.warn)
   }
@@ -2997,8 +2975,6 @@ function refreshActiveZcashReceiveConfirmations(): void {
   }
 }
 
-void trustedStorageAccessReady.then(() => initializeAnalyticsReporting()).catch(() => {})
-
 chrome.alarms.onAlarm.addListener(alarm => {
   if (balanceStore.onAlarm(alarm.name)) return
   if (alarm.name === ASSET_PRICE_ALARM) {
@@ -3007,10 +2983,6 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }
   if (alarm.name === COMBINED_EVM_SWAP_ALARM) {
     void multichainStartupReady.then(() => combinedEvmSwap.poll()).catch(console.error)
-    return
-  }
-  if (alarm.name === ANALYTICS_OUTBOX_ALARM) {
-    void handleAnalyticsAlarm(alarm.name).catch(() => {})
     return
   }
   if (alarm.name === NETWORK_MODE_RESTART_ALARM) {
@@ -4091,11 +4063,6 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   )
     return true
 
-  if (message.type === 'ANALYTICS_EVENT' || message.type === 'ANALYTICS_PAGE_VIEW') {
-    handleAnalyticsMessage(message)
-    return false
-  }
-
   if (message.type === 'SET_EXTENSION_DISPLAY_MODE') {
     if (typeof message.sidePanelMode !== 'boolean') {
       sendResponse({ success: false, error: 'Invalid extension display mode' })
@@ -4772,18 +4739,6 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         protocolProvider: message.protocolProvider
       })
       .then(result => {
-        if (result && message.action !== 'read') {
-          void Promise.allSettled([readAssetPrices(), balanceStore.readCachedActive()])
-            .then(([prices, portfolio]) =>
-              observeActivityReceipts(
-                result.scope,
-                result.items,
-                prices.status === 'fulfilled' ? prices.value : undefined,
-                portfolio.status === 'fulfilled' ? (portfolio.value?.assets ?? []) : []
-              )
-            )
-            .catch(() => {})
-        }
         const zcashDiscoveryTxids =
           result && !message.protocolProvider && message.executionMode !== 'private'
             ? readZcashTransparentDiscoveries(
@@ -8587,7 +8542,6 @@ async function handleBackgroundZcashTx(params: {
     originChain?: string
     destinationChain?: string
   }
-  analytics?: ZcashOperationAnalyticsContext
 }): Promise<void> {
   const {
     action,
@@ -8600,8 +8554,7 @@ async function handleBackgroundZcashTx(params: {
     nu8,
     marginalFeeZats,
     feeQuoteId,
-    monitorParams,
-    analytics
+    monitorParams
   } = params
   const actionLabel = action === 'shield' ? 'Shield' : 'Send'
   const sendKey = action === 'send' ? JSON.stringify([accountKey, transactionId]) : undefined
@@ -8612,7 +8565,6 @@ async function handleBackgroundZcashTx(params: {
   let monitorRheaSwap = false
   let backgroundSendStarted = false
   let claimedNativeQuoteBinding: NativeZecIntentsSwapReview['quoteBinding'] | undefined
-  let analyticsOperation: ZcashAnalyticsOperation | null = null
   logger.info(`Starting ${actionLabel} operation`, walletId, accountId)
 
   try {
@@ -8648,10 +8600,6 @@ async function handleBackgroundZcashTx(params: {
         (await transactionRecorder.requirePendingTransaction(accountKey, transactionId))
       monitorRheaSwap =
         txType === 'swap' && pendingRecord.quoteBinding?.provider === 'rhea-cross-chain-dex'
-      analyticsOperation = resolveZcashAnalyticsOperation(
-        action === 'shield' ? 'shield' : pendingRecord.type === 'swap' ? 'swap' : 'send',
-        pendingRecord.quoteBinding?.userAction
-      )
       const walletCore = await prepareWalletCoreForTx(walletId, accountId)
       if (action === 'shield') {
         if (!walletId || !accountId) {
@@ -8841,22 +8789,6 @@ async function handleBackgroundZcashTx(params: {
         logger.warn(`${actionLabel} post-broadcast relay monitoring deferred`, walletId, accountId)
       }
 
-      if (analytics && analyticsOperation) {
-        const event = projectZcashOperationEvent(
-          analyticsOperation,
-          'broadcast',
-          analytics,
-          `zcash:${accountKey}:${transactionId}:broadcast`,
-          zcashOperationCollector(
-            analyticsOperation,
-            sendParams?.fundingSource ?? analytics.fundingSource,
-            onChainAmount,
-            sendParams?.to
-          )
-        )
-        trackEvent(event.name, event.options)
-      }
-
       transactionRecorder.publishCompletion(accountKey, transactionId, { txHash: txid })
 
       const statusMessage: TransactionStatusUpdatedMessage = {
@@ -8955,16 +8887,6 @@ async function handleBackgroundZcashTx(params: {
 
     const rawMessage = error?.message || `${actionLabel} failed`
     const userMessage = getRetryableWalletRpcUserMessage(rawMessage)
-
-    if (analytics && analyticsOperation) {
-      const event = projectZcashOperationEvent(
-        analyticsOperation,
-        'failed',
-        analytics,
-        `zcash:${accountKey}:${transactionId}:failed`
-      )
-      trackEvent(event.name, event.options)
-    }
 
     try {
       await transactionRecorder.updateTransaction(

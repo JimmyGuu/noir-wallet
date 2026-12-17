@@ -7,7 +7,6 @@ import { formatChainName } from '@/lib/format'
 import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
 import { loadTransactions } from '@/lib/indexed-db'
 import { safeBig } from '@/lib/big'
-import { ANALYTICS_EVENTS, trackEvent } from '@/background/analytics/reporter'
 import {
   getCrossChainCompletionStatus,
   needsRelayStatusRecovery
@@ -554,16 +553,6 @@ export class TransactionMonitor {
       return
     }
 
-    if (pendingTx.actionName === 'Swap') {
-      trackEvent(ANALYTICS_EVENTS.SWAP_COMPLETED, {
-        chain: 'zcash',
-        hasTransaction: 1,
-        idempotencyKey: `intents-terminal:${pendingTx.accountKey}:${pendingTx.transactionId}:${status.status}`,
-        inputSymbol: pendingTx.tokenInSymbol,
-        outputSymbol: pendingTx.tokenOutSymbol,
-        extra: { status: status.status, action: 'Swap' }
-      })
-    }
     const currentEntry = this.pendingTransactions.get(pendingTx.depositAddress)
     this.pendingTransactions.delete(pendingTx.depositAddress)
     try {
