@@ -494,7 +494,9 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
         if (
           canLeave({
             chainCreated: true,
-            write: 'idle',
+            // The page stays a new-wallet surface after the vault write. Leaving
+            // still requires that write, which is what made this scope exist.
+            write: pageSurface === 'new-wallet' ? 'written' : localWrite,
             kind: 'implicit',
             commitCreated: true
           })
