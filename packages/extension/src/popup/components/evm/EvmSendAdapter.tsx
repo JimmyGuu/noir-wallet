@@ -473,15 +473,17 @@ function EvmSendRouteDetails({
           }
           estimatedReceive={
             privatePreviewReady && privatePreview
-              ? state.feeCoverage === 'cover' && privatePreview.quote.amountIn
-                ? {
-                    value: formatBaseUnitDecimalAmount(
-                      privatePreview.quote.amountIn,
-                      asset.metadata.decimals
-                    ),
-                    symbol: asset.metadata.symbol,
-                    payAtMost: true
-                  }
+              ? state.feeCoverage === 'cover'
+                ? privatePreview.quote.amountIn
+                  ? {
+                      value: formatBaseUnitDecimalAmount(
+                        privatePreview.quote.amountIn,
+                        asset.metadata.decimals
+                      ),
+                      symbol: asset.metadata.symbol,
+                      payAtMost: true
+                    }
+                  : undefined
                 : { value: privatePreview.estimatedReceive, symbol: asset.metadata.symbol }
               : undefined
           }

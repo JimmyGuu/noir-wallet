@@ -1,6 +1,7 @@
 import { useId, useRef, type KeyboardEvent } from 'react'
 import checkMark from '@/images/check.svg'
 import { formatTokenQuantity } from '@/lib/number-format'
+import { useTranslation, type Translator } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 export type ConfidentialFeeCoverageMode = 'cover' | 'deduct'
@@ -15,20 +16,27 @@ export interface ConfidentialFeeCoverageProps {
 }
 
 const OPTIONS = [
-  { mode: 'cover', title: 'You cover the fee' },
-  { mode: 'deduct', title: 'Fee deducted' }
-] as const satisfies readonly { mode: ConfidentialFeeCoverageMode; title: string }[]
+  { mode: 'cover', titleKey: 'send.youCoverFee' },
+  { mode: 'deduct', titleKey: 'send.feeDeducted' }
+] as const satisfies readonly {
+  mode: ConfidentialFeeCoverageMode
+  titleKey: 'send.youCoverFee' | 'send.feeDeducted'
+}[]
 
 function displayText(value: string | null | undefined): string | null {
   const text = value?.trim()
   return text ? text : null
 }
 
-function recipientLine(amount: string | null, symbol: string | null, approximate: boolean): string {
+function recipientLine(
+  amount: string | null,
+  symbol: string | null,
+  approximate: boolean,
+  t: Translator
+): string {
   const formatted = amount ? formatTokenQuantity(amount) : '—'
-  if (formatted === '—') return symbol ? `Recipient gets — ${symbol}` : 'Recipient gets —'
-  const quantity = approximate ? `~${formatted}` : formatted
-  return symbol ? `Recipient gets ${quantity} ${symbol}` : `Recipient gets ${quantity}`
+  const quantity = formatted !== '—' && approximate ? `~${formatted}` : formatted
+  return t('send.recipientGets', { amount: quantity, symbol: symbol ? ` ${symbol}` : '' })
 }
 
 function FeeCoverageMark({ selected }: { readonly selected: boolean }) {
@@ -62,6 +70,7 @@ export function ConfidentialFeeCoverage({
   deductedAmount,
   symbol
 }: ConfidentialFeeCoverageProps) {
+  const { t } = useTranslation()
   const labelId = useId()
   const optionRefs = useRef<Partial<Record<ConfidentialFeeCoverageMode, HTMLButtonElement>>>({})
   const covered = displayText(coveredAmount)
@@ -96,7 +105,7 @@ export function ConfidentialFeeCoverage({
   return (
     <div className="flex flex-col gap-[7px]">
       <p id={labelId} className="text-xs font-normal leading-4 text-wallet-field-label">
-        Fee coverage
+        {t('send.feeCoverage')}
       </p>
       <div
         role="radiogroup"
@@ -131,7 +140,7 @@ export function ConfidentialFeeCoverage({
             >
               <span className="flex items-center justify-between gap-1">
                 <span className="text-xs font-normal leading-4 text-foreground">
-                  {option.title}
+                  {t(option.titleKey)}
                 </span>
                 <FeeCoverageMark selected={selected} />
               </span>
@@ -139,7 +148,7 @@ export function ConfidentialFeeCoverage({
                 className="mt-2.5 text-[10px] font-normal leading-[15px] break-words text-muted"
                 title={amount ?? undefined}
               >
-                {recipientLine(amount, asset, approximate)}
+                {recipientLine(amount, asset, approximate, t)}
               </span>
             </button>
           )

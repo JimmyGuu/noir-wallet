@@ -1,11 +1,13 @@
 import { useId, useState, type ReactNode } from 'react'
 import providerMark from '@/images/figma-near-confidential.svg'
 import chevron from '@/images/chevron.svg'
+import { useTranslation } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 export interface ConfidentialRouteDetailsProps {
   readonly networkFee?: ReactNode
   readonly estimatedTime?: ReactNode
+  readonly payAtMost?: ReactNode | null
 }
 
 const revealMotion =
@@ -36,6 +38,7 @@ function RouteDetailRow({
 }
 
 function ProviderSummary({ expanded }: { readonly expanded: boolean }) {
+  const { t } = useTranslation()
   return (
     <>
       <span className="inline-grid text-xs font-normal leading-4 text-wallet-field-label">
@@ -47,7 +50,7 @@ function ProviderSummary({ expanded }: { readonly expanded: boolean }) {
             expanded && 'opacity-0'
           )}
         >
-          Fee
+          {t('send.fee')}
         </span>
         <span
           aria-hidden={!expanded}
@@ -57,7 +60,7 @@ function ProviderSummary({ expanded }: { readonly expanded: boolean }) {
             !expanded && 'opacity-0'
           )}
         >
-          Provider
+          {t('send.provider')}
         </span>
       </span>
       <span className="inline-flex items-center text-xs font-normal leading-4 text-foreground">
@@ -87,8 +90,10 @@ function ProviderSummary({ expanded }: { readonly expanded: boolean }) {
 
 export function ConfidentialRouteDetails({
   networkFee,
-  estimatedTime
+  estimatedTime,
+  payAtMost
 }: ConfidentialRouteDetailsProps) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const detailsId = useId()
 
@@ -126,8 +131,12 @@ export function ConfidentialRouteDetails({
               expanded ? 'translate-y-0' : '-translate-y-1'
             )}
           >
-            <RouteDetailRow label="Network fee">{routeValue(networkFee)}</RouteDetailRow>
-            <RouteDetailRow label="Est. time">{routeValue(estimatedTime)}</RouteDetailRow>
+            <RouteDetailRow label={t('send.networkFee')}>{routeValue(networkFee)}</RouteDetailRow>
+            <RouteDetailRow
+              label={t(payAtMost !== undefined ? 'send.youPayAtMost' : 'send.estimatedTime')}
+            >
+              {routeValue(payAtMost === undefined ? estimatedTime : payAtMost)}
+            </RouteDetailRow>
           </div>
         </div>
       </div>

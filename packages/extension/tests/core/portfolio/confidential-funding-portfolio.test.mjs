@@ -916,7 +916,6 @@ test('projects a Shield quote fee from the raw amount difference', () => {
     minAmountOut: '0.098',
     fee: '0.001',
     expectedReceive: '0.099',
-    depositAddress: '0x1111111111111111111111111111111111111111',
     expiresAt: 1_700_000_000_000,
     ...shieldQuoteParties
   })
@@ -945,7 +944,6 @@ test('projects exact-output and flexible Shield quotes from the quoted input', (
     amountIn: '0.1',
     fee: '0.001',
     expectedReceive: '0.099',
-    depositAddress: '0x2222222222222222222222222222222222222222',
     expiresAt: 1_700_000_000_000,
     ...shieldQuoteParties
   })
@@ -975,7 +973,6 @@ test('projects exact-output and flexible Shield quotes from the quoted input', (
     minAmountOut: '0.08',
     fee: '0.015',
     expectedReceive: '0.095',
-    depositAddress: 'deposit.near',
     expiresAt: 1_700_000_000_000,
     ...shieldQuoteParties
   })

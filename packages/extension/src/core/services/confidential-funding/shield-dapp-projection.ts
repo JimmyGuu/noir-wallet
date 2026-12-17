@@ -203,7 +203,6 @@ export function projectShieldDappQuote(input: {
   minAmountOut?: string
   fee: string
   expectedReceive: string
-  depositAddress: string
   expiresAt: number
   source: Readonly<{ chainId: string; assetId: string; symbol: string }>
   destination: Readonly<{ chainId: string; assetId: string; symbol: string }>
@@ -233,7 +232,6 @@ export function projectShieldDappQuote(input: {
     ...(minAmountOut ? { minAmountOut } : {}),
     fee: formatBaseUnitDecimalAmount(feeRaw, feeDecimals),
     expectedReceive: formatBaseUnitDecimalAmount(input.amountOutRaw, input.destinationDecimals),
-    depositAddress: input.depositAddress,
     expiresAt: input.expiresAt,
     source: Object.freeze({ ...input.source }),
     destination: Object.freeze({ ...input.destination })

@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { createDebugRequestId, logDebugTiming, traceDebugStage } from '@/lib/logger'
 import { findCatalogPrice } from '@/core/prices/catalog-price-identity'
 import {
@@ -379,6 +380,7 @@ export function CrossChainSendAdapter(options: CrossChainSendOptions) {
 }
 
 function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptions }) {
+  const { t } = useTranslation()
   const sharedSendLayout = useSharedSendForm()
   const { goBack, navigate } = useNavigate()
   const location = useLocation()
@@ -6421,13 +6423,22 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             )
           },
           {
-            label: 'You receive',
-            content: (
-              <AmountDisplay
-                value={transferReview?.amountOut}
-                symbol={formatSymbol(swap.tokenOut.symbol)}
-              />
-            )
+            label:
+              publicPrivacySendRequested && publicPrivacySwapType === 'EXACT_OUTPUT'
+                ? t('send.youPayAtMost')
+                : t('send.youReceive'),
+            content:
+              publicPrivacySendRequested && publicPrivacySwapType === 'EXACT_OUTPUT' ? (
+                <AmountDisplay
+                  value={formatBaseUnitDecimalAmount(rheaReview.amountIn, sourceToken.decimals)}
+                  symbol={formatSymbol(sourceToken.symbol)}
+                />
+              ) : (
+                <AmountDisplay
+                  value={transferReview?.amountOut}
+                  symbol={formatSymbol(swap.tokenOut.symbol)}
+                />
+              )
           },
           ...(rheaReview.appFeeBps
             ? [
@@ -6998,7 +7009,14 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             clearMaximum()
             swap.updateAmountIn(value)
           }}
-          onMaxClick={walletOwnedSource ? selectMaximum : undefined}
+          onMaxClick={
+            walletOwnedSource
+              ? () => {
+                  setCrossChainFeeCoverage('deduct')
+                  selectMaximum()
+                }
+              : undefined
+          }
           onRecipientChange={handleRecipientAddressChange}
           onSelectRecipient={recipientChainId ? handleSelectRecipient : undefined}
           onRetryCatalog={() => {
@@ -7598,7 +7616,13 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
                     }
                   ]
                 : []),
-              { label: 'You receive', content: <Skeleton className="h-4 w-24" /> },
+              {
+                label:
+                  publicPrivacySendRequested && publicPrivacySwapType === 'EXACT_OUTPUT'
+                    ? t('send.youPayAtMost')
+                    : t('send.youReceive'),
+                content: <Skeleton className="h-4 w-24" />
+              },
               { label: 'Network fee', content: <Skeleton className="h-8 w-28" /> }
             ]}
             error={

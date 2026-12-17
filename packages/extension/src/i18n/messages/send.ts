@@ -114,6 +114,15 @@ export const sendMessages = {
   sendAnyway: ['Send anyway', '그래도 전송', '仍要發送'],
   networkFee: ['Network fee', '네트워크 수수료', '網路手續費'],
   fee: ['Fee', '수수료', '手續費'],
+  feeCoverage: ['Fee coverage', '수수료 부담 방식', '手續費支付方式'],
+  youCoverFee: ['You cover the fee', '수수료는 내가 부담', '由您支付手續費'],
+  feeDeducted: ['Fee deducted', '수수료 차감', '扣除手續費'],
+  recipientGets: [
+    'Recipient gets {amount}{symbol}',
+    '받는 사람 수령액 {amount}{symbol}',
+    '收款人收到 {amount}{symbol}'
+  ],
+  youReceive: ['You receive', '받는 금액', '您將收到'],
   maximumTotal: ['Maximum total', '최대 총액', '最高總額'],
   provider: ['Provider', '제공업체', '服務提供者'],
   estimatedTime: ['Est. time', '예상 시간', '預估時間'],

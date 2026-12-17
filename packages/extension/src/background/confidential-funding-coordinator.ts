@@ -4592,7 +4592,10 @@ export class ConfidentialFundingCoordinator {
         {
           originAsset: plan.source.protocolAssetId,
           destinationAsset: plan.destination.protocolAssetId,
-          amountRaw: plan.source.amountRaw,
+          amountRaw:
+            frozenQuote?.quoteRequest.swapType === 'EXACT_OUTPUT'
+              ? String(frozenQuote.quoteRequest.amount)
+              : plan.source.amountRaw,
           signerId: plan.signerId,
           recipient: plan.destination.address,
           depositType: 'CONFIDENTIAL_INTENTS',
@@ -4600,7 +4603,10 @@ export class ConfidentialFundingCoordinator {
           recipientType: directConfidentialRecipientType(
             plan.purpose === 'native-zec-swap' ? 'withdraw' : plan.operation
           ),
-          slippageBps: plan.slippageBps
+          slippageBps: plan.slippageBps,
+          ...(frozenQuote?.quoteRequest.swapType === 'EXACT_OUTPUT'
+            ? { swapType: 'EXACT_OUTPUT' as const }
+            : {})
         },
         this.now()
       )

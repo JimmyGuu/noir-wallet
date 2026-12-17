@@ -1474,23 +1474,29 @@ export function useZcashTransfer({
           })
         : null,
       time: isConfidentialMove || sendPrivately ? undefined : estimateZcashSendTime(),
-      estimatedReceive: privateRoute
-        ? sendPrivately && feeCoverage === 'cover' && privateRoute.quote.amountIn
-          ? {
-              value: formatBaseUnitDecimalAmount(privateRoute.quote.amountIn, ZEC_DECIMALS),
-              symbol: 'ZEC',
-              payAtMost: true
-            }
-          : {
-              value: formatBaseUnitDecimalAmount(privateRoute.quote.estimatedOut, ZEC_DECIMALS),
-              symbol: 'ZEC'
-            }
-        : isConfidentialMove && moveQuoteReady && moveQuote
-          ? {
-              value: formatBaseUnitDecimalAmount(moveQuote.review.expectedOutputRaw, ZEC_DECIMALS),
-              symbol: 'ZEC'
-            }
-          : undefined,
+      estimatedReceive:
+        privateRoute && (!sendPrivately || privatePreviewReady)
+          ? sendPrivately && feeCoverage === 'cover'
+            ? privateRoute.quote.amountIn
+              ? {
+                  value: formatBaseUnitDecimalAmount(privateRoute.quote.amountIn, ZEC_DECIMALS),
+                  symbol: 'ZEC',
+                  payAtMost: true
+                }
+              : undefined
+            : {
+                value: formatBaseUnitDecimalAmount(privateRoute.quote.estimatedOut, ZEC_DECIMALS),
+                symbol: 'ZEC'
+              }
+          : isConfidentialMove && moveQuoteReady && moveQuote
+            ? {
+                value: formatBaseUnitDecimalAmount(
+                  moveQuote.review.expectedOutputRaw,
+                  ZEC_DECIMALS
+                ),
+                symbol: 'ZEC'
+              }
+            : undefined,
       maximumError:
         !usesBufferedMaximum && maxTransfer.error && !isMaxFeeMode && !maxSelected && !feeRequired
           ? {

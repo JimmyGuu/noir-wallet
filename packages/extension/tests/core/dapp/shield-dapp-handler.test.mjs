@@ -1036,7 +1036,7 @@ test('Shield quote accepts a swap type and rejects an unsupported one', async ()
     })
   )
   assert.deepEqual(calls, ['EXACT_INPUT', 'EXACT_OUTPUT', 'FLEX_INPUT', 'omitted'])
-  assert.equal(omitted.depositAddress, quote.depositAddress)
+  assert.equal(omitted.amountIn, quote.amountIn)
   await assert.rejects(
     handleShieldDAppRequest(
       grantedSite({

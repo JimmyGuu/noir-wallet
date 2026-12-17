@@ -1099,15 +1099,19 @@ export function ConfidentialSendForm({
                 />
               )
             },
-            {
-              label: 'Minimum receive',
-              content: (
-                <AmountDisplay
-                  value={minimum}
-                  symbol={formatSymbol(prepared.destination.asset.metadata.symbol)}
-                />
-              )
-            },
+            ...(prepared.request.swapType === 'EXACT_OUTPUT'
+              ? []
+              : [
+                  {
+                    label: 'Minimum receive',
+                    content: (
+                      <AmountDisplay
+                        value={minimum}
+                        symbol={formatSymbol(prepared.destination.asset.metadata.symbol)}
+                      />
+                    )
+                  }
+                ]),
             ...(prepared.review.quoteTimeEstimateSeconds
               ? [
                   {
@@ -1212,6 +1216,21 @@ export function ConfidentialSendForm({
         previewRequest && destination && !previewError && preview && preview.timeEstimateSeconds
           ? estimateConfidentialSendTime(preview.timeEstimateSeconds, undefined)
           : undefined
+      }
+      payAtMost={
+        feeCoverage === 'cover' &&
+        previewRequest?.swapType === 'EXACT_OUTPUT' &&
+        preview &&
+        !previewLoading &&
+        !previewError &&
+        preview.expiresAt > Date.now() &&
+        preview.amountInRaw &&
+        source ? (
+          <AmountDisplay
+            value={formatBaseUnitDecimalAmount(preview.amountInRaw, source.asset.metadata.decimals)}
+            symbol={formatSymbol(source.asset.metadata.symbol)}
+          />
+        ) : feeCoverage === 'cover' ? null : undefined
       }
     />
   )
@@ -1329,7 +1348,10 @@ export function ConfidentialSendForm({
                 : availableRaw === '0'
                   ? 'No Shield balance to send'
                   : 'Use maximum balance',
-            onClick: maximum.selectMaximum
+            onClick: () => {
+              setFeeCoverage('deduct')
+              maximum.selectMaximum()
+            }
           }
         }}
         globalNotice={globalNotice}
