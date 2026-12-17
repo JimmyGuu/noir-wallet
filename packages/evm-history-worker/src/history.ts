@@ -1,16 +1,9 @@
 import { UpstreamError, withDeadline } from './upstream'
-import {
-  isGroupCursor,
-  MULTICHAIN_TIMEOUT_MS,
-  readHistoryGroups,
-  SPLIT_CONCURRENCY
-} from './history-groups'
+import { isGroupCursor, readHistoryGroups } from './history-groups'
 
 export const MAX_REQUEST_CHAINS = 16
 export const HISTORY_PAGE_SIZE = { transactions: 200, transfers: 2_000 } as const
 const MAX_CURSOR_LENGTH = 1_024
-const BATCH_TIMEOUT_MS = 12_000
-const SPLIT_CURSOR = 'm:'
 const REQUEST_FIELDS = new Set(['kind', 'chainIds', 'address', 'fromBlock', 'cursor'])
 
 export type ChainId = `eip155:${number}`
@@ -81,7 +74,6 @@ interface HistoryRoute {
 }
 
 interface HistoryRequest extends HistoryRoute {
-  readonly split?: readonly HistoryRoute[]
   readonly groups?: { size: number; cursor?: string }
 }
 
@@ -143,54 +135,16 @@ export function parseHistoryRequest(
     return null
   }
   const query = { chainIds, address: address.toLowerCase(), fromBlock }
-  if (cursor === undefined || isGroupCursor(cursor)) {
-    const size = route(providers, kind, query)?.providers[0]?.maxBatchChains
-    if (size && chainIds.length > size) return { kind, query, providers, groups: { size, cursor } }
-    if (cursor !== undefined) return null
-  }
-  return historyRoutes(providers, kind, query, cursor)
-}
-
-function historyRoutes(
-  providers: readonly HistoryProvider[],
-  kind: HistoryKind,
-  query: HistoryQuery,
-  cursor?: string
-): HistoryRequest | null {
-  const { chainIds } = query
-  if (chainIds.length === 1 || (cursor !== undefined && !cursor.startsWith(SPLIT_CURSOR))) {
+  if (chainIds.length === 1 || (cursor !== undefined && !isGroupCursor(cursor))) {
     return route(providers, kind, query, cursor)
   }
-  let cursors: Record<string, unknown> | undefined
-  if (cursor !== undefined) {
-    try {
-      const decoded: unknown = JSON.parse(cursor.slice(SPLIT_CURSOR.length))
-      if (!isRecord(decoded) || Object.keys(decoded).length !== chainIds.length) return null
-      cursors = decoded
-    } catch {
-      return null
-    }
-  }
-  const explorers = providers.filter(provider => provider.singleChainOnly)
-  const pageSize = Math.floor((query.pageSize ?? HISTORY_PAGE_SIZE[kind]) / chainIds.length)
-  const split: HistoryRoute[] = []
-  for (const chainId of chainIds) {
-    const token = cursors?.[chainId]
-    if (token === null) continue
-    if (cursors && typeof token !== 'string') return null
-    const single = route(
-      explorers,
-      kind,
-      { ...query, chainIds: [chainId], pageSize },
-      typeof token === 'string' ? token : undefined
-    )
-    if (!single) return null
-    split.push(single)
-  }
-  if (split.length === 0) return null
-  const batch = route(cursors ? [] : providers, kind, query)
-  if (!batch) return null
-  return split.some(single => single.providers.length) ? { ...batch, split } : batch
+  const size = providers.find(provider => provider.maxBatchChains)?.maxBatchChains ?? 1
+  const hasExplorer = providers.some(
+    provider =>
+      provider.singleChainOnly && chainIds.some(chain => provider.chainIds.includes(chain))
+  )
+  if (!hasExplorer && chainIds.length <= size) return cursor ? null : route(providers, kind, query)
+  return { kind, query, providers, groups: { size, cursor } }
 }
 
 async function readProviderPage(
@@ -212,13 +166,12 @@ async function readProviderPage(
   }
 }
 
-async function readRoute(request: HistoryRoute, signal: AbortSignal, remainingMs?: number) {
+async function readRoute(request: HistoryRoute, signal: AbortSignal) {
   const { providers, kind } = request
   if (!providers.length) throw new UpstreamError(503, 'No history provider configured')
-  if (providers.length === 1 && remainingMs === undefined)
-    return readProviderPage(providers[0], request, signal)
+  if (providers.length === 1) return readProviderPage(providers[0], request, signal)
 
-  const timeout = Math.min(kind === 'transfers' ? 23_000 : 15_000, remainingMs ?? Infinity)
+  const timeout = kind === 'transfers' ? 23_000 : 15_000
   return withDeadline(signal, timeout, async active => {
     const cutoff = Date.now() + timeout - Math.min(3_000, Math.floor(timeout / providers.length))
     for (const provider of providers.slice(0, -1)) {
@@ -236,79 +189,17 @@ async function readRoute(request: HistoryRoute, signal: AbortSignal, remainingMs
   })
 }
 
-async function readSplitPage(
-  request: HistoryRequest,
-  routes: readonly HistoryRoute[],
-  signal: AbortSignal,
-  deadline: number,
-  batchError?: unknown
-) {
-  const pages = new Map<ChainId, Awaited<ReturnType<typeof readRoute>>>()
-  let failure = batchError
-  let position = 0
-  async function readNext() {
-    while (position < routes.length && !signal.aborted) {
-      const single = routes[position++]
-      if (!single.providers.length) continue
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) break
-      try {
-        const page = await readRoute(single, signal, remaining)
-        if (!page.failedChainIds?.length) pages.set(single.query.chainIds[0], page)
-      } catch (error) {
-        failure ??= error
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(routes.length, SPLIT_CONCURRENCY) }, readNext))
-  if (signal.aborted) throw new UpstreamError(499, 'Request cancelled')
-  if (!pages.size) throw failure ?? new UpstreamError(504, 'History request timed out')
-  const failedChainIds = routes
-    .map(single => single.query.chainIds[0])
-    .filter(chainId => !pages.has(chainId))
-  const items = request.query.chainIds.flatMap<HistoryTransaction | HistoryTransfer>(
-    chainId => pages.get(chainId)?.items ?? []
-  )
-  const cursors = Object.fromEntries(
-    request.query.chainIds.map(chainId => [chainId, pages.get(chainId)?.nextCursor ?? null])
-  )
-  const nextCursor = Object.values(cursors).some(Boolean)
-    ? SPLIT_CURSOR + JSON.stringify(cursors)
-    : undefined
-  if (nextCursor && nextCursor.length > MAX_CURSOR_LENGTH)
-    throw new UpstreamError(502, 'Invalid history cursor')
-  return {
-    version: 1,
-    items: items.sort((left, right) => right.timestamp - left.timestamp),
-    ...(nextCursor && { nextCursor }),
-    ...(failedChainIds.length && { failedChainIds })
-  }
-}
-
-async function readBatch(request: HistoryRequest, signal: AbortSignal) {
-  const { split } = request
-  if (!split) return readRoute(request, signal)
-  const deadline = Date.now() + MULTICHAIN_TIMEOUT_MS
-  if (!request.providers.length) return readSplitPage(request, split, signal, deadline)
-  try {
-    const page = await readRoute(request, signal, BATCH_TIMEOUT_MS)
-    if (page.failedChainIds?.length !== request.query.chainIds.length) return page
-    throw new UpstreamError(502, 'Invalid batch history')
-  } catch (error) {
-    if (signal.aborted) throw error
-    return readSplitPage(request, split, signal, deadline, error)
-  }
-}
-
 export async function readHistoryPage(
   request: HistoryRequest,
   signal: AbortSignal,
   origin: string
 ) {
   const { groups, query, kind, providers } = request
-  if (!groups) return readBatch(request, signal)
+  if (!groups) return readRoute(request, signal)
   let failure: unknown
-  let completed = 0
+  let completed = false
+  const explorers = providers.filter(provider => provider.singleChainOnly)
+  const batches = providers.filter(provider => !provider.singleChainOnly)
   const { pages, nextCursor } = await readHistoryGroups(
     {
       origin,
@@ -320,18 +211,34 @@ export async function readHistoryPage(
     },
     signal,
     async (chainIds, pageSize, cursor, active) => {
-      const batch = historyRoutes(providers, kind, { ...query, chainIds, pageSize }, cursor)
+      const batch = route(
+        cursor ? providers : batches,
+        kind,
+        { ...query, chainIds, pageSize },
+        cursor
+      )
       try {
         if (!batch) throw new UpstreamError(503, 'History provider unavailable')
-        const page = await readBatch(batch, active)
+        const page = await readRoute(batch, active)
         if (page.failedChainIds?.length === chainIds.length)
           throw new UpstreamError(502, 'Invalid batch history')
-        completed++
+        completed = true
         return page
       } catch (error) {
         if (active.aborted) throw error
         failure ??= error
         return { items: [], failedChainIds: chainIds }
+      }
+    },
+    async (chainId, pageSize, active) => {
+      const single = route(explorers, kind, { ...query, chainIds: [chainId], pageSize })
+      if (!single?.providers.length) return
+      try {
+        const page = await readRoute(single, active)
+        completed = true
+        return page
+      } catch (error) {
+        failure ??= error
       }
     }
   )
