@@ -575,19 +575,97 @@ describe('NEAR account creation orchestration', () => {
     assert.equal(serialized.includes('seed'), false)
   })
 
-  it('returns created when status commits during confirmation', async () => {
+  it('returns confirming from status during confirmation and created after it commits', async () => {
     let ready = false
+    let statusDuringPoll: { status: string; nearAccountId?: string; accountId?: string } | null =
+      null
     const harness = createHarness({
       view: async () => (ready ? 'full-access' : 'missing-account'),
       async onSleep() {
         ready = true
-        const status = await harness.controller.status(SCOPE)
-        assert.deepEqual(status, { status: 'created', accountId: 'alice.near' })
+        statusDuringPoll = await harness.controller.status(SCOPE)
+      }
+    })
+    const result = await harness.controller.create({ ...SCOPE, nearAccountId: 'alice.near' })
+    assert.deepEqual(statusDuringPoll, { status: 'confirming', nearAccountId: 'alice.near' })
+    assert.deepEqual(result, { status: 'created', accountId: 'alice.near' })
+    assert.deepEqual(await harness.controller.status(SCOPE), {
+      status: 'created',
+      accountId: 'alice.near'
+    })
+    assert.equal(harness.fetchCalls.length, 1)
+  })
+
+  it('does not read keys from status while confirmation is still polling', async () => {
+    let views = 0
+    let statusDuringPoll: { status: string; nearAccountId?: string } | null = null
+    const harness = createHarness({
+      view: async () => {
+        views += 1
+        return 'missing-account'
+      },
+      transactionStatus: async () => 'confirming',
+      async onSleep() {
+        if (statusDuringPoll) return
+        const before = views
+        statusDuringPoll = await harness.controller.status(SCOPE)
+        assert.equal(views, before)
+      }
+    })
+    const result = await harness.controller.create({ ...SCOPE, nearAccountId: 'alice.near' })
+    assert.deepEqual(statusDuringPoll, { status: 'confirming', nearAccountId: 'alice.near' })
+    assert.equal(result.status, 'timeout')
+    assert.equal(harness.fetchCalls.length, 1)
+  })
+
+  it('remembers a committed name for status and forgets it before the next create posts', async () => {
+    let views = 0
+    let statusBeforeSecondPost: { status: string; accountId?: string } | null = null
+    const harness = createHarness({
+      view: async () => {
+        views += 1
+        if (views === 1) return 'missing-account'
+        if (views === 2) return 'full-access'
+        statusBeforeSecondPost ??= await harness.controller.status(SCOPE)
+        return views === 3 ? 'missing-account' : 'full-access'
+      }
+    })
+    const first = await harness.controller.create({ ...SCOPE, nearAccountId: 'alice.near' })
+    assert.deepEqual(first, { status: 'created', accountId: 'alice.near' })
+    assert.deepEqual(await harness.controller.status(SCOPE), {
+      status: 'created',
+      accountId: 'alice.near'
+    })
+    const postsBeforeSecond = harness.fetchCalls.length
+    const second = await harness.controller.create({ ...SCOPE, nearAccountId: 'bob.near' })
+    assert.equal(statusBeforeSecondPost?.status === 'created', false)
+    assert.equal(harness.fetchCalls.length, postsBeforeSecond + 1)
+    assert.deepEqual(second, { status: 'created', accountId: 'bob.near' })
+  })
+
+  it('waits on a missing account without reading its keys, then commits full access', async () => {
+    let accountViews = 0
+    let keyReads = 0
+    const harness = createHarness({
+      viewAccount: async () => {
+        accountViews += 1
+        if (accountViews < 3) {
+          assert.equal(keyReads, 0)
+          return 'missing-account'
+        }
+        return 'present'
+      },
+      view: async () => {
+        keyReads += 1
+        assert.equal(accountViews, 3)
+        return 'full-access'
       }
     })
     const result = await harness.controller.create({ ...SCOPE, nearAccountId: 'alice.near' })
     assert.deepEqual(result, { status: 'created', accountId: 'alice.near' })
     assert.equal(harness.fetchCalls.length, 1)
+    assert.equal(keyReads, 1)
+    assert.deepEqual(harness.sleeps, [NEAR_ACCOUNT_CREATION_POLL_INTERVAL_MS])
   })
 
   it('posts both keys once and commits only when every key is full access', async () => {
@@ -657,14 +735,18 @@ describe('NEAR account creation orchestration', () => {
         }
       ]
     })
-    const result = await harness.controller.status(SCOPE)
-    assert.deepEqual(result, { status: 'created', accountId: 'alice.near' })
+    const pending = await harness.controller.status(SCOPE)
+    assert.deepEqual(pending, { status: 'confirming', nearAccountId: 'alice.near' })
     assert.equal(harness.fetchCalls.length, 0)
+    assert.equal(harness.access.snapshot()[NEAR_FULL_ACCESS_KEYS_STORAGE_KEY], undefined)
+    await harness.controller.resume()
+    await new Promise(resolve => setTimeout(resolve, 0))
     const saved = accessRecords(harness.access)
     assert.deepEqual(
       saved.map(record => record.publicKey),
       [PUBLIC_KEY]
     )
+    assert.equal(harness.fetchCalls.length, 0)
   })
 
   it('does not replace a submitted single-key create with both keys', async () => {
@@ -1080,6 +1162,7 @@ function pins(storage: { snapshot(): Record<string, unknown> }) {
 
 function createHarness(input: {
   view?: (publicKey: string) => Promise<NearAccountAccessObservation>
+  viewAccount?: (accountId: string) => Promise<'missing-account' | 'present' | 'unknown'>
   transactionStatus?: NearAccountCreationChain['transactionStatus']
   material?: NearAccountCreationKeyMaterial
   network?: string
@@ -1108,6 +1191,11 @@ function createHarness(input: {
       return input.material ?? ed25519Material()
     },
     chain: {
+      ...(input.viewAccount
+        ? {
+            viewAccount: async (accountId: string) => input.viewAccount?.(accountId) ?? 'unknown'
+          }
+        : {}),
       viewAccessKey: async (_accountId, publicKey) =>
         input.view?.(publicKey) ?? Promise.resolve('missing-account'),
       transactionStatus: input.transactionStatus ?? (async () => 'confirming')

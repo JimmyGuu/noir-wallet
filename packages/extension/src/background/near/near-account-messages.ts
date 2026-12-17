@@ -26,7 +26,7 @@ import {
   NearAccountCreationVaultError,
   selectNearAccountCreationKey
 } from './near-account-creation-key'
-import { observeNearAccountAccess } from './near-account-access-observation'
+import { readNearCreationAccessKey } from './near-account-access-observation'
 import { createNearIdentityPinStore } from './near-identity-pin'
 import {
   createNearAccountCreationController,
@@ -40,6 +40,15 @@ const NAMED_MESSAGE_KEYS = ['type', 'walletId', 'accountId', 'nearAccountId']
 const SCOPE_MESSAGE_KEYS = ['type', 'walletId', 'accountId']
 
 let controllerPromise: Promise<NearAccountCreationController> | null = null
+let nearRpc: ReturnType<typeof createConfiguredNearRpcClient> | undefined
+
+function sharedNearRpc(): ReturnType<typeof createConfiguredNearRpcClient> {
+  if (!nearRpc) {
+    const network = getNearNetworkConfig('mainnet')
+    nearRpc = createConfiguredNearRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl })
+  }
+  return nearRpc
+}
 
 export function handleNearNamedAccountMessage(
   message: Readonly<Record<string, unknown>>
@@ -61,9 +70,7 @@ async function readNearNamedAccountAvailability(
   try {
     if (!isRuntimeNetworkInitialized()) await initializeRuntimeNetwork()
     if (DEFAULT_NETWORK !== 'mainnet') return { status: 'unavailable' }
-    const network = getNearNetworkConfig('mainnet')
-    const rpc = createConfiguredNearRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl })
-    const account = await rpc.getAccount(message.nearAccountId)
+    const account = await sharedNearRpc().getAccount(message.nearAccountId)
     return account === null ? { status: 'available' } : { status: 'taken' }
   } catch {
     return { status: 'unavailable' }
@@ -133,8 +140,7 @@ function productionDeps() {
   const repository = new IndexedDbStorageV2Repository()
   const storage = chromeLocalStorage()
   const keyStore = createNearAccessKeyStore(chromeAccessKeyStorage())
-  const network = getNearNetworkConfig('mainnet')
-  const rpc = createConfiguredNearRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl })
+  const rpc = sharedNearRpc()
   const pea = new NearMultichainSigningClient({ credentials: credentialSession })
   return {
     now: () => Date.now(),
@@ -182,15 +188,25 @@ function productionDeps() {
       })
     },
     chain: {
-      viewAccessKey(accountId: string, publicKey: string) {
-        return observeNearAccountAccess(rpc, accountId, publicKey)
-      },
-      async transactionStatus(transactionHash: string, signerId: string) {
+      async viewAccount(accountId: string, signal?: AbortSignal) {
         try {
-          const status = (await rpc.getTransactionStatus(transactionHash, signerId)).status
+          const account = await rpc.getAccount(accountId, signal)
+          return account === null ? 'missing-account' : 'present'
+        } catch (error) {
+          if (signal?.aborted) throw error
+          return 'unknown'
+        }
+      },
+      viewAccessKey(accountId: string, publicKey: string, signal?: AbortSignal) {
+        return readNearCreationAccessKey(rpc, accountId, publicKey, signal)
+      },
+      async transactionStatus(transactionHash: string, signerId: string, signal?: AbortSignal) {
+        try {
+          const status = (await rpc.getTransactionStatus(transactionHash, signerId, signal)).status
           // Optimistic execution is not final. Account creation keeps polling.
           return status === 'executed' ? 'confirming' : status
-        } catch {
+        } catch (error) {
+          if (signal?.aborted) throw error
           return 'unavailable' as const
         }
       }

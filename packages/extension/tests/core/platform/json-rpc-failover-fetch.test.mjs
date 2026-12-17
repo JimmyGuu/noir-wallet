@@ -161,6 +161,190 @@ test('a hung endpoint yields before the overall deadline so the next endpoint ca
   expect(secondRequestedAt - started).toBeLessThan(400)
 })
 
+test('shares a cooldown across clients and returns to the primary when it ends', async () => {
+  const calls = []
+  let now = 1_000_000
+  let primaryLimited = true
+  const health = { blockedUntil: new Map(), now: () => now }
+  const fetcher = async url => {
+    calls.push(url)
+    if (url === endpoints[0].url && primaryLimited) {
+      return new Response(null, { status: 429, headers: { 'Retry-After': '15' } })
+    }
+    return Response.json({ jsonrpc: '2.0', id: 1, result: 1 })
+  }
+  const first = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+  const second = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+
+  await expect(
+    first(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+
+  calls.length = 0
+  await expect(
+    second(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(calls).toEqual([endpoints[1].url])
+
+  now += 15_000
+  primaryLimited = false
+  calls.length = 0
+  await expect(
+    second(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(calls).toEqual([endpoints[0].url])
+})
+
+test('a JSON-RPC rate limit cools that endpoint for the next client', async () => {
+  const calls = []
+  const health = { blockedUntil: new Map(), now: () => 0 }
+  const fetcher = async url => {
+    calls.push(url)
+    return url === endpoints[0].url
+      ? Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'limit' } })
+      : Response.json({ jsonrpc: '2.0', id: 1, result: 1 })
+  }
+  const first = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+  const second = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+
+  await expect(
+    first(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  calls.length = 0
+  await expect(
+    second(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(calls).toEqual([endpoints[1].url])
+})
+
+test('caps Retry-After and uses the default cooldown when it is unparseable', async () => {
+  const calls = []
+  let now = 5_000_000
+  const health = { blockedUntil: new Map(), now: () => now }
+  const fetcher = async url => {
+    calls.push(url)
+    const retryAfter = url === endpoints[0].url ? '1000' : 'soon'
+    return new Response(null, { status: 429, headers: { 'Retry-After': retryAfter } })
+  }
+  const rpcFetch = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+  const again = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+
+  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'RPC endpoint returned an invalid or unavailable response'
+  )
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+
+  calls.length = 0
+  now += 60_000
+  await expect(again(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'RPC endpoint returned an invalid or unavailable response'
+  )
+  expect(calls).toEqual([endpoints[1].url])
+
+  calls.length = 0
+  now += 240_000
+  await expect(again(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'RPC endpoint returned an invalid or unavailable response'
+  )
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+})
+
+test('a server error does not cool the endpoint for the next client', async () => {
+  const calls = []
+  const health = { blockedUntil: new Map(), now: () => 0 }
+  const fetcher = async url => {
+    calls.push(url)
+    return url === endpoints[0].url
+      ? new Response(null, { status: 500 })
+      : Response.json({ jsonrpc: '2.0', id: 1, result: 1 })
+  }
+  const first = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+  const second = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+
+  await expect(
+    first(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  calls.length = 0
+  await expect(
+    second(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(calls[0]).toBe(endpoints[0].url)
+})
+
+test('does not send when every endpoint is cooling down', async () => {
+  const calls = []
+  let now = 0
+  const health = { blockedUntil: new Map(), now: () => now }
+  const fetcher = async url => {
+    calls.push(url)
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+  }
+  const rpcFetch = createJsonRpcFailoverFetch(endpoints, async () => {}, fetcher, health)
+
+  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'RPC endpoint returned an invalid or unavailable response'
+  )
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+  calls.length = 0
+  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'All RPC endpoints are unavailable'
+  )
+  expect(calls).toEqual([])
+  now = 60_000
+  calls.length = 0
+  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'RPC endpoint returned an invalid or unavailable response'
+  )
+  expect(calls).toEqual([endpoints[0].url, endpoints[1].url])
+})
+
+test('attests one URL once while calls overlap', async () => {
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  const attestations = []
+  const rpcFetch = createJsonRpcFailoverFetch(
+    endpoints,
+    async url => {
+      attestations.push(url)
+      await gate
+    },
+    async () => Response.json({ jsonrpc: '2.0', id: 1, result: 1 })
+  )
+
+  const pending = Promise.all([
+    rpcFetch(endpoints[0].url, request('getBalance'), requestOptions),
+    rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)
+  ])
+  expect(attestations).toEqual([endpoints[0].url])
+  release()
+  await expect(pending).resolves.toHaveLength(2)
+})
+
+test('retries attestation after a failure', async () => {
+  let fail = true
+  const attestations = []
+  const rpcFetch = createJsonRpcFailoverFetch(
+    [endpoints[0]],
+    async url => {
+      attestations.push(url)
+      if (fail) throw new Error('wrong chain')
+    },
+    async () => Response.json({ jsonrpc: '2.0', id: 1, result: 1 })
+  )
+
+  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
+    'wrong chain'
+  )
+  fail = false
+  await expect(
+    rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)
+  ).resolves.toHaveProperty('body.result', 1)
+  expect(attestations).toEqual([endpoints[0].url, endpoints[0].url])
+})
+
 test('every hung endpoint still reports the caller deadline', async () => {
   const calls = []
   const rpcFetch = createJsonRpcFailoverFetch(

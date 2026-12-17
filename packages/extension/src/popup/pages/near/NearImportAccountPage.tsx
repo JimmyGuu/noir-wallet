@@ -326,7 +326,7 @@ export function NearImportAccountPage({
           else if (view.type === 'failure') dispatch({ type: 'failure', error: view.error })
         })
         .catch(() => {
-          if (!cancelled && !left.current) dispatch({ type: 'failure', error: 'unavailable' })
+          // A failed status read retries on the next tick while create or confirm is in progress.
         })
     }, STATUS_POLL_MS)
     return () => {

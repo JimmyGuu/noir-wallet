@@ -1,5 +1,9 @@
 import { isNymTunnelError } from '@/core/nym/private-fetch-relay'
+import { waitForSharedPromise } from '@/lib/async-utils'
 import { FetchTimeoutError, fetchWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
+
+const DEFAULT_RPC_COOLDOWN_MS = 60_000
+const MAX_RPC_COOLDOWN_MS = 300_000
 
 interface RpcEndpoint {
   readonly url: string
@@ -19,9 +23,20 @@ interface JsonRpcRequestOptions {
 }
 
 type JsonRpcHttpResponse =
-  | { readonly ok: false; readonly status: number }
-  | { readonly ok: true; readonly validJson: false }
-  | { readonly ok: true; readonly validJson: true; readonly body: unknown }
+  | { readonly ok: false; readonly status: number; readonly retryAfterMs?: number }
+  | { readonly ok: true; readonly validJson: false; readonly retryAfterMs?: number }
+  | {
+      readonly ok: true
+      readonly validJson: true
+      readonly body: unknown
+      readonly retryAfterMs?: number
+    }
+
+/** URLs in `blockedUntil` stay skipped until that timestamp. Omit it to keep a sticky endpoint. */
+export interface JsonRpcEndpointCooldown {
+  readonly blockedUntil: Map<string, number>
+  readonly now?: () => number
+}
 
 export type JsonRpcTransport = (
   url: string,
@@ -51,14 +66,57 @@ export async function fetchJsonRpcResponse(
     fetcher,
     acceptHttpErrors: 'status-only'
   })
-  if (!response.ok) return { ok: false, status: response.status }
+  const retryAfter = retryAfterField(response.headers.get('retry-after'))
+  if (!response.ok) return { ok: false, status: response.status, ...retryAfter }
   try {
     const body: unknown = await response.json()
-    return { ok: true, validJson: true, body }
+    return { ok: true, validJson: true, body, ...retryAfter }
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    return { ok: true, validJson: false }
+    return { ok: true, validJson: false, ...retryAfter }
   }
+}
+
+function retryAfterField(value: string | null): { readonly retryAfterMs?: number } {
+  const retryAfterMs = parseRetryAfterMs(value)
+  return retryAfterMs === undefined ? {} : { retryAfterMs }
+}
+
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (value === null) return undefined
+  const normalized = value.trim()
+  if (/^[0-9]+$/.test(normalized)) {
+    const milliseconds = Number(normalized) * 1_000
+    return Number.isSafeInteger(milliseconds) ? milliseconds : undefined
+  }
+  const retryAt = Date.parse(normalized)
+  if (!Number.isFinite(retryAt)) return undefined
+  const delay = retryAt - Date.now()
+  return Number.isSafeInteger(delay) ? Math.max(0, delay) : undefined
+}
+
+function cooldownMs(retryAfterMs: number | undefined): number {
+  if (retryAfterMs === undefined || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+    return DEFAULT_RPC_COOLDOWN_MS
+  }
+  return Math.min(MAX_RPC_COOLDOWN_MS, retryAfterMs)
+}
+
+function rateLimitDelay(
+  response: JsonRpcHttpResponse,
+  requestId: number
+): number | undefined | null {
+  if (!response.ok) return response.status === 429 ? response.retryAfterMs : null
+  if (!response.validJson) return null
+  const decoded = response.body
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null
+  const envelope = decoded as Record<string, unknown>
+  if (envelope.id !== requestId) return null
+  const error = envelope.error
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return null
+  const code = (error as Record<string, unknown>).code
+  if (code !== 429 && code !== -32_005) return null
+  return response.retryAfterMs
 }
 
 function isTimeoutFailure(error: unknown): boolean {
@@ -93,11 +151,37 @@ function isRetryableJsonRpcResponse(response: JsonRpcHttpResponse, requestId: nu
 export function createJsonRpcFailoverFetch(
   endpoints: readonly RpcEndpoint[],
   attest: (url: string, signal?: AbortSignal) => Promise<void>,
-  fetchImplementation?: typeof fetch
+  fetchImplementation?: typeof fetch,
+  cooldown?: JsonRpcEndpointCooldown
 ): JsonRpcTransport {
   if (endpoints.length === 0) throw new Error('No RPC endpoints configured')
   const verified = new Set<string>()
+  const attesting = new Map<string, Promise<void>>()
   let activeIndex = 0
+  const clock = () => cooldown?.now?.() ?? Date.now()
+  const cooling = (url: string) => {
+    const until = cooldown?.blockedUntil.get(url)
+    return until !== undefined && until > clock()
+  }
+  const cool = (url: string, retryAfterMs: number | undefined) => {
+    cooldown?.blockedUntil.set(url, clock() + cooldownMs(retryAfterMs))
+  }
+  const attestUrl = (url: string): Promise<void> => {
+    const current = attesting.get(url)
+    if (current) return current
+    let started: Promise<void>
+    try {
+      // One caller's abort must not cancel the chain check shared with the others.
+      started = Promise.resolve(attest(url))
+    } catch (error) {
+      started = Promise.reject(error)
+    }
+    const pending = started.finally(() => {
+      if (attesting.get(url) === pending) attesting.delete(url)
+    })
+    attesting.set(url, pending)
+    return pending
+  }
 
   return async (_input, request, options, fetcher = fetchImplementation) => {
     const startedAt = Date.now()
@@ -111,7 +195,7 @@ export function createJsonRpcFailoverFetch(
       method !== 'broadcast_tx_async' &&
       method !== 'broadcast_tx_commit'
     let lastError: unknown
-    const startIndex = activeIndex
+    const startIndex = cooldown ? 0 : activeIndex
     const remainingMs = () => Math.max(0, options.timeoutMs - (Date.now() - startedAt))
     const deadlineExhausted = () => overall.aborted || remainingMs() <= 0
     const throwIfStopped = () => {
@@ -124,14 +208,15 @@ export function createJsonRpcFailoverFetch(
         throwIfStopped()
         const index = (startIndex + offset) % endpoints.length
         const url = endpoints[index].url
+        if (cooling(url)) continue
         const attemptMs = Math.min(remainingMs(), endpointBudgetMs)
         const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(attemptMs)])
         try {
           if (!verified.has(url)) {
-            await attest(url, attemptSignal)
+            if (attemptSignal.aborted) throw attemptSignal.reason
+            await waitForSharedPromise(attestUrl(url), attemptSignal)
             throwIfStopped()
             if (attemptSignal.aborted) {
-              verified.delete(url)
               lastError = attemptSignal.reason
               continue
             }
@@ -139,7 +224,7 @@ export function createJsonRpcFailoverFetch(
           }
         } catch (error) {
           throwIfStopped()
-          verified.delete(url)
+          if (!attemptSignal.aborted) verified.delete(url)
           lastError = error
           continue
         }
@@ -157,12 +242,14 @@ export function createJsonRpcFailoverFetch(
             if (!mayRetry) throw lastError
             continue
           }
+          const limited = rateLimitDelay(response, id)
+          if (limited !== null) cool(url, limited)
           if (mayRetry && isRetryableJsonRpcResponse(response, id)) {
             lastError = new Error('RPC endpoint returned an invalid or unavailable response')
             verified.delete(url)
             continue
           }
-          activeIndex = index
+          if (!cooldown) activeIndex = index
           return response
         } catch (error) {
           throwIfStopped()
