@@ -422,8 +422,9 @@ test('sync preflight reports a failed network tip even when the wallet was caugh
   assert.equal(isRpcEndpointError(result.networkTipError), true)
 })
 
-test('startup returns before WASM init and refreshes after account cache hydration', async () => {
+test('startup preserves the current network and refreshes after WASM and cache hydration', async () => {
   const fixture = createRuntime()
+  fixture.walletState.setCurrentNetwork = () => assert.fail('Startup rewrote the active network')
   const initialized = deferred()
   const core = { initialize: () => initialized.promise }
   fixture.runtime.getOrCreateWalletCore = () => core

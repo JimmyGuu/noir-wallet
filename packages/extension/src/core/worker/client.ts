@@ -490,6 +490,8 @@ export async function applyZeroIndexerOptionsToActiveWorker(
   await forwardToOffscreen('zeroIndexer.setOptions', { network, options })
 }
 
+export class WorkerInitializationCancelledError extends Error {}
+
 export class ZcashWorkerClient {
   onLateTransactionResult?: (event: LateTransactionResult) => void | Promise<void>
 
@@ -607,13 +609,16 @@ export class ZcashWorkerClient {
   }
 
   abortPendingInit(): void {
-    this.initDedup.abort()
+    if (this.initDedup.isPending) {
+      this.initDedup.abort(
+        new WorkerInitializationCancelledError('Wallet initialization cancelled')
+      )
+    }
   }
 
   invalidateInitialization(): void {
     this.isInitialized = false
-    this.initDedup.abort()
-    this.initDedup.reset()
+    this.abortPendingInit()
     this.accountReady.reset()
   }
 
@@ -1378,13 +1383,6 @@ export function getWorkerClient(walletId: string): ZcashWorkerClient {
 
 export function removeWorkerClient(walletId: string): void {
   clientInstances.delete(walletId)
-}
-
-export function isAnyWorkerInitPending(): boolean {
-  for (const client of clientInstances.values()) {
-    if (client.getInitStatus().isLoading) return true
-  }
-  return false
 }
 
 /**

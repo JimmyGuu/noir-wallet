@@ -144,8 +144,8 @@ import { withRetry, isRpcEndpointError } from '@/lib/errors'
 import {
   forwardKeyringRpcToOffscreen,
   getWorkerClient,
-  isAnyWorkerInitPending,
-  markWalletWorkerUnhealthy
+  markWalletWorkerUnhealthy,
+  WorkerInitializationCancelledError
 } from '@/core/worker/client'
 import { clearZcashMcaCache } from '@/core/services/zcash-mca-cache'
 import { resolveAccountIdForRemoval } from './account-removal-account-id'
@@ -1311,18 +1311,17 @@ export class BackgroundZcashWalletRuntime {
    * WASM is automatically initialized by Worker Client in the background
    * This method is idempotent - safe to call multiple times
    */
-  async initialize(network?: Network): Promise<void> {
+  async initialize(): Promise<void> {
     await prepareWalletStoreForUse()
 
-    if (this.isInitialized && this.walletCore && !network) {
+    if (this.isInitialized && this.walletCore) {
       return
     }
 
     await ensureRpcEndpointPreferencesLoaded().catch(() => {})
 
-    const nextNetwork = network || DEFAULT_NETWORK
-    if (nextNetwork !== this.network) this.clearTransactionHistoryCache()
-    this.network = nextNetwork
+    if (DEFAULT_NETWORK !== this.network) this.clearTransactionHistoryCache()
+    this.network = DEFAULT_NETWORK
     if (this.store.currentNetwork !== this.network) {
       this.store.setCurrentNetwork(this.network)
     }
@@ -1358,6 +1357,7 @@ export class BackgroundZcashWalletRuntime {
           })
         })
         .catch(err => {
+          if (err instanceof WorkerInitializationCancelledError) return
           if (err.message?.includes('Unsupported proto version')) {
             logger.warn(
               'WASM version incompatible; snapshot retained for explicit recovery',
@@ -1381,6 +1381,7 @@ export class BackgroundZcashWalletRuntime {
       logger.log('No wallet found, pre-initializing WASM for new installation...')
       const tempCore = this.getOrCreateWalletCore('__init__')
       tempCore.initialize().catch(error => {
+        if (error instanceof WorkerInitializationCancelledError) return
         logger.error(
           `WASM pre-initialization failed for new installation: ${error instanceof Error ? error.message : String(error)}`,
           undefined,
@@ -1393,13 +1394,6 @@ export class BackgroundZcashWalletRuntime {
     this.isInitialized = true
 
     logger.refreshCache(this.store.wallets)
-  }
-
-  /**
-   * Deprecated: WASM initialization is handled automatically by worker
-   */
-  async initializeWithWasm(): Promise<void> {
-    return this.initialize(this.network)
   }
 
   /**
@@ -2277,6 +2271,7 @@ export class BackgroundZcashWalletRuntime {
         await this.initialize()
       } else {
         this.walletCore.ensureInitialized(`${this.network}_${storeWalletId}`).catch(error => {
+          if (error instanceof WorkerInitializationCancelledError) return
           logger.error(
             `Background WASM initialization failed: ${error instanceof Error ? error.message : String(error)}`,
             this.currentWalletId || undefined,
@@ -2288,17 +2283,6 @@ export class BackgroundZcashWalletRuntime {
           'Reusing existing WebWallet (WASM initializing in background)',
           this.currentWalletId || undefined
         )
-      }
-
-      const index = currentAccount?.derivationIndex || 0
-      const unlockAccount: AccountData = currentAccount || {
-        id: '0',
-        name: 'Account',
-        addresses: { transparent: '', shielded: '' },
-        derivationIndex: index,
-        birthdayHeight: 0,
-        isPinned: false,
-        isHidden: false
       }
 
       await SecureStorage.saveLastActivityTime()
@@ -2317,6 +2301,7 @@ export class BackgroundZcashWalletRuntime {
 
       // Optimistic Unlock: Do not await WASM heavy operations, allow immediate UI access
       // createAccount runs in background Worker, UI will show cached balance/addresses initially
+      const index = currentAccount.derivationIndex
       const restoreAbort = new AbortController()
       this.activeRestoreAbort = restoreAbort
       this.activeRestoreWalletId = storeWalletId
@@ -2343,7 +2328,7 @@ export class BackgroundZcashWalletRuntime {
           return
         }
         logger.log('Unlock: Creating account in background...', this.currentWalletId || undefined)
-        await this.createWasmAccount(storeWalletId, unlockAccount, core, credential)
+        await this.createWasmAccount(storeWalletId, currentAccount, core, credential)
       }).catch(async err => {
         if (signal.aborted) return
         const msg = err instanceof Error ? err.message : String(err)
@@ -2375,21 +2360,13 @@ export class BackgroundZcashWalletRuntime {
         throw err
       })
 
-      this.activeRestorePromise = restorePromise
-        .then(() => {
-          if (this.activeRestoreAbort === restoreAbort) {
-            this.activeRestorePromise = null
-            this.activeRestoreAbort = null
-            this.activeRestoreWalletId = null
-          }
-        })
-        .catch(() => {
-          if (this.activeRestoreAbort === restoreAbort) {
-            this.activeRestorePromise = null
-            this.activeRestoreAbort = null
-            this.activeRestoreWalletId = null
-          }
-        })
+      const finishRestore = () => {
+        if (this.activeRestoreAbort !== restoreAbort) return
+        this.activeRestorePromise = null
+        this.activeRestoreAbort = null
+        this.activeRestoreWalletId = null
+      }
+      this.activeRestorePromise = restorePromise.then(finishRestore, finishRestore)
 
       restorePromise
         .then(async () => {
@@ -2401,7 +2378,7 @@ export class BackgroundZcashWalletRuntime {
             if (restoredCore && this.currentWalletId === storeWalletId) {
               await this.refreshCachedBalancesAfterReady(
                 storeWalletId,
-                unlockAccount.id,
+                currentAccount.id,
                 restoredCore
               )
             }
@@ -2418,7 +2395,7 @@ export class BackgroundZcashWalletRuntime {
             logger.log('Refreshed addresses on unlock:', storeWalletId)
 
             const { currentWalletId: cwid, currentAccountId: caid } = this.store
-            if (cwid === storeWalletId && caid === unlockAccount.id) {
+            if (cwid === storeWalletId && caid === currentAccount.id) {
               const storedAccount = this.store.getAccount(cwid, caid)
               if (storedAccount) {
                 const addresses = mergeAccountAddresses(storedAccount.addresses, fromMnemonic)
@@ -3773,11 +3750,6 @@ export class BackgroundZcashWalletRuntime {
     }
 
     return client.waitForInitialized(remaining())
-  }
-
-  isWalletInitPending(): boolean {
-    if (this.activeRestorePromise) return true
-    return isAnyWorkerInitPending()
   }
 
   abortSyncForWallet(walletId: string): void {

@@ -374,18 +374,4 @@ test.describe('Storage regressions', () => {
   test('makes legacy migration readiness a Background Zcash runtime invariant', () => {
     expect(zcashWalletRuntimeSource).toContain('await prepareWalletStoreForUse()')
   })
-
-  test('does not persist a stale empty wallet snapshot during default-network startup', () => {
-    const initializeStart = zcashWalletRuntimeSource.indexOf('async initialize(')
-    const wasmInitializeStart = zcashWalletRuntimeSource.indexOf(
-      'async initializeWithWasm',
-      initializeStart
-    )
-    const initializeSource = zcashWalletRuntimeSource.slice(initializeStart, wasmInitializeStart)
-
-    expect(initializeSource).toContain('if (this.store.currentNetwork !== this.network)')
-    expect(initializeSource).not.toContain(
-      'this.network = network || DEFAULT_NETWORK\n\n    this.store.setCurrentNetwork(this.network)'
-    )
-  })
 })

@@ -7259,8 +7259,8 @@ function restoreZcashDAppPermissionsAfterUnlock(): void {
 
 async function performWalletUnlock(password: string): Promise<any> {
   try {
+    await prepareWalletStoreForUse()
     await rehydrateWalletStore()
-    await backgroundZcashWalletRuntime.initialize()
     await backgroundZcashWalletRuntime.lock()
 
     const walletState = useWalletStore.getState()
@@ -7415,8 +7415,8 @@ function handleWalletCreated(
       syncScheduler.pauseForTx()
       syncScheduler.abortSync()
       try {
+        await prepareWalletStoreForUse()
         await rehydrateWalletStore()
-        await backgroundZcashWalletRuntime.initialize()
         await backgroundZcashWalletRuntime.lock()
         const credentials = await credentialLifecycle.synchronizeRetainedV1(password)
         await credentialSession.unlock(password)
