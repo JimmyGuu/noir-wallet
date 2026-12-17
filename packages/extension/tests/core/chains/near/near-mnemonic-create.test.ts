@@ -44,6 +44,10 @@ import {
   INITIAL_NEAR_NAMED_ACCOUNT_FORM,
   reduceNearNamedAccountForm
 } from '../../../../src/popup/pages/near/near-named-account-state.ts'
+import {
+  nearOpenPageDecision,
+  type NearOpenPageDecisionInput
+} from '../../../../src/popup/pages/near/near-open-page-decision.ts'
 
 const PUBLIC_KEY = 'ed25519:6j4b6zUaty6fD1awqcGCCU9JYGCWYUgdJhQrzfZhqE25'
 const IMPLICIT = nearImplicitAccountIdFromPublicKey(PUBLIC_KEY)
@@ -408,6 +412,139 @@ describe('NEAR mnemonic account creation', () => {
       kind: 'implicit'
     } as NearAccountCreationIntent).abandon({ walletId: 'wallet', accountId: 'account' })
     assert.equal(blocked.status, 'unsupported')
+  })
+})
+
+describe('NEAR open page entry', () => {
+  const opening: NearOpenPageDecisionInput = {
+    surface: 'new-wallet',
+    pending: false,
+    phraseInMemory: true,
+    chainCreated: false,
+    write: 'idle',
+    kind: 'named',
+    commitCreated: false
+  }
+
+  it('keeps back available until the local write succeeds', () => {
+    assert.deepEqual(nearOpenPageDecision(opening), {
+      showBack: true,
+      backDisabled: false,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(nearOpenPageDecision({ ...opening, pending: true }), {
+      showBack: true,
+      backDisabled: false,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(nearOpenPageDecision({ ...opening, pending: true, phraseInMemory: false }), {
+      showBack: false,
+      backDisabled: false,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(nearOpenPageDecision({ ...opening, write: 'writing', chainCreated: true }), {
+      showBack: true,
+      backDisabled: true,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(
+      nearOpenPageDecision({ ...opening, surface: 'choice', write: 'writing', chainCreated: true }),
+      {
+        showBack: true,
+        backDisabled: true,
+        mayWrite: false,
+        mayLeave: false
+      }
+    )
+  })
+
+  it('writes the wallet only after the chain account exists and leaves only after that write', () => {
+    assert.deepEqual(nearOpenPageDecision({ ...opening, chainCreated: true }), {
+      showBack: true,
+      backDisabled: false,
+      mayWrite: true,
+      mayLeave: false
+    })
+    assert.deepEqual(
+      nearOpenPageDecision({ ...opening, chainCreated: true, write: 'written', kind: 'implicit' }),
+      {
+        showBack: false,
+        backDisabled: false,
+        mayWrite: false,
+        mayLeave: true
+      }
+    )
+    assert.deepEqual(nearOpenPageDecision({ ...opening, chainCreated: true, write: 'written' }), {
+      showBack: false,
+      backDisabled: false,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(
+      nearOpenPageDecision({
+        ...opening,
+        chainCreated: true,
+        write: 'written',
+        commitCreated: true
+      }),
+      {
+        showBack: false,
+        backDisabled: false,
+        mayWrite: false,
+        mayLeave: true
+      }
+    )
+  })
+
+  it('hides back on a recovery page and still waits for the chain before writing', () => {
+    assert.deepEqual(nearOpenPageDecision({ ...opening, surface: 'recovery' }), {
+      showBack: false,
+      backDisabled: false,
+      mayWrite: false,
+      mayLeave: false
+    })
+    assert.deepEqual(
+      nearOpenPageDecision({ ...opening, surface: 'recovery', chainCreated: true }),
+      {
+        showBack: false,
+        backDisabled: false,
+        mayWrite: true,
+        mayLeave: false
+      }
+    )
+    assert.deepEqual(
+      nearOpenPageDecision({
+        ...opening,
+        surface: 'recovery',
+        chainCreated: true,
+        commitCreated: true
+      }),
+      {
+        showBack: false,
+        backDisabled: false,
+        mayWrite: true,
+        mayLeave: true
+      }
+    )
+    assert.deepEqual(
+      nearOpenPageDecision({
+        ...opening,
+        surface: 'choice',
+        chainCreated: true,
+        write: 'written',
+        kind: 'implicit'
+      }),
+      {
+        showBack: false,
+        backDisabled: false,
+        mayWrite: false,
+        mayLeave: true
+      }
+    )
   })
 })
 
