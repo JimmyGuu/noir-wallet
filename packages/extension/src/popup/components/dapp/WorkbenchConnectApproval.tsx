@@ -12,6 +12,13 @@ interface WorkbenchConnectApprovalProps {
   readonly onDecision: (approved: boolean) => void
 }
 
+// Connecting is where a task site starts, and nothing else in the wallet mentions tasks until the
+// account has one, so this says what the site can do and what still asks the user.
+const TASKS_NOTE =
+  'Connecting lets this site start tasks for this account, each with new task addresses funded ' +
+  'from Shield. Funding a task, letting the site trade with it and exporting its keys each need ' +
+  'your approval in Noir Wallet.'
+
 function readName(record: Record<string, unknown>, key: string): string | null {
   const value = record[key]
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256 ? value : null
@@ -54,7 +61,11 @@ export function WorkbenchConnectApproval(props: WorkbenchConnectApprovalProps) {
       }
     >
       <div className="space-y-4">
-        <DAppConnectionHeader domain={props.domain} pageUrl={props.pageUrl} />
+        <DAppConnectionHeader
+          domain={props.domain}
+          pageUrl={props.pageUrl}
+          description={TASKS_NOTE}
+        />
         {names ? (
           <ApprovalContextCard
             ariaLabel="Connection"

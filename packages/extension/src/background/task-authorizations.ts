@@ -36,7 +36,7 @@ export async function loadActiveTaskPeaScope(
   })
 }
 
-/** Lists and revokes task authorizations on behalf of wallet pages. */
+/** Tells wallet pages about the active account's tasks, and revokes their authorizations. */
 export class TaskAuthorizationManager {
   private readonly loadScope: () => Promise<TaskPeaScope | null>
   private readonly store: Pick<
@@ -55,6 +55,15 @@ export class TaskAuthorizationManager {
     this.loadScope = options.loadScope
     this.store = options.store ?? new ChromeTaskPeaStore()
     this.now = options.now ?? Date.now
+  }
+
+  /**
+   * Whether the active account has had a task. The wallet shows its task settings only then; an
+   * account keeps every task it has had, so they stay once they appear.
+   */
+  async hasTasks(): Promise<boolean> {
+    const scope = await this.loadScope()
+    return scope !== null && (await this.store.listTasks(scope)).length > 0
   }
 
   async list(): Promise<TaskAuthorizationList> {

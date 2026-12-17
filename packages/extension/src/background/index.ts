@@ -5444,6 +5444,16 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
+  if (message.type === 'HAS_TASKS') {
+    taskAuthorizations
+      .hasTasks()
+      .then(hasTasks => sendResponse({ hasTasks }))
+      .catch(error =>
+        sendResponse({ error: error instanceof Error ? error.message : 'Tasks are unavailable' })
+      )
+    return true
+  }
+
   if (message.type === 'REVOKE_TASK_AUTHORIZATION') {
     accountContextTransition
       .runActiveOperation(() => taskAuthorizations.revoke(message.accountKey, message.taskSequence))

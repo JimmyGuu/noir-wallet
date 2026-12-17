@@ -596,6 +596,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   CONNECT_CURRENT_ACCOUNT_TO_DAPP: { required: { origin: isShortString } },
   DISCONNECT_DAPP: { required: { origin: isShortString } },
   GET_TASK_AUTHORIZATIONS: {},
+  HAS_TASKS: {},
   REVOKE_TASK_AUTHORIZATION: {
     required: {
       accountKey: isShortString,
@@ -1256,6 +1257,7 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     CONNECT_CURRENT_ACCOUNT_TO_DAPP: ['extension-page'],
     DISCONNECT_DAPP: ['extension-page'],
     GET_TASK_AUTHORIZATIONS: ['extension-page'],
+    HAS_TASKS: ['extension-page'],
     REVOKE_TASK_AUTHORIZATION: ['extension-page'],
     TASK_FUNDING_LIST: ['extension-page'],
     TASK_FUNDING_TICK: ['extension-page'],

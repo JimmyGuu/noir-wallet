@@ -310,6 +310,29 @@ test('a revoke from the wallet sends the next transaction back to a prompt', asy
   expect(prompts.map(prompt => prompt.denial)).toEqual(['no-authorization'])
 })
 
+test('task settings show only for an account that has had a task, and stay', async () => {
+  const otherScope = Object.freeze({
+    ...SCOPE,
+    keyDomainId: 'key-domain:other',
+    accountId: 'account:other',
+    accountIndex: 3
+  })
+  const hasTasks = scope =>
+    new TaskAuthorizationManager({ loadScope: async () => scope }).hasTasks()
+  await expect(hasTasks(SCOPE)).resolves.toBe(false)
+  // Hardware accounts have no task scope.
+  await expect(hasTasks(null)).resolves.toBe(false)
+
+  const { task, now } = await setup()
+  await expect(hasTasks(SCOPE)).resolves.toBe(true)
+  await expect(hasTasks(otherScope)).resolves.toBe(false)
+
+  // Revoking its authorization keeps the task, so the settings stay.
+  const authorizations = new TaskAuthorizationManager({ loadScope: async () => SCOPE, now })
+  await authorizations.revoke((await authorizations.list()).accountKey, task.taskSequence)
+  await expect(hasTasks(SCOPE)).resolves.toBe(true)
+})
+
 test('disconnecting a site revokes its task authorizations in every account', async () => {
   const { task, tasks, prompts, sign, now } = await setup()
   const otherScope = Object.freeze({

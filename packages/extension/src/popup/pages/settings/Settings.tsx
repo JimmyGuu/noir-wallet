@@ -7,12 +7,18 @@ import { SidebarModeToggle } from '@/popup/components/shell/SidebarModeToggle'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useTranslation } from '@/i18n'
 import { taskWalletsEnabled } from '@/popup/hooks/useTaskWallets'
+import { useHasTasks } from '@/popup/hooks/useHasTasks'
 import { taskFeaturesEnabled } from '@/core/services/task-funding/task-features'
 
 export function Settings() {
   const { navigate } = useNavigate()
   const { activeAccount } = useActiveAccountNetworks()
   const { t } = useTranslation()
+  // Only recovery-phrase accounts derive task addresses, and only one that has had a task shows
+  // the task settings: most people never start a task.
+  const hasTasks = useHasTasks(
+    taskFeaturesEnabled && activeAccount?.walletSource.kind === 'software'
+  )
 
   const menuItems = [
     {
@@ -25,11 +31,10 @@ export function Settings() {
       icon: 'lucide:link',
       action: () => navigate('/dapp-connections')
     },
-    // Only recovery-phrase accounts derive task addresses.
-    ...(taskWalletsEnabled && activeAccount?.walletSource.kind === 'software'
+    ...(taskWalletsEnabled && hasTasks
       ? [{ label: 'Tasks', icon: 'lucide:layers', action: () => navigate('/task-wallets') }]
       : []),
-    ...(taskFeaturesEnabled && activeAccount?.walletSource.kind === 'software'
+    ...(hasTasks
       ? [
           {
             label: 'Task Authorizations',

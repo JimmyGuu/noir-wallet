@@ -9,10 +9,13 @@ import { useEffect, useState } from 'react'
 import { useLocalePreference, useTranslation } from '@/i18n'
 import { parseLocalePreference } from '@/i18n/locale'
 import { taskWalletsEnabled } from '@/popup/hooks/useTaskWallets'
+import { useHasTasks } from '@/popup/hooks/useHasTasks'
 
 export function General() {
   const { autoLockMs, setAutoLockMs, taskPauseAfterMs, setTaskPauseAfterMs, loadSettings } =
     useSettingsStore()
+  // Like the other task settings, this shows only for an account that has had a task.
+  const hasTasks = useHasTasks(taskWalletsEnabled)
   const { locale, t } = useTranslation()
   const { preference, setPreference } = useLocalePreference()
   const [savingLanguage, setSavingLanguage] = useState(false)
@@ -72,7 +75,7 @@ export function General() {
           </div>
         </div>
 
-        {taskWalletsEnabled && (
+        {hasTasks && (
           <div>
             <label className="block text-sm text-muted mb-3">Pause a late task after</label>
             <div className="grid grid-cols-3 gap-2">

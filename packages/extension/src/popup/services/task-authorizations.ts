@@ -58,6 +58,20 @@ export async function loadTaskAuthorizations(): Promise<TaskAuthorizationList> {
   return parseTaskAuthorizationList(response.list)
 }
 
+/** Whether the active account has had a task, which decides whether task settings show. */
+export async function loadHasTasks(): Promise<boolean> {
+  const response: unknown = await chrome.runtime.sendMessage({ type: 'HAS_TASKS' })
+  if (
+    typeof response !== 'object' ||
+    response === null ||
+    !('hasTasks' in response) ||
+    typeof response.hasTasks !== 'boolean'
+  ) {
+    throw new Error(getResponseErrorMessage(response) ?? 'Unable to load tasks')
+  }
+  return response.hasTasks
+}
+
 export async function revokeTaskAuthorization(
   accountKey: string,
   taskSequence: number
