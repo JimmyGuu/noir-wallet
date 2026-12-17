@@ -6441,7 +6441,14 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   if (message.type === 'REMOVE_ACCOUNT') {
     walletCleanupCoordinator
       .removeAccount(message.walletId, message.accountId, message.verification)
-      .then(() => sendResponse({ success: true }))
+      .then(async emptied => {
+        if (emptied) {
+          await scheduleMultichainRuntimeReload(undefined, true, false).catch(() => {
+            console.warn('[Multichain Runtime] Reload after wallet reset failed')
+          })
+        }
+        sendResponse({ success: true })
+      })
       .catch(error =>
         sendResponse({
           error: error instanceof Error ? error.message : 'Account cleanup failed'
@@ -6501,7 +6508,14 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   if (message.type === 'REMOVE_WALLET') {
     walletCleanupCoordinator
       .removeWallet(message.walletId, message.verification)
-      .then(() => sendResponse({ success: true }))
+      .then(async emptied => {
+        if (emptied) {
+          await scheduleMultichainRuntimeReload(undefined, true, false).catch(() => {
+            console.warn('[Multichain Runtime] Reload after wallet reset failed')
+          })
+        }
+        sendResponse({ success: true })
+      })
       .catch(error =>
         sendResponse({
           error: error instanceof Error ? error.message : 'Wallet cleanup failed'
