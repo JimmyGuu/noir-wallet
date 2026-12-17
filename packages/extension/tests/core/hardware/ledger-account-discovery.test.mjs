@@ -95,13 +95,6 @@ it('pages the EVM field selected by the mode and keeps the other field', () => {
     ledgerCandidatePaths('evm', 'legacy', 5, 'mainnet', undefined, { held: 2, paging: 'free' }),
     ["m/44'/60'/2'/5", "m/44'/60'/2'/6", "m/44'/60'/2'/7", "m/44'/60'/2'/8", "m/44'/60'/2'/9"]
   )
-  assert.equal(
-    ledgerCandidatePaths('evm', 'standard', 5, 'mainnet', {
-      templateId: 'evm-standard',
-      account: 4
-    })[0],
-    "m/44'/60'/4'/0/5"
-  )
   assert.deepEqual(
     ledgerCandidatePaths('evm', 'ledger-live', 0, 'mainnet', undefined, {
       held: 7,

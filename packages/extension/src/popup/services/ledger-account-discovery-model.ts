@@ -78,12 +78,6 @@ export interface LedgerEvmCandidatePage {
   readonly paging: EvmLedgerPaging
 }
 
-const EVM_TEMPLATE: Record<LedgerEvmDerivationMode, LedgerPathTemplateId> = {
-  'ledger-live': 'evm-ledger-live',
-  standard: 'evm-standard',
-  legacy: 'evm-legacy'
-}
-
 function evmDerivationMode(mode: LedgerDerivationMode): LedgerEvmDerivationMode {
   if (mode === 'ledger-live' || mode === 'standard' || mode === 'legacy') return mode
   throw new Error('Unsupported Ledger derivation mode')
@@ -123,19 +117,10 @@ export function ledgerCandidatePaths(
     throw new Error('Invalid Ledger account index')
   }
   if (family === 'evm') {
-    const evmMode = evmDerivationMode(mode)
-    if (!evmPage && fixed && fixed.templateId !== EVM_TEMPLATE[evmMode]) {
-      throw new Error('Unsupported Ledger derivation mode')
-    }
-    const held = evmPage
-      ? derivationIndex(evmPage.held)
-      : fixed?.templateId === 'evm-standard'
-        ? derivationIndex(fixed.account)
-        : derivationIndex(0)
     return evmCandidatePaths({
-      mode: evmMode,
+      mode: evmDerivationMode(mode),
       start: derivationIndex(start),
-      held,
+      held: derivationIndex(evmPage?.held ?? 0),
       paging: evmPage?.paging ?? 'free'
     })
   }

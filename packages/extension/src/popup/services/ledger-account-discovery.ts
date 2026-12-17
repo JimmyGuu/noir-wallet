@@ -22,6 +22,7 @@ import {
 export { LEDGER_PATH_MODES } from './ledger-account-discovery-model'
 export type {
   LedgerAccountCandidate,
+  LedgerEvmCandidatePage,
   LedgerSelectableFamily
 } from './ledger-account-discovery-model'
 
