@@ -288,6 +288,10 @@ function createHarness(overrides = {}) {
     signer,
     rpc,
     pending: store,
+    ...(overrides.directPending ? { directPending: overrides.directPending } : {}),
+    ...(overrides.refreshChainBalances
+      ? { refreshChainBalances: overrides.refreshChainBalances }
+      : {}),
     repository,
     loadContext:
       overrides.loadContext ??
@@ -1588,4 +1592,64 @@ test('formats a NEAR batch network fee for the confirmation page', () => {
     amount: '0.0001',
     symbol: 'NEAR'
   })
+})
+
+test('refreshes NEAR chain balances after a direct wrap is accepted', async () => {
+  const refreshes = []
+  const harness = createHarness({
+    directPending: createStore(),
+    refreshChainBalances: async request => {
+      refreshes.push(request)
+    }
+  })
+  const review = await harness.coordinator.prepareDirectExchange(sender, 'direct-wrap', '1000')
+  const result = await harness.coordinator.confirmDirectExchange(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(result.sourceHash).toBe(sourceHashes[0])
+  expect(refreshes).toEqual([
+    {
+      scope: { keyDomainId: 'wallet:near', accountId: 'account:near' },
+      chainIds: ['near:mainnet']
+    }
+  ])
+})
+
+test('does not refresh NEAR chain balances when a direct wrap is waiting to broadcast', async () => {
+  const refreshes = []
+  const harness = createHarness({
+    directPending: createStore(),
+    refreshChainBalances: async request => {
+      refreshes.push(request)
+    },
+    rpc: {
+      async broadcastSignedTransactionAndWait() {
+        throw new Error('broadcast failed')
+      },
+      async getTransactionStatus() {
+        return { status: 'unknown' }
+      }
+    }
+  })
+  const review = await harness.coordinator.prepareDirectExchange(sender, 'direct-wrap', '1000')
+  await expect(
+    harness.coordinator.confirmDirectExchange(review.quoteHandle, review.payloadFingerprint)
+  ).rejects.toThrow('NEAR wrap exchange is signed and waiting to broadcast')
+  expect(refreshes).toEqual([])
+})
+
+test('resolves a direct wrap when the chain balance refresh rejects', async () => {
+  const harness = createHarness({
+    directPending: createStore(),
+    refreshChainBalances: async () => {
+      throw new Error('refresh failed')
+    }
+  })
+  const review = await harness.coordinator.prepareDirectExchange(sender, 'direct-wrap', '1000')
+  const result = await harness.coordinator.confirmDirectExchange(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(result.sourceHash).toBe(sourceHashes[0])
 })
