@@ -847,6 +847,7 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         dbKey: zcashDbKey
       })
     ).toEqual({ result: expect.anything() })
+    // Pages cannot create Zcash accounts through Worker RPC, so the lock check uses an empty wallet.
     expect(
       await executeZcashRpc<number>(popup, 'wallet.createAccount', {
         walletId: zcashWalletId,
@@ -854,18 +855,12 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         accountIndex: 0,
         birthdayHeight: 3_000_000
       })
-    ).toEqual({ result: expect.any(Number) })
+    ).toEqual({ error: 'Wallet Worker RPC is Background-only' })
     expect(
       await executeZcashRpc<number[]>(popup, 'wallet.getAccountIds', {
         walletId: zcashWalletId
       })
-    ).toEqual({ result: [expect.any(Number)] })
-    expect(
-      await executeZcashRpc<boolean>(popup, 'wallet.persistDb', {
-        walletId: zcashWalletId,
-        key: zcashDbKey
-      })
-    ).toEqual({ result: true })
+    ).toEqual({ result: [] })
 
     await expect(
       popup.evaluate(() => chrome.runtime.sendMessage({ type: 'WALLET_LOCKED' }))
