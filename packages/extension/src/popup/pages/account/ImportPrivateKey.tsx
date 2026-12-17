@@ -25,6 +25,7 @@ import { NearAccountDiscoveryList } from '@/popup/components/near/NearAccountDis
 import {
   defaultNearDiscoverySelection,
   nearPrivateKeyOpenTarget,
+  nearOpenImportedAccountText,
   privateKeyNearAccountBlocked,
   resolvePrivateKeyNearImport
 } from '@/popup/components/near/near-account-ui-model'
@@ -491,19 +492,7 @@ export function ImportPrivateKey() {
           <p className={cn('text-sm text-danger', showingNearAccounts && 'mt-3')}>{error}</p>
         )}
       </div>
-      <div className="page-footer">
-        {openTarget && (
-          <button
-            type="button"
-            className="mb-3 block w-full text-center text-sm text-danger"
-            disabled={submitting}
-            onClick={() => {
-              void openImportedAccount()
-            }}
-          >
-            {t('onboarding.nearOpenImportedAccount', { account: openTarget.label })}
-          </button>
-        )}
+      <div className="page-footer flex flex-col gap-1">
         <Button
           size={showingNearAccounts ? 'default' : 'wallet'}
           className="h-[45px] w-full"
@@ -524,6 +513,22 @@ export function ImportPrivateKey() {
               ? 'Import wallet'
               : 'Confirm'}
         </Button>
+        {openTarget && (
+          <Button
+            type="button"
+            variant="link"
+            className="h-auto w-full"
+            disabled={submitting}
+            title={openTarget.label}
+            onClick={() => {
+              void openImportedAccount()
+            }}
+          >
+            {t('onboarding.nearOpenImportedAccount', {
+              account: nearOpenImportedAccountText(openTarget.label)
+            })}
+          </Button>
+        )}
       </div>
     </div>
   )

@@ -11,6 +11,7 @@ import {
   indexImportedNearAccounts,
   liveNearAccountsFromSnapshot,
   listedNearAccountForWallet,
+  nearAccountIdOwnedByWallet,
   preferredImportedNearAccount,
   type ImportedNearAccountIndex,
   type ImportedNearAccountOwner,
@@ -216,7 +217,7 @@ async function assembleNearImportAccountDiscovery(input: {
   readonly mlDsaPublicKey: string | null
   readonly imported: LoadedImportedNearAccounts
   readonly rpc: NearReadRpc
-  readonly matchingWallet?: MatchingSoftwareWallet | null
+  readonly matchingWallet?: Omit<MatchingSoftwareWallet, 'nearAccountId'> | null
 }): Promise<NearImportAccountDiscovery> {
   const imported = input.imported.index
   const mlDsaFullAccess = new Set<string>()
@@ -245,6 +246,15 @@ async function assembleNearImportAccountDiscovery(input: {
   const implicit = implicitAccess.account
   const implicitMlDsaFullAccess = implicitAccess.mlDsaFullAccess
   const implicitEd25519FullAccess = implicitAccess.ed25519FullAccess
+  const matchingNearAccountId = input.matchingWallet
+    ? listedNearAccountForWallet({
+        walletId: input.matchingWallet.walletId,
+        namedAccountIds: namedAccounts.map(account => account.accountId),
+        boundImplicitAccountIds: boundImplicitAccounts.map(account => account.accountId),
+        implicitAddress: input.ed25519.implicitAddress,
+        owners: imported.owners
+      })
+    : null
   return {
     status: 'ready',
     network: input.network,
@@ -266,16 +276,14 @@ async function assembleNearImportAccountDiscovery(input: {
       implicitAddress: input.ed25519.implicitAddress,
       owners: imported.owners
     }),
-    matchingWallet: input.matchingWallet ?? null,
-    matchingNearAccountId: input.matchingWallet
-      ? listedNearAccountForWallet({
+    matchingWallet: input.matchingWallet
+      ? {
           walletId: input.matchingWallet.walletId,
-          namedAccountIds: namedAccounts.map(account => account.accountId),
-          boundImplicitAccountIds: boundImplicitAccounts.map(account => account.accountId),
-          implicitAddress: input.ed25519.implicitAddress,
-          owners: imported.owners
-        })
+          walletName: input.matchingWallet.walletName,
+          nearAccountId: matchingNearAccountId
+        }
       : null,
+    matchingNearAccountId,
     indexZeroKeyHeldByPrivateKey: implicitAddressHeldByNearEd25519PrivateKey(
       input.ed25519.implicitAddress,
       input.imported.privateKeyHold
@@ -670,13 +678,47 @@ interface LoadedImportedNearAccounts {
   readonly privateKeyHold: NearEd25519PrivateKeyHoldInput
 }
 
+export async function ownedNearAccountId(walletId: string): Promise<string | null> {
+  if (walletId.length === 0) return null
+  const network = DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
+  try {
+    const read = await readImportedNearAccountIndex(network, null)
+    return nearAccountIdOwnedByWallet(read.index.owners, walletId)
+  } catch {
+    return null
+  }
+}
+
 async function loadImportedNearAccounts(
   network: 'mainnet' | 'testnet',
   exclude: { readonly walletId: string; readonly accountId: string } | null
 ): Promise<LoadedImportedNearAccounts> {
-  const empty: LoadedImportedNearAccounts = {
+  const read = await readImportedNearAccountIndex(network, exclude)
+  if (network === 'mainnet' && read.snapshotReady) {
+    const store = createExtensionNearIdentityPinStore()
+    await Promise.all(
+      read.index.orphanPins.map(pin =>
+        store
+          .delete({ network: 'mainnet', walletId: pin.walletId, accountId: pin.accountId })
+          .catch(() => undefined)
+      )
+    )
+  }
+  return { index: read.index, privateKeyHold: read.privateKeyHold }
+}
+
+async function readImportedNearAccountIndex(
+  network: 'mainnet' | 'testnet',
+  exclude: { readonly walletId: string; readonly accountId: string } | null
+): Promise<{
+  readonly index: ImportedNearAccountIndex
+  readonly privateKeyHold: NearEd25519PrivateKeyHoldInput
+  readonly snapshotReady: boolean
+}> {
+  const empty = {
     index: indexImportedNearAccounts({ liveAccounts: [], pins: [], exclude }),
-    privateKeyHold: { keyDomains: [], chainAccounts: [], addresses: [], pins: [] }
+    privateKeyHold: { keyDomains: [], chainAccounts: [], addresses: [], pins: [] },
+    snapshotReady: false
   }
   const store = createExtensionNearIdentityPinStore()
   let pins: readonly NearIdentityPinRecord[] = []
@@ -694,22 +736,15 @@ async function loadImportedNearAccounts(
     return empty
   }
   if (!snapshot) return empty
-  const index = indexImportedNearAccounts({
-    liveAccounts: liveNearAccountsFromSnapshot(snapshot, NEAR_NETWORKS[network].chainId),
-    pins,
-    exclude
-  })
-  const privateKeyHold = nearPrivateKeyHold(snapshot, pins)
-  if (network === 'mainnet') {
-    await Promise.all(
-      index.orphanPins.map(pin =>
-        store
-          .delete({ network: 'mainnet', walletId: pin.walletId, accountId: pin.accountId })
-          .catch(() => undefined)
-      )
-    )
+  return {
+    index: indexImportedNearAccounts({
+      liveAccounts: liveNearAccountsFromSnapshot(snapshot, NEAR_NETWORKS[network].chainId),
+      pins,
+      exclude
+    }),
+    privateKeyHold: nearPrivateKeyHold(snapshot, pins),
+    snapshotReady: true
   }
-  return { index, privateKeyHold }
 }
 
 function nearPrivateKeyHold(

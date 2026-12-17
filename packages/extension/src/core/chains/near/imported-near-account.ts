@@ -145,6 +145,22 @@ export function listedNearAccountForWallet(input: {
 
 const NEAR_IMPLICIT_ADDRESS = /^[0-9a-f]{64}$/
 
+export function nearAccountIdOwnedByWallet(
+  owners: ReadonlyMap<string, ImportedNearAccountOwner>,
+  walletId: string
+): string | null {
+  let implicit: string | null = null
+  for (const [nearAccountId, owner] of owners) {
+    if (owner.walletId !== walletId) continue
+    if (NEAR_IMPLICIT_ADDRESS.test(nearAccountId)) {
+      implicit ??= nearAccountId
+      continue
+    }
+    return nearAccountId
+  }
+  return implicit
+}
+
 export function implicitAddressHeldByNearEd25519PrivateKey(
   implicitAddress: string,
   input: NearEd25519PrivateKeyHoldInput

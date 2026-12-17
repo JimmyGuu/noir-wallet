@@ -663,13 +663,18 @@ describe('NEAR mnemonic import', () => {
             walletId: 'wallet-1',
             walletName: 'Savings'
           }),
+          importedNearAccountId: async () => 'quan001.near',
           deriveNearPreviewKeys: async () => ({ ed25519PublicKey: PUBLIC_KEY })
         }
       )
       assert.deepEqual(matched, {
         status: 'ready',
         addresses: [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }],
-        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+        matchingWallet: {
+          walletId: 'wallet-1',
+          walletName: 'Savings',
+          nearAccountId: 'quan001.near'
+        }
       })
       assert.equal(fetchCalls, 0)
 
@@ -713,7 +718,11 @@ describe('NEAR mnemonic import', () => {
   it('sends a ready preview as addresses and the matching wallet', () => {
     const { softwareWalletAddressPreviewMessage } = loadPreviewModule()
     const addresses = [{ family: 'near', chainId: 'near:mainnet', address: IMPLICIT }]
-    const matchingWallet = { walletId: 'wallet-1', walletName: 'Savings' }
+    const matchingWallet = {
+      walletId: 'wallet-1',
+      walletName: 'Savings',
+      nearAccountId: 'quan001.near'
+    }
     assert.deepEqual(
       softwareWalletAddressPreviewMessage({
         status: 'ready',
@@ -856,10 +865,18 @@ function loadPreviewModule(): {
   softwareWalletAddressPreviewMessage: (result: {
     readonly status: 'ready'
     readonly addresses: readonly { readonly family: string }[]
-    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+    readonly matchingWallet: {
+      readonly walletId: string
+      readonly walletName: string
+      readonly nearAccountId: string | null
+    } | null
   }) => {
     readonly addresses: readonly { readonly family: string }[]
-    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+    readonly matchingWallet: {
+      readonly walletId: string
+      readonly walletName: string
+      readonly nearAccountId: string | null
+    } | null
   }
   previewSoftwareWalletAddresses: (
     input: {
@@ -874,7 +891,11 @@ function loadPreviewModule(): {
       readonly chainId: string
       readonly address: string
     }[]
-    readonly matchingWallet: { readonly walletId: string; readonly walletName: string } | null
+    readonly matchingWallet: {
+      readonly walletId: string
+      readonly walletName: string
+      readonly nearAccountId: string | null
+    } | null
   }>
 } {
   const source = ts.transpileModule(

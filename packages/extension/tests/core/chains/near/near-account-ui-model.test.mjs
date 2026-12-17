@@ -17,6 +17,8 @@ import {
   nearNamedAccountErrorView,
   nearNamedAccountSubmitState,
   nearPrivateKeyOpenTarget,
+  nearOpenImportedAccountText,
+  importAccountsDuplicatePreview,
   nextNearDiscoverySelection,
   resolvePrivateKeyNearImport,
   shouldOfferNearAccountKind
@@ -464,6 +466,41 @@ test('nearPrivateKeyOpenTarget is set only for one already imported account with
     ]),
     { type: 'adopt', walletId: 'wallet:mnemonic:1', accountId: 'account-1' }
   )
+})
+
+test('a repeated phrase shows the imported NEAR account and blocks import', () => {
+  const implicit = 'a'.repeat(64)
+  const imported = importAccountsDuplicatePreview({
+    matched: true,
+    nearAccountId: 'quan001.near',
+    nearAddress: implicit
+  })
+  assert.deepEqual(imported, {
+    showAccountTitle: false,
+    nearAddress: 'quan001.near',
+    continueBlocked: true
+  })
+  assert.notEqual(imported.nearAddress, 'Account 1')
+  const derived = importAccountsDuplicatePreview({
+    matched: true,
+    nearAccountId: null,
+    nearAddress: implicit
+  })
+  assert.deepEqual(derived, {
+    showAccountTitle: false,
+    nearAddress: implicit,
+    continueBlocked: true
+  })
+  assert.notEqual(derived.nearAddress, 'Account 1')
+  assert.deepEqual(
+    importAccountsDuplicatePreview({ matched: false, nearAccountId: null, nearAddress: implicit }),
+    { showAccountTitle: true, nearAddress: implicit, continueBlocked: false }
+  )
+})
+
+test('the open-account link shortens an implicit address and keeps a named account', () => {
+  assert.equal(nearOpenImportedAccountText('a'.repeat(64)), 'aaaaaa...aaaaaa')
+  assert.equal(nearOpenImportedAccountText('alice.near'), 'alice.near')
 })
 
 test('imported discovery rows cannot be selected', () => {

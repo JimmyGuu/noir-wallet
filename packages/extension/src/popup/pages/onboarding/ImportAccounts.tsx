@@ -8,6 +8,7 @@ import { availableSoftwareAccountFamilies } from '@/popup/services/account-netwo
 import { AccountNetworkFamilyChoices } from '@/popup/components/account/AccountNetworkFamilyChoices'
 import { useTranslation } from '@/i18n'
 import { DEFAULT_ACCOUNT_NAME } from '@/core/wallet/account-name'
+import { importAccountsDuplicatePreview } from '@/popup/components/near/near-account-ui-model'
 import { ImportZcashHistorySheet } from '@/popup/components/onboarding/ImportZcashHistorySheet'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
@@ -108,8 +109,19 @@ export function ImportAccounts() {
     setNearImportPreview
   ])
 
+  const duplicatePreview = importAccountsDuplicatePreview({
+    matched: nearImportPreview?.matchingWallet != null,
+    nearAccountId: nearImportPreview?.matchingWallet?.nearAccountId ?? null,
+    nearAddress: addressPreviews.near ?? null
+  })
+  const displayedAddressPreviews =
+    duplicatePreview.continueBlocked && duplicatePreview.nearAddress
+      ? { ...addressPreviews, near: duplicatePreview.nearAddress }
+      : addressPreviews
+
   const handleContinue = async () => {
     if (selected.length === 0 || !nearPreviewReady || addressesLoading) return
+    if (duplicatePreview.continueBlocked) return
     setSelectedNetworkFamilies(selected)
     if (nearChecked) setNearAccountKind('named')
     const intent = nearChecked ? ({ type: 'pending' } as const) : null
@@ -165,21 +177,23 @@ export function ImportAccounts() {
           />
         </label>
         <div className="rounded-lg bg-popover px-4 py-4">
-          <h1 className="truncate text-base font-medium">
-            {accountName.trim() || DEFAULT_ACCOUNT_NAME}
-          </h1>
-          <div className="mt-3">
+          {duplicatePreview.showAccountTitle && (
+            <h1 className="truncate text-base font-medium">
+              {accountName.trim() || DEFAULT_ACCOUNT_NAME}
+            </h1>
+          )}
+          <div className={duplicatePreview.showAccountTitle ? 'mt-3' : undefined}>
             <AccountNetworkFamilyChoices
               availableFamilies={availableFamilies}
               selectedFamilies={selected}
               onChange={setSelectedNetworkFamilies}
               disabled={isLoading}
-              addressPreviews={addressPreviews}
+              addressPreviews={displayedAddressPreviews}
               addressesLoading={addressesLoading}
               hideMissingAddressPreviews
             />
             {nearImportPreview?.matchingWallet && (
-              <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
+              <p className="mt-3 break-all rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
                 {t('onboarding.nearMnemonicAlreadyUsed', {
                   wallet: nearImportPreview.matchingWallet.walletName
                 })}
@@ -205,7 +219,13 @@ export function ImportAccounts() {
         <Button
           size="wallet"
           onClick={() => void handleContinue()}
-          disabled={isLoading || selected.length === 0 || addressesLoading || !nearPreviewReady}
+          disabled={
+            isLoading ||
+            selected.length === 0 ||
+            addressesLoading ||
+            !nearPreviewReady ||
+            duplicatePreview.continueBlocked
+          }
           isLoading={isLoading}
           className="h-[45px] w-full"
         >

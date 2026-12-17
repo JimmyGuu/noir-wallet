@@ -10,6 +10,7 @@ import {
   implicitAddressHeldByNearEd25519PrivateKey,
   indexImportedNearAccounts,
   listedNearAccountForWallet,
+  nearAccountIdOwnedByWallet,
   preferredImportedNearAccount
 } from '../../../../src/core/chains/near/imported-near-account.ts'
 
@@ -126,6 +127,34 @@ describe('imported NEAR accounts', () => {
       }),
       null
     )
+  })
+
+  it('uses the named account a wallet already imported', () => {
+    const owners = indexImportedNearAccounts({
+      liveAccounts: [
+        { walletId: WALLET, accountId: ACCOUNT, nearIdentity: IMPLICIT },
+        { walletId: WALLET, accountId: 'named-account', nearIdentity: NAMED }
+      ],
+      pins: [{ walletId: WALLET, accountId: 'named-account', address: NAMED }]
+    }).owners
+    assert.equal(nearAccountIdOwnedByWallet(owners, WALLET), NAMED)
+  })
+
+  it('uses the implicit account when that is the only imported NEAR account', () => {
+    const owners = indexImportedNearAccounts({
+      liveAccounts: [{ walletId: WALLET, accountId: ACCOUNT, nearIdentity: IMPLICIT }],
+      pins: []
+    }).owners
+    assert.equal(nearAccountIdOwnedByWallet(owners, WALLET), IMPLICIT)
+  })
+
+  it('returns nothing when the wallet has no imported NEAR account', () => {
+    const owners = indexImportedNearAccounts({
+      liveAccounts: [{ walletId: 'wallet:other', accountId: 'other-account', nearIdentity: NAMED }],
+      pins: []
+    }).owners
+    assert.equal(nearAccountIdOwnedByWallet(owners, WALLET), null)
+    assert.equal(nearAccountIdOwnedByWallet(owners, 'wallet:missing'), null)
   })
 
   it('adopts the implicit account when that is the one already imported', () => {

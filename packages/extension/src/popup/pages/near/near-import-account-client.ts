@@ -212,7 +212,13 @@ function readMatchingWallet(value: unknown): MatchingSoftwareWallet | null | und
   ) {
     return undefined
   }
-  return { walletId: record.walletId, walletName: record.walletName }
+  const nearAccountId = readMatchingNearAccountId(record.nearAccountId)
+  if (nearAccountId === undefined) return undefined
+  return {
+    walletId: record.walletId,
+    walletName: record.walletName,
+    nearAccountId
+  }
 }
 
 function readImportAccounts(value: readonly unknown[]): NearImportNamedAccountView[] | null {

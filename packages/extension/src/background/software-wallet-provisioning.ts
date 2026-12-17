@@ -45,6 +45,7 @@ import {
   type KeyringCommandPayload
 } from '@/core/keyring/ports'
 import { MultichainCommandClient } from '@/infrastructure/keyring/multichain/command-client'
+import { ownedNearAccountId } from './near/near-import-account-page'
 import { prepareMnemonicNearAccount } from './near/near-mnemonic-create'
 import { takeNearMnemonicCreateKind } from '@/core/chains/near/mnemonic-create'
 import {
@@ -84,9 +85,13 @@ export interface SoftwareWalletAddressPreview {
   readonly address: string
 }
 
-export type MatchingSoftwareWallet = {
+export type MatchedSoftwareWallet = {
   readonly walletId: string
   readonly walletName: string
+}
+
+export type MatchingSoftwareWallet = MatchedSoftwareWallet & {
+  readonly nearAccountId: string | null
 }
 
 export type SoftwareWalletAddressPreviewResult = {
@@ -106,7 +111,8 @@ export function softwareWalletAddressPreviewMessage(result: SoftwareWalletAddres
 }
 
 export interface SoftwareWalletPreviewDependencies {
-  readonly matchExistingMnemonic?: (mnemonic: string) => Promise<MatchingSoftwareWallet | null>
+  readonly matchExistingMnemonic?: (mnemonic: string) => Promise<MatchedSoftwareWallet | null>
+  readonly importedNearAccountId?: (walletId: string) => Promise<string | null>
   readonly deriveNearPreviewKeys?: (input: {
     readonly wordCount: 12 | 24
     readonly chainId: string
@@ -152,9 +158,18 @@ export async function previewSoftwareWalletAddresses(
   const mnemonic = normalizeMnemonic(input.mnemonic)
   const families = importNetworkFamilies(input.selectedNetworkFamilies)
   if (!families) throw new Error('Select at least one supported network')
-  const matchingWallet = await (
-    dependencies.matchExistingMnemonic ?? matchExistingSoftwareMnemonic
-  )(mnemonic)
+  const matched = await (dependencies.matchExistingMnemonic ?? matchExistingSoftwareMnemonic)(
+    mnemonic
+  )
+  const matchingWallet = matched
+    ? {
+        walletId: matched.walletId,
+        walletName: matched.walletName,
+        nearAccountId: await (dependencies.importedNearAccountId ?? ownedNearAccountId)(
+          matched.walletId
+        )
+      }
+    : null
   const network = DEFAULT_NETWORK
   const available = previewAvailableFamilies(network)
   if (!families.every(family => available.has(family))) {
@@ -270,7 +285,7 @@ export async function previewSoftwareWalletAddresses(
 
 async function matchExistingSoftwareMnemonic(
   mnemonic: string
-): Promise<MatchingSoftwareWallet | null> {
+): Promise<MatchedSoftwareWallet | null> {
   return (await backgroundZcashWalletRuntime.findMatchingUnlockedMnemonic(mnemonic)) ?? null
 }
 

@@ -505,6 +505,36 @@ export function nearPrivateKeyOpenTarget(accounts: readonly PrivateKeyNearImport
   }
 }
 
+export function nearOpenImportedAccountText(accountId: string): string {
+  return formatSortAddress(accountId)
+}
+
+export function importAccountsDuplicatePreview(input: {
+  readonly matched: boolean
+  readonly nearAccountId: string | null
+  readonly nearAddress: string | null
+}): {
+  readonly showAccountTitle: boolean
+  readonly nearAddress: string | null
+  readonly continueBlocked: boolean
+} {
+  if (!input.matched) {
+    return {
+      showAccountTitle: true,
+      nearAddress: input.nearAddress,
+      continueBlocked: false
+    }
+  }
+  return {
+    showAccountTitle: false,
+    nearAddress:
+      input.nearAccountId !== null && input.nearAccountId.length > 0
+        ? input.nearAccountId
+        : input.nearAddress,
+    continueBlocked: true
+  }
+}
+
 export function nearImportPageButtonKey(
   action: NearImportPageAction
 ): 'nearCreateAccount' | 'continue' {

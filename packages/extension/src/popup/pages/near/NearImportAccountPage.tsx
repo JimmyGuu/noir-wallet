@@ -901,7 +901,7 @@ export function NearImportAccountPage({
         <p className="mt-3 text-xs text-muted">{t('onboarding.nearDiscoveryTruncated')}</p>
       )}
       {view.blockedWalletName && (
-        <p className="mt-3 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
+        <p className="mt-3 break-all rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs leading-4 text-warning">
           {t('onboarding.nearMnemonicAlreadyUsed', { wallet: view.blockedWalletName })}
         </p>
       )}

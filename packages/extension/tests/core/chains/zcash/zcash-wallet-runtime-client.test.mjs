@@ -416,7 +416,7 @@ test.describe('Zcash wallet Background client', () => {
             address: 'a'.repeat(64)
           }
         ],
-        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', nearAccountId: 'quan001.near' }
       })
       await expect(
         zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
@@ -432,8 +432,52 @@ test.describe('Zcash wallet Background client', () => {
             address: 'a'.repeat(64)
           }
         ],
-        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings' }
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', nearAccountId: 'quan001.near' }
       })
+      globalThis.chrome.runtime.sendMessage = async () => ({
+        success: true,
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', accountName: 'Account 1' }
+      })
+      await expect(
+        zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
+          mnemonic: `${'abandon '.repeat(11)}about`,
+          selectedNetworkFamilies: ['near']
+        })
+      ).resolves.toEqual({
+        status: 'ready',
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', nearAccountId: null }
+      })
+      globalThis.chrome.runtime.sendMessage = async () => ({
+        success: true,
+        addresses: [
+          {
+            family: 'near',
+            chainId: 'near:mainnet',
+            address: 'a'.repeat(64)
+          }
+        ],
+        matchingWallet: { walletId: 'wallet-1', walletName: 'Savings', nearAccountId: '' }
+      })
+      await expect(
+        zcashWalletRuntimeClient.previewSoftwareWalletAddresses({
+          mnemonic: `${'abandon '.repeat(11)}about`,
+          selectedNetworkFamilies: ['near']
+        })
+      ).rejects.toThrow(/invalid address previews/)
     } finally {
       globalThis.chrome = originalChrome
     }

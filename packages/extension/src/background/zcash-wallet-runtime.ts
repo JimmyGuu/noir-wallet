@@ -4447,12 +4447,13 @@ export class BackgroundZcashWalletRuntime {
       }
       if (existingSeedPhrase === normalizedSeedPhrase) {
         const walletName = wallet.name.trim()
+        const displayName = formatWalletName(
+          { id: wallet.id, name: walletName.length > 0 ? walletName : wallet.id },
+          this.store.wallets
+        )
         return {
           walletId: wallet.id,
-          walletName: formatWalletName(
-            { id: wallet.id, name: walletName.length > 0 ? walletName : wallet.id },
-            this.store.wallets
-          )
+          walletName: displayName
         }
       }
     }

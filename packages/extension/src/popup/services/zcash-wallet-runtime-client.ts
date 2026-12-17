@@ -109,7 +109,16 @@ function parseMatchingSoftwareWallet(value: unknown): MatchingSoftwareWallet | n
   ) {
     throw new Error('Wallet Background returned invalid address previews')
   }
-  return { walletId: item.walletId, walletName: item.walletName }
+  const nearAccountId = parsePreviewNearAccountId(item.nearAccountId)
+  return { walletId: item.walletId, walletName: item.walletName, nearAccountId }
+}
+
+function parsePreviewNearAccountId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) {
+    throw new Error('Wallet Background returned invalid address previews')
+  }
+  return value
 }
 
 async function send(message: Readonly<Record<string, unknown>>): Promise<RuntimeResponse> {
@@ -186,6 +195,7 @@ function requireFeeEstimate(response: RuntimeResponse): QuotedFeeEstimate {
 export type MatchingSoftwareWallet = {
   readonly walletId: string
   readonly walletName: string
+  readonly nearAccountId: string | null
 }
 
 export type SoftwareWalletAddressPreviewResult = {
