@@ -32,7 +32,18 @@ import {
   type LedgerSessionOptions,
   type LedgerTransport
 } from '@/lib/ledger/device'
-import type { LedgerDerivationMode } from '@/core/wallet/ledger-derivation-path'
+import type {
+  LedgerDerivationMode,
+  LedgerEvmDerivationMode
+} from '@/core/wallet/ledger-derivation-path'
+import {
+  evmApplyRow,
+  evmFirstChainSharedIndex,
+  evmFollowerSelection,
+  evmPagerValues,
+  evmSelectionFromPager,
+  type EvmLedgerPaging
+} from '@/core/wallet/evm-ledger-selection'
 import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
@@ -58,6 +69,7 @@ import {
   loadLedgerAccountCandidates,
   LEDGER_PATH_MODES,
   type LedgerAccountCandidate,
+  type LedgerEvmCandidatePage,
   type LedgerSelectableFamily
 } from '../../services/ledger-account-discovery'
 import {
@@ -113,6 +125,10 @@ function ledgerIndex(value: number): LedgerDerivationIndex {
 function ledgerPage(value: number): LedgerPageNumber {
   if (!isLedgerPageNumber(value)) throw new Error('Invalid Ledger page')
   return value
+}
+
+function isEvmMode(mode: LedgerDerivationMode): mode is LedgerEvmDerivationMode {
+  return mode === 'ledger-live' || mode === 'standard' || mode === 'legacy'
 }
 
 async function openNearBoundRpc(
@@ -276,6 +292,9 @@ export function LedgerConnect() {
   const [pathMode, setPathMode] = useState<LedgerDerivationMode>('ledger-live')
   const [pageNumber, setPageNumber] = useState<LedgerPageNumber>(() => ledgerPage(1))
   const [pagedIndex, setPagedIndex] = useState<LedgerDerivationIndex>(() => ledgerIndex(0))
+  const [evmHeld, setEvmHeld] = useState<LedgerDerivationIndex>(() => ledgerIndex(0))
+  const evmPaging: EvmLedgerPaging =
+    pickerConstraint.kind === 'evm-field-locked' ? 'follower' : 'free'
   const [pathFixed, setPathFixed] = useState<LedgerPathFixed | undefined>(undefined)
   const [candidates, setCandidates] = useState<readonly LedgerAccountCandidate[]>([])
   const [picked, setPicked] = useState<LedgerAccountCandidate | null>(null)
@@ -535,7 +554,8 @@ export function LedgerConnect() {
     fixed?: LedgerPathFixed,
     selectIndex?: LedgerDerivationIndex,
     showWaiting = false,
-    failureStep: 'accounts' | 'connect' = 'accounts'
+    failureStep: 'accounts' | 'connect' = 'accounts',
+    evmPage?: LedgerEvmCandidatePage
   ) => {
     const current = connection.current
     const controller = abort.current
@@ -550,7 +570,8 @@ export function LedgerConnect() {
     setPickerFamily(family)
     setPathMode(mode)
     setPageNumber(page)
-    setPathFixed(fixed)
+    setPathFixed(family === 'evm' ? undefined : fixed)
+    setEvmHeld(evmPage?.held ?? ledgerIndex(0))
     setPagedIndex(selectIndex ?? ledgerPageStart(page))
     const app = ledgerAppName(family, network)
     setDeviceStatus(ledgerDeviceStatus(app))
@@ -568,6 +589,7 @@ export function LedgerConnect() {
         logicalAccountIndex: accountIndex,
         existing: existingCredential,
         fixed,
+        evmPage,
         onInteraction: interaction => {
           if (!controller.signal.aborted) setDeviceStatus(ledgerDeviceStatus(app, interaction))
         }
@@ -668,6 +690,21 @@ export function LedgerConnect() {
       otherPaths: shared.otherPaths
     })
     assignConstraint(constraint)
+    if (constraint.kind === 'evm-field-locked') {
+      const selection = evmFollowerSelection('ledger-live', constraint.sharedIndex)
+      const pager = evmPagerValues(selection, 'follower')
+      await readPage(
+        family,
+        selection.mode,
+        pager.page,
+        undefined,
+        pager.paged,
+        true,
+        failureStep,
+        { held: pager.held, paging: 'follower' }
+      )
+      return
+    }
     await readPage(
       family,
       constraint.mode,
@@ -710,16 +747,30 @@ export function LedgerConnect() {
       await confirmAccounts()
       return
     }
-    if (pickerConstraintRef.current.kind === 'index-locked') {
+    if (
+      pickerConstraintRef.current.kind === 'index-locked' ||
+      pickerConstraintRef.current.kind === 'evm-field-locked'
+    ) {
       if (sharedLedger.current) await openFollower(next, 'accounts')
       return
     }
     if (current.families.length >= 2) {
-      if (!isLedgerDerivationIndex(picked.deviceIndex)) return
       const sourcePath =
         picked.kind === 'zcash' ? picked.preview.derivationPath : picked.account.derivationPath
+      const sharedIndex =
+        pickerFamily === 'evm' && isEvmMode(pathMode)
+          ? evmFirstChainSharedIndex(
+              evmSelectionFromPager({
+                mode: pathMode,
+                paged: pagedIndex,
+                held: evmHeld,
+                paging: 'free'
+              })
+            )
+          : picked.deviceIndex
+      if (!isLedgerDerivationIndex(sharedIndex)) return
       sharedLedger.current = {
-        sharedIndex: picked.deviceIndex,
+        sharedIndex,
         sourceFamily: pickerFamily,
         sourcePath,
         otherPaths: [],
@@ -1112,6 +1163,8 @@ export function LedgerConnect() {
             mode={pathMode}
             page={pageNumber}
             pagedIndex={pagedIndex}
+            evmHeld={evmHeld}
+            evmPaging={evmPaging}
             fixed={pathFixed}
             constraint={pickerConstraint}
             candidates={candidates}
@@ -1129,11 +1182,49 @@ export function LedgerConnect() {
             onSelect={candidate => {
               if (pickerConstraintRef.current.kind === 'index-locked') return
               setPicked(candidate)
+              const path =
+                candidate.kind === 'zcash'
+                  ? candidate.preview.derivationPath
+                  : candidate.account.derivationPath
+              if (pickerFamily === 'evm' && isEvmMode(pathMode)) {
+                const next = evmApplyRow(
+                  evmSelectionFromPager({
+                    mode: pathMode,
+                    paged: pagedIndex,
+                    held: evmHeld,
+                    paging: evmPaging
+                  }),
+                  path,
+                  evmPaging
+                )
+                if (!next) return
+                const pager = evmPagerValues(next, evmPaging)
+                setPagedIndex(pager.paged)
+                setEvmHeld(pager.held)
+                return
+              }
               if (isLedgerDerivationIndex(candidate.deviceIndex))
                 setPagedIndex(candidate.deviceIndex)
             }}
             onMode={mode => {
-              if (pickerConstraintRef.current.kind !== 'free') return
+              const constraint = pickerConstraintRef.current
+              if (constraint.kind === 'evm-field-locked') {
+                if (!isEvmMode(mode)) return
+                const selection = evmFollowerSelection(mode, constraint.sharedIndex)
+                const pager = evmPagerValues(selection, 'follower')
+                void readPage(
+                  pickerFamily,
+                  selection.mode,
+                  pager.page,
+                  undefined,
+                  pager.paged,
+                  false,
+                  'accounts',
+                  { held: pager.held, paging: 'follower' }
+                )
+                return
+              }
+              if (constraint.kind !== 'free') return
               void readPage(pickerFamily, mode, ledgerPage(1))
             }}
             onPage={page => {
@@ -1148,16 +1239,41 @@ export function LedgerConnect() {
                 )
                 return
               }
-              void readPage(pickerFamily, pathMode, page, pathFixed)
+              void readPage(
+                pickerFamily,
+                pathMode,
+                page,
+                pickerFamily === 'evm' ? undefined : pathFixed,
+                undefined,
+                false,
+                'accounts',
+                pickerFamily === 'evm' && isEvmMode(pathMode)
+                  ? { held: evmHeld, paging: evmPaging }
+                  : undefined
+              )
             }}
             onPathCommit={commit => {
               if (pickerConstraintRef.current.kind === 'index-locked') return
+              const evmPage =
+                commit.held !== undefined && isLedgerDerivationIndex(commit.held)
+                  ? { held: commit.held, paging: commit.paging ?? evmPaging }
+                  : undefined
               if (commit.reread) {
-                void readPage(pickerFamily, pathMode, commit.page, commit.fixed, commit.paged)
+                void readPage(
+                  pickerFamily,
+                  pathMode,
+                  commit.page,
+                  commit.fixed,
+                  commit.paged,
+                  false,
+                  'accounts',
+                  evmPage
+                )
                 return
               }
               setPathFixed(commit.fixed)
               setPagedIndex(commit.paged)
+              if (evmPage) setEvmHeld(evmPage.held)
               setPicked(
                 candidates.find(candidate => candidate.deviceIndex === commit.paged) ?? null
               )

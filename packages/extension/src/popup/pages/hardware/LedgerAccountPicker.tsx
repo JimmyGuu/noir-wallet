@@ -8,7 +8,17 @@ import { Skeleton } from '../../components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import type { Network } from '@/types'
 import { formatBaseUnitDecimalAmount, formatDecimalAmount } from '@/lib/number-format'
-import type { LedgerDerivationMode } from '@/core/wallet/ledger-derivation-path'
+import type {
+  LedgerDerivationMode,
+  LedgerEvmDerivationMode
+} from '@/core/wallet/ledger-derivation-path'
+import {
+  evmConfirmControl,
+  evmFollowerLockedField,
+  evmLedgerEditor,
+  evmSelectionFromPager,
+  type EvmLedgerPaging
+} from '@/core/wallet/evm-ledger-selection'
 import type { LedgerPickerConstraint } from '@/core/wallet/ledger-aligned-account'
 import {
   isLedgerDerivationIndex,
@@ -46,10 +56,16 @@ import {
 } from '../../services/ledger-near-bound-accounts'
 
 export interface LedgerPathCommit {
-  readonly fixed: LedgerPathFixed
+  readonly fixed?: LedgerPathFixed
   readonly page: LedgerPageNumber
   readonly paged: LedgerDerivationIndex
+  readonly held?: LedgerDerivationIndex
+  readonly paging?: EvmLedgerPaging
   readonly reread: boolean
+}
+
+function isEvmMode(mode: LedgerDerivationMode): mode is LedgerEvmDerivationMode {
+  return mode === 'ledger-live' || mode === 'standard' || mode === 'legacy'
 }
 
 function templateIdFor(
@@ -58,9 +74,6 @@ function templateIdFor(
   network: Network
 ): LedgerPathTemplateId | null {
   if (family === 'near' && mode === 'standard') return 'near'
-  if (family === 'evm' && mode === 'ledger-live') return 'evm-ledger-live'
-  if (family === 'evm' && mode === 'standard') return 'evm-standard'
-  if (family === 'evm' && mode === 'legacy') return 'evm-legacy'
   if (family === 'zcash' && mode === 'standard') {
     return network === 'mainnet' ? 'zcash-mainnet' : 'zcash-testnet'
   }
@@ -77,7 +90,7 @@ function draftFor(
   const templateId = templateIdFor(family, mode, network)
   if (!templateId || !isLedgerDerivationIndex(pagedIndex)) return null
   if (fixed?.templateId === templateId) {
-    if (fixed.templateId === 'near' || fixed.templateId === 'evm-standard') {
+    if (fixed.templateId === 'near') {
       return { templateId: fixed.templateId, account: fixed.account, paged: pagedIndex }
     }
     return { templateId: fixed.templateId, paged: pagedIndex }
@@ -130,6 +143,8 @@ export function LedgerAccountPicker(props: {
   readonly mode: LedgerDerivationMode
   readonly page: LedgerPageNumber
   readonly pagedIndex: LedgerDerivationIndex
+  readonly evmHeld: LedgerDerivationIndex
+  readonly evmPaging: EvmLedgerPaging
   readonly fixed?: LedgerPathFixed
   readonly constraint: LedgerPickerConstraint
   readonly candidates: readonly LedgerAccountCandidate[]
@@ -158,9 +173,29 @@ export function LedgerAccountPicker(props: {
   const parsedIndex = parseLedgerDerivationIndex(indexText)
   const modes = LEDGER_PATH_MODES[props.family]
   const indexLocked = props.constraint.kind === 'index-locked'
-  const showMode = props.constraint.kind === 'free' && modes.length > 1
-  const draft = draftFor(props.family, props.mode, props.network, props.fixed, props.pagedIndex)
+  const showMode =
+    (props.constraint.kind === 'free' || props.constraint.kind === 'evm-field-locked') &&
+    modes.length > 1
+  const evmMode = props.family === 'evm' && isEvmMode(props.mode) ? props.mode : null
+  const evmSelection = evmMode
+    ? evmSelectionFromPager({
+        mode: evmMode,
+        paged: props.pagedIndex,
+        held: props.evmHeld,
+        paging: props.evmPaging
+      })
+    : null
+  const evmEditor = evmSelection ? evmLedgerEditor(evmSelection) : null
+  const lockedField =
+    props.constraint.kind === 'evm-field-locked' && evmMode ? evmFollowerLockedField(evmMode) : null
+  const draft = evmSelection
+    ? null
+    : draftFor(props.family, props.mode, props.network, props.fixed, props.pagedIndex)
   const editor = draft ? ledgerPathEditorModel(draft) : null
+  const pathEditorText = evmEditor?.text ?? editor?.text ?? ''
+  const pathSuffix = evmEditor ? '' : (editor?.suffix ?? '')
+  // The stepper is always the address index. Ledger Live pages the account in the text.
+  const stepperIndex = evmEditor ? evmEditor.addressIndex : props.pagedIndex
   const previousPage = props.page - 1
   const nextPage = props.page + 1
   const rows = boundRows(props.nearBound)
@@ -171,15 +206,15 @@ export function LedgerAccountPicker(props: {
   }, [props.page])
 
   useEffect(() => {
-    setIndexText(String(props.pagedIndex))
+    setIndexText(String(stepperIndex))
     setIndexError('')
-  }, [props.pagedIndex, props.family, props.mode])
+  }, [stepperIndex, props.family, props.mode])
 
   useEffect(() => {
     setEditingPath(false)
     setPathError('')
-    setPathText(editor?.text ?? '')
-  }, [editor?.text])
+    setPathText(pathEditorText)
+  }, [pathEditorText])
 
   const commit = (result: {
     readonly ok: true
@@ -195,7 +230,42 @@ export function LedgerAccountPicker(props: {
     })
   }
 
+  const commitEvm = (result: {
+    readonly page: LedgerPageNumber
+    readonly paged: LedgerDerivationIndex
+    readonly held: LedgerDerivationIndex
+    readonly reread: boolean
+  }) => {
+    props.onPathCommit({
+      page: result.page,
+      paged: result.paged,
+      held: result.held,
+      paging: props.evmPaging,
+      reread: result.reread
+    })
+  }
+
+  const accountText = () => (editingPath ? pathText : pathEditorText)
+
   const confirmPath = () => {
+    if (lockedField === 'account') return
+    if (evmSelection) {
+      const result = evmConfirmControl({
+        selection: evmSelection,
+        paging: props.evmPaging,
+        confirmed: 'account',
+        accountText: pathText,
+        indexText
+      })
+      if (!result.ok) {
+        setPathError(result.message)
+        return
+      }
+      setPathError('')
+      setEditingPath(false)
+      commitEvm(result)
+      return
+    }
     if (!draft) return
     const result = confirmLedgerPathText(draft, props.page, pathText)
     if (!result.ok) {
@@ -208,6 +278,25 @@ export function LedgerAccountPicker(props: {
   }
 
   const stepIndex = (direction: -1 | 1) => {
+    if (lockedField === 'address-index') return
+    if (evmSelection) {
+      const next = evmSelection.addressIndex + direction
+      if (!isLedgerDerivationIndex(next)) return
+      const result = evmConfirmControl({
+        selection: evmSelection,
+        paging: props.evmPaging,
+        confirmed: 'address-index',
+        accountText: accountText(),
+        indexText: String(next)
+      })
+      if (!result.ok) {
+        setPathError(result.message)
+        return
+      }
+      setPathError('')
+      commitEvm(result)
+      return
+    }
     if (!draft) return
     const next = props.pagedIndex + direction
     if (!isLedgerDerivationIndex(next)) return
@@ -221,7 +310,28 @@ export function LedgerAccountPicker(props: {
   }
 
   const commitIndex = () => {
-    if (!draft || props.busy) return
+    if (props.busy || lockedField === 'address-index') return
+    if (evmSelection) {
+      const result = evmConfirmControl({
+        selection: evmSelection,
+        paging: props.evmPaging,
+        confirmed: 'address-index',
+        accountText: accountText(),
+        indexText
+      })
+      if (!result.ok) {
+        setIndexError(result.message)
+        return
+      }
+      if (!result.reread) {
+        setIndexError('')
+        return
+      }
+      setIndexError('')
+      commitEvm(result)
+      return
+    }
+    if (!draft) return
     const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(indexText))
     if (!result.ok) {
       setIndexError(result.message)
@@ -332,7 +442,8 @@ export function LedgerAccountPicker(props: {
               )
             })}
       </div>
-      {props.constraint.kind === 'index-locked' && (
+      {(props.constraint.kind === 'index-locked' ||
+        props.constraint.kind === 'evm-field-locked') && (
         <LedgerConstraintNotice notice={props.constraint.notice} />
       )}
       {props.duplicateMessage !== '' && (
@@ -397,15 +508,15 @@ export function LedgerAccountPicker(props: {
           {!parsedPage.ok && <p className="text-xs text-danger">{parsedPage.message}</p>}
         </div>
       )}
-      {editor && draft && !indexLocked && (
+      {(evmEditor || (editor && draft)) && !indexLocked && (
         <div className="space-y-1">
           <div className="flex items-center gap-1">
             <Input
               aria-label="Derivation path"
               autoComplete="off"
               className="h-8 min-w-0 flex-1 px-2 font-mono text-xs"
-              value={editingPath ? pathText : editor.text}
-              readOnly={!editingPath}
+              value={editingPath ? pathText : pathEditorText}
+              readOnly={lockedField === 'account' || !editingPath}
               disabled={props.busy}
               aria-invalid={pathError !== ''}
               onChange={event => setPathText(event.target.value)}
@@ -417,11 +528,12 @@ export function LedgerAccountPicker(props: {
               size="sm"
               variant="outline"
               className="h-8 w-8 shrink-0 px-0"
-              disabled={props.busy}
+              disabled={props.busy || lockedField === 'account'}
               aria-label={editingPath ? 'Confirm derivation path' : 'Edit derivation path'}
               onClick={() => {
+                if (lockedField === 'account') return
                 if (!editingPath) {
-                  setPathText(editor.text)
+                  setPathText(pathEditorText)
                   setPathError('')
                   setEditingPath(true)
                   return
@@ -444,7 +556,7 @@ export function LedgerAccountPicker(props: {
                 autoComplete="off"
                 className="h-8 w-28 shrink-0 border-0 bg-transparent px-2 font-mono text-xs shadow-none focus-visible:ring-0 md:text-xs"
                 value={indexText}
-                disabled={props.busy}
+                disabled={props.busy || lockedField === 'address-index'}
                 aria-invalid={!parsedIndex.ok}
                 onChange={event => setIndexText(event.target.value)}
                 onBlur={event => {
@@ -460,7 +572,11 @@ export function LedgerAccountPicker(props: {
                   type="button"
                   className="flex min-h-0 flex-1 items-center justify-center text-muted hover:text-foreground disabled:opacity-40"
                   aria-label="Increase index"
-                  disabled={props.busy || props.pagedIndex === LEDGER_PAGED_INDEX_LIMIT}
+                  disabled={
+                    props.busy ||
+                    lockedField === 'address-index' ||
+                    stepperIndex === LEDGER_PAGED_INDEX_LIMIT
+                  }
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => stepIndex(1)}
                 >
@@ -470,7 +586,7 @@ export function LedgerAccountPicker(props: {
                   type="button"
                   className="flex min-h-0 flex-1 items-center justify-center border-t border-input text-muted hover:text-foreground disabled:opacity-40"
                   aria-label="Decrease index"
-                  disabled={props.busy || props.pagedIndex === 0}
+                  disabled={props.busy || lockedField === 'address-index' || stepperIndex === 0}
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => stepIndex(-1)}
                 >
@@ -478,8 +594,8 @@ export function LedgerAccountPicker(props: {
                 </button>
               </span>
             </div>
-            {editor.suffix !== '' && (
-              <span className="shrink-0 font-mono text-xs text-muted">{editor.suffix}</span>
+            {pathSuffix !== '' && (
+              <span className="shrink-0 font-mono text-xs text-muted">{pathSuffix}</span>
             )}
           </div>
           {pathError !== '' && <p className="text-xs text-danger">{pathError}</p>}

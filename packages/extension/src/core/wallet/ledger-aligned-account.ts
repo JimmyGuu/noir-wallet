@@ -9,11 +9,8 @@ import {
   type LedgerDerivationIndex,
   type LedgerPageNumber
 } from './ledger-account-page'
-import {
-  ledgerEvmDerivationPath,
-  ledgerSolanaDerivationPath,
-  type LedgerDerivationMode
-} from './ledger-derivation-path'
+import { evmFollowerSelection, evmSelectionPath } from './evm-ledger-selection'
+import { ledgerSolanaDerivationPath, type LedgerDerivationMode } from './ledger-derivation-path'
 import { ledgerTemplatePath, type LedgerPathFixed } from './ledger-path-template'
 import { getZcashAccountIndexFromPath, getZip32AccountPath } from '@/lib/zcash-derivation'
 import type { Network } from '@/types'
@@ -32,6 +29,11 @@ export type LedgerPickerConstraint =
       readonly pagedIndex: LedgerDerivationIndex
       readonly fixed?: LedgerPathFixed
       readonly derivationPath: string
+      readonly notice: string
+    }
+  | {
+      readonly kind: 'evm-field-locked'
+      readonly sharedIndex: LedgerDerivationIndex
       readonly notice: string
     }
 
@@ -62,7 +64,7 @@ const CHAIN_NAME: Record<LedgerChainFamily, string> = {
 const SOLANA_ROOT = "m/44'/501'"
 const EVM_LEDGER_LIVE = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/0$/
 const EVM_STANDARD = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/(0|[1-9]\d*)$/
-const EVM_LEGACY = /^m\/44'\/60'\/0'\/(0|[1-9]\d*)$/
+const EVM_LEGACY = /^m\/44'\/60'\/(0|[1-9]\d*)'\/(0|[1-9]\d*)$/
 const BITCOIN_MAINNET = /^m\/84'\/0'\/(0|[1-9]\d*)'$/
 const BITCOIN_TESTNET = /^m\/84'\/1'\/(0|[1-9]\d*)'$/
 const SOLANA_STANDARD = /^m\/44'\/501'\/(0|[1-9]\d*)'\/0'$/
@@ -85,15 +87,20 @@ function matchedIndex(path: string, pattern: RegExp): number | null {
   return match ? Number(match[1]) : null
 }
 
+function sharedAccountOrIndex(account: number, index: number): number {
+  return account === 0 ? index : account
+}
+
 function evmSharedIndex(path: string): number | null {
   const live = matchedIndex(path, EVM_LEDGER_LIVE)
   if (live !== null) return live
   const standard = EVM_STANDARD.exec(path)
-  if (standard) {
-    const account = Number(standard[1])
-    return account === 0 ? Number(standard[2]) : account
+  if (standard?.[1] !== undefined && standard[2] !== undefined) {
+    return sharedAccountOrIndex(Number(standard[1]), Number(standard[2]))
   }
-  return matchedIndex(path, EVM_LEGACY)
+  const legacy = EVM_LEGACY.exec(path)
+  if (legacy?.[1] === undefined || legacy[2] === undefined) return null
+  return sharedAccountOrIndex(Number(legacy[1]), Number(legacy[2]))
 }
 
 function bitcoinSharedIndex(path: string, network: Network): number | null {
@@ -159,16 +166,9 @@ export function ledgerChooserConstraint(input: {
   readonly family: LedgerChainFamily
   readonly multiChain: boolean
 }): Exclude<LedgerPickerConstraint, { readonly kind: 'index-locked' }> {
-  if (
-    !input.multiChain ||
-    input.family === 'zcash' ||
-    input.family === 'bitcoin' ||
-    input.family === 'near'
-  ) {
-    return { kind: 'free' }
+  if (input.multiChain && input.family === 'solana') {
+    return { kind: 'mode-locked', mode: 'standard' }
   }
-  if (input.family === 'evm') return { kind: 'mode-locked', mode: 'ledger-live' }
-  if (input.family === 'solana') return { kind: 'mode-locked', mode: 'standard' }
   return { kind: 'free' }
 }
 
@@ -207,7 +207,7 @@ export function readSharedLedgerIndex(input: {
 }
 
 function followerPath(
-  family: LedgerChainFamily,
+  family: Exclude<LedgerChainFamily, 'evm'>,
   network: Network,
   sharedIndex: LedgerDerivationIndex
 ): {
@@ -218,8 +218,6 @@ function followerPath(
   switch (family) {
     case 'zcash':
       return { mode: 'standard', path: getZip32AccountPath(network, sharedIndex) }
-    case 'evm':
-      return { mode: 'ledger-live', path: ledgerEvmDerivationPath('ledger-live', sharedIndex) }
     case 'bitcoin':
       return {
         mode: 'standard',
@@ -264,7 +262,22 @@ export function ledgerFollowerConstraint(input: {
   readonly sourcePath: string
   readonly sourceOrigin: 'picked' | 'existing'
   readonly otherPaths: readonly LedgerSharedPath[]
-}): Extract<LedgerPickerConstraint, { readonly kind: 'index-locked' }> {
+}): Exclude<LedgerPickerConstraint, { readonly kind: 'free' } | { readonly kind: 'mode-locked' }> {
+  if (input.family === 'evm') {
+    const path = evmSelectionPath(evmFollowerSelection('ledger-live', input.sharedIndex))
+    return {
+      kind: 'evm-field-locked',
+      sharedIndex: input.sharedIndex,
+      notice: followerNotice({
+        sourceOrigin: input.sourceOrigin,
+        sourceFamily: input.sourceFamily,
+        sourcePath: input.sourcePath,
+        followerFamily: input.family,
+        derivationPath: path,
+        otherPaths: input.otherPaths
+      })
+    }
+  }
   const follower = followerPath(input.family, input.network, input.sharedIndex)
   return {
     kind: 'index-locked',
