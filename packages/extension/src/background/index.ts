@@ -2614,8 +2614,6 @@ chrome.runtime.onInstalled.addListener(details => {
   if (details.reason === 'install') {
     trackEvent(ANALYTICS_EVENTS.EXTENSION_INSTALLED)
   } else if (details.reason === 'update') {
-    void chrome.alarms.clear('activity-receipts')
-    void chrome.alarms.clear('swap-token-catalog-refresh')
     trackEvent(ANALYTICS_EVENTS.EXTENSION_UPDATED, {
       params: { previous_version: details.previousVersion }
     })
@@ -2623,6 +2621,10 @@ chrome.runtime.onInstalled.addListener(details => {
 
   if (details.reason === 'install' || details.reason === 'update') {
     silentInitializeWasm().catch(console.warn)
+  }
+  if (details.reason === 'update') {
+    void chrome.alarms.clear('activity-receipts')
+    void chrome.alarms.clear('swap-token-catalog-refresh')
   }
 })
 
