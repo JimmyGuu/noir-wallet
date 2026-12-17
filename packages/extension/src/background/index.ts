@@ -99,7 +99,7 @@ import {
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
 import { observeTransactionGraphCommits } from '@/infrastructure/persistence/repositories/indexed-db-transaction-repository'
-import { ACTIVITY_RECEIPTS_ALARM, ActivityNotifications } from './activity-notifications'
+import { ActivityNotifications } from './activity-notifications'
 import {
   useWalletStore,
   prepareWalletStoreForUse,
@@ -249,7 +249,6 @@ import {
 import {
   createBackgroundRheaSwapService,
   readBackgroundRheaSwapCatalog,
-  prewarmBackgroundRheaSwapCatalog,
   getCachedBackgroundRheaSwapTokens,
   readRheaZcashTransferDeadline,
   recoverRheaWithdrawActivity
@@ -511,7 +510,7 @@ import { backgroundTokenTradability, createBackgroundUserEvmAssetRuntime } from 
 import type { SwapToken } from '@/core/services/intents-api'
 import { ASSET_PRICE_ALARM, ASSET_PRICE_PORT } from '@/core/prices/asset-price-channel'
 import { createBackgroundAssetPriceStore } from '@/store/price/background'
-import { backgroundSwapTokenCatalog, SWAP_CATALOG_REFRESH_ALARM } from './swap-token-catalog'
+import { backgroundSwapTokenCatalog } from './swap-token-catalog'
 import { resolveManagedIntentsAssets } from '@/core/services/intents-managed-assets'
 import { getBundledInitialProductAssetDefinitions } from '@/core/chains/registry'
 import { MAINNET_STARTER_PORTFOLIO_ASSET_IDS } from '@/core/chains/registry/product-chain-definitions'
@@ -1868,19 +1867,6 @@ function getPortfolioSwapChainIds(): readonly number[] {
   ).map(chain => chain.tokenListChainId)
 }
 
-function getStartupSwapChainIds(): readonly number[] {
-  const enabled = new Set(getPortfolioSwapChainIds())
-  for (const chain of RHEA_SWAP_CHAIN_CATALOG) {
-    if (
-      chain.walletFamily === 'zcash' ||
-      (chain.walletFamily === 'bitcoin' && bitcoinFeatureRuntimePolicy.newOperationsEnabled)
-    ) {
-      enabled.add(chain.tokenListChainId)
-    }
-  }
-  return [...enabled]
-}
-
 function refreshIntentsProtocolAssets(force = false): Promise<void> {
   if (
     DEFAULT_NETWORK !== 'mainnet' ||
@@ -2450,12 +2436,6 @@ const multichainStartupReady = runtimeNetworkReady.then(async () => {
       )
     })
   await scheduleMultichainRuntimeReload()
-  if (DEFAULT_NETWORK === 'mainnet' && rheaSwapService) {
-    void prewarmBackgroundRheaSwapCatalog(getStartupSwapChainIds()).catch(console.error)
-  }
-  if (DEFAULT_NETWORK === 'mainnet') {
-    void backgroundSwapTokenCatalog.refresh().catch(console.error)
-  }
 })
 
 function rheaSignedRecoveryJobs() {
@@ -2481,9 +2461,6 @@ const backgroundNetworkServicesReady = multichainStartupReady
     if (await recoverSignedRheaSwaps(rheaSignedRecoveryJobs())) {
       await scheduleRheaSwapTransactionMonitorRetry().catch(console.error)
     }
-    void refreshIntentsProtocolAssets().catch(error => {
-      console.warn('[Intents assets] Protocol token catalog is unavailable', error)
-    })
     await nearIntentsTransactionMonitor?.init()
   })
   .catch(error => {
@@ -2637,6 +2614,8 @@ chrome.runtime.onInstalled.addListener(details => {
   if (details.reason === 'install') {
     trackEvent(ANALYTICS_EVENTS.EXTENSION_INSTALLED)
   } else if (details.reason === 'update') {
+    void chrome.alarms.clear('activity-receipts')
+    void chrome.alarms.clear('swap-token-catalog-refresh')
     trackEvent(ANALYTICS_EVENTS.EXTENSION_UPDATED, {
       params: { previous_version: details.previousVersion }
     })
@@ -2858,14 +2837,6 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }
   void runtimeNetworkReady
     .then(() => {
-      if (alarm.name === SWAP_CATALOG_REFRESH_ALARM) {
-        if (DEFAULT_NETWORK === 'mainnet') {
-          void backgroundSwapTokenCatalog.refresh().catch(console.error)
-          void refreshIntentsProtocolAssets().catch(() => {})
-        } else {
-          void chrome.alarms.clear(SWAP_CATALOG_REFRESH_ALARM)
-        }
-      }
       if (alarm.name === WALLET_AUTO_LOCK_ALARM) {
         backgroundAutoLock.reconcile().catch(error => {
           console.warn('[Background] Auto-lock reconciliation failed:', error)
@@ -2932,16 +2903,6 @@ chrome.alarms.onAlarm.addListener(alarm => {
       }
       if (alarm.name === BALANCE_SYNC_ALARM) {
         void handlePeriodicBalanceSyncAlarm()
-      }
-      if (alarm.name === ACTIVITY_RECEIPTS_ALARM) {
-        void multichainStartupReady
-          .then(() => activityNotifications.refreshReceipts())
-          .catch(error => {
-            console.warn(
-              '[Activity] Receipt check failed:',
-              error instanceof Error ? error.name : 'UnknownError'
-            )
-          })
       }
       if (alarm.name === SYNC_KEEPALIVE_ALARM) {
         if (syncScheduler.isRunning()) {
@@ -4460,6 +4421,26 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   }
 
   if (balanceStore.route(message, sendResponse)) return true
+
+  if (message.type === 'REFRESH_ACTIVE_WALLET') {
+    void multichainStartupReady
+      .then(async () => {
+        if (
+          networkRestartRequired ||
+          walletLockCleanupPending ||
+          !(await credentialSession.hasUnlockSession())
+        )
+          return
+        if (!intentsProtocolCatalogKey && rheaSwapService)
+          void refreshIntentsProtocolAssets().catch(() => {})
+        await activityNotifications.refreshReceipts()
+      })
+      .then(
+        () => sendResponse({ success: true }),
+        () => sendResponse({ success: false })
+      )
+    return true
+  }
 
   if (message.type === 'GET_ACTIVITY') {
     void activityCoordinator
@@ -7271,9 +7252,6 @@ function handleWalletUnlock(password: string): Promise<any> {
     })
     if (result?.success) {
       await walletCleanupCoordinator.resumePendingCleanup()
-      void multichainStartupReady
-        .then(() => activityNotifications.refreshReceipts())
-        .catch(() => {})
     }
     return result
   })
@@ -7665,7 +7643,6 @@ async function handleAccountSwitched({
     await multichainSessionDAppHandler?.notifyAllSessionsChanged().catch(() => {})
   }
   await chrome.runtime.sendMessage({ type: 'ACCOUNT_CONTEXT_CHANGED' }).catch(() => {})
-  void multichainStartupReady.then(() => activityNotifications.refreshReceipts()).catch(() => {})
 }
 
 /**

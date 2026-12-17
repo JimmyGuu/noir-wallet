@@ -58,6 +58,7 @@ import {
 import { getClusterSettledDestination } from '@/popup/services/multichain-activity-presentation'
 import type { SyncStateSnapshot } from '@/background/sync-scheduler'
 import { useWalletStore } from '@/store/wallet-store'
+import { isWalletPageActive, watchWalletActivity } from '@/store/wallet-activity'
 
 interface MultichainActivityPanelProps {
   readonly walletId: string | null
@@ -343,6 +344,7 @@ export function MultichainActivityPanel({
     const local = await readLocal()
     if (request !== requestSequence.current) return
     if (isActivityModelForScope(local, walletId, accountId)) setModel(local)
+    if (!isWalletPageActive()) return
 
     const refreshed = await withTimeout(
       evmWalletClient.getActivity('refresh', 'all', {
@@ -385,7 +387,11 @@ export function MultichainActivityPanel({
   useEffect(() => {
     if (!walletId || !accountId) return
     void load()
+    const stop = watchWalletActivity(() => {
+      if (isWalletPageActive()) void load()
+    })
     return () => {
+      stop()
       requestSequence.current += 1
       olderRequestSequence.current += 1
     }
@@ -521,6 +527,7 @@ export function MultichainActivityPanel({
     let lastSupplementalRefreshAt = 0
     const refreshPending = async () => {
       try {
+        if (!isWalletPageActive()) return
         await chrome.runtime
           .sendMessage({ type: 'RECHECK_FAST_PENDING_TRANSACTIONS', family: 'evm' })
           .catch(() => {})

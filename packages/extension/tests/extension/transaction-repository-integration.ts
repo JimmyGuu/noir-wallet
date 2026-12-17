@@ -741,9 +741,11 @@ const productionActivityAccountKey = buildAccountKey(
   portfolioChainAccount.scope.accountId
 )
 
-function expireProductionActivityHistory() {
-  const { keyDomainId, accountId } = portfolioChainAccount.scope
-  return deleteHistoryCacheByAccountScope({ keyDomainId, accountId })
+async function expireProductionActivityHistory() {
+  const active = (await readActiveStorageV2Snapshot(new IndexedDbStorageV2Repository()))?.manifest
+    .activeAccount
+  if (!active) throw new Error('Active account missing')
+  return deleteHistoryCacheByAccountScope(active)
 }
 
 async function openProductionActivityNotification(id: string) {

@@ -23,6 +23,7 @@ import {
 import { resolveEvmNetworkCatalog } from '@/core/chains/evm-runtime-config'
 import type { TransactionGraph } from '@/core/transactions/domain'
 import { homeActivityPath, type ActivityRoute } from '@/lib/wallet-entry'
+import { InFlightRequests } from '@/lib/async-utils'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { decodePersistedWalletSettings, SETTINGS_STORAGE_KEY } from '@/lib/wallet-settings-storage'
@@ -34,7 +35,6 @@ import {
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import type { Network, Transaction } from '@/types/wallet'
 
-export const ACTIVITY_RECEIPTS_ALARM = 'activity-receipts'
 export const SEND_QUEUE_NOTIFICATION_ID = 'evm-dapp-send-queue'
 const NOTIFICATION_PREFIX = 'activity-transaction:'
 const TRACKING_EPOCH_KEY = 'activity-notifications-enabled-at'
@@ -104,7 +104,7 @@ async function notificationId(identity: string): Promise<string> {
 
 export class ActivityNotifications {
   private tail: Promise<unknown> = Promise.resolve()
-  private polling?: Promise<void>
+  private readonly polling = new InFlightRequests<void>()
   private epoch?: Promise<number>
   private readonly successfulReads = new Map<string, Map<string, number>>()
 
@@ -119,10 +119,6 @@ export class ActivityNotifications {
 
   async initialize(): Promise<void> {
     await this.enabledAt()
-    if (!(await chrome.alarms.get(ACTIVITY_RECEIPTS_ALARM))) {
-      await chrome.alarms.create(ACTIVITY_RECEIPTS_ALARM, { periodInMinutes: 5 })
-      await this.refreshReceipts()
-    }
   }
 
   async observeGraph(
@@ -166,17 +162,14 @@ export class ActivityNotifications {
     }
   }
 
-  refreshReceipts(): Promise<void> {
-    if (this.polling) return this.polling
-    this.polling = this.pollReceipts().finally(() => {
-      this.polling = undefined
-    })
-    return this.polling
-  }
-
-  private async pollReceipts(): Promise<void> {
+  async refreshReceipts(): Promise<void> {
     const scope = await this.options.activeScope()
     if (!scope) return
+    const key = notificationStateKey(scope)
+    return this.polling.get(key) ?? this.polling.start([key], () => this.pollReceipts(scope))
+  }
+
+  private async pollReceipts(scope: ScopedAccount): Promise<void> {
     const { keyDomainId, accountId } = scope
     const [activity, epoch, graphs] = await Promise.all([
       this.options.readActivity(true, scope),

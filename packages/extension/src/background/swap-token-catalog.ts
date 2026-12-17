@@ -15,7 +15,6 @@ import {
   MAX_COINGECKO_ICON_COUNT
 } from '@/services/swap/swap-token-icons'
 
-export const SWAP_CATALOG_REFRESH_ALARM = 'swap-token-catalog-refresh'
 const CATALOG_TTL_MS = 60 * 60 * 1000
 const ICON_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const ICON_RETRY_DELAY_MS = 5 * 60 * 1000
@@ -81,14 +80,16 @@ export class BackgroundSwapTokenCatalog {
   async read(): Promise<readonly SwapToken[]> {
     assertMainnetProtocolFeature('Swap')
     await this.hydrate()
-    if (this.tokens.length > 0) return this.tokens
+    if (this.tokens.length > 0) {
+      if (Date.now() - this.fetchedAt >= CATALOG_TTL_MS) void this.refresh().catch(() => {})
+      return this.tokens
+    }
     return this.refresh()
   }
 
   async refresh(force = false): Promise<readonly SwapToken[]> {
     assertMainnetProtocolFeature('Swap')
     await this.hydrate()
-    void chrome.alarms?.create(SWAP_CATALOG_REFRESH_ALARM, { periodInMinutes: 5 }).catch(() => {})
     if (!force && this.tokens.length > 0 && Date.now() - this.fetchedAt < CATALOG_TTL_MS) {
       void this.refreshIcons().catch(() => {})
       return this.tokens

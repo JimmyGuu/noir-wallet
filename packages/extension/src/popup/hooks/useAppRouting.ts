@@ -6,6 +6,7 @@ import {
   useWalletStore
 } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
+import { startWalletRefresh } from '@/store/wallet-activity'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
@@ -41,7 +42,7 @@ export function useAppRouting() {
   const hasAnyWallet = hasProjectedWallet || hasCatalogWallet
   const [initializationFailure, setInitializationFailure] = useState(false)
 
-  const { setCurrentAccount } = useWalletStore()
+  const { setCurrentAccount, currentWalletId, currentAccountId } = useWalletStore()
   const { autoLockMs, loadSettings } = useSettingsStore()
   const { getPendingNotifications, markAsNotified } = useAccountDataStore()
 
@@ -158,6 +159,17 @@ export function useAppRouting() {
       window.removeEventListener('focus', onResume)
     }
   }, [hasAnyWallet, handleAutoLock, isLoading, location.pathname])
+
+  const refreshEnabled =
+    !isLoading &&
+    hasAnyWallet &&
+    location.pathname !== '/unlock' &&
+    !location.pathname.startsWith('/onboarding') &&
+    !isDApp.current &&
+    !keepTabRoute
+  useEffect(() => {
+    if (refreshEnabled) return startWalletRefresh()
+  }, [refreshEnabled, currentWalletId, currentAccountId])
 
   // Idle detection: lock after autoLockMs of no user interaction while popup is open
   useEffect(() => {
