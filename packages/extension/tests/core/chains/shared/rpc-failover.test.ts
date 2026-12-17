@@ -184,7 +184,7 @@ test('counts endpoint connectivity errors but ignores local worker timeouts', ()
   expect(isRpcEndpointError('WALLET_DIRTY')).toBe(false)
 })
 
-test('mainnet Bonsai release follows the installation channel and rejects stale or legacy flags', async context => {
+test('mainnet Bonsai keeps the last valid channel flag through registry refresh failures', async context => {
   const originalChrome = globalThis.chrome
   const store = {
     id: 'mfoghjbpfanobmnoemoepenjjcmfpmdn',
@@ -194,7 +194,7 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
   let now = Date.now()
   context.mock.method(Date, 'now', () => now)
   const endpoints = getRpcEndpointOptions('zcash')
-  const load = async (bonsaiEnabled: unknown, successAt = now, network = 'mainnet') => {
+  const load = async (bonsaiEnabled: unknown, successAt: unknown = now, network = 'mainnet') => {
     const cache = {
       rpc_registry_refresh_v1: { successAt },
       rpc_registry_cache_v1: {
@@ -216,7 +216,14 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
     }
     globalThis.chrome = {
       management: { getSelf: async () => installation },
-      storage: { local: { get: async () => cache } }
+      storage: {
+        local: {
+          get: async () => cache,
+          set: async (changes: Record<string, unknown>) => {
+            Object.assign(cache, changes)
+          }
+        }
+      }
     } as typeof chrome
     await syncActiveRpcEndpointPreferencesFromStorage()
   }
@@ -233,12 +240,23 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
   }
   await load(storeOnly, now, 'testnet')
   expect(isBonsaiEnabled('mainnet')).toBe(false)
+  await load(storeOnly, null)
+  expect(isBonsaiEnabled('mainnet')).toBe(false)
   for (const official of [store, { ...store, updateUrl: 'https://updates.example.com/crx' }]) {
     installation = official
     await load(storeOnly)
     expect(await ensureBonsaiEnabled('mainnet')).toBe(true)
   }
   now += 300_000
+  expect(isBonsaiEnabled('mainnet')).toBe(true)
+  const fetchRegistry = context.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Registry offline')
+  })
+  expect(await ensureBonsaiEnabled('mainnet')).toBe(true)
+  expect(fetchRegistry.mock.callCount()).toBe(1)
+  await syncActiveRpcEndpointPreferencesFromStorage()
+  expect(isBonsaiEnabled('mainnet')).toBe(true)
+  await load(previewOnly)
   expect(isBonsaiEnabled('mainnet')).toBe(false)
   for (const ambiguous of [
     { ...store, id: 'dhcnpphejngcaacmaeaakadfdihicohd' },

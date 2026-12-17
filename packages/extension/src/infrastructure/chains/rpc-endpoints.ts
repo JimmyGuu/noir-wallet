@@ -130,9 +130,7 @@ async function getInstallChannel(): Promise<typeof installChannel> {
 
 export function isBonsaiEnabled(network: Network): boolean {
   return (
-    supportsBonsaiDiscovery(network) &&
-    (network === 'testnet' ||
-      (mainnetRollout?.enabled === true && recent(mainnetRollout.successAt, REGISTRY_TTL_MS)))
+    supportsBonsaiDiscovery(network) && (network === 'testnet' || mainnetRollout?.enabled === true)
   )
 }
 
@@ -149,7 +147,11 @@ function applyBonsaiRollout(
 ) {
   const flags = registry?.chains.find(chain => chain.id === 'zcash-mainnet')?.bonsaiEnabled
   mainnetRollout =
-    registry && installChannel && recent(successAt, REGISTRY_TTL_MS)
+    registry &&
+    installChannel &&
+    typeof successAt === 'number' &&
+    successAt > 0 &&
+    successAt <= Date.now()
       ? { successAt, enabled: flags?.[installChannel] === true }
       : undefined
   for (const listener of rolloutListeners) listener()
@@ -170,7 +172,7 @@ async function loadStoredChainSettings(): Promise<void> {
 
 function applyRegistryGroups(
   registry: ReturnType<typeof parseRpcRegistryDocument>,
-  successAt?: unknown
+  successAt: unknown
 ): void {
   ensureRuntimeRpcGroups()
   applyBonsaiRollout(registry, successAt)
@@ -211,7 +213,7 @@ async function loadRegistryGroups(refresh = false): Promise<void> {
     return
   }
   await chrome.storage.local
-    .set({ [RPC_REGISTRY_TIMING_KEY]: { attemptAt: Date.now() } })
+    .set({ [RPC_REGISTRY_TIMING_KEY]: { ...timing, attemptAt: Date.now() } })
     .catch(() => {})
   try {
     const registry = await fetchRpcRegistry()
@@ -224,7 +226,7 @@ async function loadRegistryGroups(refresh = false): Promise<void> {
       .catch(() => {})
     applyRegistryGroups(registry, successAt)
   } catch {
-    applyRegistryGroups(cached)
+    applyRegistryGroups(cached, timing?.successAt)
   }
 }
 
