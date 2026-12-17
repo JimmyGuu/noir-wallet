@@ -26,7 +26,7 @@ import {
   DropdownMenuTrigger
 } from '../../components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { useWalletStore } from '@/store/wallet-store'
+import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { useZcashBalances } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSettingsStore } from '@/store/settings-store'
@@ -225,9 +225,16 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
   }
 
   const handleNativeWalletRemove = async (account: AccountNetworksView) => {
+    const catalogAccounts = networkCatalog?.accounts
+    const removesLastWallet =
+      catalogAccounts != null &&
+      catalogAccounts.some(item => item.walletId === account.walletId) &&
+      !catalogAccounts.some(item => item.walletId !== account.walletId)
     const ok = await confirm({
       title: 'Remove wallet',
-      message: `Remove "${account.walletDisplayName}" from this device? You will need to reconnect the hardware wallet to add it again.`,
+      message: removesLastWallet
+        ? `Remove "${account.walletDisplayName}" from this device? This removes the last wallet on this device and returns to the welcome screen. The next import needs a new password and the recovery phrase, private key, or hardware device.`
+        : `Remove "${account.walletDisplayName}" from this device? You will need to reconnect the hardware wallet to add it again.`,
       confirmText: 'Remove',
       variant: 'danger'
     })
@@ -235,7 +242,11 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
     setRemovingWalletId(account.walletId)
     try {
       await nativeHardwareWalletClient.removeWallet(account.walletId)
-      await loadCatalog()
+      await rehydrateWalletStore()
+      const retained = useWalletStore.getState().wallets.length > 0
+      const native = retained ? false : await accountNetworksClient.hasWallet()
+      if (!retained && !native) replace('/onboarding')
+      else await loadCatalog()
     } catch (error) {
       await alert({
         title: 'Unable to remove wallet',

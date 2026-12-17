@@ -12,12 +12,14 @@ type NearRemovalAck = 'pending' | 'not-required' | 'required' | 'unavailable'
 export function RemoveWalletContent({
   walletId,
   accountId,
+  removesLastWallet,
   onRemove,
   onCancel,
   onViewBackup
 }: {
   walletId: string
   accountId: string
+  removesLastWallet: boolean
   onRemove: (verification: WalletBackupVerification) => Promise<void>
   onCancel: () => void
   onViewBackup: () => void
@@ -64,7 +66,10 @@ export function RemoveWalletContent({
       }}
     >
       <p className="text-sm text-muted">
-        Enter two words from your saved secret phrase to remove this wallet.{' '}
+        Enter two words from your saved secret phrase to remove this wallet.
+        {removesLastWallet
+          ? ' This device returns to the welcome screen, and the next wallet needs a new password.'
+          : null}{' '}
         <button type="button" className="text-primary underline" onClick={onViewBackup}>
           View secret phrase
         </button>

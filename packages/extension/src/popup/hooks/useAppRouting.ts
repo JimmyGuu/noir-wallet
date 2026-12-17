@@ -68,21 +68,32 @@ export function useAppRouting() {
   const walletEntryRoute = useRef(resolveWalletEntryRoute(window.location.hash))
 
   const routeToUnlock = useCallback(() => {
-    // Import/create can complete without remounting the app. Read the current
-    // projection as well as the startup catalog when the session ends.
-    if (
-      (!useWalletStore.getState().wallets.length && !hasCatalogWallet) ||
-      location.pathname === '/unlock'
-    ) {
-      return
-    }
-    if (isDApp.current) {
-      window.close()
-      return
-    }
-    const target = `${location.pathname}${location.search || ''}`
-    replace(`/unlock?redirect=${encodeURIComponent(target)}`)
-  }, [hasCatalogWallet, location.pathname, location.search, replace])
+    // A wipe clears storage after this page cached its catalog flag.
+    void (async () => {
+      try {
+        await rehydrateWalletStore()
+        const projected = useWalletStore.getState().wallets.length > 0
+        const native = projected ? false : await accountNetworksClient.hasWallet()
+        if (!projected && !native) {
+          if (isDApp.current) {
+            window.close()
+            return
+          }
+          replace('/onboarding')
+          return
+        }
+        if (location.pathname === '/unlock') return
+        if (isDApp.current) {
+          window.close()
+          return
+        }
+        const target = `${location.pathname}${location.search || ''}`
+        replace(`/unlock?redirect=${encodeURIComponent(target)}`)
+      } catch (error) {
+        console.error('[useAppRouting] Session routing failed:', error)
+      }
+    })()
+  }, [location.pathname, location.search, replace])
 
   // Auto-lock handler
   const handleAutoLock = useCallback(

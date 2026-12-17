@@ -22,7 +22,7 @@ import {
 import { RemoveWalletContent } from '../../components/account/RemoveWalletContent'
 import { useNavigate } from '../../provider/Router'
 import { useDialog } from '../../hooks/useDialog'
-import { useWalletStore } from '@/store/wallet-store'
+import { rehydrateWalletStore, useWalletStore } from '@/store/wallet-store'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { getAccountDisplayName } from '@/lib/format'
 import { openHardwareConnectTab } from '@/lib/hardware-tab'
@@ -153,7 +153,7 @@ function AccountDetails({
   accountName: string
   retained?: { wallet: WalletItem; account: AccountData }
 }) {
-  const { navigate, goBack } = useNavigate()
+  const { navigate, goBack, replace } = useNavigate()
   const { alert, confirm } = useDialog()
   const { currentWalletId, currentAccountId } = useWalletStore()
   const openResyncZcash = useResyncZcash()
@@ -161,6 +161,7 @@ function AccountDetails({
   const [renameDraft, setRenameDraft] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [removeWalletOpen, setRemoveWalletOpen] = useState(false)
+  const [removesLastWallet, setRemovesLastWallet] = useState(false)
 
   const wallet = retained?.wallet
   const account = retained?.account
@@ -228,7 +229,16 @@ function AccountDetails({
       : null
   ].filter(item => item !== null)
 
+  async function finishAccountRemoval(): Promise<void> {
+    await rehydrateWalletStore()
+    const retained = useWalletStore.getState().wallets.length > 0
+    const native = retained ? false : await accountNetworksClient.hasWallet()
+    if (!retained && !native) replace('/onboarding')
+    else goBack()
+  }
+
   async function removeAccount() {
+    let removesDeviceWallet = false
     if (!wallet || wallet.accounts.length === 1) {
       try {
         const catalog = await accountNetworksClient.getCatalog({ deriveMissingAddresses: false })
@@ -239,9 +249,7 @@ function AccountDetails({
         ) {
           throw new Error('Wallet inventory is unavailable')
         }
-        if (!catalog.accounts.some(item => item.walletId !== walletId)) {
-          throw new Error('Cannot remove the last wallet. Use Reset Wallet instead.')
-        }
+        removesDeviceWallet = !catalog.accounts.some(item => item.walletId !== walletId)
       } catch (error) {
         await alert({
           title: 'Unable to remove wallet',
@@ -251,14 +259,17 @@ function AccountDetails({
       }
     }
     if (wallet?.accounts.length === 1 && !isHardwareWallet) {
+      setRemovesLastWallet(removesDeviceWallet)
       setRemoveWalletOpen(true)
       return
     }
     const ok = await confirm({
       title: 'Remove account',
-      message: wallet
-        ? `Remove "${accountName}"? This cannot be undone. If this is the only account in the wallet, the wallet will also be removed.`
-        : `Remove "${accountName}" from this device? You will need its private key to import it again.`,
+      message: removesDeviceWallet
+        ? `Remove "${accountName}"? This removes the last wallet on this device and returns to the welcome screen. The next import needs a new password and the recovery phrase, private key, or hardware device.`
+        : wallet
+          ? `Remove "${accountName}"? This cannot be undone. If this is the only account in the wallet, the wallet will also be removed.`
+          : `Remove "${accountName}" from this device? You will need its private key to import it again.`,
       confirmText: 'Remove',
       variant: 'danger'
     })
@@ -275,7 +286,7 @@ function AccountDetails({
             settings.setImportedAccountPreference(key, false)
         }
       }
-      goBack()
+      await finishAccountRemoval()
     } catch (error) {
       await alert({
         title: 'Unable to remove account',
@@ -407,9 +418,10 @@ function AccountDetails({
             <RemoveWalletContent
               walletId={walletId}
               accountId={accountId}
+              removesLastWallet={removesLastWallet}
               onRemove={async verification => {
                 await zcashWalletRuntimeClient.removeAccount(walletId, accountId, verification)
-                goBack()
+                await finishAccountRemoval()
               }}
               onCancel={() => setRemoveWalletOpen(false)}
               onViewBackup={() =>
