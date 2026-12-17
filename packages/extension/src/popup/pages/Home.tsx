@@ -38,9 +38,6 @@ import { ExtensionUpdateBanner } from '../components/shell/ExtensionUpdateBanner
 import { SidebarModeToggle } from '../components/shell/SidebarModeToggle'
 import { HomeAdBanner } from '../components/shell/HomeAdBanner'
 import { TransportIntroSheet } from '../components/shell/TransportIntroSheet'
-import { LegacyPoolPrivacyNotice } from '../components/zcash/LegacyPoolPrivacyNotice'
-import { useLegacyPoolPrivacyNotice } from '../hooks/useLegacyPoolPrivacyNotice'
-import { hasLegacyOrchardBalance } from '@/lib/legacy-pool-privacy-notice'
 import { WalletActionButton } from '@/popup/components/portfolio/WalletActionButton'
 import { WalletActionIcon } from '@/popup/components/portfolio/WalletActionIcon'
 import { InlineError } from '@/popup/components/common/InlineError'
@@ -522,14 +519,6 @@ export function Home({
     navigate
   ])
   const network = currentNetwork
-  const hasLegacyPoolBalance = hasLegacyOrchardBalance(
-    currentWallet?.accounts.map(account =>
-      effectiveWalletId
-        ? balances.get(buildAccountKey(currentNetwork, effectiveWalletId, account.id))
-        : null
-    ) ?? []
-  )
-  const legacyPoolPrivacyNotice = useLegacyPoolPrivacyNotice(hasLegacyPoolBalance)
 
   const multichainFiat = useMemo(
     () => summarizePortfolioFiat(multichainPortfolio, assetPrices),
@@ -796,13 +785,7 @@ export function Home({
 
   return (
     <div className="page-container min-h-0 overflow-hidden" data-home-domain={assetDomain}>
-      <LegacyPoolPrivacyNotice
-        open={legacyPoolPrivacyNotice.isOpen}
-        onDismiss={legacyPoolPrivacyNotice.dismiss}
-      />
-      {defaultProvider && (
-        <TransportIntroSheet eligible={Boolean(currentWallet) && !legacyPoolPrivacyNotice.isOpen} />
-      )}
+      {defaultProvider && <TransportIntroSheet eligible={Boolean(currentWallet)} />}
       <header className="home-wallet-header flex h-14 shrink-0 items-center justify-between gap-3 px-4">
         <AccountSwitcher
           key={modeScopeKey}

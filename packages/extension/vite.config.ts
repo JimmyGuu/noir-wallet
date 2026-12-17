@@ -22,8 +22,7 @@ import { productionConsoleDrop, stripProductionConsole } from './scripts/lib/bui
 import {
   isLocalInstallBuild,
   resolveBscTaskRpcUrls,
-  resolveHistoryApiOrigin,
-  shouldEnableAnalyticsReporting
+  resolveHistoryApiOrigin
 } from './scripts/lib/extension-build-config'
 
 const require = createRequire(import.meta.url)
@@ -43,20 +42,6 @@ const networkMode = requestedNetworkMode ?? 'mainnet'
 const buildChannel = process.env.BUILD_CHANNEL || 'development'
 const debugLogsEnabled = buildChannel !== 'production'
 const isPlaywrightBuild = process.env.PLAYWRIGHT_E2E === '1'
-const analyticsReportingEnabled = shouldEnableAnalyticsReporting(
-  buildChannel,
-  networkMode,
-  isPlaywrightBuild
-)
-const gaApiSecret = analyticsReportingEnabled ? process.env.GA_API_SECRET?.trim() || '' : ''
-const customAnalyticsPassword = analyticsReportingEnabled
-  ? process.env.CUSTOM_ANALYTICS_PASSWORD || ''
-  : ''
-if (analyticsReportingEnabled && (!gaApiSecret || !customAnalyticsPassword.trim())) {
-  throw new Error(
-    'Distributed mainnet builds require GA_API_SECRET and CUSTOM_ANALYTICS_PASSWORD build variables'
-  )
-}
 const localDevelopmentEnv =
   buildChannel === 'development' ? loadEnv('development', __dirname, '') : {}
 function readRheaAccessToken(name: 'RHEA_SEND_ACCESS_TOKEN' | 'RHEA_SWAP_ACCESS_TOKEN') {
@@ -169,8 +154,6 @@ export default defineConfig({
     __EXTENSION_UPDATES_ENABLED__: JSON.stringify(extensionUpdatesEnabled),
     __MULTICHAIN_CONFORMANCE_RPC_ENABLED__: JSON.stringify(isPlaywrightBuild),
     __EVM_HISTORY_API_ORIGIN__: JSON.stringify(historyApiOrigin),
-    __GA_API_SECRET__: JSON.stringify(gaApiSecret),
-    __CUSTOM_ANALYTICS_PASSWORD__: JSON.stringify(customAnalyticsPassword),
     __RHEA_SWAP_ACCESS_TOKEN__: JSON.stringify(rheaSwapAccessToken),
     __BSC_TASK_RPC_URLS__: JSON.stringify(bscTaskRpcUrls),
     __RHEA_SEND_ACCESS_TOKEN__: JSON.stringify(rheaSendAccessToken),

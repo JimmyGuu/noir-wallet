@@ -7,14 +7,9 @@ import {
   NOIR_SWAP_REFERRAL,
   type NoirIntentsReferral
 } from '@/config/intents'
-import { trackEvent } from '@/background/analytics/reporter'
 import { DedupPromise, SerialTaskQueue } from '@/lib/async-utils'
 import { developmentErrorArgs, logger } from '@/lib/logger'
 import { withMetadataLock } from '@/lib/wallet-metadata-storage'
-import {
-  projectConfidentialPlanResult,
-  projectExternalDepositResult
-} from '@/lib/analytics/operations'
 import {
   assertExternalShieldDepositQuoteFresh,
   assertReviewedShieldZcashDeposit,
@@ -433,15 +428,6 @@ function shieldDepositHasArrived(input: {
     isRawAmount(input.minimumOutputRaw) &&
     BigInt(input.settledAmountOutRaw) >= BigInt(input.minimumOutputRaw)
   )
-}
-
-function quotedPrivacyFeeBps(quote: ConfidentialQuote | undefined): number | undefined {
-  if (!quote) return undefined
-  try {
-    return readConfidentialQuoteAppFees(quote).reduce((sum, fee) => sum + fee.fee, 0)
-  } catch {
-    return undefined
-  }
 }
 
 function externalDepositSettlementError(
@@ -1408,7 +1394,6 @@ export class ConfidentialFundingCoordinator {
           status.settledAmountOutRaw &&
           isPositiveRaw(status.settledAmountOutRaw)
         ) {
-          const previous = record
           record = Object.freeze({
             ...record,
             settledOutputRaw: status.settledAmountOutRaw,
@@ -1419,13 +1404,6 @@ export class ConfidentialFundingCoordinator {
             updatedAt: this.now()
           })
           await this.options.store.putExternalDeposit(record)
-          const event = projectExternalDepositResult(
-            previous,
-            record,
-            this.options.assets,
-            quotedPrivacyFeeBps(record.quote)
-          )
-          if (event) trackEvent(event.name, event.options)
         } else {
           await this.scheduleMonitoring()
         }
@@ -1526,7 +1504,6 @@ export class ConfidentialFundingCoordinator {
       fundingObservedAt !== record.fundingObservedAt ||
       newlySettled
     ) {
-      const previous = record
       record = Object.freeze({
         ...record,
         phase: nextPhase,
@@ -1545,13 +1522,6 @@ export class ConfidentialFundingCoordinator {
         updatedAt: this.now()
       })
       await this.options.store.putExternalDeposit(record)
-      const event = projectExternalDepositResult(
-        previous,
-        record,
-        this.options.assets,
-        quotedPrivacyFeeBps(record.quote)
-      )
-      if (event) trackEvent(event.name, event.options)
     }
     await this.updateExternalDepositGraph(record)
     if (record.phase === 'ready') record = await this.refreshExternalDepositBalance(record)
@@ -6032,17 +6002,6 @@ export class ConfidentialFundingCoordinator {
   ): Promise<ConfidentialFundingPlan> {
     const next = Object.freeze({ ...plan, ...changes, updatedAt: this.now() })
     await this.options.store.putPlan(next)
-    const event = projectConfidentialPlanResult(
-      plan,
-      next,
-      this.options.assets,
-      next.operation === 'deposit'
-        ? quotedPrivacyFeeBps(next.depositQuote)
-        : next.operation === 'swap' || next.operation === 'confidential-transfer'
-          ? quotedPrivacyFeeBps(next.swapQuote)
-          : undefined
-    )
-    if (event) trackEvent(event.name, event.options)
     this.notifyActivityChanged(next)
     return next
   }
