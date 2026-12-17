@@ -6,6 +6,13 @@ import { HDKey } from '@scure/bip32'
 import { publicKeyToAddress } from 'viem/accounts'
 import { parseLedgerDerivationIndex } from '../../../src/core/wallet/ledger-account-page.ts'
 import {
+  evmFollowerLockedField,
+  evmFollowerSelection,
+  evmPathsForSelection,
+  evmSelectionPath,
+  evmSharedIndexForContinue
+} from '../../../src/core/wallet/evm-ledger-selection.ts'
+import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
   readSharedLedgerIndex
@@ -151,23 +158,50 @@ it('reads an EVM legacy account index', () => {
   assert.equal(follow(result, 'zcash').derivationPath, "m/32'/133'/4'")
 })
 
-it('locks an EVM follower of Zcash account 7 to Ledger Live on page 2', () => {
+it('opens an EVM follower on the shared account and address index 0', () => {
   const result = aligned(read([zcash("m/32'/133'/7'", 7)]))
   assert.equal(result.sharedIndex, 7)
   const follower = follow(result, 'evm')
-  assert.equal(follower.mode, 'ledger-live')
-  assert.equal(follower.page, 2)
-  assert.equal(follower.pagedIndex, 7)
-  assert.equal(follower.derivationPath, "m/44'/60'/7'/0/0")
-  assert.equal(follower.fixed, undefined)
+  assert.equal(follower.kind, 'evm-field-locked')
+  if (follower.kind !== 'evm-field-locked') return
+  assert.equal(follower.sharedIndex, 7)
+  assert.equal(evmFollowerLockedField('ledger-live'), 'account')
+  const opened = evmFollowerSelection('ledger-live', follower.sharedIndex)
+  assert.equal(evmSelectionPath(opened), "m/44'/60'/7'/0/0")
+  assert.deepEqual(evmPathsForSelection(opened, 'follower'), [
+    "m/44'/60'/7'/0/0",
+    "m/44'/60'/7'/0/1",
+    "m/44'/60'/7'/0/2",
+    "m/44'/60'/7'/0/3",
+    "m/44'/60'/7'/0/4"
+  ])
+  const standard = evmFollowerSelection('standard', follower.sharedIndex)
+  assert.equal(evmFollowerLockedField('standard'), 'address-index')
+  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/0'/0/7")
+  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/4'/0/7")
+  const legacy = evmFollowerSelection('legacy', follower.sharedIndex)
+  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/0'/7")
+  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/4'/7")
+  assert.equal(
+    evmSharedIndexForContinue({
+      paging: 'follower',
+      selection: standard,
+      previousSharedIndex: follower.sharedIndex
+    }),
+    7
+  )
 })
 
 it('reads a NEAR account-slot path and keeps the follower on account slot 0', () => {
   const result = aligned(read([near("m/44'/397'/0'/0'/4'")]))
   assert.equal(result.sharedIndex, 4)
   const evmFollower = follow(result, 'evm')
-  assert.equal(evmFollower.mode, 'ledger-live')
-  assert.equal(evmFollower.derivationPath, "m/44'/60'/4'/0/0")
+  assert.equal(evmFollower.kind, 'evm-field-locked')
+  if (evmFollower.kind !== 'evm-field-locked') return
+  assert.equal(
+    evmSelectionPath(evmFollowerSelection('ledger-live', evmFollower.sharedIndex)),
+    "m/44'/60'/4'/0/0"
+  )
   const nearFollower = follow(result, 'near')
   assert.equal(nearFollower.mode, 'standard')
   assert.equal(nearFollower.page, 1)
@@ -188,7 +222,12 @@ it('treats a Solana root account as shared index 0', () => {
   assert.equal(result.sourceFamily, 'solana')
   assert.equal(result.sourcePath, "m/44'/501'")
   const follower = follow(result, 'evm')
-  assert.equal(follower.derivationPath, "m/44'/60'/0'/0/0")
+  assert.equal(follower.kind, 'evm-field-locked')
+  if (follower.kind !== 'evm-field-locked') return
+  assert.equal(
+    evmSelectionPath(evmFollowerSelection('ledger-live', follower.sharedIndex)),
+    "m/44'/60'/0'/0/0"
+  )
   assert.equal(
     follower.notice,
     "This Solana account has no account index. New networks use account 0. Path: m/44'/60'/0'/0/0. To import a different path, import a single-chain EVM wallet."
@@ -245,28 +284,34 @@ it('reads a Bitcoin native SegWit account index for the active network', () => {
   assert.equal(follow(result, 'zcash').derivationPath, "m/32'/133'/6'")
 })
 
-it('leaves a single-chain picker free and mode-locks the first multi-chain EVM or Solana page', () => {
-  assert.deepEqual(
-    ledgerChooserConstraint({ family: 'evm', multiChain: false }),
-    {
-      kind: 'free'
-    }
-  )
-  assert.deepEqual(
-    ledgerChooserConstraint({ family: 'evm', multiChain: true }),
-    {
-      kind: 'mode-locked',
-      mode: 'ledger-live'
-    }
-  )
-  assert.deepEqual(
-    ledgerChooserConstraint({ family: 'solana', multiChain: true }),
-    { kind: 'mode-locked', mode: 'standard' }
-  )
-  assert.deepEqual(
-    ledgerChooserConstraint({ family: 'zcash', multiChain: true }),
-    { kind: 'free' }
-  )
+it('keeps Solana, Zcash, Bitcoin, and NEAR followers index-locked', () => {
+  const result = aligned(read([zcash("m/32'/133'/7'", 7)]))
+  for (const [family, path] of [
+    ['zcash', "m/32'/133'/7'"],
+    ['solana', "m/44'/501'/7'/0'"],
+    ['bitcoin', "m/84'/0'/7'"],
+    ['near', "m/44'/397'/0'/0'/7'"]
+  ]) {
+    const follower = follow(result, family)
+    assert.equal(follower.kind, 'index-locked', family)
+    if (follower.kind !== 'index-locked') continue
+    assert.equal(follower.pagedIndex, 7, family)
+    assert.equal(follower.derivationPath, path, family)
+  }
+})
+
+it('leaves the first EVM picker free and mode-locks the first Solana page', () => {
+  assert.deepEqual(ledgerChooserConstraint({ family: 'evm', multiChain: false }), {
+    kind: 'free'
+  })
+  assert.deepEqual(ledgerChooserConstraint({ family: 'evm', multiChain: true }), {
+    kind: 'free'
+  })
+  assert.deepEqual(ledgerChooserConstraint({ family: 'solana', multiChain: true }), {
+    kind: 'mode-locked',
+    mode: 'standard'
+  })
+  assert.deepEqual(ledgerChooserConstraint({ family: 'zcash', multiChain: true }), { kind: 'free' })
 })
 
 it('names the picked Zcash path, the follower path, and a single-chain EVM import', () => {
@@ -279,7 +324,12 @@ it('names the picked Zcash path, the follower path, and a single-chain EVM impor
     sourceOrigin: 'picked',
     otherPaths: []
   })
-  assert.equal(follower.derivationPath, "m/44'/60'/7'/0/0")
+  assert.equal(follower.kind, 'evm-field-locked')
+  if (follower.kind !== 'evm-field-locked') return
+  assert.equal(
+    evmSelectionPath(evmFollowerSelection('ledger-live', follower.sharedIndex)),
+    "m/44'/60'/7'/0/0"
+  )
   assert.equal(
     follower.notice,
     "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/0. To import a different path, import a single-chain EVM wallet."
