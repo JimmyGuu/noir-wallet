@@ -21,8 +21,22 @@ export type NearNamedAccountFormAction =
   | { readonly type: 'creating' }
   | { readonly type: 'confirming' }
   | { readonly type: 'idle' }
+  | { readonly type: 'ended' }
   | { readonly type: 'failure'; readonly error: NearNamedAccountError }
   | { readonly type: 'resume'; readonly namePrefix: string }
+
+const STICKY_CREATION_ERRORS = new Set<NearNamedAccountError>([
+  'unavailable',
+  'timeout',
+  'rejected'
+])
+
+/** Create failures stay put. A later name check or an abandoned confirm must not clear them. */
+export function nearNamedAccountCreationFailureSticks(
+  error: NearNamedAccountError | null
+): boolean {
+  return error !== null && STICKY_CREATION_ERRORS.has(error)
+}
 
 export const INITIAL_NEAR_NAMED_ACCOUNT_FORM: NearNamedAccountFormState = Object.freeze({
   namePrefix: '',
@@ -46,14 +60,17 @@ export function reduceNearNamedAccountForm(
     action.type !== 'failure' &&
     action.type !== 'creating' &&
     action.type !== 'idle' &&
+    action.type !== 'ended' &&
     action.type !== 'resume'
   ) {
     return state
   }
   switch (action.type) {
     case 'checking':
+      if (nearNamedAccountCreationFailureSticks(state.error)) return state
       return { ...state, availability: 'checking', error: null }
     case 'available':
+      if (nearNamedAccountCreationFailureSticks(state.error)) return state
       return { ...state, availability: 'available', error: null }
     case 'taken':
       return { ...state, availability: 'taken' }
@@ -69,6 +86,17 @@ export function reduceNearNamedAccountForm(
     case 'confirming':
       return { ...state, phase: 'confirming', canAbandon: false }
     case 'idle':
+      return {
+        ...state,
+        phase: 'idle',
+        availability: 'idle',
+        error: null,
+        canAbandon: true
+      }
+    case 'ended':
+      if (nearNamedAccountCreationFailureSticks(state.error)) {
+        return { ...state, phase: 'idle', canAbandon: true }
+      }
       return {
         ...state,
         phase: 'idle',

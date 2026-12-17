@@ -44,6 +44,7 @@ import {
 } from './near-named-account-client'
 import {
   INITIAL_NEAR_NAMED_ACCOUNT_FORM,
+  nearNamedAccountCreationFailureSticks,
   reduceNearNamedAccountForm
 } from './near-named-account-state'
 
@@ -209,6 +210,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
 
   useEffect(() => {
     if (!ready || form.phase !== 'idle' || kind !== 'named') return
+    if (nearNamedAccountCreationFailureSticks(form.error)) return
     const accountId = nearNamedAvailabilityAccountId(form.namePrefix)
     const current = scope.current
     if (!accountId || (!current && !deferred)) return
@@ -239,7 +241,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [deferred, form.namePrefix, form.phase, kind, ready])
+  }, [deferred, form.error, form.namePrefix, form.phase, kind, ready])
 
   const suggestName = () => {
     if (form.phase !== 'idle') return
@@ -324,7 +326,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
         dispatch({ type: 'failure', error: view.error })
         return
       }
-      dispatch({ type: 'idle' })
+      dispatch({ type: 'ended' })
       return
     }
     const view = namedAccountCreationView(result)

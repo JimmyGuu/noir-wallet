@@ -29,6 +29,10 @@ import {
   type NearAccountCreationIntent
 } from '../../../../src/background/near/near-named-account.ts'
 import {
+  nearNamedAccountErrorView,
+  nearNamedAccountSubmitState
+} from '../../../../src/popup/components/near/near-account-ui-model.ts'
+import {
   namedAccountCreationView,
   namedAccountRecoveryPath,
   nearNamedAccountAbandonMessage,
@@ -331,6 +335,43 @@ describe('NEAR mnemonic account creation', () => {
     const available = reduceNearNamedAccountForm(taken, { type: 'available' })
     assert.equal(available.error, null)
     assert.equal(available.availability, 'available')
+  })
+
+  it('keeps a creation failure on screen when the name is checked again', () => {
+    for (const error of ['unavailable', 'timeout', 'rejected'] as const) {
+      const failed = reduceNearNamedAccountForm(INITIAL_NEAR_NAMED_ACCOUNT_FORM, {
+        type: 'failure',
+        error
+      })
+      assert.equal(failed.phase, 'idle')
+      assert.equal(failed.canAbandon, true)
+      const checking = reduceNearNamedAccountForm(failed, { type: 'checking' })
+      const available = reduceNearNamedAccountForm(checking, { type: 'available' })
+      const ended = reduceNearNamedAccountForm(available, { type: 'ended' })
+      assert.equal(ended.error, error)
+      assert.equal(ended.availability, 'idle')
+      assert.equal(ended.phase, 'idle')
+      assert.equal(ended.canAbandon, true)
+      const submit = nearNamedAccountSubmitState({
+        validation: 'valid',
+        availability: ended.availability,
+        phase: ended.phase
+      })
+      assert.equal(submit.disabled, true)
+      assert.equal(submit.labelKey, 'nearCreateAccount')
+      assert.equal(
+        nearNamedAccountErrorView(ended.error, ended.availability)?.retry,
+        error !== 'rejected'
+      )
+    }
+    const creating = reduceNearNamedAccountForm(INITIAL_NEAR_NAMED_ACCOUNT_FORM, {
+      type: 'creating'
+    })
+    const released = reduceNearNamedAccountForm(creating, { type: 'ended' })
+    assert.equal(released.phase, 'idle')
+    assert.equal(released.error, null)
+    assert.equal(released.availability, 'idle')
+    assert.equal(released.canAbandon, true)
   })
 
   it('counts mnemonic words and builds the named-account paths', () => {

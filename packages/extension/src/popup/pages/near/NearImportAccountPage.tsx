@@ -62,6 +62,7 @@ import {
 } from './near-named-account-client'
 import {
   INITIAL_NEAR_NAMED_ACCOUNT_FORM,
+  nearNamedAccountCreationFailureSticks,
   reduceNearNamedAccountForm
 } from './near-named-account-state'
 
@@ -346,6 +347,7 @@ export function NearImportAccountPage({
 
   useEffect(() => {
     if (!ready || form.phase !== 'idle' || selection?.type !== 'create-named') return
+    if (nearNamedAccountCreationFailureSticks(form.error)) return
     const accountId = nearNamedAvailabilityAccountId(form.namePrefix)
     const current = scope.current
     if (!accountId || (!current && !deferred && !choice)) return
@@ -377,7 +379,7 @@ export function NearImportAccountPage({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [choice, deferred, form.namePrefix, form.phase, ready, selection])
+  }, [choice, deferred, form.error, form.namePrefix, form.phase, ready, selection])
 
   const view = data ? pageView(data, choice) : null
   const selectedRow =
@@ -411,7 +413,7 @@ export function NearImportAccountPage({
     }
     if (creation.type === 'confirming') dispatch({ type: 'confirming' })
     else if (creation.type === 'failure') dispatch({ type: 'failure', error: creation.error })
-    else dispatch({ type: 'idle' })
+    else dispatch({ type: 'ended' })
   }
 
   const sendNamedImportCreate = (current: NearNamedAccountMessageScope, nearAccountId: string) => {
