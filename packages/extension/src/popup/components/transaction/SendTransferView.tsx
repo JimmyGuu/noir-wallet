@@ -112,7 +112,7 @@ export function SendTransferView({
   readonly routeInfo?: ComponentProps<typeof SendRouteInfoCard>
   readonly networkSelection?: {
     readonly trigger: Omit<SendFormAdapter['recipient']['network'], 'name'>
-    readonly picker: DestinationPicker
+    readonly picker?: DestinationPicker
   }
 }) {
   const { t } = useTranslation()

@@ -6,6 +6,7 @@ import { collectNearDirectoryIncognitoAccountIds } from '@/core/accounts/near-ad
 import { parseNearAccountId } from '@/core/chains/near'
 import { parseSolanaPublicKey } from '@/core/chains/solana'
 import type { PortfolioAssetView, PortfolioChainView } from '@/core/portfolio'
+import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { bitcoinAccountTypeDescription } from '@/popup/components/bitcoin/BitcoinAccountTypeSelector'
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import type { ChainSelectorOption } from '@/popup/components/common/ChainSelector'
@@ -308,28 +309,35 @@ function ConfiguredTransfer<
 }) {
   const state = useSendTransfer(config)
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
-  const sourceChainId = config.selection.chain.chain.id
-  const canSelectNetwork = onSelectDestinationNetwork && destinationNetworks.length > 1
+  const sourceChain = config.selection.chain.chain
+  const networkIcon =
+    destinationNetworks.find(option => option.id === sourceChain.id)?.icon ??
+    resolveChainIconAlias(sourceChain.family, sourceChain.displayName, sourceChain.id)
+  const canSelectNetwork = Boolean(onSelectDestinationNetwork) && destinationNetworks.length > 1
   return (
     <SendTransferView
       state={state}
       shareForm={shareForm}
       routeInfo={routeInfo}
-      networkSelection={
-        canSelectNetwork
-          ? {
-              trigger: {
-                icon: destinationNetworks.find(option => option.id === sourceChainId)?.icon,
+      networkSelection={{
+        trigger: {
+          icon: networkIcon,
+          ...(canSelectNetwork
+            ? {
                 onSelect: () => setNetworkPickerOpen(true),
                 disabled: state.continueLoading || state.approving || state.review !== null
-              },
+              }
+            : {})
+        },
+        ...(canSelectNetwork && onSelectDestinationNetwork
+          ? {
               picker: {
                 open: networkPickerOpen,
                 onOpenChange: setNetworkPickerOpen,
-                selectedId: sourceChainId,
+                selectedId: sourceChain.id,
                 options: destinationNetworks,
-                onSelect: id => {
-                  if (id !== sourceChainId) {
+                onSelect: (id: string) => {
+                  if (id !== sourceChain.id) {
                     onSelectDestinationNetwork(id, {
                       recipient: state.recipient,
                       amount: state.maxSelected ? '' : state.amount
@@ -338,8 +346,8 @@ function ConfiguredTransfer<
                 }
               }
             }
-          : undefined
-      }
+          : {})
+      }}
     />
   )
 }
