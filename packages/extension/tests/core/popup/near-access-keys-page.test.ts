@@ -86,6 +86,8 @@ test('a Ledger access-key page can add a key but cannot reveal secrets', () => {
   assert.equal(html.includes('Private Key'), false)
   assert.equal(html.includes('Secret Phrase'), false)
   assert.equal(html.includes('Set as primary'), false)
+  assert.equal(html.split('border-warning').length - 1, 1)
+  assert.ok(html.indexOf('border-warning') < html.indexOf(ledgerKey))
 })
 
 test('a stored key number stays on its public key when another key becomes primary', () => {
@@ -521,7 +523,7 @@ const SIBLING_ACK =
 const PRIVATE_KEY_ACK =
   'I understand that removing this key means this private key can no longer be used to import this account.'
 
-test('a wallet phrase key stays pinned above later keys', () => {
+test('the primary key is highlighted and stays above later keys', () => {
   const phrase = 'ed25519:walletphrase'
   const attached = 'ed25519:attachedgen'
   const later = 'ed25519:laterplain1'
@@ -548,7 +550,6 @@ test('a wallet phrase key stays pinned above later keys', () => {
       primary: phrasePrimary
     })
   ]
-  const expected = [phrase, attached, later, absent]
   const phrasePrimary = nearAccessKeysScreen({
     list: list({ views: views(true) }),
     displayName: 'Alice',
@@ -561,19 +562,27 @@ test('a wallet phrase key stays pinned above later keys', () => {
   })
   assert.deepEqual(
     phrasePrimary.fullAccess.map(card => card.publicKey),
-    expected
+    [phrase, attached, later, absent]
   )
   assert.deepEqual(
     attachedPrimary.fullAccess.map(card => card.publicKey),
-    expected
+    [attached, later, phrase, absent]
   )
-  const html = accessKeyScreenMarkup(phrasePrimary)
-  assert.equal(html.split('border-warning').length - 1, 1)
-  assert.ok(html.indexOf('border-warning') < html.indexOf(phrase))
-  assert.ok(html.indexOf(phrase) < html.indexOf(attached))
-  assert.ok(html.indexOf(attached) < html.indexOf(later))
-  assert.ok(html.indexOf(later) < html.indexOf(absent))
-  assert.equal(html.includes('--color-warning'), true)
+  for (const screen of [phrasePrimary, attachedPrimary]) {
+    const walletKey = screen.fullAccess.find(card => card.publicKey === phrase)
+    if (!walletKey) throw new Error('Expected the wallet phrase key')
+    assert.equal(walletKey.recovery?.pinned, true)
+  }
+  const phraseHtml = accessKeyScreenMarkup(phrasePrimary)
+  assertHighlightedKey(phraseHtml, phrase)
+  assert.ok(phraseHtml.indexOf(phrase) < phraseHtml.indexOf(attached))
+  assert.ok(phraseHtml.indexOf(attached) < phraseHtml.indexOf(later))
+  assert.ok(phraseHtml.indexOf(later) < phraseHtml.indexOf(absent))
+  const attachedHtml = accessKeyScreenMarkup(attachedPrimary)
+  assertHighlightedKey(attachedHtml, attached)
+  assert.ok(attachedHtml.indexOf(attached) < attachedHtml.indexOf(later))
+  assert.ok(attachedHtml.indexOf(later) < attachedHtml.indexOf(phrase))
+  assert.ok(attachedHtml.indexOf(phrase) < attachedHtml.indexOf(absent))
 })
 
 test('stored key numbers keep their order inside a tier', () => {
@@ -619,7 +628,7 @@ test('stored key numbers keep their order inside a tier', () => {
   })
   assert.deepEqual(
     screen.fullAccess.map(card => card.publicKey),
-    [phrase, primary, low, high, absentLow, absentHigh]
+    [primary, low, high, phrase, absentLow, absentHigh]
   )
 })
 
@@ -641,7 +650,7 @@ test('two on-chain wallet phrase keys warn that the phrase still imports', () =>
     [primary, other]
   )
   const html = accessKeyScreenMarkup(screen)
-  assert.equal(html.split('border-warning').length - 1, 2)
+  assertHighlightedKey(html, primary)
   const card = screen.fullAccess[1]
   if (!card) throw new Error('Expected the second phrase key')
   const closed = revokeConfirmMarkup(card, false)
@@ -691,35 +700,45 @@ test('one on-chain wallet phrase key cannot import after revoke', () => {
   assert.equal(removeKeyButton(open).includes('disabled=""'), false)
 })
 
-test('a private-key wallet pins its derived key and not an attached generated key', () => {
+test('a private-key wallet highlights its primary key and still gates the derived key', () => {
   const derived = 'ed25519:pkderived1'
   const attached = 'ed25519:pkattached'
-  const screen = nearAccessKeysScreen({
-    list: list({
-      views: [
-        view({
-          publicKey: attached,
-          signer: { kind: 'attached', origin: 'generated' },
-          addedAt: 1
-        }),
-        view({ publicKey: derived, addedAt: 50 })
-      ]
-    }),
-    displayName: 'Alice',
-    keySource: 'private-key'
-  })
+  const screenFor = (primaryKey: string) =>
+    nearAccessKeysScreen({
+      list: list({
+        views: [
+          view({
+            publicKey: attached,
+            signer: { kind: 'attached', origin: 'generated' },
+            addedAt: 1,
+            primary: primaryKey === attached
+          }),
+          view({ publicKey: derived, addedAt: 50, primary: primaryKey === derived })
+        ]
+      }),
+      displayName: 'Alice',
+      keySource: 'private-key'
+    })
+  const derivedPrimary = screenFor(derived)
   assert.deepEqual(
-    screen.fullAccess.map(card => card.publicKey),
+    derivedPrimary.fullAccess.map(card => card.publicKey),
     [derived, attached]
   )
-  const html = accessKeyScreenMarkup(screen)
-  assert.equal(html.split('border-warning').length - 1, 1)
-  assert.equal(html.includes('--color-warning'), true)
-  assert.ok(html.indexOf('border-warning') < html.indexOf(derived))
-  assert.ok(html.indexOf(derived) < html.indexOf(attached))
-  assert.equal(html.indexOf('border-warning', html.indexOf(derived)), -1)
-  const card = screen.fullAccess[0]
+  const derivedHtml = accessKeyScreenMarkup(derivedPrimary)
+  assertHighlightedKey(derivedHtml, derived)
+  assert.ok(derivedHtml.indexOf(derived) < derivedHtml.indexOf(attached))
+  const attachedPrimary = screenFor(attached)
+  assert.deepEqual(
+    attachedPrimary.fullAccess.map(card => card.publicKey),
+    [attached, derived]
+  )
+  const attachedHtml = accessKeyScreenMarkup(attachedPrimary)
+  assertHighlightedKey(attachedHtml, attached)
+  assert.ok(attachedHtml.indexOf(attached) < attachedHtml.indexOf(derived))
+  const card = attachedPrimary.fullAccess.find(item => item.publicKey === derived)
   if (!card) throw new Error('Expected the derived private key')
+  assert.equal(card.recovery?.pinned, true)
+  assert.equal(card.badge, null)
   const dialog = revokeConfirmMarkup(card, false)
   assert.equal(dialog.includes(PRIVATE_KEY_ACK), true)
   assert.equal(removeKeyButton(dialog).includes('disabled=""'), true)
@@ -802,6 +821,13 @@ test('a key that is not recovery material revokes without a checkbox', () => {
     assert.equal(removeKeyButton(html).includes('disabled=""'), false)
   }
 })
+
+function assertHighlightedKey(html: string, publicKey: string): void {
+  assert.equal(html.split('border-warning').length - 1, 1)
+  assert.equal(html.includes('--color-warning'), true)
+  assert.ok(html.indexOf('border-warning') < html.indexOf(publicKey))
+  assert.equal(html.indexOf('border-warning', html.indexOf(publicKey)), -1)
+}
 
 function accessKeyScreenMarkup(screen: ReturnType<typeof nearAccessKeysScreen>): string {
   return markup(

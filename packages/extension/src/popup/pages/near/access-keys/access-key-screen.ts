@@ -357,27 +357,11 @@ function sortFullAccessKeys(
   cards: readonly NearAccessKeyCardModel[],
   ordinals?: Readonly<Record<string, number | null | undefined>>
 ): readonly NearAccessKeyCardModel[] {
-  const pinned = cards.filter(card => card.recovery?.pinned === true)
-  const unpinned = cards.filter(card => card.recovery?.pinned !== true)
-  const unpinnedPrimary = unpinned.filter(card => card.badge === 'primary')
-  const unpinnedRest = unpinned.filter(card => card.badge !== 'primary')
-  return [
-    ...orderAccessKeyCards(pinned, true, ordinals),
-    ...unpinnedPrimary,
-    ...orderAccessKeyCards(unpinnedRest, false, ordinals)
-  ]
-}
-
-function orderAccessKeyCards(
-  cards: readonly NearAccessKeyCardModel[],
-  honorPrimary: boolean,
-  ordinals?: Readonly<Record<string, number | null | undefined>>
-): readonly NearAccessKeyCardModel[] {
   const byKey = new Map(cards.map(card => [card.publicKey, card]))
   return orderNearAccessKeyPublicKeys(
     cards.map(card => ({
       publicKey: card.publicKey,
-      primary: honorPrimary && card.badge === 'primary',
+      primary: card.badge === 'primary',
       addedAt: card.addedAt,
       onDevice: card.presence !== 'not-on-device',
       createdBlock: null,

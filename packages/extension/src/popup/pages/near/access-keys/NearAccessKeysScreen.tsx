@@ -57,7 +57,7 @@ export function NearAccessKeysScreen({
               key={card.publicKey}
               card={card}
               label={labels?.[card.publicKey] ?? ''}
-              pinned={card.recovery?.pinned === true}
+              pinned={card.badge === 'primary'}
               onEditLabel={onEditLabel ? () => onEditLabel(card.publicKey) : undefined}
               onRevealPrivateKey={() => onRevealPrivateKey(card.publicKey)}
               onRevealPhrase={() => onRevealPhrase(card.publicKey)}
