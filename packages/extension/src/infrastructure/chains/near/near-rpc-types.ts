@@ -125,12 +125,12 @@ export interface NearReadRpc {
   readonly assertExpectedChain: (signal?: AbortSignal) => Promise<void>
   readonly getAccount: (
     accountId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    purpose?: 'transaction'
   ) => Promise<NearAccountSnapshot | null>
   /**
    * The account a transfer being prepared pays, or null when it does not exist. Read at
-   * optimistic finality, the state the transfer lands on; the Nym policy routes a recipient
-   * read by that shape, so only a transfer's preparation asks this way.
+   * optimistic finality, the state the transfer lands on.
    */
   readonly getTransferRecipientAccount: (
     accountId: string,
@@ -174,7 +174,8 @@ export interface NearReadRpc {
   readonly isFungibleTokenAccountRegistered: (
     contractId: string,
     accountId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    purpose?: 'transaction'
   ) => Promise<boolean>
   /**
    * Whether the recipient of a token transfer being prepared, a swap's deposit address

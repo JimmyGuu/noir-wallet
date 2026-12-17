@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PortfolioReadModel, PortfolioAssetView } from '@/core/portfolio'
-import nearLogo from '@/images/figma-near-confidential.svg'
 import { resolveEvmChainIconAlias } from '@/config/icons'
 import type { IntentsManagedAsset } from '@/core/services/intents-managed-assets'
 import {
@@ -10,7 +9,7 @@ import {
 import { formatBaseUnitAmount, formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { classifyError } from '@/lib/errors'
 import { resolveChainIconAlias } from '@/lib/chain-icon'
-import { formatShieldSymbol } from '@/lib/format'
+import { formatShieldSymbol, formatInsufficientBalance } from '@/lib/format'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
@@ -25,13 +24,14 @@ import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
 import { formatSendFiatValue } from '@/popup/services/send-transfer-model'
 import { useNavigate } from '@/popup/provider/Router'
 import { useSwapPreferences } from '@/store/swap-store'
-import {
-  SendFormView,
-  SendFormActions,
-  SendRouteInfoCard
-} from '@/popup/components/transaction/SendInputCards'
+import { SendFormView, SendFormActions } from '@/popup/components/transaction/SendInputCards'
+import { ConfidentialRouteDetails } from '@/popup/components/transaction/ConfidentialRouteDetails'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
+import {
+  ConfidentialFeeCoverage,
+  type ConfidentialFeeCoverageMode
+} from '@/popup/components/transaction/ConfidentialFeeCoverage'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import { SHIELD_PROVIDERS } from '@/popup/components/portfolio/shield-providers'
 import type { ShieldTokenPickerItem } from '@/popup/services/shield-transfer'
@@ -189,6 +189,7 @@ export function ConfidentialSendForm({
   const [recipient, setRecipient] = useState(routeRecipient)
   const [recipientPickerOpen, setRecipientPickerOpen] = useState(false)
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
+  const [feeCoverage, setFeeCoverage] = useState<ConfidentialFeeCoverageMode>('cover')
   const slippage = useSwapPreferences(state => state.slippage)
   const [prepared, setPrepared] = useState<Readonly<{
     review: ConfidentialFundingReview
@@ -201,6 +202,8 @@ export function ConfidentialSendForm({
   const quoteReview = useQuoteReview()
   const preparedRef = useRef(prepared)
   preparedRef.current = prepared
+  const [previewGeneration, setPreviewGeneration] = useState(0)
+  const [recoveryPending, setRecoveryPending] = useState(false)
   const [refreshingReview, setRefreshingReview] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
@@ -212,6 +215,7 @@ export function ConfidentialSendForm({
     recipient,
     amount,
     slippage,
+    feeCoverage,
     entry.provider
   ])
   const latestDraftKey = useRef(draftKey)
@@ -225,6 +229,7 @@ export function ConfidentialSendForm({
     loading: loadingBalances,
     connecting,
     errorCode: balanceErrorCode,
+    error: balanceErrorMessage,
     needsHardwareAuthorization,
     refreshBalances: loadBalances
   } = useShieldBalances({
@@ -263,6 +268,7 @@ export function ConfidentialSendForm({
     if (!active) {
       setRecipientPickerOpen(false)
       setNetworkPickerOpen(false)
+      setRecoveryPending(false)
     }
   }, [active])
 
@@ -288,6 +294,7 @@ export function ConfidentialSendForm({
     setRecipientPickerOpen(false)
     setNetworkPickerOpen(false)
     setPrepared(null)
+    setRecoveryPending(false)
     setRefreshingReview(false)
     setBusy(false)
     setUncertain(false)
@@ -297,6 +304,7 @@ export function ConfidentialSendForm({
 
   useEffect(() => {
     setError(null)
+    setRecoveryPending(false)
   }, [draftKey])
 
   useEffect(() => {
@@ -487,8 +495,6 @@ export function ConfidentialSendForm({
     applyRouteSelection(source.asset.asset.id, destination?.chain.chain.id ?? source.chain.chain.id)
   }, [catalogSettled, awaitingCatalog, source, destination, applyRouteSelection])
   const availableRaw = shieldFundingAvailableRaw(source, displayBalances)
-  const connectShieldRequired =
-    hardware && (needsHardwareAuthorization || error === CONFIDENTIAL_SESSION_REQUIRED_ERROR)
   const maximum = useMaximumSelection({
     scope: JSON.stringify([scopeKey, entryKey, selectedSourceAssetId]),
     reserve: source
@@ -514,6 +520,13 @@ export function ConfidentialSendForm({
           symbol: source.asset.metadata.symbol
         })
       : null
+  const feeCoverageAmount =
+    amountState?.amountRaw && source
+      ? formatBaseUnitDecimalAmount(amountState.amountRaw, source.asset.metadata.decimals)
+      : null
+  const feeCoverageSymbol = displayedAsset
+    ? formatShieldSymbol(displayedAsset.metadata.symbol)
+    : null
   const recipientValid = isShieldWithdrawRecipient(recipient.trim(), destination, network)
   const recipientError =
     recipient && destination && !recipientValid
@@ -567,7 +580,8 @@ export function ConfidentialSendForm({
       recipient: recipient.trim(),
       source,
       destination,
-      slippageBps: Math.round(slippage * 100)
+      slippageBps: Math.round(slippage * 100),
+      swapType: feeCoverage === 'cover' ? 'EXACT_OUTPUT' : 'EXACT_INPUT'
     })
   }, [
     network,
@@ -579,23 +593,47 @@ export function ConfidentialSendForm({
     previewAmountRaw,
     slippage,
     recipient,
-    recipientValid
+    recipientValid,
+    feeCoverage
   ])
   const {
     preview,
     loading: previewLoading,
     error: previewError,
     retry: retryPreview
-  } = useConfidentialFundingPreview(active ? previewRequest : null, scopeKey)
+  } = useConfidentialFundingPreview(
+    active ? previewRequest : null,
+    `${scopeKey}:${previewGeneration}`
+  )
+  const needsBalanceRefresh = previewError === CONFIDENTIAL_SESSION_REQUIRED_ERROR
+  const connectShieldRequired =
+    hardware &&
+    (needsHardwareAuthorization ||
+      error === CONFIDENTIAL_SESSION_REQUIRED_ERROR ||
+      needsBalanceRefresh)
   const previewNotice = getSwapQuoteNotice(previewError)
+  const previewInputRaw =
+    previewRequest?.swapType === 'EXACT_OUTPUT' && preview?.amountInRaw
+      ? preview.amountInRaw
+      : previewRequest?.source.amountRaw
   const previewFee =
-    source && destination && previewRequest && preview && preview.expiresAt > Date.now()
-      ? estimateShieldSendRouteFee(
-          source,
-          destination,
-          previewRequest.source.amountRaw,
-          preview.amountOutRaw
-        )
+    source &&
+    destination &&
+    previewRequest &&
+    preview &&
+    previewInputRaw &&
+    preview.expiresAt > Date.now()
+      ? estimateShieldSendRouteFee(source, destination, previewInputRaw, preview.amountOutRaw)
+      : null
+  const coverInputExceedsBalance = Boolean(
+    feeCoverage === 'cover' &&
+    displayBalances &&
+    preview?.amountInRaw &&
+    BigInt(preview.amountInRaw) > BigInt(availableRaw)
+  )
+  const deductedReceiveAmount =
+    feeCoverage === 'deduct' && preview?.amountOutRaw && destination
+      ? formatBaseUnitDecimalAmount(preview.amountOutRaw, destination.asset.metadata.decimals)
       : null
 
   const scopeStillCurrent = () => {
@@ -647,13 +685,33 @@ export function ConfidentialSendForm({
         : undefined
     )
   }
-  const connectShield = async () => {
-    if (!connectShieldRequired || connecting || !scopeStillCurrent()) return
-    setError(CONFIDENTIAL_SESSION_REQUIRED_ERROR)
-    if ((await loadBalances(true)) && scopeStillCurrent()) {
-      setError(current => (current === CONFIDENTIAL_SESSION_REQUIRED_ERROR ? null : current))
+  const retryingBalance = connecting || recoveryPending
+  const refreshBalances = async () => {
+    if (!account || !canManageNear || retryingBalance || !scopeStillCurrent()) return
+    const requestedDraftKey = draftKey
+    setRecoveryPending(true)
+    try {
+      const refreshed = await loadBalances(connectShieldRequired || !hardware)
+      if (!scopeStillCurrent() || latestDraftKey.current !== requestedDraftKey) return
+      if (refreshed) {
+        setPreviewGeneration(value => value + 1)
+        setError(null)
+      }
+    } catch {
+      if (scopeStillCurrent() && latestDraftKey.current === requestedDraftKey)
+        setError('Unable to load Shield balances.')
+    } finally {
+      if (scopeStillCurrent() && latestDraftKey.current === requestedDraftKey)
+        setRecoveryPending(false)
     }
   }
+  const preparationBlocked =
+    connectShieldRequired ||
+    coverInputExceedsBalance ||
+    recoveryPending ||
+    Boolean(error) ||
+    Boolean(balanceErrorCode) ||
+    busy
   const prepare = async () => {
     if (
       !account ||
@@ -666,8 +724,7 @@ export function ConfidentialSendForm({
       !previewRequest ||
       !preview ||
       preview.expiresAt <= Date.now() + 5_000 ||
-      connectShieldRequired ||
-      busy ||
+      preparationBlocked ||
       !scopeStillCurrent()
     )
       return
@@ -689,7 +746,10 @@ export function ConfidentialSendForm({
         return
       }
       if (
-        !matchesExternalShieldWithdrawReview(review, request) ||
+        !matchesExternalShieldWithdrawReview(review, request, {
+          source: source.asset.metadata.decimals,
+          destination: destination.asset.metadata.decimals
+        }) ||
         review.purpose !== request.purpose
       ) {
         void confidentialFundingClient.cancel(review.planId).catch(() => {})
@@ -713,7 +773,10 @@ export function ConfidentialSendForm({
         request,
         source,
         destination,
-        amount,
+        amount:
+          request.swapType === 'EXACT_OUTPUT'
+            ? formatBaseUnitDecimalAmount(review.sourceAmountRaw, source.asset.metadata.decimals)
+            : amount,
         sourcePriceUsd: findAssetPrice(pickerPrices, source.asset.asset.id)?.priceUsd
       }
       preparedRef.current = pending
@@ -722,6 +785,8 @@ export function ConfidentialSendForm({
       if (scopeStillCurrent() && latestDraftKey.current === submittedDraftKey) {
         quoteReview.reset()
         setError(getSwapQuoteFailureMessage(cause))
+        setPreviewGeneration(value => value + 1)
+        await loadBalances(false).catch(() => false)
       }
     } finally {
       if (mounted.current && latestScope.current === scopeKey && latestEntry.current === entryKey)
@@ -796,7 +861,10 @@ export function ConfidentialSendForm({
         return
       }
       if (
-        !matchesExternalShieldWithdrawReview(review, current.request) ||
+        !matchesExternalShieldWithdrawReview(review, current.request, {
+          source: current.source.asset.metadata.decimals,
+          destination: current.destination.asset.metadata.decimals
+        }) ||
         review.purpose !== current.request.purpose
       ) {
         void confidentialFundingClient.cancel(review.planId).catch(() => {})
@@ -821,7 +889,17 @@ export function ConfidentialSendForm({
       }
       confirmationAttempt.current = null
       cancelledPlanId.current = null
-      const pending = { ...current, review }
+      const pending = {
+        ...current,
+        review,
+        amount:
+          current.request.swapType === 'EXACT_OUTPUT'
+            ? formatBaseUnitDecimalAmount(
+                review.sourceAmountRaw,
+                current.source.asset.metadata.decimals
+              )
+            : current.amount
+      }
       preparedRef.current = pending
       setPrepared(pending)
     } catch (cause) {
@@ -1063,15 +1141,19 @@ export function ConfidentialSendForm({
                 />
               )
             },
-            {
-              label: 'Minimum receive',
-              content: (
-                <AmountDisplay
-                  value={minimum}
-                  symbol={formatShieldSymbol(prepared.destination.asset.metadata.symbol)}
-                />
-              )
-            },
+            ...(prepared.request.swapType === 'EXACT_OUTPUT'
+              ? []
+              : [
+                  {
+                    label: 'Minimum receive',
+                    content: (
+                      <AmountDisplay
+                        value={minimum}
+                        symbol={formatShieldSymbol(prepared.destination.asset.metadata.symbol)}
+                      />
+                    )
+                  }
+                ]),
             ...(prepared.review.quoteTimeEstimateSeconds
               ? [
                   {
@@ -1106,7 +1188,7 @@ export function ConfidentialSendForm({
                 const fee = estimateShieldSendRouteFee(
                   prepared.source,
                   prepared.destination,
-                  prepared.request.source.amountRaw,
+                  prepared.review.sourceAmountRaw,
                   prepared.review.expectedOutputRaw
                 )
                 return fee || prepared.review.quoteAppFeeBps ? (
@@ -1154,12 +1236,12 @@ export function ConfidentialSendForm({
   }
 
   const routeDetails = (
-    <SendRouteInfoCard
-      fee={
+    <ConfidentialRouteDetails
+      networkFee={
         preview && previewRequest && !previewLoading && !previewError ? (
           source && previewRequest && (previewFee || preview.appFeeBps) ? (
             <QuoteFeeAmount
-              sourceAmountRaw={previewRequest.source.amountRaw}
+              sourceAmountRaw={previewInputRaw ?? previewRequest.source.amountRaw}
               decimals={source.asset.metadata.decimals}
               symbol={source.asset.metadata.symbol}
               bps={preview.appFeeBps}
@@ -1172,41 +1254,63 @@ export function ConfidentialSendForm({
           )
         ) : undefined
       }
-      provider={
-        <span className="inline-flex items-center gap-2">
-          <img src={nearLogo} alt="" className="size-5 rounded" />
-          Confidential
-        </span>
+      estimatedTime={
+        previewRequest && destination && !previewError && preview && preview.timeEstimateSeconds
+          ? estimateConfidentialSendTime(preview.timeEstimateSeconds, undefined)
+          : undefined
       }
-      time={
-        previewRequest && destination && !previewError && preview?.timeEstimateSeconds ? (
-          <span>{estimateConfidentialSendTime(preview?.timeEstimateSeconds, undefined)}</span>
-        ) : undefined
+      payAtMost={
+        feeCoverage === 'cover' &&
+        previewRequest?.swapType === 'EXACT_OUTPUT' &&
+        preview &&
+        !previewLoading &&
+        !previewError &&
+        preview.expiresAt > Date.now() &&
+        preview.amountInRaw &&
+        source ? (
+          <AmountDisplay
+            value={formatBaseUnitDecimalAmount(preview.amountInRaw, source.asset.metadata.decimals)}
+            symbol={formatShieldSymbol(source.asset.metadata.symbol)}
+          />
+        ) : feeCoverage === 'cover' ? null : undefined
       }
     />
   )
   let globalNotice: TransactionNoticeContent | null = null
-  if (!spendableBalances && balanceErrorCode && !connectShieldRequired) {
+  if (balanceErrorCode && !connectShieldRequired) {
     globalNotice = {
-      message:
-        balanceErrorCode === 'account_unavailable'
-          ? 'Unable to access your Shield account.'
-          : 'Unable to load Shield balances.',
-      tone: 'warning'
+      message: balanceErrorMessage ?? 'Unable to load Shield balances.',
+      tone: 'warning',
+      onRetry: () => void refreshBalances(),
+      retrying: retryingBalance,
+      retryLabel: 'Refresh balances'
     }
-  } else if (!recipientError && !amountState?.error) {
-    if (error && !connectShieldRequired) {
+  } else if (!connectShieldRequired && !recipientError && !amountState?.error) {
+    if (coverInputExceedsBalance) {
+      globalNotice = {
+        message: formatInsufficientBalance(feeCoverageSymbol || undefined),
+        tone: 'warning'
+      }
+    } else if (error) {
       globalNotice = {
         message: error,
         tone: error === NO_SWAP_ROUTE_NOTICE ? 'muted' : 'error',
-        onRetry: error === NO_SWAP_ROUTE_NOTICE ? undefined : () => void loadBalances(false),
-        retrying: connecting
+        onRetry: error === NO_SWAP_ROUTE_NOTICE ? undefined : () => void refreshBalances(),
+        retrying: retryingBalance || busy
       }
     } else if (!previewLoading && previewError) {
       globalNotice = {
-        message: previewNotice ?? getSwapQuoteFailureMessage(previewError),
+        message: needsBalanceRefresh
+          ? 'Shield balances need to be updated.'
+          : (previewNotice ?? previewError),
         tone: previewNotice ? 'muted' : 'warning',
-        onRetry: previewNotice === NO_SWAP_ROUTE_NOTICE ? undefined : retryPreview
+        onRetry: needsBalanceRefresh
+          ? () => void refreshBalances()
+          : previewNotice === NO_SWAP_ROUTE_NOTICE
+            ? undefined
+            : retryPreview,
+        retrying: retryingBalance,
+        retryLabel: needsBalanceRefresh ? 'Refresh balances' : undefined
       }
     }
   }
@@ -1284,17 +1388,20 @@ export function ConfidentialSendForm({
                 : availableRaw === '0'
                   ? 'No Shield balance to send'
                   : 'Use maximum balance',
-            onClick: maximum.selectMaximum
+            onClick: () => {
+              setFeeCoverage('deduct')
+              maximum.selectMaximum()
+            }
           }
         }}
         globalNotice={globalNotice}
         footer={
           <SendFormActions
             continueLabel={connectShieldRequired ? 'Connect Shield' : undefined}
-            loading={connectShieldRequired ? connecting : busy || previewLoading}
+            loading={connectShieldRequired ? retryingBalance : busy || previewLoading}
             disabled={
               connectShieldRequired
-                ? connecting || busy
+                ? retryingBalance || busy
                 : !canManageNear ||
                   !spendableBalances ||
                   !source ||
@@ -1303,12 +1410,20 @@ export function ConfidentialSendForm({
                   !recipientValid ||
                   !preview ||
                   previewLoading ||
-                  busy
+                  preparationBlocked
             }
-            onContinue={() => void (connectShieldRequired ? connectShield() : prepare())}
+            onContinue={() => void (connectShieldRequired ? refreshBalances() : prepare())}
           />
         }
       >
+        <ConfidentialFeeCoverage
+          value={feeCoverage}
+          onValueChange={setFeeCoverage}
+          disabled={busy}
+          coveredAmount={feeCoverageAmount}
+          deductedAmount={deductedReceiveAmount}
+          symbol={feeCoverageSymbol}
+        />
         {routeDetails}
       </SendFormView>
       <Dialog open={active && recipientPickerOpen} onOpenChange={setRecipientPickerOpen}>

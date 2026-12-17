@@ -12,6 +12,7 @@ import {
 const isPlaywrightBuild = process.env.PLAYWRIGHT_E2E === '1'
 const isTestnetBuild = process.env.NETWORK_MODE === 'testnet'
 const isProductionChannel = process.env.BUILD_CHANNEL === 'production'
+const isReleaseChannel = isProductionChannel || process.env.BUILD_CHANNEL === 'beta'
 const networkMode = isTestnetBuild ? 'testnet' : 'mainnet'
 const e2eBuildProfile = process.env.E2E_BUILD_PROFILE ?? `${networkMode}-default`
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(e2eBuildProfile)) {
@@ -77,7 +78,7 @@ await Promise.all([
     moduleName: 'zcash_wallet_wasm',
     engine: 'zcash',
     schemaVersion: 3,
-    sourceCommit: '5c4b3171f44522474f87cc17456ec2280b9c2edd'
+    sourceCommit: '6472d8ae6c606fa8f6cb9768263033caa8ec12c8'
   }),
   verifyPackagedWasm({
     directory: path.join(extensionDirectory, 'src/infrastructure/generated/wasm/multichain'),
@@ -140,6 +141,21 @@ if (productionDiagnosticFiles.length > 0) {
     `Production build contains diagnostic code: ${productionDiagnosticFiles.join(', ')}`
   )
 }
+if (isReleaseChannel) {
+  const manifest = JSON.parse(await readFile(path.join(outputDirectory, 'manifest.json'), 'utf8'))
+  const iconPaths = [
+    ...Object.values(manifest.icons ?? {}),
+    ...Object.values(manifest.action?.default_icon ?? {})
+  ]
+  if (
+    String(manifest.name).startsWith('[Dev]') ||
+    String(manifest.version_name ?? '').includes('-dev.') ||
+    iconPaths.some(icon => String(icon).startsWith('icons/dev/'))
+  ) {
+    throw new Error('Release build carries the test-build icon, name or version')
+  }
+}
+
 console.log(
   [
     isPlaywrightBuild
@@ -148,6 +164,7 @@ console.log(
     'Verified packaged Zcash and Multichain WASM integrity',
     ...(isProductionChannel
       ? ['Verified production build excludes console.debug/info/warn/log and debugger statements']
-      : [])
+      : []),
+    ...(isReleaseChannel ? ['Verified release build uses the store icon, name and version'] : [])
   ].join('\n')
 )

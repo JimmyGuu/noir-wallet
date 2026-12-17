@@ -1,12 +1,21 @@
 import { Icon } from '@iconify/react'
 import { PageHeader } from '../../components/common/PageHeader'
-import { useSettingsStore, AUTO_LOCK_OPTIONS } from '@/store/settings-store'
+import {
+  useSettingsStore,
+  AUTO_LOCK_OPTIONS,
+  TASK_PAUSE_AFTER_OPTIONS
+} from '@/store/settings-store'
 import { useEffect, useState } from 'react'
 import { useLocalePreference, useTranslation } from '@/i18n'
 import { parseLocalePreference } from '@/i18n/locale'
+import { taskWalletsEnabled } from '@/popup/hooks/useTaskWallets'
+import { useHasTasks } from '@/popup/hooks/useHasTasks'
 
 export function General() {
-  const { autoLockMs, setAutoLockMs, loadSettings } = useSettingsStore()
+  const { autoLockMs, setAutoLockMs, taskPauseAfterMs, setTaskPauseAfterMs, loadSettings } =
+    useSettingsStore()
+  // Like the other task settings, this shows only for an account that has had a task.
+  const hasTasks = useHasTasks(taskWalletsEnabled)
   const { locale, t } = useTranslation()
   const { preference, setPreference } = useLocalePreference()
   const [savingLanguage, setSavingLanguage] = useState(false)
@@ -65,6 +74,31 @@ export function General() {
             ))}
           </div>
         </div>
+
+        {hasTasks && (
+          <div>
+            <label className="block text-sm text-muted mb-3">Pause a late task after</label>
+            <div className="grid grid-cols-3 gap-2">
+              {TASK_PAUSE_AFTER_OPTIONS.map(option => (
+                <button
+                  key={option.value}
+                  onClick={() => setTaskPauseAfterMs(option.value)}
+                  className={`px-3 py-3 rounded-xl border transition-colors ${
+                    taskPauseAfterMs === option.value
+                      ? 'border-primary bg-primary/10 text-white'
+                      : 'border-white/10 bg-card text-muted hover:bg-white/5'
+                  }`}
+                >
+                  <span className="text-sm">{option.label}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted mt-2">
+              A task step running this late stops the task until you continue it or return it to
+              Shield
+            </p>
+          </div>
+        )}
 
         <div>
           <label className="block text-sm text-muted mb-3">{t('settings.theme')}</label>

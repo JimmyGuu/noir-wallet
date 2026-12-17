@@ -9,7 +9,7 @@ import {
   OneClickUnsupportedWalletError,
   parseOneClickChallenge
 } from '../../../src/services/swap/one-click-status-api.ts'
-import { FetchHttpError, FetchTimeoutError } from '../../../src/lib/fetch-utils.ts'
+import { FetchHttpError, FetchTimeoutError } from '../../../src/lib/fetch/index.ts'
 
 const now = Date.parse('2026-11-25T00:00:00Z')
 const statement = 'Rhea 1Click Order Status Read Authorization v1'
@@ -110,14 +110,14 @@ function fixture() {
   let currentTime = now
   const request = async (url, init) => {
     if (url.pathname.endsWith('/challenge')) {
-      assert.deepEqual(JSON.parse(init.body), {
+      assert.deepEqual(init.json, {
         chainFamily: scope.viewer.chainFamily,
         walletAddress: scope.viewer.walletAddress
       })
       return { data: challenge }
     }
     if (url.pathname.endsWith('/verify')) {
-      assert.deepEqual(JSON.parse(init.body), {
+      assert.deepEqual(init.json, {
         challengeId: challenge.challengeId,
         proof: { signature: 'test-signature' }
       })
@@ -288,21 +288,19 @@ test('nearOneClickSigningAccount resolves NEAR main and incognito 1Click viewers
   )
 })
 
-test('1Click unsupported_wallet_type ends the order instead of leaving it pending', async () => {
+test('1Click unsupported_wallet_type ends the order instead of leaving it pending', async context => {
   const tokens = {
     read: async () => 'token',
     write: async () => {},
     invalidate: async () => {}
   }
+  context.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url.pathname, '/proxy/1click/v0/status/owner')
+    return Response.json({ code: 'unsupported_wallet_type' }, { status: 400 })
+  })
   const rejected = new OneClickStatusClient({
     tokens,
     now: () => now,
-    request: async url => {
-      if (String(url.pathname).endsWith('/status/owner')) {
-        throw new FetchHttpError(400, 'Bad Request', '{"code":"unsupported_wallet_type"}')
-      }
-      throw new Error(`unexpected ${url.pathname}`)
-    },
     resolveSigner: async () => async () => ({ signature: 'sig' })
   })
   assert.deepEqual(await rejected.query(scope, order), {

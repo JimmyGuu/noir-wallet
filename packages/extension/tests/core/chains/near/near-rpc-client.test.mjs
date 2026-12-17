@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { NEAR_NETWORKS } from '../../../../src/config/networks.ts'
-import { classifyNymRequest } from '../../../../src/core/nym/route-policy.ts'
+import { classifyTransportRequest } from '../../../../src/core/transport/route-policy.ts'
 import {
   createNearRpcClient,
   NearRpcError
@@ -279,7 +279,7 @@ test.describe('NEAR JSON-RPC client', () => {
     })
   })
 
-  test("asks about a transfer's recipient in the shape the Nym policy routes", async () => {
+  test('routes transfer recipient lookups separately from account reads', async () => {
     const state = harness(body => {
       if (body.params.request_type === 'view_account') {
         return jsonResult(body, {
@@ -335,12 +335,12 @@ test.describe('NEAR JSON-RPC client', () => {
     // The policy reads the same bytes the node receives: only the recipient reads are routed.
     expect(
       state.calls.map(call => {
-        const decision = classifyNymRequest({
+        const decision = classifyTransportRequest({
           url: 'https://near.example',
           method: 'POST',
           bodyText: call.init.body
         })
-        return decision.route === 'nym' ? decision.kind : decision.route
+        return decision.route === 'private' ? decision.kind : decision.route
       })
     ).toEqual(['nearEstimate', 'nearEstimate', 'direct', 'direct'])
   })

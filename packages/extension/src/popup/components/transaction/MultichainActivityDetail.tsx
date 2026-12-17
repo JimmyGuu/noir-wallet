@@ -20,7 +20,7 @@ import { useWalletStore } from '@/store/wallet-store'
 import { buildAccountKey } from '@/store/account-data-store'
 import { useActivityEvmAssets } from '@/popup/hooks/useActivityEvmAssets'
 import { buildActivityPresentationCatalog } from '@/popup/services/activity-presentation-catalog'
-import { homeActivityPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 import {
   confidentialFundingClient,
@@ -287,6 +287,7 @@ export function MultichainActivityDetail({
     protocol.origin.chainId.startsWith('eip155:') &&
     protocol.origin.chainId === protocol.destination.chainId
   const pendingZcashReceive =
+    !visibleItem.provisional &&
     visibleItem.source === 'zcash-v1' &&
     visibleItem.kind === 'receive' &&
     (visibleItem.status === 'broadcast' || visibleItem.status === 'confirming')
@@ -653,7 +654,9 @@ export function MultichainActivityDetail({
                 visibleItem.failureCode,
                 primaryOnchainSegment?.evidence,
                 visibleItem.source,
-                visibleItem.snapshot
+                visibleItem.source === 'zcash-v1'
+                  ? scopedZcashRecord?.failureReason
+                  : visibleItem.snapshot
               )}
             </span>
           </DetailRow>

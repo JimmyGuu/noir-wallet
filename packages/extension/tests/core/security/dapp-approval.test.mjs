@@ -15,6 +15,7 @@ let notifyApprovalOpened
 let approvalWindowCreates = 0
 let approvalWindowFocuses = 0
 const connectListeners = new Set()
+let approvalWindowRemovals = 0
 
 function waitForApprovalOpened() {
   return new Promise(resolve => {
@@ -70,7 +71,9 @@ globalThis.chrome = {
     async update() {
       approvalWindowFocuses += 1
     },
-    async remove() {}
+    async remove() {
+      approvalWindowRemovals += 1
+    }
   }
 }
 
@@ -412,6 +415,54 @@ test('rejection cancels an approval during privacy preparation and discards its 
   assert.equal(pendingRequestsManager.get(requestId), null)
 })
 
+test(
+  'a window that finishes the request itself keeps it open until a submit goes through',
+  { timeout: 10_000 },
+  async () => {
+    const submitted = []
+    const handler = new DAppHandler()
+    const approvalOpened = waitForApprovalOpened()
+    const approval = handler.requestExternalApproval(
+      'https://app.zknoir.com',
+      'taskKeyExport',
+      { taskSequence: 4 },
+      {
+        onSubmit: async payload => {
+          submitted.push(payload)
+          if (payload.password !== 'right') throw new Error('Incorrect password')
+          return { file: 'the key file' }
+        }
+      }
+    )
+    await approvalOpened
+    const requestId = new URLSearchParams(approvalUrl.split('?')[1]).get('requestId')
+    const removalsBefore = approvalWindowRemovals
+
+    // A failed submit answers the window with why, and the request stays open.
+    assert.deepEqual(
+      await sendApprovalMessage(requestId, {
+        type: 'DAPP_APPROVAL_SUBMIT',
+        payload: { password: 'wrong' }
+      }),
+      { error: 'Incorrect password' }
+    )
+    assert.ok(pendingRequestsManager.get(requestId))
+    // One that goes through approves the request and answers only the window, which stays open.
+    assert.deepEqual(
+      await sendApprovalMessage(requestId, {
+        type: 'DAPP_APPROVAL_SUBMIT',
+        payload: { password: 'right' }
+      }),
+      { data: { file: 'the key file' } }
+    )
+    assert.deepEqual(await approval, { approved: true, requestId })
+    assert.deepEqual(submitted, [{ password: 'wrong' }, { password: 'right' }])
+    assert.equal(approvalWindowRemovals, removalsBefore)
+    assert.equal(pendingRequestsManager.get(requestId), null)
+    assert.equal(listeners.size, 0)
+  }
+)
+
 test('a changed Shield deposit fee keeps the same approval pending until the displayed fee is confirmed', async () => {
   const review = { networkFee: '0.0002', networkFeeExpiresAt: String(Date.now() + 60_000) }
   const opened = waitForApprovalOpened()
@@ -625,7 +676,13 @@ test('a side panel in another window still opens a popup', async () => {
   const originalGetLastFocused = chrome.windows.getLastFocused
   const originalGetContexts = chrome.runtime.getContexts
   const createdBefore = approvalWindowCreates
-  chrome.windows.getLastFocused = async () => ({ id: 4, type: 'normal', left: 10, top: 10, width: 900 })
+  chrome.windows.getLastFocused = async () => ({
+    id: 4,
+    type: 'normal',
+    left: 10,
+    top: 10,
+    width: 900
+  })
   chrome.runtime.getContexts = async () => [
     {
       contextType: 'SIDE_PANEL',

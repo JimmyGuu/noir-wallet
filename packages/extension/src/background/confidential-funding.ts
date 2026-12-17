@@ -8,7 +8,7 @@ import { readEnabledChainFeatureFlags } from '@/config/enabled-chain-feature-fla
 import { NEAR_CHAIN_FEATURE_FLAG } from '@/config/multichain-feature-flags'
 import { getAssetProtocolSourceMappings } from '@/core/prices/asset-market-mappings'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
-import type { EvmNetworkConfig } from '@/config/networks'
+import { getSolanaNetworkConfig, type EvmNetworkConfig } from '@/config/networks'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { buildAccountKey } from '@/core/wallet/account-scope'
 import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
@@ -28,6 +28,8 @@ import {
   resolveIntentsEvmAssets
 } from '@/core/services/intents-evm-assets'
 import { backgroundSwapTokenCatalog } from './swap-token-catalog'
+import { resolveShieldSolanaAsset } from '@/core/services/intents-wallet-assets'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import { loadActiveEvmPortfolioContext } from '@/infrastructure/chains/evm'
 import {
   createConfiguredNearRpcClient,
@@ -68,6 +70,7 @@ import {
 import { loadActiveNearTransferContext } from './near-transfer'
 import { nearLedgerSigningBridge } from './ledger-signing-bridge'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
+import { isTaskPeaLegAddress } from './task-pea'
 import { requestLedgerSignature } from './ledger-signing-coordinator'
 import {
   requestKeystoneEvmPersonalSignature,
@@ -310,7 +313,8 @@ export function createBackgroundConfidentialFundingCoordinator(
       ConfidentialFundingCoordinatorOptions,
       'getNativeZecActiveAccount' | 'quoteZcashShieldDeposit' | 'broadcastZcashShieldDeposit'
     >
-  >
+  >,
+  options: Readonly<{ solanaShield?: boolean }> = {}
 ): ConfidentialFundingCoordinator | null {
   const config = getConfidentialFundingNetworkConfig(DEFAULT_NETWORK)
   if (!config) return null
@@ -373,13 +377,24 @@ export function createBackgroundConfidentialFundingCoordinator(
     network: DEFAULT_NETWORK
   })
   const near = resolveNearRuntimeNetworkConfig(DEFAULT_NETWORK, endpointSettings)
+  // SOL and Solana USDC reach Shield from the account's own Solana addresses and leave it for that
+  // address or task legs; builds without Solana keep no Solana route at all.
+  const solanaShieldAssets = options.solanaShield
+    ? protocolTokens.flatMap(token => {
+        const descriptor = resolveShieldSolanaAsset(token, DEFAULT_NETWORK)
+        return descriptor && assets.get(descriptor.assetId)?.metadata.decimals === token.decimals
+          ? [{ assetId: descriptor.assetId, protocolAssetId: token.assetId }]
+          : []
+      })
+    : []
   const mappings = new Map(
     [
       ...getAssetProtocolSourceMappings(DEFAULT_NETWORK, assets),
       ...confidentialEvmAssets.map(asset => ({
         assetId: asset.assetId,
         protocolAssetId: asset.protocolAssetId
-      }))
+      })),
+      ...solanaShieldAssets
     ].map(mapping => [mapping.assetId, Object.freeze(mapping)])
   )
   const nearShieldEnabled =
@@ -482,6 +497,27 @@ export function createBackgroundConfidentialFundingCoordinator(
     ...nativeZecFunding,
     assetMappings: Object.freeze([...mappings.values()]),
     ...(nearShieldEnabled ? { nearDeposit: createNearShieldDeposit(storage, near.rpcUrl) } : {}),
+    isOwnEvmTaskLeg: (scope, address) => isTaskPeaLegAddress(scope, 'evm', address),
+    ...(options.solanaShield
+      ? {
+          // Refunds and payouts stay with this account: its own Solana address, or a task leg.
+          isOwnSolanaAddress: async (scope, address) => {
+            if (await isTaskPeaLegAddress(scope, 'solana', address)) return true
+            const chainId = getSolanaNetworkConfig(scope.network).chainId
+            const snapshot = await readActiveStorageV2Snapshot(storage)
+            return Boolean(
+              snapshot?.chainAccounts.some(
+                candidate =>
+                  candidate.scope.keyDomainId === scope.keyDomainId &&
+                  candidate.scope.accountId === scope.accountId &&
+                  candidate.scope.chainId === chainId &&
+                  candidate.identity.kind === 'account-identifier' &&
+                  candidate.identity.value === address
+              )
+            )
+          }
+        }
+      : {}),
     scheduleMonitoring: async (delayInMinutes = 0.1) => {
       const alarm = await chrome.alarms.get(CONFIDENTIAL_FUNDING_MONITOR_ALARM)
       if (

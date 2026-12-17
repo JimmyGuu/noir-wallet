@@ -128,6 +128,7 @@ test.describe('EVM send validation', () => {
       source: scope.assetId,
       recipient,
       amount: '1.25',
+      swapType: 'EXACT_INPUT',
       review: '1'
     })
     const intent = {
@@ -136,7 +137,10 @@ test.describe('EVM send validation', () => {
       maximum: false,
       sendPrivately: true
     }
-    expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toEqual(intent)
+    expect(parsePublicPrivateSwapRoute(route.searchParams, scope)).toEqual({
+      ...intent,
+      swapType: 'EXACT_INPUT'
+    })
     const draft = new URLSearchParams({
       assetId: scope.assetId,
       sourceMode: 'main',

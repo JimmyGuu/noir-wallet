@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { createNymRoutedFetch } from '../../../../src/core/nym/fetch-router.ts'
-import { classifyNymRequest } from '../../../../src/core/nym/route-policy.ts'
+import { classifyTransportRequest } from '../../../../src/core/transport/route-policy.ts'
+import { createStreamingFetch } from '../../../../src/lib/fetch/index.ts'
 import {
   EvmRpcError,
   EvmSequentialSimulationRevertedError,
   createEvmRpcClient
 } from '../../../../src/infrastructure/chains/evm/evm-rpc-client.ts'
+import { FetchError } from '../../../../src/lib/fetch/errors.ts'
 
 const ADDRESS = '0x1111111111111111111111111111111111111111'
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
@@ -48,7 +49,10 @@ function simulationResponse({
 
 function sequentialSimulationClient(responses, config = ETHEREUM_RPC) {
   const { fetch, requests } = scriptedFetch(
-    [{ result: '0x29' }, ...responses].map(body => request => rpcResponse(request, body))
+    [{ result: '0x29' }, ...responses].map(body => request => {
+      if (body instanceof Error) throw body
+      return rpcResponse(request, body)
+    })
   )
   const client = createEvmRpcClient(config, fetch)
   return { requests, estimate: () => client.estimateGasAfterCall(APPROVAL_CALL, SWAP_CALL) }
@@ -171,31 +175,41 @@ test.describe('EVM RPC client', () => {
     expect(wide.params[0].blockStateCalls[0].calls[1].gas).toBe('0xc560')
   })
 
-  test('Nym protects both pinned swap simulations without routing contract metadata or retrying directly', async () => {
+  test('protects both pinned swap simulations without routing contract metadata or retrying directly', async context => {
     const direct = []
     const tunneled = []
-    const fetcher = createNymRoutedFetch(
+    const original = globalThis.fetch
+    context.after(() => {
+      globalThis.fetch = original
+    })
+    globalThis.fetch = createStreamingFetch(original, undefined, async (url, init, purpose) => {
+      const decision = classifyTransportRequest({
+        url,
+        method: init.method,
+        bodyText: init.body,
+        purpose
+      })
+      if (decision.route === 'direct') return null
+      return {
+        timeoutMs: 60_000,
+        submission: false,
+        fetcher: async (_url, options) => {
+          const request = JSON.parse(options.body)
+          tunneled.push([request.method, request.params[1]])
+          if (request.method === 'eth_call') throw FetchError.transport('unknown')
+          return rpcResponse(request, simulationResponse())
+        }
+      }
+    })
+    const client = createEvmRpcClient(
+      { chainId: 'eip155:42161', rpcUrl: 'https://arbitrum.example' },
       async (_url, init) => {
         const request = JSON.parse(init.body)
         direct.push(request.method)
         return rpcResponse(request, {
           result: request.method === 'eth_blockNumber' ? '0x29' : '0x'
         })
-      },
-      {
-        classify: classifyNymRequest,
-        readRouting: async () => ({ enabled: true, groups: { estimate: true } }),
-        tunnelFetch: async (_url, init) => {
-          const request = JSON.parse(init.body)
-          tunneled.push([request.method, request.params[1]])
-          if (request.method === 'eth_call') throw new Error('Tunnel unavailable')
-          return rpcResponse(request, simulationResponse())
-        }
       }
-    )
-    const client = createEvmRpcClient(
-      { chainId: 'eip155:42161', rpcUrl: 'https://arbitrum.example' },
-      fetcher
     )
     await client.callContract(USDC, '0x95d89b41')
     await expect(client.estimateGasAfterCall(APPROVAL_CALL, SWAP_CALL)).rejects.toMatchObject({
@@ -218,6 +232,7 @@ test.describe('EVM RPC client', () => {
       [simulationResponse({ swap: wideRevert }), wideRevert.error],
       [simulationResponse({ number: '0x29' }), capped.error],
       [{ error: { code: -32601, message: 'Method not found' } }, capped.error],
+      [FetchError.transport('unknown'), capped.error],
       [{ error: sequenceError }, sequenceError]
     ]) {
       const { estimate, requests } = sequentialSimulationClient(

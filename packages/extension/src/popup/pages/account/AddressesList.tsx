@@ -8,10 +8,7 @@ import { InlineError } from '../../components/common/InlineError'
 import { TransactionNotice } from '../../components/transaction/TransactionNotice'
 import { ReceivingAddressLayout } from '../../components/account/ReceivingAddressLayout'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../../components/common/CopyToast'
-import {
-  PRIVATE_ADDRESS_WARNING,
-  PrivateAddressWarningDialog
-} from '../../components/account/PrivateAddressWarningDialog'
+import { PrivateAddressWarningDialog } from '../../components/account/PrivateAddressWarningDialog'
 import {
   accountNetworkAddressLabel,
   accountNetworkIconChain,
@@ -69,11 +66,12 @@ interface AddressQrTarget {
 }
 
 function PrivateAddressRisk() {
+  const { t } = useTranslation()
   return (
-    <Tooltip content={PRIVATE_ADDRESS_WARNING} side="bottom">
+    <Tooltip content={t('portfolio.incognitoAddressWarning')} side="bottom">
       <button
         type="button"
-        aria-label="Incognito address privacy risk"
+        aria-label={t('portfolio.incognitoAddressRisk')}
         className="wallet-interactive flex size-6 shrink-0 items-center justify-center rounded-md text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon="lucide:info" width={15} height={15} />
@@ -413,7 +411,7 @@ function AddressNetworkGroup({
     return (
       <section
         className="flex min-h-[72px] min-w-0 items-center gap-[13px] border-b border-border/40 py-2"
-        aria-label={`${displayName} Incognito address`}
+        aria-label={t('portfolio.typedAddress', { network: displayName, type: 'Incognito' })}
       >
         {icon}
         <div className="min-w-0 flex-1">
@@ -430,9 +428,10 @@ function AddressNetworkGroup({
           />
         </div>
         <AddressActionButtons
-          copyLabel={`Copy ${displayName} Incognito address`}
-          qrLabel={`Show ${displayName} Incognito address QR code`}
-          copyTitle="Copy Incognito address"
+          copyLabel={t('portfolio.copyTypedAddress', { network: displayName, type: 'Incognito' })}
+          copyTitle={t('portfolio.copyAddress')}
+          qrLabel={t('portfolio.showTypedAddressQr', { network: displayName, type: 'Incognito' })}
+          qrTitle={t('portfolio.showQr')}
           onCopy={() => onCopyPrivateExecution(privateExecutionAddress)}
           onShowQr={() =>
             onShowQr({
@@ -767,6 +766,9 @@ function AccountAddressesList({
     firstEvm &&
     (addressMode === 'private' ? firstEvm.privateExecutionAddress : firstEvm.addresses[0]?.value)
 
+  const qrTitle = t(
+    qrTarget?.confidential ? 'portfolio.incognitoAddress' : 'portfolio.receivingAddress'
+  )
   const renderNetwork = (network: AccountNetworkView) => (
     <AddressNetworkGroup
       key={network.chain.id}
@@ -910,10 +912,10 @@ function AccountAddressesList({
                   ) : showIncognitoHeaderAction ? (
                     incognitoSetup.status === 'error' ? (
                       <Button type="button" variant="outline" onClick={incognitoSetup.retry}>
-                        Retry
+                        {t('common.retry')}
                       </Button>
                     ) : incognitoSetup.status === 'loading' ? (
-                      <div role="status" aria-label="Loading Incognito setup">
+                      <div role="status" aria-label={t('portfolio.loadingIncognitoSetup')}>
                         <Skeleton className="h-8 w-28" />
                       </div>
                     ) : (
@@ -1075,13 +1077,9 @@ function AccountAddressesList({
         >
           {qrTarget && (
             <>
-              <DialogTitle className="sr-only">
-                {qrTarget.confidential ? 'Incognito Address' : t('portfolio.receivingAddress')}
-              </DialogTitle>
+              <DialogTitle className="sr-only">{qrTitle}</DialogTitle>
               <ReceivingAddressLayout
-                title={
-                  qrTarget.confidential ? 'Incognito Address' : t('portfolio.receivingAddress')
-                }
+                title={qrTitle}
                 closeLabel={t('portfolio.closeReceivingAddress')}
                 sheet={quantumSafeQr}
                 onClose={quantumSafeQr ? undefined : () => setQrTarget(null)}
@@ -1151,7 +1149,7 @@ function AccountAddressesList({
                         tone="warning"
                         message={
                           qrTarget.confidential
-                            ? PRIVATE_ADDRESS_WARNING
+                            ? t('portfolio.incognitoAddressWarning')
                             : t('portfolio.publicAddressWarning')
                         }
                       />

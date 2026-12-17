@@ -6,6 +6,7 @@ import {
   useWalletStore
 } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
+import { startWalletRefresh } from '@/store/wallet-activity'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
@@ -19,7 +20,7 @@ import {
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { getTransactionToastCopy } from '@/lib/transaction-status-copy'
 import { waitForDelayOrAbort, withTimeout } from '@/lib/async-utils'
-import { resolveWalletEntryRoute } from '@/popup/services/home-navigation'
+import { resolveWalletEntryRoute } from '@/lib/wallet-entry'
 import { readNearImportAccountPage } from '@/core/chains/near/mnemonic-import'
 import {
   NEAR_NAMED_ACCOUNT_PATH,
@@ -47,7 +48,7 @@ export function useAppRouting() {
   const hasAnyWallet = hasProjectedWallet || hasCatalogWallet
   const [initializationFailure, setInitializationFailure] = useState(false)
 
-  const { setCurrentAccount } = useWalletStore()
+  const { setCurrentAccount, currentWalletId, currentAccountId } = useWalletStore()
   const { autoLockMs, loadSettings } = useSettingsStore()
   const { getPendingNotifications, markAsNotified } = useAccountDataStore()
 
@@ -64,7 +65,6 @@ export function useAppRouting() {
   const isHardwareTab = useRef(window.location.hash.includes('/hardware/'))
   const keepTabRoute = isHardwareTab.current || isShieldHardwareTab(window.location.search)
   const isActivationDApp = useRef(window.location.hash.includes('from=dapp'))
-  const isUpdatePage = useRef(window.location.hash.includes('/update'))
   const walletEntryRoute = useRef(resolveWalletEntryRoute(window.location.hash))
 
   const routeToUnlock = useCallback(() => {
@@ -177,6 +177,17 @@ export function useAppRouting() {
     }
   }, [hasAnyWallet, handleAutoLock, isLoading, location.pathname])
 
+  const refreshEnabled =
+    !isLoading &&
+    hasAnyWallet &&
+    location.pathname !== '/unlock' &&
+    !location.pathname.startsWith('/onboarding') &&
+    !isDApp.current &&
+    !keepTabRoute
+  useEffect(() => {
+    if (refreshEnabled) return startWalletRefresh()
+  }, [refreshEnabled, currentWalletId, currentAccountId])
+
   // Idle detection: lock after autoLockMs of no user interaction while popup is open
   useEffect(() => {
     if (autoLockMs <= 0 || !hasAnyWallet || isLoading || location.pathname === '/unlock') return
@@ -252,10 +263,6 @@ export function useAppRouting() {
     try {
       await prepareWalletStoreForUse()
       await loadSettings()
-
-      if (isUpdatePage.current) {
-        return
-      }
 
       const hasRetainedV1Wallet = useWalletStore.getState().wallets.length > 0
       const hasNativeWallet = hasRetainedV1Wallet ? false : await accountNetworksClient.hasWallet()

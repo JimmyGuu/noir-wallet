@@ -1,12 +1,6 @@
 import { MIN_SHIELDING_BALANCE_MESSAGE } from './shielding'
 import { isRpcEndpointError } from '@/lib/errors'
-import {
-  NYM_BROADCAST_INCOMPLETE_MESSAGE,
-  NYM_BROADCAST_UNAVAILABLE_MESSAGE,
-  nymFailureUserMessage
-} from '../nym/failure-message'
-
-export { NYM_BROADCAST_INCOMPLETE_MESSAGE, NYM_BROADCAST_UNAVAILABLE_MESSAGE }
+import { classifyRequestFailure } from '@/lib/fetch/errors'
 
 export const WALLET_BUSY_MESSAGE = 'Wallet is temporarily busy. Please try again in a moment.'
 export const RPC_ENDPOINT_UNAVAILABLE_MESSAGE = 'Could not connect to Zcash. Try again in a moment.'
@@ -58,7 +52,7 @@ export function getRetryableWalletRpcUserMessage(message: string): string {
   }
   if (isRetryableWalletRpcError(message)) return WALLET_BUSY_MESSAGE
   return (
-    nymFailureUserMessage(message) ??
+    classifyRequestFailure(message)?.userMessage ??
     (isRpcEndpointError(message) ? RPC_ENDPOINT_UNAVAILABLE_MESSAGE : message)
   )
 }

@@ -1,8 +1,8 @@
 import manifest from '../../lib/wasm-pkg/wasm-integrity.json' with { type: 'json' }
-import { fetchArrayBufferWithTimeout } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 
-export const PINNED_ZCASH_ABI_VERSION = 'zcash-wallet-5c4b317-v1'
-export const PINNED_ZCASH_SOURCE_COMMIT = '5c4b3171f44522474f87cc17456ec2280b9c2edd'
+export const PINNED_ZCASH_ABI_VERSION = 'zcash-wallet-6472d8a-v1'
+export const PINNED_ZCASH_SOURCE_COMMIT = '6472d8ae6c606fa8f6cb9768263033caa8ec12c8'
 export const PINNED_ZCASH_CAPABILITIES = Object.freeze(
   [
     'account.zcash.derive',
@@ -19,6 +19,7 @@ export const PINNED_ZCASH_CAPABILITIES = Object.freeze(
     'zcash.pczt',
     'zcash.sync',
     'zcash.lightwalletd.failover',
+    'zcash.mempool.scan',
     'zcash.sync.interruptible-batch',
     'zcash.sync.rescan-range',
     'zcash.transaction.enhance',
@@ -63,7 +64,7 @@ async function sha256(bytes: ArrayBuffer): Promise<string> {
 
 export async function loadPinnedZcashWasmBinary(wasmUrl: string): Promise<ArrayBuffer> {
   const binary = parseStaticManifest()
-  const bytes = await fetchArrayBufferWithTimeout(wasmUrl, { maxBytes: binary.bytes })
+  const bytes = await request(wasmUrl, { responseType: 'arrayBuffer', maxBytes: binary.bytes })
   if (bytes.byteLength !== binary.bytes || (await sha256(bytes)) !== binary.sha256) {
     throw new Error('Zcash WASM binary integrity check failed')
   }

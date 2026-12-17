@@ -1,11 +1,32 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
-import { NymPrivateFetchError } from '../../../src/core/nym/private-fetch-relay.ts'
 import { createJsonRpcFailoverFetch } from '../../../src/infrastructure/chains/json-rpc-failover-fetch.ts'
+import { FetchError } from '../../../src/lib/fetch/errors.ts'
 
 const endpoints = [{ url: 'https://primary.example' }, { url: 'https://backup.example' }]
 const request = method => ({ jsonrpc: '2.0', id: 1, method, params: [] })
 const requestOptions = { timeoutMs: 1000, maxBytes: 1024 }
+
+test('stops failover on transport failures during attestation and reads', async () => {
+  const failure = new Error('RPC request failed', { cause: FetchError.transport('unknown') })
+  const calls = []
+  const rpcFetch = createJsonRpcFailoverFetch(
+    endpoints,
+    async url => {
+      calls.push(url)
+      if (calls.length === 1) throw failure
+    },
+    async url => {
+      calls.push(url)
+      throw failure
+    }
+  )
+  const read = () => rpcFetch(endpoints[0].url, request('getSignatureStatuses'), requestOptions)
+  await expect(read()).rejects.toBe(failure)
+  await expect(read()).rejects.toBe(failure)
+  await expect(read()).rejects.toBe(failure)
+  expect(calls).toEqual(Array(4).fill(endpoints[0].url))
+})
 
 test('uses an attested backup after an endpoint failure and keeps it active', async () => {
   const calls = []
@@ -102,27 +123,6 @@ test('skips a wrong-chain node before broadcasting but never retries a submitted
     rpcFetch(endpoints[0].url, request('sendTransaction'), requestOptions)
   ).rejects.toThrow('connection lost')
   expect(calls).toEqual([endpoints[1].url])
-})
-
-test('does not move to a backup when the Nym tunnel could not carry the request', async () => {
-  const calls = []
-  const rpcFetch = createJsonRpcFailoverFetch(
-    endpoints,
-    async () => {},
-    async url => {
-      calls.push(url)
-      throw new NymPrivateFetchError('Private broadcast network unavailable: exit unreachable')
-    }
-  )
-
-  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
-    'Private broadcast network unavailable'
-  )
-  // The endpoint did not fail, so it stays the one in use.
-  await expect(rpcFetch(endpoints[0].url, request('getBalance'), requestOptions)).rejects.toThrow(
-    'Private broadcast network unavailable'
-  )
-  expect(calls).toEqual([endpoints[0].url, endpoints[0].url])
 })
 
 test('a hung endpoint yields before the overall deadline so the next endpoint can answer', async () => {

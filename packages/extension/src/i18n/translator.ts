@@ -1,6 +1,7 @@
 import { WALLET_LOCALES, type WalletLocale } from './locale'
 import { ledgerApprovalMessages } from './messages/ledger-approval'
 import { nearAccessKeyMessages } from './messages/near-access-key'
+import { transportMessages } from './messages/transport'
 import { onboardingMessages } from './messages/onboarding'
 import { portfolioMessages } from './messages/portfolio'
 import { recoveryMessages } from './messages/recovery'
@@ -16,6 +17,7 @@ const catalogs = {
   common: commonMessages,
   ledgerApproval: ledgerApprovalMessages,
   nearAccessKey: nearAccessKeyMessages,
+  transport: transportMessages,
   onboarding: onboardingMessages,
   portfolio: portfolioMessages,
   recovery: recoveryMessages,

@@ -43,6 +43,7 @@ test.describe('Multichain extension-page RPC policy', () => {
       'credential.import',
       'credential.import-private-key',
       'credential.export-private-key',
+      'credential.export-task-keys',
       'credential.rewrap-private-key',
       'credential.unlock',
       'credential.lock',

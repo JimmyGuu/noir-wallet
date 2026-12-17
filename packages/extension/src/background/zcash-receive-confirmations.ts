@@ -4,15 +4,14 @@ import {
   readExternalReceiveConfirmations
 } from '@/core/wallet/transparent-history'
 import { DedupPromise } from '@/lib/async-utils'
+import { withFetchBatchTimeout } from '@/lib/fetch'
 import { loadTransactions } from '@/lib/indexed-db'
-import { zcashNodeRpcTimeoutMs } from '@/lib/zcash-node-rpc'
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
 import { getNetworkConfig } from '@/lib/runtime-network'
 import type { AccountData, Network, Transaction } from '@/types/wallet'
 import { syncScheduler } from './sync-scheduler'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 
-const RECEIVE_BATCH_MS = 8_000
 const refreshes = new Map<string, DedupPromise<Transaction[]>>()
 type TransparentDiscovery = { baseUrl: string; txids: Set<string>; task: Promise<boolean> }
 const discoveries = new Map<string, TransparentDiscovery>()
@@ -114,11 +113,13 @@ export async function refreshZcashReceiveConfirmations(
       const transactions = await loadTransactions(accountKey)
 
       // Bound the whole batch, including the time spent waiting for an RPC slot.
-      const { observed, requiredScanHeight } = await readExternalReceiveConfirmations(
-        transactions,
-        getNetworkConfig(network),
-        backgroundZcashWalletRuntime.getWalletScannedHeight(walletId),
-        AbortSignal.timeout(await zcashNodeRpcTimeoutMs('transparentHistory', RECEIVE_BATCH_MS))
+      const { observed, requiredScanHeight } = await withFetchBatchTimeout(8_000, signal =>
+        readExternalReceiveConfirmations(
+          transactions,
+          getNetworkConfig(network),
+          backgroundZcashWalletRuntime.getWalletScannedHeight(walletId),
+          signal
+        )
       )
       if (requiredScanHeight > 0) {
         void syncScheduler

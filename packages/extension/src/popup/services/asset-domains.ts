@@ -13,6 +13,7 @@ import {
   type PortfolioDomain
 } from '@/core/portfolio/domain-balance-policy'
 import {
+  getNearConfidentialChainId,
   summarizeNearConfidentialHoldings,
   type NearConfidentialSummary
 } from '@/core/portfolio/near-confidential-holdings'
@@ -97,6 +98,21 @@ function projectDisplayAsset(
   })
 }
 
+// Solana balances reach Shield only as NEAR Confidential holdings. A Solana chain with a holding
+// stays in the Shield view without on-chain rows, so the holding renders under it.
+function listShieldHoldingOnlyChainIds(model: PortfolioReadModel): readonly string[] {
+  const held = new Set(
+    model.confidential?.status === 'ready'
+      ? model.confidential.assets.flatMap(asset =>
+          BigInt(asset.availableRaw) > 0n ? [getNearConfidentialChainId(asset)] : []
+        )
+      : []
+  )
+  return model.chains
+    .filter(chain => chain.chain.family === 'solana' && held.has(chain.chain.id))
+    .map(chain => chain.chain.id)
+}
+
 export function publicZecRows(asset: PortfolioAssetView) {
   const { transparentRaw, bonsaiRaw, transparentPendingRaw, bonsaiPendingRaw } = asset.balance
   if (transparentRaw === undefined || bonsaiRaw === undefined) return undefined
@@ -116,8 +132,12 @@ export function projectPortfolioForDomain(
 ): PortfolioReadModel {
   // Display-only: projected totals must never be passed to transaction preparation.
   if (domain === 'all') return model
+  const shieldHoldingChains = new Set(
+    domain === 'shield' ? listShieldHoldingOnlyChainIds(model) : []
+  )
   const projected = new Map<string, PortfolioAssetView>()
   for (const asset of model.assets) {
+    if (shieldHoldingChains.has(asset.asset.chainId)) continue
     const raw = getAssetDomainRaw(asset, domain)
     if (raw === null) continue
     if (
@@ -132,7 +152,11 @@ export function projectPortfolioForDomain(
     projected.set(asset.asset.id, projectDisplayAsset(asset, raw))
   }
   const chains = model.chains
-    .filter(chain => chainIncludedInDomainProjection(chain.chain.family, domain))
+    .filter(
+      chain =>
+        chainIncludedInDomainProjection(chain.chain.family, domain) ||
+        shieldHoldingChains.has(chain.chain.id)
+    )
     .map(chain =>
       Object.freeze({
         ...chain,

@@ -79,6 +79,10 @@ import {
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { EvmGasFundingApproval } from '@/popup/components/dapp/EvmGasFundingApproval'
 import { ShieldDappApproval } from '@/popup/components/dapp/ShieldDappApproval'
+import { TaskAuthorizationApproval } from '@/popup/components/dapp/TaskAuthorizationApproval'
+import { TaskFundingApproval } from '@/popup/components/dapp/TaskFundingApproval'
+import { TaskKeyExportApproval } from '@/popup/components/dapp/TaskKeyExportApproval'
+import { WorkbenchConnectApproval } from '@/popup/components/dapp/WorkbenchConnectApproval'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
 import {
   estimateNetworkFeeTierPreviews,
@@ -446,6 +450,8 @@ export function Approval() {
     enabled: (isSend || isShield) && walletReady && hasEnoughShieldingBalance
   })
   const feeByTier = feeEstimate.feeByTier
+  const retryFee = (isSend || isShield) && feeEstimate.error
+  const preparationError = retryFee && !feeEstimate.retryable ? feeEstimate.errorMessage : null
   const feeReady =
     !!feeEstimate.feeQuote &&
     feeEstimate.feeQuote.expiresAt > Date.now() &&
@@ -774,8 +780,14 @@ export function Approval() {
       }
 
       if (action === 'sendTransaction' || action === 'shieldFunds') {
+        const refreshFee = () => {
+          feeEstimate.retry()
+          setIsLoading(false)
+          decisionInFlight.current = false
+          return false
+        }
         if (!feeReady || !feeEstimate.feeQuote || feeEstimate.feeZats === null) {
-          throw new Error('Network fee estimate is unavailable. Please try again.')
+          return refreshFee()
         }
         const marginalFeeZats = marginalFeeForTier(
           feeTier,
@@ -792,13 +804,11 @@ export function Approval() {
           latestFee.current.feeZats !== feeEstimate.feeZats ||
           latestFee.current.feeTier !== feeTier ||
           approvalFee?.error ||
+          approvalFee?.marginalFeeZats !== String(marginalFeeZats) ||
           approvalFee?.feeQuote?.id !== feeEstimate.feeQuote.id ||
           approvalFee?.fee !== String(feeEstimate.feeZats)
         ) {
-          feeEstimate.retry()
-          setIsLoading(false)
-          decisionInFlight.current = false
-          return false
+          return refreshFee()
         }
         setResult(
           {
@@ -1439,14 +1449,11 @@ export function Approval() {
                   feeByTier={feeByTier}
                   loadingByTier={feeEstimate.loadingByTier}
                   loading={feeEstimate.loading}
-                  allowFallback={false}
                   hideLabel
                 />
               }
             />
-            {feeEstimate.error && (
-              <InlineError message="Could not estimate network fee" onRetry={feeEstimate.retry} />
-            )}
+            {preparationError && <InlineError message={preparationError} />}
           </div>
         )
 
@@ -1529,14 +1536,11 @@ export function Approval() {
                   feeByTier={feeByTier}
                   loadingByTier={feeEstimate.loadingByTier}
                   loading={feeEstimate.loading}
-                  allowFallback={false}
                   hideLabel
                 />
               }
             />
-            {feeEstimate.error && (
-              <InlineError message="Could not estimate network fee" onRetry={feeEstimate.retry} />
-            )}
+            {preparationError && <InlineError message={preparationError} />}
 
             {!hasEnoughShieldingBalance && (
               <p className="text-xs text-destructive text-center">
@@ -1997,6 +2001,55 @@ export function Approval() {
     )
   }
 
+  if (action === 'taskAuthorization') {
+    return (
+      <TaskAuthorizationApproval
+        data={data}
+        domain={dappDomain}
+        pageUrl={dappPageUrl}
+        isLoading={isLoading}
+        onDecision={approved => void handleDecision(approved)}
+      />
+    )
+  }
+
+  if (action === 'taskFunding') {
+    return (
+      <TaskFundingApproval
+        data={data}
+        domain={dappDomain}
+        pageUrl={dappPageUrl}
+        isLoading={isLoading}
+        onDecision={approved => void handleDecision(approved)}
+      />
+    )
+  }
+
+  if (requestId && action === 'taskKeyExport') {
+    return (
+      <TaskKeyExportApproval
+        data={data}
+        domain={dappDomain}
+        pageUrl={dappPageUrl}
+        requestId={requestId}
+        onCancel={() => void handleDecision(false)}
+      />
+    )
+  }
+
+  if (action === 'workbenchConnect') {
+    return (
+      <WorkbenchConnectApproval
+        origin={origin}
+        data={data}
+        domain={dappDomain}
+        pageUrl={dappPageUrl}
+        isLoading={isLoading}
+        onDecision={approved => void handleDecision(approved)}
+      />
+    )
+  }
+
   if (action === 'shieldReceive' || action === 'shieldTransfer') {
     return (
       <ShieldDappApproval
@@ -2055,12 +2108,12 @@ export function Approval() {
           ) : (
             <Button
               className="flex-1 bg-primary hover:bg-primary/90"
-              onClick={() => handleDecision(true)}
+              onClick={retryFee ? feeEstimate.retry : () => handleDecision(true)}
               isLoading={isLoading}
               disabled={
                 isLoading ||
                 !hasEnoughShieldingBalance ||
-                ((isSend || isShield) && !feeReady) ||
+                ((isSend || isShield) && !feeReady && !retryFee) ||
                 (isEvmTransaction && evmTransactionSummary === null) ||
                 (isEvmNetwork && data.action === 'add' && evmAddNetwork === null) ||
                 (isEvmMessage && evmMessageSummary === null) ||
@@ -2077,7 +2130,7 @@ export function Approval() {
               }
               size="lg"
             >
-              {confirmLabel}
+              {retryFee ? 'Retry' : confirmLabel}
             </Button>
           )}
         </div>

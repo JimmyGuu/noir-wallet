@@ -307,6 +307,10 @@ export class ZcashWalletCore {
     return this.client.getAccountHdIndex(accountId)
   }
 
+  getBonsaiBalance(address: string) {
+    return this.client.getBonsaiBalance(address)
+  }
+
   getBonsaiStatus() {
     return this.client.getBonsaiStatus()
   }
@@ -738,10 +742,6 @@ export class ZcashWalletCore {
     options?: JournalReplayOptions
   ): Promise<number> {
     return this.client.replayJournalEntries(network, journalWalletId, options)
-  }
-
-  async getLatestHeight(): Promise<number> {
-    return this.client.getLatestHeight()
   }
 
   processTransparentHistory(signal: AbortSignal) {

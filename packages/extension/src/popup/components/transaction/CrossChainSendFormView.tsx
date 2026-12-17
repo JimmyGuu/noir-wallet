@@ -15,6 +15,10 @@ import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { RouteProviderLabel } from './RouteProviderLabel'
 import { SendRouteInfoCard, SendFormActions } from './SendInputCards'
 import { SendFormSlot } from './SendFormLayout'
+import {
+  ConfidentialFeeCoverage,
+  type ConfidentialFeeCoverageMode
+} from './ConfidentialFeeCoverage'
 
 interface CrossChainSendFormViewProps {
   readonly shareForm: boolean
@@ -25,6 +29,7 @@ interface CrossChainSendFormViewProps {
   readonly onSelectDestination: (chainId: string) => void
   readonly amount: string
   readonly estimatedOut: string
+  readonly payAtMost?: { readonly value: string; readonly symbol: string }
   readonly routeCost?: string | null
   readonly appFee?: { readonly sourceAmountRaw: string; readonly bps: number }
   readonly recipient: string
@@ -55,6 +60,14 @@ interface CrossChainSendFormViewProps {
   readonly onRetryCatalog: () => void
   readonly onRetryQuote?: () => void
   readonly onReview: () => void
+  readonly feeCoverage?: {
+    readonly value: ConfidentialFeeCoverageMode
+    readonly onValueChange: (value: ConfidentialFeeCoverageMode) => void
+    readonly coveredAmount: string | null
+    readonly deductedAmount: string | null
+    readonly symbol: string | null
+    readonly disabled?: boolean
+  }
 }
 
 export function CrossChainSendFormView({
@@ -66,6 +79,7 @@ export function CrossChainSendFormView({
   onSelectDestination,
   amount,
   estimatedOut,
+  payAtMost,
   routeCost,
   appFee,
   recipient,
@@ -95,7 +109,8 @@ export function CrossChainSendFormView({
   onSelectRecipient,
   onRetryCatalog,
   onRetryQuote,
-  onReview
+  onReview,
+  feeCoverage
 }: CrossChainSendFormViewProps) {
   const { t } = useTranslation()
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
@@ -188,6 +203,16 @@ export function CrossChainSendFormView({
           />
         }
       >
+        {feeCoverage ? (
+          <ConfidentialFeeCoverage
+            value={feeCoverage.value}
+            onValueChange={feeCoverage.onValueChange}
+            coveredAmount={feeCoverage.coveredAmount}
+            deductedAmount={feeCoverage.deductedAmount}
+            symbol={feeCoverage.symbol}
+            disabled={feeCoverage.disabled}
+          />
+        ) : null}
         <SendRouteInfoCard
           provider={
             !isQuoting && providerName ? (
@@ -213,9 +238,11 @@ export function CrossChainSendFormView({
             )
           }
           estimatedReceive={
-            !isQuoting && tokenOut && estimatedOut
-              ? { value: estimatedOut, symbol: formatSwapReceiveSymbol(tokenOut) || sourceSymbol }
-              : undefined
+            !isQuoting && feeCoverage?.value === 'cover' && payAtMost
+              ? { ...payAtMost, payAtMost: true }
+              : !isQuoting && tokenOut && estimatedOut
+                ? { value: estimatedOut, symbol: formatSwapReceiveSymbol(tokenOut) || sourceSymbol }
+                : undefined
           }
         />
       </SendFormSlot>

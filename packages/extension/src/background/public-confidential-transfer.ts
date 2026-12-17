@@ -205,6 +205,7 @@ export class PublicConfidentialTransfer {
         router: ROUTER,
         estimatedOut: result.quote.amountOut,
         minAmountOut: result.quote.minAmountOut,
+        amountIn: result.quote.amountIn,
         appFeeBps: confidentialQuoteAppFeeBps(result),
         appFeesFingerprint: await fingerprintConfidentialValue(
           readConfidentialQuoteAppFees(result)
@@ -274,6 +275,8 @@ export class PublicConfidentialTransfer {
     const result = await this.requestQuote(
       {
         ...quote,
+        amountIn: request.amountIn,
+        swapType: request.swapType,
         sender: request.sender,
         recipient: request.recipient,
         confidentiality: request.confidentiality,
@@ -357,11 +360,15 @@ export class PublicConfidentialTransfer {
     signal?: AbortSignal
   ) {
     const referral = request.extensions?.referral
-    if (!isNoirPublicConfidentialTransferReferral(referral) && referral !== NOIR_SWAP_REFERRAL) {
-      throw new Error('Confidential transfer route is invalid')
-    }
+    // Cover keeps confidentiality and the same-chain referral. The public exact-output
+    // shortcut is only for quotes that omit confidentiality and settle as noir_swap.
+    const publicExactOutput =
+      request.swapType === 'EXACT_OUTPUT' &&
+      request.fromChain !== request.toChain &&
+      request.confidentiality !== 'basic'
     if (
-      request.confidentiality !== 'basic' ||
+      (!isNoirPublicConfidentialTransferReferral(referral) && referral !== NOIR_SWAP_REFERRAL) ||
+      (request.confidentiality !== 'basic' && !publicExactOutput) ||
       !request.recipient ||
       (!/^[1-9]\d*$/.test(request.fromChain) &&
         request.fromChain !== 'zcash' &&
@@ -388,9 +395,11 @@ export class PublicConfidentialTransfer {
         ? request.recipient.toLowerCase()
         : request.recipient,
       amountRaw: request.amountIn,
-      depositType: 'ORIGIN_CHAIN' as const,
-      recipientType: 'DESTINATION_CHAIN' as const,
-      slippageBps: request.slippageBps
+      depositType: 'ORIGIN_CHAIN',
+      recipientType: 'DESTINATION_CHAIN',
+      slippageBps: request.slippageBps,
+      swapType: request.swapType ?? 'EXACT_INPUT',
+      requireConfidentiality: publicExactOutput ? false : undefined
     } as const
     if (scope && isPrivateWithdrawPurpose(scope.purpose)) {
       const viewer = await this.resolvePrivateWithdrawViewer?.(scope)

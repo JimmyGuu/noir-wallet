@@ -324,7 +324,7 @@ test('manual discovery joins an in-flight request but bypasses the persisted aut
   expect(discoveryRequests).toBe(2)
 })
 
-test('waits three minutes after each failed discovery and returns to one minute on success', async () => {
+test('waits three minutes after failed discovery and six hours after success across restarts', async () => {
   const chains = createInitialProductChainRegistry('mainnet')
   const session = memoryDiscoverySession()
   const target = { address: ADDRESS, chainIds: ['eip155:1'] }
@@ -372,11 +372,12 @@ test('waits three minutes after each failed discovery and returns to one minute 
   await restarted.refresh([target])
   expect(requests).toHaveLength(4)
 
-  now += minute - 1
-  await restarted.refresh([target])
+  now += 6 * 60 * minute - 1
+  const afterSuccess = createCoordinator()
+  await afterSuccess.refresh([target])
   expect(requests).toHaveLength(4)
   now += 1
-  await restarted.refresh([target])
+  await afterSuccess.refresh([target])
   expect(requests).toHaveLength(5)
 })
 

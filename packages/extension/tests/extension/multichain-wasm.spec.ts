@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test'
+import { openTaskKeysFile } from '@noir-wallet/bsc-trade'
 import { networks } from 'bitcoinjs-lib'
+import { privateKeyToAddress } from 'viem/accounts'
 import {
   createAssetRegistry,
   createEvmBitcoinChainRegistry,
@@ -42,6 +44,7 @@ function bitcoinPreviousTransaction(addressValue: string, network = networks.bit
 
 const BIP84_PSBT =
   'cHNidP8BAHECAAAAAfk1QvcUM0HGNY9fxRgcgFU8JIoYvg22wORHl2qk+vpMAAAAAAD9////AmDqAAAAAAAAFgAUuZAt225g/uZ9M6gzT3zKA1KDhuRYmAAAAAAAABYAFD40mF3Kb93J+zaZQOTH2OKHP1KcAAAAAAABAFICAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wD/////AaCGAQAAAAAAFgAUwM681sPTyox13F7GLr5VMw75EOIAAAAAAQEfoIYBAAAAAAAWABTAzrzWw9PKjHXcXsYuvlUzDvkQ4iIGAzDVT9DdQgpuX402JPXzSCyuNQ951fB1O/W+75wtka88GHPF2gpUAACAAAAAgAAAAIAAAAAAAAAAAAAAIgIDAlMkiI5Cmrjj268feAJki5zQHptBhIXF+kwbm1cA4aYYc8XaClQAAIAAAACAAAAAgAEAAAAAAAAAAA=='
+
 const CREDENTIAL_BINDING = Object.freeze({
   kind: 'credential',
   keyDomainId: 'key-domain:multichain-e2e',
@@ -192,6 +195,17 @@ interface PeaAccountValue {
   readonly publicKey: string
   readonly derivationScheme: 'pea_v1'
   readonly parent: { readonly addressIndex: number }
+}
+
+interface SolanaTaskPeaValue {
+  readonly address: string
+  readonly publicKey: string
+  readonly curve: 'ed25519'
+  readonly derivationScheme: 'pea_v2'
+  readonly parent: { readonly accountIndex: number }
+  readonly appId: string
+  readonly family: 'solana'
+  readonly addressScheme: 'solana'
 }
 
 interface PreparedSigningValue {
@@ -917,6 +931,41 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
     )
   })
 
+  test("exports a task's leg keys, encrypted inside the Worker", async ({ popup }) => {
+    test.setTimeout(120_000)
+    await waitForBackgroundWalletInitialization(popup)
+    const vault = expectSuccess(
+      await execute<VaultValue>(popup, 'credential.import', {
+        mnemonic: MNEMONIC,
+        password: PASSWORD
+      })
+    )
+    expectSuccess(await execute(popup, 'credential.unlock', { vault, password: PASSWORD }))
+    // The task PEA vectors the derive flow below pins for this mnemonic.
+    const accounts = [
+      { appId: 'noir:task:v1:0:0', address: '0x60d4E919c5e28c66C42B730F19D198ECC7b071d6' },
+      { appId: 'noir:task:v1:0:1', address: '0xe597F8581051088f79b915914Ed4D8BbAfbf7AFb' }
+    ]
+
+    const { file } = expectSuccess(
+      await execute<{ readonly file: string }>(popup, 'credential.export-task-keys', {
+        vault,
+        password: PASSWORD,
+        addressIndex: 0,
+        network: 'mainnet',
+        taskSequence: 0,
+        accounts,
+        filePassword: 'key-file-password'
+      })
+    )
+    const opened = openTaskKeysFile(JSON.parse(file), 'key-file-password')
+    expect(opened.accounts).toEqual(accounts)
+    expect(
+      opened.privateKeys.map(key => privateKeyToAddress(`0x${Buffer.from(key).toString('hex')}`))
+    ).toEqual(accounts.map(account => account.address))
+    expectSuccess(await execute(popup, 'credential.lock', {}))
+  })
+
   test('imports one mnemonic and runs multichain derive/sign flows', async ({ popup }) => {
     test.setTimeout(180_000)
     await waitForBackgroundWalletInitialization(popup)
@@ -939,6 +988,9 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         'bitcoin.bip322.full.verify',
         'evm.transaction.sign',
         'evm.pea-v1.transaction.sign',
+        'account.pea-v2-solana.derive',
+        'solana.pea-v2.message.sign',
+        'solana.pea-v2.transaction.sign',
         'bitcoin.psbt-v0.sign',
         'credential.export-private-key',
         'credential.import-private-key-bip122',
@@ -984,12 +1036,81 @@ test.describe('pinned Multichain WASM in the real MV3 extension', () => {
         addressIndex: 0
       })
     )
-    expect(pea).toMatchObject({
-      address: expect.stringMatching(/^0x[0-9a-fA-F]{40}$/),
-      publicKey: expect.stringMatching(/^0x0[23][0-9a-f]{64}$/),
+    // Pin the public Global PEA vector so a WASM upgrade cannot silently move existing funds.
+    expect(pea).toEqual({
+      address: '0xc1d4A6EB60b9c2CFaBcDFEF60C90D04BE174E0f3',
+      publicKey: '0x030184d08cf762fba5d408e74bc6c3f60e844610e5141d05b51de563dfa1d066e0',
+      curve: 'secp256k1',
       derivationScheme: 'pea_v1',
       parent: { addressIndex: 0 }
     })
+
+    const taskPeas = expectSuccess(
+      await execute<readonly PeaAccountValue[]>(popup, 'account.derive-public', {
+        family: 'task-pea',
+        addressIndex: 0,
+        appIds: ['noir:task:v1:0:0', 'noir:task:v1:0:1']
+      })
+    )
+    expect(taskPeas).toEqual([
+      {
+        address: '0x60d4E919c5e28c66C42B730F19D198ECC7b071d6',
+        publicKey: '0x0306440ca2de2514e0c3b65d012a09f972ee9b0cd56c9f59f2a539c8540d5bda0d',
+        curve: 'secp256k1',
+        derivationScheme: 'pea_v1',
+        parent: { addressIndex: 0 },
+        appId: 'noir:task:v1:0:0'
+      },
+      {
+        address: '0xe597F8581051088f79b915914Ed4D8BbAfbf7AFb',
+        publicKey: '0x02394854e14e7d6fe49ff12e5c75890e67dc1546785f9d75a913b0a0581e7734d5',
+        curve: 'secp256k1',
+        derivationScheme: 'pea_v1',
+        parent: { addressIndex: 0 },
+        appId: 'noir:task:v1:0:1'
+      }
+    ])
+
+    // Solana task PEAs use PEA v2 under the account's own Solana key; pin the public vectors
+    // the wallet's unit tests use, and sign once through the packaged engine.
+    const solanaTaskPeas = expectSuccess(
+      await execute<readonly SolanaTaskPeaValue[]>(popup, 'account.derive-public', {
+        family: 'solana-task-pea',
+        accountIndex: 0,
+        appIds: ['noir:task:v1:0:0', 'noir:task:v1:0:1']
+      })
+    )
+    expect(solanaTaskPeas).toEqual(
+      [
+        ['GCY34d4fjJcL9bMi8pLow1mfN2VBXsx6dE4cM2dKLfJu', 'noir:task:v1:0:0'],
+        ['61vsZeMvWughy4e93mcFUtEBghJbC9jvr4tBwxTCTZdJ', 'noir:task:v1:0:1']
+      ].map(([address, appId]) => ({
+        address,
+        publicKey: address,
+        curve: 'ed25519',
+        derivationScheme: 'pea_v2',
+        parent: { accountIndex: 0 },
+        appId,
+        family: 'solana',
+        addressScheme: 'solana'
+      }))
+    )
+    const preparedTaskPeaMessage = expectSuccess(
+      await execute<PreparedSigningValue>(popup, 'signing.prepare', {
+        kind: 'pea-solana-message',
+        chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+        accountIndex: 0,
+        appId: 'noir:task:v1:0:1',
+        message: [...new TextEncoder().encode('Noir task PEA ownership proof')]
+      })
+    )
+    expect(
+      expectSuccess(
+        await execute<SignatureValue>(popup, 'signing.confirm', {
+          signingCommandId: preparedTaskPeaMessage.commandId
+        })
+      ).signature.value
+    ).toMatch(/^[1-9A-HJ-NP-Za-km-z]{87,88}$/)
 
     const evmAccountOne = expectSuccess(
       await execute<AccountValue>(popup, 'account.derive-public', {

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { ConfidentialFundingCoordinator } from '../../../src/background/confidential-funding-coordinator.ts'
+import { encodeSolanaBase58 } from '../../../src/infrastructure/chains/solana/solana-rpc-codecs.ts'
 import {
   OneClickAuthorizationRequired,
   OneClickStatusClient
@@ -34,6 +36,8 @@ import {
 } from '../../../src/popup/services/multichain-activity-presentation.ts'
 
 const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
+const SOLANA_CHAIN_ID = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
+const solanaKey = label => encodeSolanaBase58(createHash('sha256').update(label).digest())
 const signerId = '0x1111111111111111111111111111111111111111'
 const peaAddress = '0x2222222222222222222222222222222222222222'
 const now = 1_000
@@ -86,9 +90,7 @@ function shieldDepositHarness({
   const depositAddress = 'cd'.repeat(32)
   const protocolAssetId = 'nep141:wrap.near'
   const originFailureValue =
-    originStatus === 'failed'
-      ? (originFailure ?? { code: 'reverted', occurredAt: now })
-      : undefined
+    originStatus === 'failed' ? (originFailure ?? { code: 'reverted', occurredAt: now }) : undefined
   const relayFailureValue =
     relayStatus === 'failed'
       ? (relayFailure ?? { code: 'relay-failed', occurredAt: now })
@@ -642,7 +644,7 @@ async function harness(
   return { initial, state, store, repository, api, restart, signer, hooks }
 }
 
-function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
+function directPreparationHarness(protocolTokens, getNativeZecActiveAccount, solana) {
   const plans = new Map()
   const state = {
     now: 1_000,
@@ -682,6 +684,8 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
     'nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near'
   const zcashAssetId = `${ZCASH_CHAIN_IDS.mainnet}/slip44:133`
   const zcashProtocolId = 'nep141:zec.omft.near'
+  const solanaAssetId = `${SOLANA_CHAIN_ID}/slip44:501`
+  const solanaProtocolId = 'nep141:sol.omft.near'
   const nativeAsset = {
     asset: { id: assetId, chainId: 'eip155:1', kind: 'native', namespace: 'slip44' },
     metadata: { symbol: 'ETH', decimals: 18 },
@@ -697,7 +701,16 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
       tokenId: confidentialPrivateTokenId(zcashProtocolId),
       available: '140000',
       source: 'intents'
-    }
+    },
+    ...(solana
+      ? [
+          {
+            tokenId: confidentialPrivateTokenId(solanaProtocolId),
+            available: '500000000',
+            source: 'intents'
+          }
+        ]
+      : [])
   ]
   const store = {
     getPlan: async id => structuredClone(plans.get(id) ?? null),
@@ -855,7 +868,7 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
           ? nativeAsset
           : {
               asset: { id, chainId: id.split('/')[0] },
-              metadata: { decimals: id === zcashAssetId ? 8 : 18 }
+              metadata: { decimals: id === zcashAssetId ? 8 : id === solanaAssetId ? 9 : 18 }
             },
       list: () => [nativeAsset]
     },
@@ -864,8 +877,10 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
     assetMappings: [
       { assetId, protocolAssetId },
       { assetId: swapDestinationAssetId, protocolAssetId: swapDestinationProtocolId },
-      { assetId: zcashAssetId, protocolAssetId: zcashProtocolId }
+      { assetId: zcashAssetId, protocolAssetId: zcashProtocolId },
+      ...(solana ? [{ assetId: solanaAssetId, protocolAssetId: solanaProtocolId }] : [])
     ],
+    ...(solana ? { isOwnSolanaAddress: solana.isOwnSolanaAddress } : {}),
     now: () => state.now,
     createId: () => `direct-${plans.size}-${state.now}`,
     scheduleMonitoring: async () => {}
@@ -907,7 +922,9 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount) {
       }
     },
     zcashAssetId,
-    zcashProtocolId
+    zcashProtocolId,
+    solanaAssetId,
+    solanaProtocolId
   }
 }
 
@@ -1362,6 +1379,58 @@ test.describe('confidential funding persisted recovery', () => {
     expect(graph.segments.find(segment => segment.role === 'destination').evidence).toMatchObject({
       settledAmount: { assetId: h.zcashAssetId, amountRaw: '11000' }
     })
+  })
+
+  test('pays SOL out of Shield only to an own Solana address or task leg', async () => {
+    const own = solanaKey('own')
+    const leg = solanaKey('task-leg')
+    const checkedAccounts = []
+    const h = directPreparationHarness(undefined, undefined, {
+      isOwnSolanaAddress: async (checkedScope, address) => {
+        checkedAccounts.push(checkedScope.accountId)
+        return address === own || address === leg
+      }
+    })
+    const sol = {
+      chainId: SOLANA_CHAIN_ID,
+      chainName: 'sol',
+      assetId: h.solanaAssetId,
+      protocolAssetId: h.solanaProtocolId
+    }
+    const request = {
+      ...h.request('100000000'),
+      source: { ...sol, amountRaw: '100000000' },
+      destination: sol,
+      destinationDomain: 'public',
+      externalRecipient: own
+    }
+    // A valid key that belongs to nobody in this account is refused before any quote.
+    await expect(
+      h.coordinator.prepare({ ...request, externalRecipient: solanaKey('stranger') })
+    ).rejects.toThrow('Shield withdrawal recipient is invalid')
+    expect(h.state.quoteCalls).toHaveLength(0)
+    for (const recipient of [own, leg]) {
+      const reviewedRequest = { ...request, externalRecipient: recipient }
+      const review = await h.coordinator.prepare(reviewedRequest)
+      expect(review).toMatchObject({ destinationAddress: recipient, externalRecipient: recipient })
+      expect(h.state.lastQuoteRequest).toMatchObject({
+        originAsset: h.solanaProtocolId,
+        destinationAsset: h.solanaProtocolId,
+        recipient
+      })
+      const stored = await h.coordinator.getPlan(review.planId)
+      const client = createConfidentialFundingClient(async message => ({
+        success: true,
+        result: message.type === 'PREPARE_CONFIDENTIAL_FUNDING' ? review : stored
+      }))
+      await expect(client.prepare(reviewedRequest)).resolves.toMatchObject({
+        destinationAddress: recipient
+      })
+      await expect(client.get(review.planId)).resolves.toMatchObject({
+        externalRecipient: recipient
+      })
+    }
+    expect(new Set(checkedAccounts)).toEqual(new Set([scope.accountId]))
   })
 
   test('binds a Confidential swap withdrawal to the current account native ZEC recipient', async () => {
@@ -3532,7 +3601,7 @@ test.describe('confidential funding persisted recovery', () => {
         }
       }
       if (path.endsWith('/verify')) {
-        expect(JSON.parse(init.body)).toEqual({ challengeId: 'challenge-id', proof })
+        expect(init.json).toEqual({ challengeId: 'challenge-id', proof })
         return { data: { token: 'status-token' } }
       }
       expect(path).toBe('/proxy/1click/v0/status/owner')
@@ -3665,10 +3734,7 @@ test.describe('confidential funding persisted recovery', () => {
         ]
       },
       queryOneClickOrderStatus: async ({ network, walletId, accountId, order }) =>
-        statusClient.query(
-          { endpoint, network, walletId, accountId, viewer: order.viewer },
-          order
-        ),
+        statusClient.query({ endpoint, network, walletId, accountId, viewer: order.viewer }, order),
       authorizeOneClickOrderOwner: async (authScope, sign) => {
         const authorized = await statusClient.authorizeOwner({ ...authScope, endpoint }, sign)
         if (!authorized) throw new Error('Could not authorize access to the Confidential order.')
@@ -3718,8 +3784,9 @@ test.describe('confidential funding persisted recovery', () => {
     expect(signs).toBe(0)
     expect(http.some(call => call.path.includes('/auth/'))).toBe(false)
     expect(
-      (await repository.get(scope, transactionId)).segments.find(segment => segment.role === 'relay')
-        .status
+      (await repository.get(scope, transactionId)).segments.find(
+        segment => segment.role === 'relay'
+      ).status
     ).toBe('confirming')
 
     await expect(coordinator.ensureDepositOrderStatus(planId)).rejects.toThrow('User rejected')
@@ -3740,8 +3807,9 @@ test.describe('confidential funding persisted recovery', () => {
       }
     ])
     expect(
-      (await repository.get(scope, transactionId)).segments.find(segment => segment.role === 'relay')
-        .status
+      (await repository.get(scope, transactionId)).segments.find(
+        segment => segment.role === 'relay'
+      ).status
     ).toBe('confirming')
 
     settledAmountOutRaw = '980'
@@ -3765,9 +3833,12 @@ test.describe('confidential funding persisted recovery', () => {
         depositAddress
       )
     ).toMatchObject({ status: 'FAILED', code: 'unsupported_wallet_type' })
-    expect(parseConfidentialOneClickStatus({ status: 'FAILED' }, depositAddress).code).toBeUndefined()
     expect(
-      parseConfidentialOneClickStatus({ status: 'FAILED', code: 'Unsupported' }, depositAddress).code
+      parseConfidentialOneClickStatus({ status: 'FAILED' }, depositAddress).code
+    ).toBeUndefined()
+    expect(
+      parseConfidentialOneClickStatus({ status: 'FAILED', code: 'Unsupported' }, depositAddress)
+        .code
     ).toBeUndefined()
     expect(
       parseConfidentialOneClickStatus({ status: 'FAILED', code: 'bad-code' }, depositAddress).code
@@ -3972,7 +4043,9 @@ test.describe('confidential funding persisted recovery', () => {
     const graph = await harness.repository.get(scope, harness.transactionId)
     expect(graph.segments.find(segment => segment.role === 'origin').status).toBe('final')
     expect(graph.segments.find(segment => segment.role === 'relay').status).toBe('failed')
-    expect(graph.segments.find(segment => segment.role === 'relay').failure.code).toBe('relay-failed')
+    expect(graph.segments.find(segment => segment.role === 'relay').failure.code).toBe(
+      'relay-failed'
+    )
     expect(harness.legacyCalls).toEqual([])
   })
 
@@ -4216,8 +4289,9 @@ test.describe('confidential funding persisted recovery', () => {
     expect(resumed.withdraws.every(row => row.status === 'PREPARED')).toBe(true)
     expect(resumed.withdraws.every(row => !row.signedPayload)).toBe(true)
     expect(
-      (await repository.get(scope, transactionId)).segments.find(segment => segment.role === 'relay')
-        .status
+      (await repository.get(scope, transactionId)).segments.find(
+        segment => segment.role === 'relay'
+      ).status
     ).toBe('created')
 
     const opened = await coordinator.ensureDepositOrderStatus(planId)
@@ -5769,9 +5843,7 @@ test.describe('confidential funding persisted recovery', () => {
       test(`requires an owner-scoped ${near ? 'NEAR' : 'EVM'} viewer before freezing a NEAR unshield${frozen ? ' over an unbound review quote' : ''}`, async () => {
         const h = await harness('submitting', true, false, false, true)
         const protocolAssetId = 'nep141:usdt.tether-token.near'
-        const signerId = near
-          ? h.initial.signerId
-          : '0xa1bf5fd8413d771e62f325d22a49a930c92fdb9b'
+        const signerId = near ? h.initial.signerId : '0xa1bf5fd8413d771e62f325d22a49a930c92fdb9b'
         const requests = []
         let signatures = 0
         h.api.quote = async input => {
@@ -5988,7 +6060,10 @@ test.describe('confidential funding persisted recovery', () => {
       [{ ...reviewedNearFees[1], fee: 11 }, '979'],
       [{ ...reviewedNearFees[1], recipient: 'other.near' }, '980']
     ]) {
-      const { h, plan, signs } = await nearUnshieldRecovery([reviewedNearFees[0], platform], minimum)
+      const { h, plan, signs } = await nearUnshieldRecovery(
+        [reviewedNearFees[0], platform],
+        minimum
+      )
       const result = await h.restart().continuePlan(plan.planId)
       expect(result).toMatchObject({ phase: 'failed', errorStatus: 'QUOTE_CHANGED' })
       expect(signs).toHaveLength(0)
@@ -6015,7 +6090,9 @@ test.describe('confidential funding persisted recovery', () => {
     expect(h.state.submissions[0].payload).toContain(newDeposit)
     expect(h.state.submissions[0]).not.toEqual(oldPayload)
     expect(trace[0]).toBe(`status:${newDeposit}`)
-    expect(trace.filter(event => event.startsWith('submit:'))).toEqual(['submit:recovered-signature'])
+    expect(trace.filter(event => event.startsWith('submit:'))).toEqual([
+      'submit:recovered-signature'
+    ])
     expect(trace.some(event => event === 'status:deposit-0.near')).toBe(false)
     expect(result.withdraws[0].depositAddress).toBe(newDeposit)
     expect(result.withdraws[0].oneClickOrder).toMatchObject({

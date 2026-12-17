@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { resolveActiveEvmNetworkConfig } from '@/core/chains/evm-runtime-config'
+import { resolveSolanaFeatureRuntimePolicy } from '@/core/chains/feature-runtime-policy'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import { useNavigate } from '@/popup/provider/Router'
 import { toast } from '@/store/toast-store'
 import type { Network } from '@/types'
 import { PageHeader } from '../../components/common/PageHeader'
@@ -12,7 +14,13 @@ import { chainEndpointSettingsClient } from '../../services/chain-endpoint-setti
 import { clearEvmActivity } from '../../services/evm-activity-settings-client'
 import { networkModeClient } from '../../services/network-mode-client'
 
+// Task funding draws on Shield, which exists only on Mainnet, for recovery-phrase accounts.
+const taskFundingAvailable =
+  DEFAULT_NETWORK === 'mainnet' &&
+  resolveSolanaFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled
+
 export function DeveloperSettings() {
+  const { navigate } = useNavigate()
   const { confirm, alert } = useDialog()
   const { activeAccount, contextChanging } = useActiveAccountNetworks()
   const [networkMode, setNetworkMode] = useState<Network>(DEFAULT_NETWORK)
@@ -133,6 +141,23 @@ export function DeveloperSettings() {
             <Switch checked={networkMode === 'testnet'} />
           )}
         </button>
+
+        {taskFundingAvailable && activeAccount?.walletSource.kind === 'software' && (
+          <button
+            type="button"
+            onClick={() => navigate('/task-funding')}
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-card p-4 text-left transition-colors hover:bg-white/5"
+          >
+            <div className="min-w-0">
+              <span className="text-sm font-medium text-foreground">Task Funding</span>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                Fund task addresses from Shield by hand to test funding and returns. Real tasks
+                start on a site you connect to.
+              </p>
+            </div>
+            <Icon icon="lucide:chevron-right" width={18} className="shrink-0 text-muted" />
+          </button>
+        )}
 
         <div className="rounded-xl border border-warning/20 bg-warning-surface p-4">
           <div className="flex gap-3">

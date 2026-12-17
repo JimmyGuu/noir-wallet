@@ -5,12 +5,7 @@ import {
   type NearPublicKey
 } from '@/core/chains/near'
 import { shareInFlight, waitForSharedPromise } from '@/lib/async-utils'
-import {
-  FetchResponseTooLargeError,
-  FetchTimeoutError,
-  fetchWithTimeout,
-  jsonRequestInit
-} from '@/lib/fetch-utils'
+import { FetchResponseTooLargeError, FetchTimeoutError, request } from '@/lib/fetch'
 import type { Network } from '@/types'
 
 import type { NearAccessKeySnapshot, NearAccountSnapshot, NearReadRpc } from '../near-rpc-types'
@@ -527,14 +522,11 @@ async function fetchFastNearAccounts(
   publicKey: string,
   fetchImpl?: typeof fetch
 ): Promise<FastNearLookup> {
-  const response = await fetchWithTimeout(
+  const response = await request(
     `${discoveryOrigin(network)}/v0/public_key/${encodeURIComponent(publicKey)}`,
     {
-      ...jsonRequestInit({
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'omit'
-      }),
+      headers: { Accept: 'application/json' },
+      responseType: 'response',
       timeoutMs: DISCOVERY_TIMEOUT_MS,
       maxBytes: MAXIMUM_DISCOVERY_RESPONSE_BYTES,
       fetcher: fetchImpl,

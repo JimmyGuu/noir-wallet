@@ -29,7 +29,8 @@ const transaction = {
   accessList: []
 }
 
-function rawPrepared(to = checksumContract) {
+// The engine echoes the cached transaction with checksum-cased addresses.
+function rawPrepared(to = checksumContract, echoed = { ...transaction, to: checksumContract }) {
   return {
     requestId: 1,
     account,
@@ -44,7 +45,8 @@ function rawPrepared(to = checksumContract) {
       maximumFeeWei: '325000000000000',
       calldataBytes: 68,
       methodSelector: '0xa9059cbb'
-    }
+    },
+    transaction: echoed
   }
 }
 
@@ -174,6 +176,7 @@ test.describe('EVM signing adapter address binding', () => {
   test('rejects an echoed transaction that diverges from the reviewed input', async () => {
     const mismatches = [
       { value: '1' },
+      { to: '0x0000000000000000000000000000000000000001' },
       { nonce: '1' },
       { gasLimit: '21000' },
       { maxFeePerGas: '6000000000' },
@@ -192,10 +195,7 @@ test.describe('EVM signing adapter address binding', () => {
     for (const change of mismatches) {
       await expect(
         adaptPreparedSigning(
-          {
-            ...rawPrepared(),
-            transaction: { ...transaction, to: checksumContract, ...change }
-          },
+          rawPrepared(checksumContract, { ...transaction, to: checksumContract, ...change }),
           payload,
           'signing-command:echo-mismatch',
           1_800_000_000_000

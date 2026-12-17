@@ -48,6 +48,28 @@ importers:
         specifier: 8.59.0
         version: 8.59.0(eslint@10.2.1(jiti@2.7.0))(typescript@5.9.3)
 
+  packages/bsc-trade:
+    dependencies:
+      '@noble/ciphers':
+        specifier: 1.3.0
+        version: 1.3.0
+      '@noble/curves':
+        specifier: 1.9.1
+        version: 1.9.1
+      '@noble/hashes':
+        specifier: 1.8.0
+        version: 1.8.0
+      viem:
+        specifier: 2.45.3
+        version: 2.45.3(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.4.3)
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.61.1
+        version: 1.61.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   packages/docs:
     dependencies:
       '@noir-wallet/sdk':
@@ -120,6 +142,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20260904.1
         version: 5.20260904.1
+      '@playwright/test':
+        specifier: 1.61.1
+        version: 1.61.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -174,6 +199,9 @@ importers:
       '@noble/hashes':
         specifier: 1.8.0
         version: 1.8.0
+      '@noir-wallet/bsc-trade':
+        specifier: workspace:*
+        version: link:../bsc-trade
       '@nymproject/mix-fetch':
         specifier: 3.0.2
         version: 3.0.2

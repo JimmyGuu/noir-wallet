@@ -10,6 +10,10 @@ import {
   type ConnectedDApp
 } from '../core/dapp/dapp-manager'
 import { shouldAutoConnectDApp } from '@/core/dapp/first-party-policy'
+import {
+  mergeWorkbenchSiteGrants,
+  type WalletConnectedDApp
+} from '@/core/dapp/workbench-site-connections'
 import { syncScheduler, withTxSyncPause } from './sync-scheduler'
 import type { ZcashWalletCore } from '@/core/zcash/wallet-core'
 import type { AccountData, Network, SendTransactionParams, WalletItem } from '@/types'
@@ -33,7 +37,11 @@ import {
 } from './extension-prompt-surface'
 import { useWalletStore, rehydrateWalletStore } from '@/store/wallet-store'
 import { useAccountDataStore, buildAccountKey } from '@/store/account-data-store'
-import { EVM_GAS_FUNDING_APPROVAL_TIMEOUT_MS, pendingRequestsManager } from './pending-requests'
+import {
+  APPROVAL_WINDOW_TIMEOUT_MS,
+  longApprovalTimeoutMs,
+  pendingRequestsManager
+} from './pending-requests'
 import { getApprovalContext, ZCASH_APPROVAL_ACTIONS } from './approval-context'
 import { signApprovedDAppMessage } from './dapp-message-signing'
 import { sleep } from '@/lib/utils'
@@ -83,6 +91,7 @@ import { dappExecutionModeRequestGate } from './dapp-execution-mode'
 import { parseEvmFeeSelection, type EvmFeeSelection } from '@/infrastructure/chains/evm'
 import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near/near-configured-rpc-client'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
+import { ChromeWorkbenchConnectionStore } from './workbench-connections'
 
 type DAppTabInfo = {
   readonly title?: string
@@ -162,7 +171,8 @@ const CONNECT_APPROVAL_ACTIONS = new Set([
   'bitcoinConnect',
   'solanaConnect',
   'nearConnect',
-  'multichainConnect'
+  'multichainConnect',
+  'workbenchConnect'
 ])
 
 const APPROVAL_ACTION_PREFIXES = Object.freeze({
@@ -178,7 +188,13 @@ const APPROVAL_ACTION_PREFIXES = Object.freeze({
   bitcoin: Object.freeze(['bitcoinConnect', 'bitcoinTransaction', 'bitcoinMessage']),
   solana: Object.freeze(['solanaConnect', 'solanaTransaction', 'solanaMessage']),
   near: Object.freeze(['nearConnect', 'nearTransaction', 'nearMessage']),
-  multichain: Object.freeze(['multichainConnect'])
+  multichain: Object.freeze([
+    'multichainConnect',
+    'taskAuthorization',
+    'taskFunding',
+    'taskKeyExport',
+    'workbenchConnect'
+  ])
 })
 
 /** One account exposed to a dApp through batch (multi-wallet) authorization. */
@@ -288,6 +304,7 @@ export class DAppHandler {
         )
         .map(dapp => dapp.origin)
     )
+    await new ChromeWorkbenchConnectionStore().deleteByAccount(walletId, accountId)
     const result = await dappManager.removeAccountReferences(walletId, accountId)
     await Promise.all(
       result.affectedOrigins
@@ -307,6 +324,7 @@ export class DAppHandler {
     )
     const origins = await dappManager.clearConnections()
     await new ChromeConfidentialFundingStore().clearShieldSiteGrants()
+    await new ChromeWorkbenchConnectionStore().clear()
     this.permissions.clear()
     await Promise.all(
       origins
@@ -2662,7 +2680,7 @@ export class DAppHandler {
               () => {
                 finish(false)
               },
-              action === 'evmGasFunding' ? EVM_GAS_FUNDING_APPROVAL_TIMEOUT_MS : 120000
+              longApprovalTimeoutMs(action) ?? APPROVAL_WINDOW_TIMEOUT_MS
             )
             viewingKeyContext?.signal.addEventListener('abort', onSourceLeft, { once: true })
             if (viewingKeyContext?.signal.aborted) finish(false)
@@ -2706,6 +2724,7 @@ export class DAppHandler {
     const connection = await dappManager.getConnection(origin)
     await dappManager.removeConnection(origin, initiatedBy)
     await new ChromeConfidentialFundingStore().deleteShieldSiteGrantsByOrigin(origin)
+    await new ChromeWorkbenchConnectionStore().deleteByOrigin(origin)
     this.permissions.delete(origin)
     pendingRequestsManager.cancelOrigin(origin)
     if (connection) {
@@ -2727,8 +2746,12 @@ export class DAppHandler {
     return Array.from(this.permissions.values())
   }
 
-  async getAllConnectedDApps(): Promise<ConnectedDApp[]> {
-    return dappManager.getAllConnections()
+  async getAllConnectedDApps(): Promise<WalletConnectedDApp[]> {
+    const [connections, workbenchConnections] = await Promise.all([
+      dappManager.getAllConnections(),
+      new ChromeWorkbenchConnectionStore().list(DEFAULT_NETWORK)
+    ])
+    return mergeWorkbenchSiteGrants(connections, workbenchConnections)
   }
 
   /**

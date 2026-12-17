@@ -39,7 +39,7 @@ export function TransactionModeDropdown<Mode extends string>({
   const { t } = useTranslation()
   const getLabel = (mode: Mode) => {
     if (action !== 'Send') return labels[mode]
-    return mode === 'public' ? t('send.publicSend') : `${labels[mode]} Send`
+    return mode === 'public' ? t('send.publicSend') : t('send.modeSend', { mode: labels[mode] })
   }
   const title = getLabel(value)
 

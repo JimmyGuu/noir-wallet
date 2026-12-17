@@ -5,7 +5,7 @@
 
 type StorageArea = 'local' | 'session'
 import { SETTINGS_STORAGE_KEY, withWalletSettingsLock } from './wallet-settings-storage'
-import { NYM_BACKGROUND_SETTINGS } from '@/infrastructure/chains/nym-private-broadcast-preferences'
+import { TRANSPORT_BACKGROUND_SETTINGS } from '@/core/transport/preferences'
 
 interface StorageAdapter {
   getItem(key: string): Promise<string | null>
@@ -62,9 +62,13 @@ export function createChromeStorageAdapter(
             if (incoming.state && typeof incoming.state === 'object') {
               const state = parse(incoming.state)
               const previousState = previous.state ? parse(previous.state) : previous
-              // Network definitions are committed by Background; page stores only mirror them.
+              // Background owns network definitions and Private routing choices.
               // Preserve absence too, so an empty partition cannot mask legacy settings.
-              for (const field of ['chainEndpointSettings', 'chainEndpointSettingsByNetwork']) {
+              for (const field of [
+                'chainEndpointSettings',
+                'chainEndpointSettingsByNetwork',
+                ...TRANSPORT_BACKGROUND_SETTINGS
+              ]) {
                 if (Object.prototype.hasOwnProperty.call(previousState, field)) {
                   state[field] = previousState[field]
                 } else {
@@ -73,14 +77,6 @@ export function createChromeStorageAdapter(
               }
               if (Object.prototype.hasOwnProperty.call(previousState, 'networkMode')) {
                 state.networkMode = previousState.networkMode
-              }
-              // Background commits the Nym routing choice; page snapshots do not carry it.
-              for (const field of NYM_BACKGROUND_SETTINGS) {
-                if (Object.prototype.hasOwnProperty.call(previousState, field)) {
-                  state[field] = previousState[field]
-                } else {
-                  delete state[field]
-                }
               }
               value = JSON.stringify({
                 ...incoming,

@@ -1,8 +1,6 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
-import { isNymTunnelError } from '@/core/nym/private-fetch-relay'
-import { isNymRoutedRequest, nymRequestTimeoutMs } from '@/core/nym/routing-state'
 import { getBitcoinChainId, parseChainId } from '@/core/chains/registry'
-import { FetchResponseTooLargeError, FetchTimeoutError, fetchWithTimeout } from '@/lib/fetch-utils'
+import { FetchResponseTooLargeError, FetchTimeoutError, request as httpRequest } from '@/lib/fetch'
 import type { ChainId } from '@/core/chains/domain'
 import type {
   BitcoinAddressActivity,
@@ -22,18 +20,6 @@ export {
   BitcoinRpcError,
   type BitcoinRpcErrorCode
 } from './bitcoin-esplora-error'
-
-/** Failures of requests that waited on the Nym tunnel rather than on their endpoint. */
-const nymRoutedFailures = new WeakSet<BitcoinRpcError>()
-
-/**
- * Whether `error` is the timeout of a request routed through Nym, or the tunnel's own failure
- * to carry one. The tunnel cannot withdraw a request, and another endpoint would wait on the
- * same tunnel as long again.
- */
-export function isBitcoinNymRoutedFailure(error: BitcoinRpcError): boolean {
-  return nymRoutedFailures.has(error)
-}
 
 export interface BitcoinEsploraClientConfig {
   readonly chainId: string
@@ -330,23 +316,14 @@ export function createBitcoinEsploraClient(
     if (externalSignal?.aborted) {
       throw new BitcoinRpcError('cancelled', 'Bitcoin RPC request was cancelled')
     }
-    const url = new URL(path, baseUrl).toString()
-    const awaited = {
-      url,
-      method: init.method ?? 'GET',
-      bodyText: typeof init.body === 'string' ? init.body : null
-    }
     try {
-      const response = await fetchWithTimeout(url, {
+      const response = await httpRequest(new URL(path, baseUrl).toString(), {
         ...init,
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
         signal: externalSignal,
-        timeoutMs: nymRequestTimeoutMs(awaited, timeoutMs),
+        timeoutMs,
         maxBytes: maximumResponseBytes,
         fetcher: fetchImplementation,
+        responseType: 'response',
         acceptHttpErrors: 'status-only'
       })
       if (!response.ok) throw mapHttpError(response)
@@ -354,13 +331,12 @@ export function createBitcoinEsploraClient(
     } catch (error) {
       if (error instanceof BitcoinRpcError) throw error
       if (externalSignal?.aborted || error instanceof FetchTimeoutError) {
-        const timedOut = !externalSignal?.aborted
-        const failure = new BitcoinRpcError(
-          timedOut ? 'timeout' : 'cancelled',
-          timedOut ? 'Bitcoin RPC request timed out' : 'Bitcoin RPC request was cancelled'
+        throw new BitcoinRpcError(
+          externalSignal?.aborted ? 'cancelled' : 'timeout',
+          externalSignal?.aborted
+            ? 'Bitcoin RPC request was cancelled'
+            : 'Bitcoin RPC request timed out'
         )
-        if (timedOut && isNymRoutedRequest(awaited)) nymRoutedFailures.add(failure)
-        throw failure
       }
       if (error instanceof FetchResponseTooLargeError) {
         throw new BitcoinRpcError(
@@ -368,9 +344,9 @@ export function createBitcoinEsploraClient(
           'Bitcoin RPC response exceeds the allowed size'
         )
       }
-      const failure = new BitcoinRpcError('network-unavailable', 'Bitcoin RPC request failed')
-      if (isNymTunnelError(error)) nymRoutedFailures.add(failure)
-      throw failure
+      throw new BitcoinRpcError('network-unavailable', 'Bitcoin RPC request failed', undefined, {
+        cause: error
+      })
     }
   }
 

@@ -437,7 +437,10 @@ function AccountAddressPopover({
                   />
                 )}
                 {incognitoSetup.status === 'loading' && (
-                  <Skeleton className="h-6 w-[74px]" aria-label="Loading Incognito setup" />
+                  <Skeleton
+                    className="h-7 w-20"
+                    aria-label={t('portfolio.loadingIncognitoSetup')}
+                  />
                 )}
                 {incognitoSetup.status === 'error' && (
                   <button
@@ -445,7 +448,7 @@ function AccountAddressPopover({
                     className="text-xs text-primary"
                     onClick={incognitoSetup.retry}
                   >
-                    Retry
+                    {t('common.retry')}
                   </button>
                 )}
               </div>

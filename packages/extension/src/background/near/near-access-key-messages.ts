@@ -30,7 +30,7 @@ import {
   type NearMlDsaPublicKeyLookup
 } from '@/core/chains/near/access-keys/nearblocks-public-key'
 import { parseNearBlocksAccountKeyBlocks } from '@/core/chains/near/access-keys/nearblocks-account-keys'
-import { fetchJsonWithTimeout } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 import { logNearAccessKeyFailure, nearAccessKeyErrorName } from '@/lib/near-access-key-log'
 import { createConfiguredNearRpcClient } from '@/infrastructure/chains/near'
 import {
@@ -250,7 +250,7 @@ function productionDeps() {
     crypto: createCrypto(),
     resolveMlDsaPublicKey: (input: NearMlDsaPublicKeyLookup) =>
       resolveNearBlocksMlDsaPublicKey(input, url =>
-        fetchJsonWithTimeout(url, { timeoutMs: 15_000, maxBytes: 256 * 1024 })
+        request(url, { timeoutMs: 15_000, maxBytes: 256 * 1024 })
       ),
     readAccountKeyBlocks
   }
@@ -273,7 +273,7 @@ async function readAccountKeyBlocks(input: {
       seen.add(url)
       let payload: unknown
       try {
-        payload = await fetchJsonWithTimeout(url, {
+        payload = await request(url, {
           timeoutMs: ACCOUNT_KEY_PAGE_TIMEOUT_MS,
           maxBytes: ACCOUNT_KEY_PAGE_BYTES
         })

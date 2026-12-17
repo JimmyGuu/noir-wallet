@@ -11,7 +11,7 @@ import { hasDestinationSettlementEvidence, isRheaIntentsRoute } from '@/core/tra
 import { formatSortAddress, formatSymbol } from '@/lib/format'
 import { detectZcashAddressType } from '@/lib/zcash-memo'
 import { zcashFundingLabels } from './account-network-presentation'
-import type { FundingSource } from '@/types/wallet'
+import type { FundingSource, TxFailureReason } from '@/types/wallet'
 import { parseAssetId } from '@/core/chains/registry'
 import {
   NEAR_MAINNET_NATIVE_ASSET_ID,
@@ -1144,6 +1144,7 @@ function directSwapProgressSegments(item: ActivityItem): readonly ActivitySegmen
 }
 
 export function getActivityStatusPresentation(item: ActivityItem): ActivityStatusPresentation {
+  if (item.provisional) return { label: 'Pending', tone: 'neutral' }
   if (isPartiallyCompleted(item)) return { label: 'Partially completed', tone: 'warning' }
   if (item.kind === 'approve' && (item.status === 'broadcast' || item.status === 'confirming')) {
     return { label: 'Confirming', tone: 'neutral' }
@@ -1497,13 +1498,17 @@ export function getActivityFailureLabel(
   failureCode: TransactionFailureCode,
   evidence?: TransactionSegmentEvidence,
   source?: ActivityItem['source'],
-  snapshot?: TransactionIntentSnapshot
+  detail?: TransactionIntentSnapshot | TxFailureReason
 ): string {
-  if (failureCode === 'relay-failed' && snapshot?.shield?.errorStatus === 'APP_FEE_REJECTED_2002') {
+  if (
+    failureCode === 'relay-failed' &&
+    typeof detail === 'object' &&
+    detail?.shield?.errorStatus === 'APP_FEE_REJECTED_2002'
+  ) {
     return 'Fee does not match'
   }
-  if (failureCode === 'expired' && source === 'zcash-v1') {
-    return 'Expired before it was mined'
+  if (source === 'zcash-v1' && (failureCode === 'expired' || failureCode === 'cancelled')) {
+    return detail === 'timeout' ? 'Confirmation timed out' : 'Expired before it was mined'
   }
   if (failureCode === 'dropped' && evidence?.replacementTransactionHash) {
     return 'Replaced by a confirmed transaction'

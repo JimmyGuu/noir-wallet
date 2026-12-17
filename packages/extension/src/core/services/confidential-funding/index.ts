@@ -16,6 +16,7 @@ export {
   mergeConfidentialWithdrawObservation,
   needsConfidentialSubmissionCheck,
   normalizeConfidentialWithdrawRequest,
+  scaleConfidentialBaseAmount,
   splitConfidentialFundingAmount,
   type ConfidentialBatchSettlement,
   type ConfidentialChildSettlement,
@@ -28,6 +29,7 @@ export {
   type ConfidentialErc191SignedPayload,
   type ConfidentialQuote,
   type ConfidentialQuoteBinding,
+  type ConfidentialSendSwapType,
   type ConfidentialSignedPayload,
   type ConfidentialWithdrawRequest,
   type ConfidentialWithdrawRow

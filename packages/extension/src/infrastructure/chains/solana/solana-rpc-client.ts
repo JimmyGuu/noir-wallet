@@ -1,7 +1,6 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
-import { nymRequestTimeoutMs } from '@/core/nym/routing-state'
 import { getSolanaNetworkConfigs } from '@/config/networks'
-import { FetchResponseTooLargeError, FetchTimeoutError } from '@/lib/fetch-utils'
+import { FetchResponseTooLargeError, FetchTimeoutError } from '@/lib/fetch'
 import { fetchJsonRpcResponse, type JsonRpcTransport } from '../json-rpc-failover-fetch'
 import { parseChainId } from '@/core/chains/registry'
 
@@ -232,17 +231,11 @@ export function createSolanaRpcClient(
     }
     requestId = requestId >= 2_147_483_647 ? 1 : requestId + 1
     const id = requestId
-    const payload = { jsonrpc: '2.0', id, method, params } as const
-    // A request the Nym router carries is waited for on the relay's bound, across failover too.
-    const waitMs = nymRequestTimeoutMs(
-      { url: rpcUrl, method: 'POST', bodyText: JSON.stringify(payload) },
-      timeoutMs
-    )
     try {
       const response = await (transport ?? fetchJsonRpcResponse)(
         rpcUrl,
-        payload,
-        { timeoutMs: waitMs, maxBytes: maximumResponseBytes, signal: externalSignal },
+        { jsonrpc: '2.0', id, method, params },
+        { timeoutMs, maxBytes: maximumResponseBytes, signal: externalSignal },
         fetchImplementation
       )
       if (!response.ok) throw mapHttpError(response.status)

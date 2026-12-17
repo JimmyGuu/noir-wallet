@@ -38,7 +38,7 @@ export async function inspectZcashTransparentAccountHistory(
       input.nodeRpcUrl,
       firstTxid,
       undefined,
-      'transparentHistory'
+      'history'
     )
     return {
       status: 'used',

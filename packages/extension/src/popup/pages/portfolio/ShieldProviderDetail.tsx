@@ -466,8 +466,6 @@ function ShieldProviderContent() {
                 showToolbar={false}
                 showStatusFilter
                 compact
-                heading={undefined}
-                hideWhenEmpty={false}
                 onItemClick={item => void handleActivityClick(item)}
               />
             ) : (

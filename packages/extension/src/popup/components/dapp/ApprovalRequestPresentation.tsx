@@ -117,13 +117,22 @@ export function DAppRequestHeader({
   )
 }
 
-export function DAppConnectionHeader({ domain, pageUrl }: DAppConnectionHeaderProps) {
-  return <DAppRequestHeader domain={domain} pageUrl={pageUrl} action="Connect to" />
+export function DAppConnectionHeader({ domain, pageUrl, description }: DAppConnectionHeaderProps) {
+  return (
+    <DAppRequestHeader
+      domain={domain}
+      pageUrl={pageUrl}
+      action="Connect to"
+      description={description}
+    />
+  )
 }
 
 interface DAppConnectionHeaderProps {
   readonly domain: string
   readonly pageUrl: string
+  // What connecting lets the site do, when that is more than an ordinary connection.
+  readonly description?: string
 }
 
 export interface ApprovalContextRow {

@@ -8,7 +8,7 @@ import {
   NEAR_ML_DSA_65_PUBLIC_KEY_BYTES
 } from '../../../../src/core/chains/near/index.ts'
 import { discoverNearAccountCandidates } from '../../../../src/infrastructure/chains/near/discovery/index.ts'
-import { FetchTimeoutError } from '../../../../src/lib/fetch-utils.ts'
+import { FetchTimeoutError } from '../../../../src/lib/fetch/index.ts'
 
 const FULL_ACCESS = { kind: 'full-access' }
 const FUNCTION_CALL = {
