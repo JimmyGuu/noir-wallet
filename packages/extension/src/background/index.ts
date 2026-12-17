@@ -8160,7 +8160,7 @@ async function handleHardwarePcztBuild(
             feeQuoteId
           ))
       if (!/^[1-9]\d*$/.test(feeEstimate.feeZats)) {
-        throw new Error('Network fee estimate is unavailable. Review the transaction again.')
+        throw new Error('Could not prepare the transaction. Review it again.')
       }
       return { ...pair, feeZats: feeEstimate.feeZats, ledgerPayload, amount: effectiveAmount }
     })

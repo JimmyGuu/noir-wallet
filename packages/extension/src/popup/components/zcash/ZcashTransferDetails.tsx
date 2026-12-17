@@ -59,12 +59,7 @@ export function ZcashTransferRoute({
         route.fixedFee ? (
           <FixedNetworkFee {...route.fixedFee} />
         ) : route.feeControl ? (
-          <NetworkFeeTierPicker
-            chainFamily="zcash"
-            {...route.feeControl}
-            allowFallback={route.allowFeeFallback}
-            hideLabel
-          />
+          <NetworkFeeTierPicker chainFamily="zcash" {...route.feeControl} hideLabel />
         ) : undefined
       }
       networkFeeNotice={networkFeeNotice}
@@ -191,12 +186,7 @@ export function ZcashTransferReview({ transfer }: { readonly transfer: ZcashTran
             content: review.fixedFee ? (
               <FixedNetworkFee {...review.fixedFee} />
             ) : (
-              <NetworkFeeTierPicker
-                chainFamily="zcash"
-                {...review.feeControl}
-                allowFallback={false}
-                hideLabel
-              />
+              <NetworkFeeTierPicker chainFamily="zcash" {...review.feeControl} hideLabel />
             )
           }
         ]}

@@ -359,7 +359,6 @@ export function SwapReviewView({
                     feeByTier={feeByTier}
                     loadingByTier={feeLoadingByTier}
                     loading={feeLoading}
-                    allowFallback={false}
                     hideLabel
                   />
                 ) : (
@@ -467,9 +466,7 @@ export function SwapReviewView({
 
         {preparationError ? (
           <TransactionNotice message={preparationError} className="mt-3" />
-        ) : quoteExpired ? null : feeError ? (
-          <TransactionNotice message="Network fee unavailable." className="mt-3" />
-        ) : insufficient ? (
+        ) : !quoteExpired && insufficient ? (
           <TransactionNotice
             className="mt-3"
             tone="warning"

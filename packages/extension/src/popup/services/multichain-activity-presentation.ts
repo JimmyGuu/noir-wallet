@@ -11,7 +11,7 @@ import { hasDestinationSettlementEvidence, isRheaIntentsRoute } from '@/core/tra
 import { formatSortAddress, formatSymbol } from '@/lib/format'
 import { detectZcashAddressType } from '@/lib/zcash-memo'
 import { zcashFundingLabels } from './account-network-presentation'
-import type { FundingSource } from '@/types/wallet'
+import type { FundingSource, TxFailureReason } from '@/types/wallet'
 import { parseAssetId } from '@/core/chains/registry'
 import { ZCASH_CHAIN_IDS } from '@/core/chains/registry/chain-ids'
 import { resolveEvmChainIconAlias } from '@/config/icons'
@@ -1349,10 +1349,13 @@ export function getActivityRowTextPresentation(
 export function getActivityFailureLabel(
   failureCode: TransactionFailureCode,
   evidence?: TransactionSegmentEvidence,
-  source?: ActivityItem['source']
+  source?: ActivityItem['source'],
+  zcashFailureReason?: TxFailureReason
 ): string {
-  if (failureCode === 'expired' && source === 'zcash-v1') {
-    return 'Expired before it was mined'
+  if (source === 'zcash-v1' && (failureCode === 'expired' || failureCode === 'cancelled')) {
+    return zcashFailureReason === 'timeout'
+      ? 'Confirmation timed out'
+      : 'Expired before it was mined'
   }
   if (failureCode === 'dropped' && evidence?.replacementTransactionHash) {
     return 'Replaced by a confirmed transaction'

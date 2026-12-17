@@ -33,7 +33,6 @@ test('maps non-spendable matured gap into displayed balance without pending', ()
   assert.equal(balance.transparent, '0.521135')
   assert.equal(balance.total, '0.621135')
   assert.equal(balance.spendable, '0.09092214')
-  assert.equal(balance.available, '0.09052214')
   assert.deepEqual(balance.pending, {
     shielded: '0',
     transparent: '0',

@@ -54,7 +54,7 @@ import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
 import { findAssetPrice } from '@/core/prices'
 import { useSettingsStore } from '@/store/settings-store'
 import { useSwapPreferences } from '@/store/swap-store'
-import { selectDepositFee, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
+import { previewFeeZats, selectDepositFee } from '@/core/zcash/fee-policy'
 import {
   getZcashTransferFundingError,
   hasTransparentIncludingUnifiedEncoding,
@@ -621,7 +621,7 @@ export function useZcashTransfer({
     (quoteExceedsBalance ? getNu8SendQuoteFailure(null, true).message : undefined) ??
     selectedEstimate.errorMessage ??
     (nativeShieldMaxExceedsBalance ? getFundingAmountErrorCopy('fee') : undefined) ??
-    (isMaxFeeMode ? 'Could not calculate maximum amount' : 'Could not estimate network fee')
+    (isMaxFeeMode ? 'Could not calculate maximum amount' : 'Could not prepare this transfer.')
   const waitingNotice = selectedEstimate.waitingForSync
     ? { message: 'Waiting for Zcash sync to update spendable funds.', tone: 'muted' as const }
     : null
@@ -675,8 +675,8 @@ export function useZcashTransfer({
       ? undefined
       : retryFeeEstimate
 
-  const selectedFeeZats = feeEstimate.feeZats ?? staticFeeFallbackZats(feeTier)
-  const standardFeeZats = feeEstimate.feeByTier.standard ?? staticFeeFallbackZats('standard')
+  const selectedFeeZats = previewFeeZats(feeTier, feeEstimate.feeZats)
+  const standardFeeZats = previewFeeZats('standard', feeEstimate.feeByTier.standard)
   const fallbackFeeScope = JSON.stringify([
     currentWalletId,
     currentAccountId,
@@ -687,13 +687,16 @@ export function useZcashTransfer({
     feeTier,
     sourceBalance.available
   ])
-  const fallbackFeeRef = useRef({ scope: fallbackFeeScope, zats: staticFeeFallbackZats(feeTier) })
-  if (fallbackFeeRef.current.scope !== fallbackFeeScope) {
-    fallbackFeeRef.current = { scope: fallbackFeeScope, zats: staticFeeFallbackZats(feeTier) }
+  const fallbackFeeRef = useRef({ scope: fallbackFeeScope, zats: 0 })
+  if (!maxSelected || isMaxFeeMode || fallbackFeeRef.current.scope !== fallbackFeeScope) {
+    fallbackFeeRef.current = { scope: fallbackFeeScope, zats: 0 }
   }
-  if (!maxSelected || isMaxFeeMode) fallbackFeeRef.current.zats = staticFeeFallbackZats(feeTier)
-  if (maxSelected && !isMaxFeeMode && feeEstimate.feeZats !== null) {
-    fallbackFeeRef.current.zats = Math.max(fallbackFeeRef.current.zats, feeEstimate.feeZats)
+  if (maxSelected && !isMaxFeeMode) {
+    fallbackFeeRef.current.zats = Math.max(
+      fallbackFeeRef.current.zats,
+      previewFeeZats(feeTier),
+      selectedFeeZats
+    )
   }
   const maximumFeeReserveZats =
     maxSelected && !isMaxFeeMode ? fallbackFeeRef.current.zats : selectedFeeZats
@@ -1457,7 +1460,6 @@ export function useZcashTransfer({
       confidential: isConfidentialMove || sendPrivately,
       feeControl: sendPrivately || isNu8 ? null : feeControl,
       fixedFee: usesNu8Transfer ? { amount: fixedFee, loading: feeEstimate.loading } : null,
-      allowFeeFallback: !feeRequired,
       appFee: privateRoute?.quote.appFeeBps
         ? {
             sourceAmountRaw: privateDebitRaw ?? privateRoute.amountRaw,

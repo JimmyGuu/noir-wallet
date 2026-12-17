@@ -50,6 +50,7 @@ import { DEFAULT_EXPIRY_DELTA_BLOCKS } from '../../config/fee'
 import { lightwalletd } from '../../infrastructure/chains/zcash/lightwalletd-client'
 import { withFetchBatchTimeout } from '@/lib/fetch'
 import { FeeQuoteRegistry } from '../zcash/fee-quotes'
+import { marginalFeeForTier } from '../zcash/fee-policy'
 import { supportsBonsaiDiscovery } from '../zcash/bonsai'
 import { estimateNativeTransferMaximum, quoteNativeTransferMaximum } from '../zcash/nu8-payment'
 import {
@@ -253,21 +254,15 @@ function feeQuoteContext(walletId: string, accountId: number) {
 function getFeeQuote(walletId: string, accountId: number) {
   const context = feeQuoteContext(walletId, accountId)
   return feeQuotes.get(context, () =>
-    withFetchBatchTimeout(undefined, signal =>
+    withFetchBatchTimeout(5_000, signal =>
       lightwalletd({ ...context, id: context.network }, { signal }).getStandardMarginalFee()
     )
   )
 }
 
-function approvedFee(walletId: string, accountId: number, rate?: number, id?: string) {
-  const feeQuote = feeQuotes.validate(feeQuoteContext(walletId, accountId), id, rate)
-  return {
-    feeQuote,
-    marginalFeeZats:
-      rate === feeQuote.standardMarginalFeeZats
-        ? feeQuote.standardMarginalFeeZats
-        : feeQuote.standardMarginalFeeZats * 4
-  }
+function approvedFee(walletId: string, accountId: number, marginalFeeZats = 0, id?: string) {
+  const feeQuote = feeQuotes.validate(feeQuoteContext(walletId, accountId), id, marginalFeeZats)
+  return { feeQuote, marginalFeeZats }
 }
 
 async function estimateFeeSelection(
@@ -278,7 +273,10 @@ async function estimateFeeSelection(
 ) {
   if (id !== undefined || rate !== undefined) return approvedFee(walletId, accountId, rate, id)
   const feeQuote = await getFeeQuote(walletId, accountId)
-  return { feeQuote, marginalFeeZats: feeQuote.standardMarginalFeeZats }
+  return {
+    feeQuote,
+    marginalFeeZats: marginalFeeForTier('standard', feeQuote.standardMarginalFeeZats)
+  }
 }
 const latestZeroIndexerOptions = new Map<string, ZeroIndexerOptions | null>()
 const walletOperationQueue = new WalletOperationQueue()

@@ -17,9 +17,16 @@ import {
   buildMyWalletRecipientGroups
 } from '../../../../src/popup/services/recipient-selector-model.ts'
 import { formatWalletNameAtIndex } from '../../../../src/lib/format.ts'
-import { mapZcashV1TransactionToActivityItem } from '../../../../src/infrastructure/activity/zcash-v1-activity-source.ts'
-import { getActivityFailureLabel } from '../../../../src/popup/services/multichain-activity-presentation.ts'
-import { isActivityModelForScope } from '../../../../src/popup/services/activity-list-model.ts'
+import { projectZcashV1Activity } from '../../../../src/infrastructure/activity/zcash-v1-activity-source.ts'
+import {
+  getActivityFailureLabel,
+  getActivityProgressSteps,
+  getActivityStatusPresentation
+} from '../../../../src/popup/services/multichain-activity-presentation.ts'
+import {
+  filterActivityItems,
+  isActivityModelForScope
+} from '../../../../src/popup/services/activity-list-model.ts'
 
 const expiredSend = {
   id: 'tx-1',
@@ -120,7 +127,7 @@ test('Speed Up confirmation requires the original account, network, and eligible
   )
 })
 
-test('Zcash Activity preserves a known mined-expiry reason without changing approval expiry copy', () => {
+test('Zcash Activity distinguishes terminal confirmation failures from pending and actual failures', () => {
   const transaction = {
     ...expiredSend,
     amount: '0.01',
@@ -129,21 +136,53 @@ test('Zcash Activity preserves a known mined-expiry reason without changing appr
     timestamp: 1_000
   }
   const scope = { keyDomainId: 'key-domain:zcash-v1', accountId: 'account:zcash-v1' }
-  const expired = mapZcashV1TransactionToActivityItem(transaction, scope)
-  assert.equal(expired.failureCode, 'expired')
-  assert.equal(expired.segments[0].failureCode, 'expired')
+  const txHash = 'ab'.repeat(32)
+  const { items } = projectZcashV1Activity(
+    [
+      transaction,
+      { ...transaction, id: 'timeout', txHash: 'cd'.repeat(32), failureReason: 'timeout' },
+      { ...transaction, id: `wasm_${txHash}`, txHash, failureReason: undefined },
+      { ...transaction, id: 'failed', txHash: 'tx-2', failureReason: undefined, expiryHeight: 100 },
+      { ...transaction, id: 'pending', txHash: 'tx-3', status: 'pending', expiryHeight: 100 }
+    ],
+    scope,
+    true
+  )
+  const [expired, timeout, history, failed, pending] = items
+  const [original] = projectZcashV1Activity([transaction], scope).items
+  assert.equal(original.failureCode, 'expired')
+  assert.equal(original.segments[0].failureCode, 'expired')
   assert.equal(
     getActivityFailureLabel(expired.failureCode, expired.segments[0].evidence, expired.source),
     'Expired before it was mined'
   )
   assert.equal(getActivityFailureLabel('expired'), 'Approval expired')
 
-  const timeout = mapZcashV1TransactionToActivityItem(
-    { ...transaction, failureReason: 'timeout' },
-    scope
+  assert.equal(
+    getActivityFailureLabel(timeout.failureCode, undefined, timeout.source, 'timeout'),
+    'Confirmation timed out'
   )
-  assert.equal(timeout.failureCode, 'unknown')
-  assert.equal(timeout.segments[0].failureCode, 'unknown')
+  for (const cancelled of [expired, timeout, history]) {
+    assert.equal(cancelled.status, 'failed')
+    assert.deepEqual(getActivityStatusPresentation(cancelled), {
+      label: 'Cancelled',
+      tone: 'neutral'
+    })
+    assert.equal(getActivityProgressSteps(cancelled, () => 'Zcash')[0].statusLabel, 'Cancelled')
+  }
+  const selectedChainIds = [expired.segments[0].target.chainId]
+  assert.deepEqual(filterActivityItems({ items, selectedChainIds, status: 'cancelled' }), [
+    expired,
+    timeout,
+    history
+  ])
+  assert.deepEqual(filterActivityItems({ items, selectedChainIds, status: 'failed' }), [failed])
+  assert.equal(getActivityStatusPresentation(failed).label, 'Failed')
+  assert.equal(getActivityStatusPresentation(pending).label, 'Submitted')
+  assert.equal(
+    getActivityStatusPresentation({ ...failed, source: 'wallet-v2', failureCode: 'expired' }).label,
+    'Failed'
+  )
 })
 
 test('snapshot recovery accepts a matching unbroadcast record and isolates corruption from RPC errors', () => {

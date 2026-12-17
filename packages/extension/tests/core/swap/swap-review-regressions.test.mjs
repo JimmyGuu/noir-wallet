@@ -50,7 +50,11 @@ import {
 } from '../../../src/core/services/rhea-swap/rhea-swap-error.ts'
 import { RheaSwapApi } from '../../../src/services/swap/rhea-swap-api.ts'
 import { classifyError } from '../../../src/lib/errors.ts'
-import { resolveReviewedPayment, selectDepositFee } from '../../../src/core/zcash/fee-policy.ts'
+import {
+  marginalFeeForTier,
+  resolveReviewedPayment,
+  selectDepositFee
+} from '../../../src/core/zcash/fee-policy.ts'
 import {
   buildPublicPrivateSendPreviewRequest,
   createPublicPrivateSendPreviewKey,
@@ -644,9 +648,9 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
     nu8,
     feeQuoteId: feeQuote.id,
     feeTier: 'standard',
-    marginalFeeZats: 5000
+    marginalFeeZats: marginalFeeForTier('standard', feeQuote.standardMarginalFeeZats)
   })
-  const checked = { ...refreshed, feeQuote, marginalFeeZats: '5000' }
+  const checked = { ...refreshed, feeQuote, marginalFeeZats: String(native.payment.marginalFeeZats) }
   assert.equal(resolveReviewedPayment(native, native, checked, 1000).feeQuoteId, feeQuote.id)
   assert.equal(resolveReviewedPayment(native, native, checked, 2000), null)
   const renewed = { ...checked, feeQuote: { ...feeQuote, id: 'quote-2', expiresAt: 3000 } }
@@ -657,7 +661,7 @@ it('requires a live Zcash fee quote or a reviewed NU8 deposit before swap confir
   })
   for (const change of [
     { feeZats: '20000' },
-    { marginalFeeZats: '6000' },
+    { marginalFeeZats: String(native.payment.marginalFeeZats + 1) },
     { nu8: { ...nu8, sourceAddress: 'other' } }
   ]) {
     assert.equal(resolveReviewedPayment(native, native, { ...renewed, ...change }, 2000), null)

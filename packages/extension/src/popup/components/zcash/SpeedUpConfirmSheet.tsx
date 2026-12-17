@@ -9,7 +9,7 @@ import {
 import { TransactionReviewParty } from '../transaction/TransactionReviewParty'
 import { useFeeEstimate } from '../../hooks/useFeeEstimate'
 import { useMaxTransferEstimate } from '../../hooks/useMaxTransferEstimate'
-import { marginalFeeForTier, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
+import { marginalFeeForTier, previewFeeZats } from '@/core/zcash/fee-policy'
 import type { FeeTier } from '@/config/fee'
 import { AmountDisplay } from '../common/AmountDisplay'
 import type { Transaction } from '@/types/wallet'
@@ -66,8 +66,8 @@ export function SpeedUpConfirmSheet({
   const available = getFundingBalance(balance, fundingSource).available
   const spendable = resolveZcashTransferAvailability({
     availableBalance: available,
-    selectedFeeZats: maxTransfer.feeByTier[tier] ?? staticFeeFallbackZats(tier),
-    standardFeeZats: maxTransfer.feeByTier.standard ?? staticFeeFallbackZats('standard'),
+    selectedFeeZats: previewFeeZats(tier, maxTransfer.feeByTier[tier]),
+    standardFeeZats: previewFeeZats('standard', maxTransfer.feeByTier.standard),
     maximumAmount: maxTransfer.maxAmount,
     feeAlreadyReservedZats: fundingSource === 'transparent' ? 0 : undefined
   }).amount
@@ -85,15 +85,19 @@ export function SpeedUpConfirmSheet({
   })
   const feeByTier = usesMaxTransfer ? maxTransfer.feeByTier : estimate.feeByTier
   const loadingByTier = usesMaxTransfer ? maxTransfer.loadingByTier : estimate.loadingByTier
-  const selectedFeeZats = feeByTier[tier] ?? staticFeeFallbackZats(tier)
-  const selectedFee = formatBaseUnitDecimalAmount(String(selectedFeeZats), ZEC_DECIMALS)
+  const selectedFeeZats = feeByTier[tier]
   const loading = maxTransfer.loading || (!usesMaxTransfer && estimate.loading)
   const unavailable = safeBig(spendable).lte(0)
+  const retryEstimate = maxTransfer.error
+    ? () => void maxTransfer.request()
+    : estimate.error
+      ? estimate.retry
+      : undefined
   const selectedQuote = usesMaxTransfer ? maxTransfer.feeQuote : estimate.feeQuote
   const feeReady =
     !!selectedQuote &&
     selectedQuote.expiresAt > Date.now() &&
-    feeByTier[tier] !== null &&
+    selectedFeeZats !== null &&
     !loading &&
     !maxTransfer.error &&
     (usesMaxTransfer || !estimate.error)
@@ -110,7 +114,7 @@ export function SpeedUpConfirmSheet({
       return
     onConfirm({
       amount: retryAmount,
-      fee: usesMaxTransfer && maxTransfer.fee ? maxTransfer.fee : selectedFee,
+      fee: formatBaseUnitDecimalAmount(String(selectedFeeZats), ZEC_DECIMALS),
       marginalFeeZats: marginalFeeForTier(tier, selectedQuote.standardMarginalFeeZats),
       feeQuoteId: selectedQuote.id,
       feeTier: tier,
@@ -137,9 +141,9 @@ export function SpeedUpConfirmSheet({
             backLabel="Cancel"
             onBack={() => onOpenChange(false)}
             backDisabled={isConfirming}
-            confirmLabel="Speed Up"
-            onConfirm={confirm}
-            disabled={!feeReady || unavailable || isConfirming}
+            confirmLabel={retryEstimate ? 'Retry' : 'Speed Up'}
+            onConfirm={retryEstimate ?? confirm}
+            disabled={isConfirming || (!retryEstimate && (!feeReady || unavailable))}
             loading={isConfirming}
             notice={
               <div className="grid">
@@ -176,7 +180,6 @@ export function SpeedUpConfirmSheet({
                   feeByTier={feeByTier}
                   loadingByTier={loadingByTier}
                   loading={loading}
-                  allowFallback={false}
                   hideLabel
                 />
               </TransactionActionRow>

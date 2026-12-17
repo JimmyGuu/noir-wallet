@@ -233,7 +233,7 @@ export function KeystoneSign() {
           throw new Error(getResponseErrorMessage(res) || 'Failed to build transaction')
         }
         if (typeof res.feeZats !== 'string' || !/^[1-9]\d*$/.test(res.feeZats)) {
-          throw new Error('Network fee estimate is unavailable. Review the transaction again.')
+          throw new Error('Could not prepare the transaction. Review it again.')
         }
         if (res.vendor === 'ledger') {
           setLedgerPayload(parseLedgerSigningPayload(res.ledgerPayload))
@@ -336,7 +336,7 @@ export function KeystoneSign() {
     let failureStage: 'record' | 'prepare' = 'record'
     try {
       if (!feeZec) {
-        throw new Error('Network fee estimate is unavailable. Review the transaction again.')
+        throw new Error('Could not prepare the transaction. Review it again.')
       }
       const addResponse = await chrome.runtime.sendMessage({
         type: 'ADD_TRANSACTION',

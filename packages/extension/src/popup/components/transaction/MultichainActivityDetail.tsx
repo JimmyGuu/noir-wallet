@@ -656,7 +656,8 @@ export function MultichainActivityDetail({
               {getActivityFailureLabel(
                 visibleItem.failureCode,
                 primaryOnchainSegment?.evidence,
-                visibleItem.source
+                visibleItem.source,
+                scopedZcashRecord?.failureReason
               )}
             </span>
           </DetailRow>

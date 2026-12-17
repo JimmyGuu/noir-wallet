@@ -66,11 +66,7 @@ import {
   resolveEvmFeatureRuntimePolicy,
   resolveSolanaFeatureRuntimePolicy
 } from '@/core/chains/feature-runtime-policy'
-import {
-  staticFeeFallbackZats,
-  selectDepositFee,
-  resolveReviewedPayment
-} from '@/core/zcash/fee-policy'
+import { previewFeeZats, selectDepositFee, resolveReviewedPayment } from '@/core/zcash/fee-policy'
 import { isFundingSource, isZcashPaymentAddress } from '@/core/zcash/address'
 import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
 import { isZecToken, type SwapToken } from '@/core/services/intents-api'
@@ -3002,8 +2998,8 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
   const displayedFeeByTier = feeEstimate.feeByTier
   const displayedFeeLoadingByTier = feeEstimate.loadingByTier
   const displayedFeeLoading = feeEstimate.loading
-  const standardFeeZats = feeEstimate.feeByTier.standard ?? staticFeeFallbackZats('standard')
-  const selectedFeeZats = feeEstimate.feeByTier[feeTier] ?? staticFeeFallbackZats(feeTier)
+  const standardFeeZats = previewFeeZats('standard', feeEstimate.feeByTier.standard)
+  const selectedFeeZats = previewFeeZats(feeTier, feeEstimate.feeByTier[feeTier])
   const estimatedFeeZec = formatBaseUnitDecimalAmount(String(selectedFeeZats), ZEC_DECIMALS)
   const feeIsApproximate =
     swap.isZecSource &&

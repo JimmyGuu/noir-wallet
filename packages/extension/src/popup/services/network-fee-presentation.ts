@@ -1,6 +1,6 @@
 import { FEE_TIERS, type FeeTier } from '@/config/fee'
 import { ZEC_DECIMALS } from '@/config/wallet'
-import { staticFeeFallbackZats } from '@/core/zcash/fee-policy'
+import { previewFeeZats } from '@/core/zcash/fee-policy'
 import { NETWORK_FEE_TIERS, type NetworkFeeTier } from '@/core/transactions/domain'
 import { bitcoinFeeTargetBlocks } from '@/infrastructure/chains/bitcoin/bitcoin-fee-tier'
 import {
@@ -80,26 +80,8 @@ export function networkFeeOptions(
   }))
 }
 
-export function zcashFeePresentation({
-  tier,
-  feeByTier,
-  loading,
-  allowFallback = true
-}: {
-  readonly tier: FeeTier
-  readonly feeByTier: Record<FeeTier, number | null>
-  readonly loading?: boolean
-  readonly allowFallback?: boolean
-}) {
-  const withFallback = (id: FeeTier) =>
-    feeByTier[id] ?? (allowFallback ? staticFeeFallbackZats(id) : null)
-  const selectedFee = withFallback(tier)
-  return {
-    amount:
-      selectedFee === null ? null : formatBaseUnitDecimalAmount(String(selectedFee), ZEC_DECIMALS),
-    fees: loading ? feeByTier : { standard: withFallback('standard'), fast: withFallback('fast') },
-    approximate: allowFallback && !loading && feeByTier.standard === null && feeByTier.fast === null
-  }
+export function zcashFeeAmount(tier: FeeTier, fee: number | null) {
+  return formatBaseUnitDecimalAmount(String(previewFeeZats(tier, fee)), ZEC_DECIMALS)
 }
 
 export function zcashFeeOptions({
@@ -117,13 +99,7 @@ export function zcashFeeOptions({
     const fee = fees[id]
     return {
       id,
-      preview:
-        fee === null
-          ? undefined
-          : {
-              amount: formatBaseUnitDecimalAmount(String(fee), ZEC_DECIMALS),
-              symbol: 'ZEC'
-            },
+      preview: { amount: zcashFeeAmount(id, fee), symbol: 'ZEC', approximate: fee === null },
       loading: loadingByTier?.[id] ?? (loading && id === selected)
     }
   })

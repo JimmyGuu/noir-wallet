@@ -43,8 +43,6 @@ export const WALLET_CONFIG = {
   DUST_THRESHOLD: 0.0001,
   /** Minimum confirmed transparent balance accepted by the WASM shielding proposal */
   SHIELDING_THRESHOLD: SHIELDING_THRESHOLD_ZATOSHIS / 10 ** ZEC_DECIMALS,
-  /** ZIP-317 standard fee (15,000 Zatoshis) */
-  NETWORK_FEE: 0.00015,
 
   SECURITY: {
     MIN_PASSWORD_LENGTH: PASSWORD_POLICY.MIN_LENGTH,
