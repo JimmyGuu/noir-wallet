@@ -57,7 +57,6 @@ import { useSwapPreferences } from '@/store/swap-store'
 import { selectDepositFee, staticFeeFallbackZats } from '@/core/zcash/fee-policy'
 import {
   hasTransparentIncludingUnifiedEncoding,
-  isBonsaiTexPreview,
   isFundingSource,
   normalizeZcashTransparentRecipient,
   TEX_TRANSPARENT_ONLY_MESSAGE
@@ -261,7 +260,7 @@ export function useZcashTransfer({
   const externalRecipient =
     recipientInput.recipient?.kind === 'address' ? recipientInput.recipient : zns.recipient
   const resolvingRecipientName = Boolean(znsInput && zns.loading)
-  const texRecipient = !isSelfMove && externalRecipient?.requiredFundingSource === 'transparent'
+  const texRecipient = !isSelfMove && externalRecipient?.scheme === 'zcash-tex'
   useLayoutEffect(() => {
     onStateChange?.({
       reviewing: showReview,
@@ -460,13 +459,12 @@ export function useZcashTransfer({
       : (selfMove?.toAddress ?? '')
     : externalAddress
   const paymentRecipient = extendedRecipient ? toAddress.trim() : effectiveToAddress
-  const previewBonsaiTex = texRecipient && isBonsai && !sendPrivately && isBonsaiTexPreview()
   const recipientFundingError =
     isNu8 && !canQuoteNu8
       ? 'This account cannot send to or from a Quantum-Safe address.'
       : !isSelfMove && !sendPrivately && fromAddress && fromAddress === paymentRecipient
         ? 'Choose a different recipient.'
-        : texRecipient && fundingSource !== 'transparent' && !previewBonsaiTex
+        : texRecipient && fundingSource === 'shielded'
           ? TEX_TRANSPARENT_ONLY_MESSAGE
           : undefined
   const recipientFormatError = isSelfMove || extendedRecipient ? null : recipientInput.formatError
@@ -485,11 +483,9 @@ export function useZcashTransfer({
   const memoUnsupported = Boolean(
     !isSelfMove && !isNu8 && !texRecipient && !sendPrivately && memo && !recipientSupportsMemo
   )
+  const legacyTex = texRecipient && fundingSource === 'transparent'
   const texFundingError =
-    texRecipient &&
-    fundingSource === 'transparent' &&
-    balanceKnown &&
-    !safeBig(sourceBalance.available).gt(0)
+    legacyTex && balanceKnown && !safeBig(sourceBalance.available).gt(0)
       ? formatInsufficientBalance('transparent ZEC')
       : undefined
   const {
@@ -760,9 +756,7 @@ export function useZcashTransfer({
           balance,
           feeReady ? feeAdjustedAvailable : shieldableBalance
         )
-      : texRecipient &&
-          !previewBonsaiTex &&
-          (effectiveAmountError === 'insufficient' || effectiveAmountError === 'fee')
+      : legacyTex && (effectiveAmountError === 'insufficient' || effectiveAmountError === 'fee')
         ? formatInsufficientBalance('transparent ZEC')
         : getFundingAmountErrorCopy(effectiveAmountError)) ??
     (estimateInsufficient ? feeErrorMessage : undefined)
@@ -1349,9 +1343,8 @@ export function useZcashTransfer({
       setRecipient,
       formatError: recipientFormatError,
       fundingError: recipientFundingError,
-      previewBonsaiTex,
-      transparentOnly: texRecipient,
-      memoAllowed: !isNu8,
+      texRecipient,
+      memoAllowed: !isNu8 && !texRecipient,
       zns,
       znsInput
     },

@@ -414,7 +414,7 @@ function ZcashSendForm({
     </label>
   )
   const canSelectDestination =
-    !recipient.transparentOnly &&
+    !recipient.texRecipient &&
     funding.source !== 'shielded' &&
     destinationNetworks.length > 1 &&
     onSelectDestinationNetwork
@@ -505,13 +505,7 @@ function ZcashSendForm({
                           : undefined,
                       retrying: recipient.zns.loading
                     }
-                  : recipient.previewBonsaiTex
-                    ? {
-                        message:
-                          'Experimental: the recipient may not credit this Quantum-Safe deposit.',
-                        tone: 'warning'
-                      }
-                    : null,
+                  : null,
               feedback: (
                 <>
                   {recipient.znsInput && recipient.zns.loading && (
@@ -549,7 +543,7 @@ function ZcashSendForm({
                   : null
             },
             memo:
-              recipient.memoAllowed && !recipient.transparentOnly && !transfer.privacy?.checked
+              recipient.memoAllowed && !transfer.privacy?.checked
                 ? {
                     id: 'zcash-send-memo',
                     ...memoField,

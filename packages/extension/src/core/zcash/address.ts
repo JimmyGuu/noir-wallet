@@ -4,10 +4,6 @@ import type { FundingSource, Network } from '../../types/wallet'
 
 export const TEX_TRANSPARENT_ONLY_MESSAGE = 'This TEX address only accepts transparent ZEC.'
 
-export function isBonsaiTexPreview(): boolean {
-  return typeof __BONSAI_TEX_PREVIEW__ !== 'undefined' && __BONSAI_TEX_PREVIEW__
-}
-
 const BASE58_RECEIVER = /^[a-km-zA-HJ-NP-Z1-9]{33}$/
 const UNIFIED_RECEIVER = /^[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/
 const TRANSPARENT_INCLUDING_UNIFIED_PREFIX = /^tu(?:test)?1/i
@@ -131,7 +127,6 @@ export type ZcashRecipientAddress = Readonly<{
   scheme: string
   outputAddress: string
   supportsMemo: boolean
-  requiredFundingSource?: 'transparent'
 }>
 
 export function parseZcashRecipient(value: unknown, network: Network): ZcashRecipientAddress
@@ -162,8 +157,7 @@ export function parseZcashRecipient(
       address: value,
       scheme: format.scheme,
       outputAddress: encodeZcashP2pkh(network, bytes),
-      supportsMemo: false,
-      requiredFundingSource: 'transparent'
+      supportsMemo: false
     }
   }
 
@@ -209,8 +203,8 @@ export function parseZcashAddress(
   value: unknown,
   network: Network
 ): Readonly<{ address: string; scheme: string }> {
-  const { address, scheme, requiredFundingSource } = parseZcashRecipient(value, network)
-  if (requiredFundingSource) throw new Error('Unsupported Zcash address for this operation.')
+  const { address, scheme } = parseZcashRecipient(value, network)
+  if (scheme === 'zcash-tex') throw new Error('Unsupported Zcash address for this operation.')
   return { address, scheme }
 }
 
@@ -236,16 +230,15 @@ export function resolveZcashTransferFundingSource(
   if (requested !== undefined && !isSupportedTransferFundingSource(requested)) {
     throw new Error('Invalid params: "fundingSource" must be "shielded" or "transparent"')
   }
-  const source = requested ?? recipient.requiredFundingSource ?? 'shielded'
-  if (recipient.requiredFundingSource && source !== recipient.requiredFundingSource) {
-    throw new Error(TEX_TRANSPARENT_ONLY_MESSAGE)
+  if (recipient.scheme === 'zcash-tex') {
+    if (requested === 'shielded') throw new Error(TEX_TRANSPARENT_ONLY_MESSAGE)
+    return 'transparent'
   }
-  return source
+  return requested ?? 'shielded'
 }
 
 export function bonsaiTransferOutputAddress(address: string, network: Network): string {
   if (getAddressFormat(address)?.scheme !== 'zcash-tex') return address
-  if (!isBonsaiTexPreview()) throw new Error(TEX_TRANSPARENT_ONLY_MESSAGE)
   return parseZcashRecipient(address, network).outputAddress
 }
 
