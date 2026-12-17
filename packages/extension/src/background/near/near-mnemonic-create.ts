@@ -4,8 +4,11 @@ import {
   applyNearMnemonicCreatePlan,
   createNearMnemonicCreateFinish,
   NEAR_SHORT_ACCOUNT_INDEX,
+  nearCreateDuplicateForOpenedChain,
   planNearMnemonicCreate,
+  planNearMnemonicCreateAfterChainOpen,
   readNearDerivedPublicAccount,
+  takeNearChainOpened,
   type NearMnemonicAccountKind,
   type NearMnemonicCreateEffect,
   type NearMnemonicCreateRouteName,
@@ -39,16 +42,19 @@ export async function prepareMnemonicNearAccount(input: {
   readonly stagedKind: NearMnemonicAccountKind | null
 }): Promise<{ readonly finish: () => NearMnemonicCreateRouteName }> {
   const account = readWalletAccount(input.walletId)
-  const plan = planNearMnemonicCreate({
-    source: account?.source ?? 'mnemonic',
-    mode: input.mode,
-    network: DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
-    nearSelected: input.selectedNetworkFamilies?.includes('near') ?? false,
-    kind: input.stagedKind ?? 'named',
-    wordCount: input.mnemonic.split(' ').length,
-    duplicate: input.duplicate,
-    accountIndex: account?.accountIndex ?? -1
-  })
+  const opened = await takeNearChainOpened()
+  const plan = planNearMnemonicCreateAfterChainOpen(
+    planNearMnemonicCreate({
+      source: account?.source ?? 'mnemonic',
+      mode: input.mode,
+      network: DEFAULT_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
+      nearSelected: input.selectedNetworkFamilies?.includes('near') ?? false,
+      kind: input.stagedKind ?? 'named',
+      wordCount: input.mnemonic.split(' ').length,
+      duplicate: nearCreateDuplicateForOpenedChain(input.duplicate, opened),
+      accountIndex: account?.accountIndex ?? -1
+    })
+  )
   if ((plan.keys.length > 0 || plan.pinImplicit) && !account) {
     throw new Error('Wallet setup produced no account')
   }

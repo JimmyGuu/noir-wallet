@@ -3,6 +3,7 @@ import { nearImplicitAccountIdFromPublicKey } from './identifiers'
 import { assertExactKeys, readPlainRecord } from './access-keys/model'
 
 export const NEAR_MNEMONIC_CREATE_KIND_SESSION_KEY = 'nearMnemonicCreateKind'
+export const NEAR_CHAIN_OPENED_SESSION_KEY = 'nearChainOpened.v1'
 export const NEAR_NAME_AVAILABILITY_DEBOUNCE_MS = 400
 export const NEAR_NAMED_ACCOUNT_PATH = '/onboarding/near-named-account'
 export const ONBOARDING_CONGRATULATIONS_PATH = '/onboarding/congratulations'
@@ -87,6 +88,28 @@ export function parseNearMnemonicCreateKind(value: unknown): NearMnemonicAccount
 
 export async function stageNearMnemonicCreateKind(kind: NearMnemonicAccountKind): Promise<void> {
   await chrome.storage.session.set({ [NEAR_MNEMONIC_CREATE_KIND_SESSION_KEY]: kind })
+}
+
+export async function stageNearChainOpened(): Promise<void> {
+  await chrome.storage.session.set({ [NEAR_CHAIN_OPENED_SESSION_KEY]: true })
+}
+
+export async function takeNearChainOpened(): Promise<boolean> {
+  const stored = await chrome.storage.session.get(NEAR_CHAIN_OPENED_SESSION_KEY)
+  const opened = stored[NEAR_CHAIN_OPENED_SESSION_KEY] === true
+  if (opened) await chrome.storage.session.remove(NEAR_CHAIN_OPENED_SESSION_KEY)
+  return opened
+}
+
+export function planNearMnemonicCreateAfterChainOpen(
+  plan: NearMnemonicCreatePlan
+): NearMnemonicCreatePlan {
+  if (!plan.startImplicit) return plan
+  return Object.freeze({ ...plan, startImplicit: false })
+}
+
+export function nearCreateDuplicateForOpenedChain(duplicate: boolean, opened: boolean): boolean {
+  return opened ? false : duplicate
 }
 
 export async function takeNearMnemonicCreateKind(): Promise<NearMnemonicAccountKind | null> {
@@ -227,32 +250,6 @@ export function createNearMnemonicCreateFinish(input: {
   }
 }
 
-export function shouldStartImplicitAfterNamedAbandon(
-  status: string,
-  network: string,
-  accountIndex: number = NEAR_SHORT_ACCOUNT_INDEX
-): boolean {
-  return (
-    status === 'abandoned' && network === 'mainnet' && accountIndex === NEAR_SHORT_ACCOUNT_INDEX
-  )
-}
-
-export function startImplicitAfterNamedAbandon(
-  status: string,
-  network: string,
-  start: () => Promise<unknown>,
-  accountIndex: number = NEAR_SHORT_ACCOUNT_INDEX
-): void {
-  if (!shouldStartImplicitAfterNamedAbandon(status, network, accountIndex)) return
-  let started: Promise<unknown>
-  try {
-    started = start()
-  } catch {
-    return
-  }
-  void started.catch(() => undefined)
-}
-
 export function recoverableNamedAccount(
   intents: readonly {
     readonly kind: string
@@ -276,23 +273,16 @@ export function nearNamedAvailabilityAccountId(prefix: string): string | null {
   return isNearNamedAccountId(accountId) ? accountId : null
 }
 
-export async function revertNamedMnemonicKeys(input: {
+export async function deleteNearMlDsaRecords(input: {
   readonly records: readonly {
     readonly scheme: NearMnemonicKeyScheme
     readonly publicKey: string
-    readonly nearAccountId: string
   }[]
-  readonly implicitAddress: string | null
   readonly deleteRecord: (publicKey: string) => Promise<void>
-  readonly setPrimary: (publicKey: string) => Promise<void>
-  readonly pinImplicit: (implicitAddress: string) => Promise<void>
 }): Promise<void> {
-  const mlDsa = input.records.filter(record => record.scheme === 'ml-dsa-65')
-  for (const record of mlDsa) await input.deleteRecord(record.publicKey)
-  const ed25519 = input.records.find(record => record.scheme === 'ed25519')
-  if (ed25519) await input.setPrimary(ed25519.publicKey)
-  const implicit = implicitHex(ed25519?.nearAccountId) ?? implicitHex(input.implicitAddress)
-  if (implicit) await input.pinImplicit(implicit)
+  for (const record of input.records) {
+    if (record.scheme === 'ml-dsa-65') await input.deleteRecord(record.publicKey)
+  }
 }
 
 export function readNearDerivedPublicAccount(
@@ -416,8 +406,4 @@ function canCreateNearAccount(input: NearMnemonicCreateInput): boolean {
     input.accountIndex === NEAR_SHORT_ACCOUNT_INDEX &&
     (input.wordCount === 12 || input.wordCount === 24)
   )
-}
-
-function implicitHex(value: string | null | undefined): string | null {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : null
 }

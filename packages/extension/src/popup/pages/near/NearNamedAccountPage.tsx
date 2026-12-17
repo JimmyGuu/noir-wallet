@@ -10,7 +10,8 @@ import {
   nearMnemonicCreateOpensAccountPage,
   nearNamedAccountFinishPath,
   nearNamedAvailabilityAccountId,
-  readNearNamedAccountScope
+  readNearNamedAccountScope,
+  stageNearChainOpened
 } from '@/core/chains/near/mnemonic-create'
 import { PageHeader } from '@/popup/components/common/PageHeader'
 import { NearAccountKindSelector } from '@/popup/components/near/NearAccountKindSelector'
@@ -30,6 +31,7 @@ import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
 import { NearImportAccountPage } from './NearImportAccountPage'
+import { nearOpenPageDecision, type NearOpenPageWrite } from './near-open-page-decision'
 import {
   namedAccountCreationView,
   nearAccountNamePrefix,
@@ -38,8 +40,12 @@ import {
   nearNamedAccountCreateMessage,
   nearNamedAccountStatusMessage,
   readRecoverableNamedAccount,
+  requestNearChainOpenAbort,
+  requestNearChainOpenPhrase,
+  requestNearImplicitAccountCreate,
   requestNearNamedAccount,
   requestNearNamedAccountNameAvailable,
+  requestNearNamedMlDsaDelete,
   type NearNamedAccountMessageScope
 } from './near-named-account-client'
 import {
@@ -86,12 +92,15 @@ async function loadCreatePageImplicitAddress(
 
 function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?: boolean }) {
   const { t } = useTranslation()
-  const { replace } = useNavigate()
+  const { replace, goBack } = useNavigate()
   const location = useLocation()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [kind, setKind] = useState<NearAccountKind>('named')
   const [implicitAddress, setImplicitAddress] = useState<string | null>(null)
-  const [walletCommitted, setWalletCommitted] = useState(false)
+  const [chainCreated, setChainCreated] = useState(false)
+  const [localWrite, setLocalWrite] = useState<NearOpenPageWrite>('idle')
+  const [commitCreated, setCommitCreated] = useState(false)
+  const phraseInMemory = useOnboardingStore(state => state.seedPhrase.length > 0)
   const scope = useRef<NearNamedAccountMessageScope | null>(null)
   const left = useRef(false)
   const fromAddAccount = useRef(false)
@@ -269,33 +278,105 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
       })
   }
 
+  const pageSurface = deferred ? 'new-wallet' : 'recovery'
+
+  const canLeave = (input: {
+    readonly chainCreated: boolean
+    readonly write: NearOpenPageWrite
+    readonly kind: NearAccountKind
+    readonly commitCreated: boolean
+  }) =>
+    nearOpenPageDecision({
+      surface: pageSurface,
+      pending: false,
+      phraseInMemory,
+      ...input
+    }).mayLeave
+
+  const rememberWalletScope = (): NearNamedAccountMessageScope | null => {
+    const wallet = useWalletStore.getState()
+    const walletId = wallet.currentWalletId
+    const record = walletId ? wallet.getWallet(walletId) : undefined
+    const account = record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
+    if (!walletId || !account) return null
+    const nextScope = { walletId, accountId: account.id }
+    scope.current = nextScope
+    return nextScope
+  }
+
+  const writeDeferredWallet = async (): Promise<boolean> => {
+    const before = useWalletStore.getState().currentWalletId
+    let persisted = false
+    setLocalWrite('writing')
+    try {
+      const store = useOnboardingStore.getState()
+      await stageNearChainOpened()
+      let path =
+        store.flowMode === 'addWallet' ? await store.addWallet() : await store.createWallet()
+      if (left.current) return false
+      const after = useWalletStore.getState().currentWalletId
+      const wrote = path !== null || (after !== null && after !== before)
+      if (!wrote) {
+        setLocalWrite('idle')
+        dispatch({ type: 'failure', error: 'unavailable' })
+        return false
+      }
+      persisted = true
+      if (path === null) {
+        await stageNearChainOpened()
+        const retry = useOnboardingStore.getState()
+        path = retry.flowMode === 'addWallet' ? await retry.addWallet() : await retry.createWallet()
+      }
+      if (left.current) return false
+      setLocalWrite('written')
+      if (rememberWalletScope() !== null) return true
+      dispatch({ type: 'failure', error: 'unavailable' })
+      return false
+    } catch (error) {
+      setLocalWrite(persisted ? 'written' : 'idle')
+      throw error
+    }
+  }
+
   const provisionDeferredNamedAccount = async (nearAccountId: string) => {
     try {
       const store = useOnboardingStore.getState()
       store.setNearAccountKind('named')
-      const path =
-        store.flowMode === 'addWallet' ? await store.addWallet() : await store.createWallet()
+      const phrase = store.seedPhrase.join(' ')
+      const opened = await requestNearChainOpenPhrase({
+        mnemonic: phrase,
+        kind: 'named',
+        accountId: nearAccountId
+      })
       if (left.current) return
-      if (!path) {
+      if (opened.status !== 'created') {
+        const view = namedAccountCreationView(opened)
+        dispatch({
+          type: 'failure',
+          error: view.type === 'failure' ? view.error : 'unavailable'
+        })
+        return
+      }
+      setChainCreated(true)
+      const saved = await writeDeferredWallet()
+      if (!saved || left.current) return
+      const nextScope = scope.current
+      if (!nextScope) {
         dispatch({ type: 'failure', error: 'unavailable' })
         return
       }
-      setWalletCommitted(true)
-      const wallet = useWalletStore.getState()
-      const walletId = wallet.currentWalletId
-      const record = walletId ? wallet.getWallet(walletId) : undefined
-      const account =
-        record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
-      if (!walletId || !account) {
-        dispatch({ type: 'failure', error: 'unavailable' })
-        return
-      }
-      const nextScope = { walletId, accountId: account.id }
-      scope.current = nextScope
       const result = await requestNearNamedAccount(
         nearNamedAccountCreateMessage({ ...nextScope, nearAccountId })
       )
       if (left.current) return
+      if (result.status === 'created') setCommitCreated(true)
+      if (
+        result.status === 'created' &&
+        canLeave({ chainCreated: true, write: 'written', kind: 'named', commitCreated: true })
+      ) {
+        finish()
+        return
+      }
       await settleNamedCreation(result, nextScope)
     } catch {
       if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
@@ -337,41 +418,118 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
 
   const confirmDeferredImplicit = () => {
     if (left.current || form.phase !== 'idle') return
+    const address = implicitAddress
+    if (!address) {
+      dispatch({ type: 'failure', error: 'unavailable' })
+      return
+    }
     dispatch({ type: 'creating' })
     const store = useOnboardingStore.getState()
     store.setNearAccountKind('implicit')
-    const write = store.flowMode === 'addWallet' ? store.addWallet() : store.createWallet()
-    void write
-      .then(path => {
+    void (async () => {
+      try {
+        const opened = await requestNearChainOpenPhrase({
+          mnemonic: store.seedPhrase.join(' '),
+          kind: 'implicit',
+          accountId: address
+        })
         if (left.current) return
-        if (!path) {
+        if (opened.status !== 'created') {
+          const view = namedAccountCreationView(opened)
+          dispatch({
+            type: 'failure',
+            error: view.type === 'failure' ? view.error : 'unavailable'
+          })
+          return
+        }
+        setChainCreated(true)
+        const saved = await writeDeferredWallet()
+        if (!saved || left.current) return
+        if (
+          canLeave({
+            chainCreated: true,
+            write: 'written',
+            kind: 'implicit',
+            commitCreated: false
+          })
+        ) {
+          finish()
+        }
+      } catch {
+        if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+      }
+    })()
+  }
+
+  const switchExistingToImplicit = () => {
+    const current = scope.current
+    if (!current || left.current || form.phase !== 'idle') return
+    dispatch({ type: 'creating' })
+    void (async () => {
+      try {
+        const cancelled = await requestNearNamedAccount(nearNamedAccountAbandonMessage(current))
+        if (left.current) return
+        if (cancelled.status !== 'abandoned') {
           dispatch({ type: 'failure', error: 'unavailable' })
           return
         }
-        setWalletCommitted(true)
-        replace(path)
-      })
-      .catch(() => {
-        if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
-      })
-  }
-
-  const abandon = () => {
-    const current = scope.current
-    if (!current || left.current) return
-    dispatch({ type: 'creating' })
-    void requestNearNamedAccount(nearNamedAccountAbandonMessage(current))
-      .then(result => {
+        const created = await requestNearImplicitAccountCreate(current)
         if (left.current) return
-        if (result.status === 'abandoned' || result.status === 'unsupported') {
-          finish()
+        if (created.status !== 'created') {
+          const view = namedAccountCreationView(created)
+          dispatch({
+            type: 'failure',
+            error: view.type === 'failure' ? view.error : 'unavailable'
+          })
           return
         }
-        dispatch({ type: 'failure', error: 'unavailable' })
-      })
-      .catch(() => {
+        const dropped = await requestNearNamedMlDsaDelete(current)
+        if (left.current) return
+        if (dropped.status === 'unavailable') {
+          dispatch({ type: 'failure', error: 'unavailable' })
+          return
+        }
+        setChainCreated(true)
+        setCommitCreated(true)
+        if (
+          canLeave({
+            chainCreated: true,
+            // The page stays a new-wallet surface after the vault write. Leaving
+            // still requires that write, which is what made this scope exist.
+            write: pageSurface === 'new-wallet' ? 'written' : localWrite,
+            kind: 'implicit',
+            commitCreated: true
+          })
+        ) {
+          finish()
+        }
+      } catch {
         if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
-      })
+      }
+    })()
+  }
+
+  const useImplicitAccount = () => {
+    if (deferred && !scope.current) confirmDeferredImplicit()
+    else switchExistingToImplicit()
+  }
+
+  const entry = nearOpenPageDecision({
+    surface: pageSurface,
+    pending: form.phase === 'confirming',
+    phraseInMemory,
+    chainCreated,
+    write: localWrite,
+    kind,
+    commitCreated
+  })
+
+  const leavePage = () => {
+    if (entry.backDisabled || left.current) return
+    left.current = true
+    void requestNearChainOpenAbort().finally(() => {
+      goBack()
+    })
   }
 
   const busy = form.phase !== 'idle'
@@ -391,8 +549,9 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
     <div className="page-container">
       <PageHeader
         title={t('onboarding.nearAccountKindLabel')}
-        showBack={deferred && !walletCommitted}
-        backDisabled={busy}
+        showBack={entry.showBack}
+        backDisabled={entry.backDisabled}
+        onBack={leavePage}
       />
       {ready && kind === 'named' && (
         <NearNamedAccountForm
@@ -407,10 +566,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
           onSuggestName={suggestName}
           onSubmit={submit}
           onRetry={submit}
-          onAbandon={() => {
-            if (deferred && !scope.current) confirmDeferredImplicit()
-            else abandon()
-          }}
+          onAbandon={useImplicitAccount}
         />
       )}
       {ready && kind === 'implicit' && (
@@ -429,7 +585,7 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
               className="h-[45px] w-full"
               disabled={busy}
               isLoading={busy}
-              onClick={deferred ? confirmDeferredImplicit : abandon}
+              onClick={useImplicitAccount}
             >
               {t('onboarding.continue')}
             </Button>
@@ -443,6 +599,17 @@ function NearWalletCreateAccountPage({ deferred = false }: { readonly deferred?:
 export function NearNamedAccountPage() {
   const { t } = useTranslation()
   const location = useLocation()
+  const { goBack } = useNavigate()
+  const phraseInMemory = useOnboardingStore(state => state.seedPhrase.length > 0)
+  const pendingEntry = nearOpenPageDecision({
+    surface: 'new-wallet',
+    pending: true,
+    phraseInMemory,
+    chainCreated: false,
+    write: 'idle',
+    kind: 'named',
+    commitCreated: false
+  })
   const choice = useMemo(() => parseNearChoiceQuery(location.search), [location.search])
   const [mode, setMode] = useState<
     'pending' | 'create' | 'import' | 'deferred-import' | 'deferred-create'
@@ -505,7 +672,16 @@ export function NearNamedAccountPage() {
   if (mode === 'create') return <NearWalletCreateAccountPage />
   return (
     <div className="page-container">
-      <PageHeader title={t('onboarding.nearAccountKindLabel')} />
+      <PageHeader
+        title={t('onboarding.nearAccountKindLabel')}
+        showBack={pendingEntry.showBack}
+        backDisabled={pendingEntry.backDisabled}
+        onBack={() => {
+          void requestNearChainOpenAbort().finally(() => {
+            goBack()
+          })
+        }}
+      />
     </div>
   )
 }

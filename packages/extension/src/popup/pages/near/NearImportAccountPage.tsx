@@ -4,7 +4,8 @@ import {
   NEAR_NAME_AVAILABILITY_DEBOUNCE_MS,
   ONBOARDING_CONGRATULATIONS_PATH,
   nearNamedAccountFinishPath,
-  nearNamedAvailabilityAccountId
+  nearNamedAvailabilityAccountId,
+  stageNearChainOpened
 } from '@/core/chains/near/mnemonic-create'
 import {
   clearNearAddAccountChoice,
@@ -55,11 +56,14 @@ import {
   nearNamedAccountCheckMessage,
   nearNamedAccountCreateMessage,
   nearNamedAccountStatusMessage,
-  requestNearImplicitAccountCreate,
+  requestNearChainOpenAbort,
+  requestNearChainOpenAccount,
+  requestNearChainOpenPhrase,
   requestNearNamedAccount,
   requestNearNamedAccountNameAvailable,
   type NearNamedAccountMessageScope
 } from './near-named-account-client'
+import { nearOpenPageDecision, type NearOpenPageWrite } from './near-open-page-decision'
 import {
   INITIAL_NEAR_NAMED_ACCOUNT_FORM,
   nearNamedAccountCreationFailureSticks,
@@ -87,14 +91,33 @@ export function NearImportAccountPage({
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [walletCommitted, setWalletCommitted] = useState(false)
+  const [localWrite, setLocalWrite] = useState<NearOpenPageWrite>('idle')
+  const [chainCreated, setChainCreated] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const scope = useRef<NearNamedAccountMessageScope | null>(null)
-  const walletCommittedRef = useRef(false)
+  const localWriteRef = useRef<NearOpenPageWrite>('idle')
+  const phraseInMemory = useOnboardingStore(state => state.importedSeedPhrase.trim().length > 0)
   const successPath = useRef<string | null>(null)
   const wordCount = useRef<12 | 24 | null>(null)
   const left = useRef(false)
   const seededName = useRef(false)
+
+  const markWrite = (write: NearOpenPageWrite) => {
+    localWriteRef.current = write
+    setLocalWrite(write)
+  }
+
+  const pageSurface =
+    choice && choice !== 'invalid' ? 'choice' : deferred ? 'new-wallet' : 'recovery'
+  const entry = nearOpenPageDecision({
+    surface: pageSurface,
+    pending: !ready,
+    phraseInMemory,
+    chainCreated,
+    write: localWrite,
+    kind: selection?.type === 'implicit' ? 'implicit' : 'named',
+    commitCreated: false
+  })
 
   const adoptExistingAccount = async (owner: NearImportExistingAccount) => {
     await zcashWalletRuntimeClient.switchAccount(owner.walletId, owner.accountId)
@@ -132,19 +155,39 @@ export function NearImportAccountPage({
     ) => {
       if (cancelled || left.current) return
       if (deferred) {
+        const missingMainnet = discovered.network === 'mainnet' && !discovered.implicitExists
+        if (missingMainnet) {
+          const opened = await requestNearChainOpenPhrase({
+            mnemonic: useOnboardingStore.getState().importedSeedPhrase,
+            kind: 'implicit',
+            accountId: discovered.implicitAddress
+          })
+          if (cancelled || left.current) return
+          if (opened.status !== 'created') {
+            setData(discovered)
+            setFailed(true)
+            setReady(true)
+            return
+          }
+          setChainCreated(true)
+          await stageNearChainOpened()
+        }
         const store = useOnboardingStore.getState()
         store.setNearImportIntent({ type: 'implicit', mlDsaFullAccess })
+        markWrite('writing')
         const path =
           store.flowMode === 'addWallet'
             ? await store.addImportedWallet()
             : await store.importWallet()
         if (cancelled || left.current) return
         if (!path) {
+          markWrite('idle')
           setData(discovered)
           setFailed(true)
           setReady(true)
           return
         }
+        markWrite('written')
         left.current = true
         replace(path)
         return
@@ -156,6 +199,31 @@ export function NearImportAccountPage({
         setFailed(true)
         setReady(true)
         return
+      }
+      if (discovered.network === 'mainnet' && !discovered.implicitExists) {
+        const record = useWalletStore.getState().getWallet(current.walletId)
+        const account = record?.accounts.find(item => item.id === current.accountId)
+        const index = account?.derivationIndex
+        if (typeof index !== 'number') {
+          setData(discovered)
+          setFailed(true)
+          setReady(true)
+          return
+        }
+        const opened = await requestNearChainOpenAccount({
+          walletId: current.walletId,
+          derivationIndex: index,
+          kind: 'implicit',
+          nearAccountId: discovered.implicitAddress,
+          wordCount: count
+        })
+        if (cancelled || left.current) return
+        if (opened.status !== 'created') {
+          setData(discovered)
+          setFailed(true)
+          setReady(true)
+          return
+        }
       }
       const result = await requestNearImportAccountCommit({
         walletId: current.walletId,
@@ -301,6 +369,7 @@ export function NearImportAccountPage({
       await applyDiscovery(discovered)
     })().catch(() => {
       if (!cancelled && !left.current) {
+        if (localWriteRef.current === 'writing') markWrite('idle')
         setData(null)
         setFailed(true)
         setReady(true)
@@ -424,31 +493,83 @@ export function NearImportAccountPage({
       })
   }
 
-  const provisionDeferredNamedImport = async (nearAccountId: string) => {
+  const rememberImportedScope = (): NearNamedAccountMessageScope | null => {
+    const wallet = useWalletStore.getState()
+    const walletId = wallet.currentWalletId
+    const record = walletId ? wallet.getWallet(walletId) : undefined
+    const account = record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
+    if (!walletId || !account) return null
+    const current = { walletId, accountId: account.id }
+    scope.current = current
+    return current
+  }
+
+  const writeImportedWallet = async (
+    stageChain: boolean
+  ): Promise<{ readonly path: string | null; readonly written: boolean }> => {
+    const before = useWalletStore.getState().currentWalletId
+    let persisted = false
+    markWrite('writing')
     try {
       const store = useOnboardingStore.getState()
-      store.setNearImportIntent({ type: 'create-named' })
-      const path =
+      if (stageChain) await stageNearChainOpened()
+      let path =
         store.flowMode === 'addWallet'
           ? await store.addImportedWallet()
           : await store.importWallet()
+      if (left.current) return { path: null, written: false }
+      const after = useWalletStore.getState().currentWalletId
+      const wrote = path !== null || (after !== null && after !== before)
+      if (!wrote) {
+        markWrite('idle')
+        dispatch({ type: 'failure', error: 'unavailable' })
+        return { path: null, written: false }
+      }
+      persisted = true
+      if (path === null) {
+        if (stageChain) await stageNearChainOpened()
+        const retry = useOnboardingStore.getState()
+        path =
+          retry.flowMode === 'addWallet'
+            ? await retry.addImportedWallet()
+            : await retry.importWallet()
+      }
+      if (left.current) return { path: null, written: true }
+      markWrite('written')
+      return { path, written: true }
+    } catch (error) {
+      markWrite(persisted ? 'written' : 'idle')
+      throw error
+    }
+  }
+
+  const provisionDeferredNamedImport = async (nearAccountId: string) => {
+    try {
+      const store = useOnboardingStore.getState()
+      const opened = await requestNearChainOpenPhrase({
+        mnemonic: store.importedSeedPhrase,
+        kind: 'named',
+        accountId: nearAccountId
+      })
       if (left.current) return
-      if (!path) {
+      if (opened.status !== 'created') {
+        const view = namedAccountCreationView(opened)
+        dispatch({
+          type: 'failure',
+          error: view.type === 'failure' ? view.error : 'unavailable'
+        })
+        return
+      }
+      setChainCreated(true)
+      store.setNearImportIntent({ type: 'create-named' })
+      const saved = await writeImportedWallet(true)
+      if (!saved.written) return
+      if (left.current) return
+      const current = rememberImportedScope()
+      if (!current) {
         dispatch({ type: 'failure', error: 'unavailable' })
         return
       }
-      setWalletCommitted(true)
-      const wallet = useWalletStore.getState()
-      const walletId = wallet.currentWalletId
-      const record = walletId ? wallet.getWallet(walletId) : undefined
-      const account =
-        record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
-      if (!walletId || !account) {
-        dispatch({ type: 'failure', error: 'unavailable' })
-        return
-      }
-      const current = { walletId, accountId: account.id }
-      scope.current = current
       sendNamedImportCreate(current, nearAccountId)
     } catch {
       if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
@@ -500,6 +621,68 @@ export function NearImportAccountPage({
     }
   }
 
+  const runChoiceCommit = async (
+    message: NonNullable<ReturnType<typeof choiceCommit>>,
+    page: NearImportAccountPageData,
+    chosen: NearImportPageSelection
+  ) => {
+    if (!choice || choice === 'invalid') return
+    setSubmitting(true)
+    dispatch({ type: 'idle' })
+    try {
+      const opensOnChain =
+        page.network === 'mainnet' &&
+        (chosen.type === 'create-named' || (chosen.type === 'implicit' && !page.implicitExists))
+      if (opensOnChain) {
+        const index =
+          choice.kind === 'add-account'
+            ? choice.derivationIndex
+            : useWalletStore
+                .getState()
+                .getWallet(choice.walletId)
+                ?.accounts.find(account => account.id === choice.accountId)?.derivationIndex
+        if (typeof index !== 'number' || wordCount.current === null) {
+          dispatch({ type: 'failure', error: 'unavailable' })
+          return
+        }
+        const opened = await requestNearChainOpenAccount({
+          walletId: choice.walletId,
+          derivationIndex: index,
+          kind: chosen.type === 'implicit' ? 'implicit' : 'named',
+          nearAccountId: message.nearAccountId,
+          wordCount: wordCount.current
+        })
+        if (left.current) return
+        if (opened.status !== 'created') {
+          const view = namedAccountCreationView(opened)
+          dispatch({
+            type: 'failure',
+            error: view.type === 'failure' ? view.error : 'unavailable'
+          })
+          return
+        }
+        setChainCreated(true)
+      } else {
+        setChainCreated(true)
+      }
+      markWrite('writing')
+      const result = await requestNearAccountChoiceCommit(message)
+      if (left.current) return
+      if (result.status === 'committed') {
+        markWrite('written')
+        await finishChoice(result.accountId)
+        return
+      }
+      markWrite('idle')
+      dispatch({ type: 'failure', error: 'unavailable' })
+    } catch {
+      markWrite(localWriteRef.current === 'written' ? 'written' : 'idle')
+      if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
+    } finally {
+      if (!left.current) setSubmitting(false)
+    }
+  }
+
   const confirmChoice = () => {
     const page = data
     const chosen = selection
@@ -516,29 +699,14 @@ export function NearImportAccountPage({
     if (chosen.type === 'implicit' && page.implicitMlDsaFullAccess === null) return
     const message = choiceCommit(chosen, page)
     if (!message) return
-    setSubmitting(true)
-    dispatch({ type: 'idle' })
-    void requestNearAccountChoiceCommit(message)
-      .then(async result => {
-        if (left.current) return
-        if (result.status === 'committed') {
-          await finishChoice(result.accountId)
-          return
-        }
-        dispatch({ type: 'failure', error: 'unavailable' })
-      })
-      .catch(() => {
-        if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
-      })
-      .finally(() => {
-        if (!left.current) setSubmitting(false)
-      })
+    void runChoiceCommit(message, page, chosen)
   }
 
   const leaveChoice = () => {
-    if (left.current || busy) return
+    if (left.current || entry.backDisabled) return
     left.current = true
     void (async () => {
+      await requestNearChainOpenAbort().catch(() => undefined)
       if (choice && choice !== 'invalid' && choice.kind === 'add-account') {
         const stored = await readNearAddAccountChoice()
         if (!stored?.createdAccountId) await clearNearAddAccountChoice()
@@ -556,22 +724,7 @@ export function NearImportAccountPage({
       const message = choiceCommit({ type: 'create-named' }, page)
       if (!message) return
       dispatch({ type: 'creating' })
-      setSubmitting(true)
-      void requestNearAccountChoiceCommit(message)
-        .then(async result => {
-          if (left.current) return
-          if (result.status === 'committed') {
-            await finishChoice(result.accountId)
-            return
-          }
-          dispatch({ type: 'failure', error: 'unavailable' })
-        })
-        .catch(() => {
-          if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
-        })
-        .finally(() => {
-          if (!left.current) setSubmitting(false)
-        })
+      void runChoiceCommit(message, page, { type: 'create-named' })
       return
     }
     if (!scope.current) {
@@ -584,48 +737,12 @@ export function NearImportAccountPage({
     sendNamedImportCreate(scope.current, nearAccountId)
   }
 
-  const readImportedImplicitScope = (): NearNamedAccountMessageScope | null => {
-    const wallet = useWalletStore.getState()
-    const walletId = wallet.currentWalletId
-    const record = walletId ? wallet.getWallet(walletId) : undefined
-    const account = record?.accounts.find(item => item.derivationIndex === 0) ?? record?.accounts[0]
-    if (!walletId || !account) return null
-    return { walletId, accountId: account.id }
-  }
-
-  const settleImplicitCreation = async (current: NearNamedAccountMessageScope) => {
-    const result = await requestNearImplicitAccountCreate(current)
-    if (left.current) return false
-    if (result.status === 'created') return true
-    const view = namedAccountCreationView(result)
-    dispatch({ type: 'failure', error: view.type === 'failure' ? view.error : 'unavailable' })
-    return false
-  }
-
-  const retryDeferredImplicitCreation = async () => {
-    const current = scope.current ?? readImportedImplicitScope()
-    const path = successPath.current
-    if (!current || !path) {
-      dispatch({ type: 'failure', error: 'unavailable' })
-      return
-    }
-    scope.current = current
-    setSubmitting(true)
-    dispatch({ type: 'idle' })
-    try {
-      const created = await settleImplicitCreation(current)
-      if (created && !left.current) replace(path)
-    } catch {
-      if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
-    } finally {
-      if (!left.current) setSubmitting(false)
-    }
-  }
-
   const confirmDeferredImport = async () => {
     if (busy) return
-    if (walletCommittedRef.current) {
-      await retryDeferredImplicitCreation()
+    if (localWriteRef.current === 'written') {
+      const path = successPath.current
+      if (path) replace(path)
+      else await finish()
       return
     }
     const page = data
@@ -691,35 +808,37 @@ export function NearImportAccountPage({
           mlDsaFullAccess: fresh.implicitMlDsaFullAccess === true
         })
       }
-      const path =
-        store.flowMode === 'addWallet'
-          ? await store.addImportedWallet()
-          : await store.importWallet()
-      if (left.current) return
-      if (!path) {
-        dispatch({ type: 'failure', error: 'unavailable' })
-        return
-      }
-      setWalletCommitted(true)
       const requestsCreation =
         chosen.type === 'implicit' &&
+        !fresh.implicitExists &&
         nearImportRequestsImplicitCreation({
-          action: fresh.implicitExists ? 'adopt' : action,
+          action,
           network: fresh.network
         })
       if (requestsCreation) {
-        walletCommittedRef.current = true
-        successPath.current = path
-        const current = readImportedImplicitScope()
-        if (!current) {
-          dispatch({ type: 'failure', error: 'unavailable' })
+        const opened = await requestNearChainOpenPhrase({
+          mnemonic: phrase,
+          kind: 'implicit',
+          accountId: fresh.implicitAddress
+        })
+        if (left.current) return
+        if (opened.status !== 'created') {
+          const view = namedAccountCreationView(opened)
+          dispatch({
+            type: 'failure',
+            error: view.type === 'failure' ? view.error : 'unavailable'
+          })
           return
         }
-        scope.current = current
-        const created = await settleImplicitCreation(current)
-        if (!created || left.current) return
+        setChainCreated(true)
+      } else {
+        setChainCreated(true)
       }
-      replace(path)
+      const saved = await writeImportedWallet(requestsCreation)
+      if (left.current || !saved.written) return
+      if (saved.path) successPath.current = saved.path
+      if (saved.path) replace(saved.path)
+      else await finish()
     } catch {
       if (!left.current) dispatch({ type: 'failure', error: 'unavailable' })
     } finally {
@@ -756,9 +875,35 @@ export function NearImportAccountPage({
     if (chosen.type === 'implicit' && page.implicitMlDsaFullAccess === null) return
     setSubmitting(true)
     dispatch({ type: 'idle' })
-    // Testnet does not post a create. Mainnet waits until the missing implicit
-    // account exists, then leaves this page.
     const task = (async (): Promise<'committed' | 'unavailable' | 'failed'> => {
+      const requestsCreation =
+        chosen.type === 'implicit' &&
+        nearImportRequestsImplicitCreation({ action, network: page.network })
+      if (requestsCreation) {
+        const index = useWalletStore
+          .getState()
+          .getWallet(current.walletId)
+          ?.accounts.find(account => account.id === current.accountId)?.derivationIndex
+        if (typeof index !== 'number') return 'unavailable'
+        const opened = await requestNearChainOpenAccount({
+          walletId: current.walletId,
+          derivationIndex: index,
+          kind: 'implicit',
+          nearAccountId: page.implicitAddress,
+          wordCount: count
+        })
+        if (left.current) return 'failed'
+        if (opened.status !== 'created') {
+          const view = namedAccountCreationView(opened)
+          dispatch({
+            type: 'failure',
+            error: view.type === 'failure' ? view.error : 'unavailable'
+          })
+          return 'failed'
+        }
+        setChainCreated(true)
+      }
+      markWrite('writing')
       const committed = await requestNearImportAccountCommit({
         walletId: current.walletId,
         accountId: current.accountId,
@@ -774,12 +919,12 @@ export function NearImportAccountPage({
               : page.boundImplicitAccounts.find(account => account.accountId === chosen.accountId)
                   ?.mlDsaFullAccess === true
       })
-      if (committed !== 'committed') return 'unavailable'
-      if (!nearImportRequestsImplicitCreation({ action, network: page.network })) {
-        return 'committed'
+      if (committed !== 'committed') {
+        markWrite('idle')
+        return 'unavailable'
       }
-      const created = await settleImplicitCreation(current)
-      return created ? 'committed' : 'failed'
+      markWrite('written')
+      return 'committed'
     })()
     void task
       .then(async result => {
@@ -917,9 +1062,17 @@ export function NearImportAccountPage({
     <div className="page-container">
       <PageHeader
         title={t('onboarding.nearAccountKindLabel')}
-        showBack={(deferred || Boolean(choice)) && !walletCommitted}
-        onBack={choice ? leaveChoice : undefined}
-        backDisabled={busy}
+        showBack={entry.showBack}
+        onBack={() => {
+          if (choice && choice !== 'invalid') leaveChoice()
+          else if (!entry.backDisabled && !left.current) {
+            left.current = true
+            void requestNearChainOpenAbort().finally(() => {
+              goBack()
+            })
+          }
+        }}
+        backDisabled={entry.backDisabled}
       />
       {!ready && <NearImportAccountSkeleton />}
       {ready && failed && (

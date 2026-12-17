@@ -28,7 +28,7 @@ import {
   orderNearAccessKeyPublicKeys,
   rememberNearAccessKeyOrdinals
 } from '@/core/chains/near/access-keys/labels'
-import { revertNamedMnemonicKeys } from '@/core/chains/near/mnemonic-create'
+import { pollNearAccountCreation, readNearCreationObservation } from './near-account-creation-poll'
 
 export const NEAR_ACCOUNT_CREATION_INTENT_STORAGE_KEY = 'nearAccountCreationIntents.v1'
 export const NEAR_ACCOUNT_CREATION_POLL_INTERVAL_MS = 3_000
@@ -423,50 +423,38 @@ export function createNearAccountCreationController(
     }
     const transactionHash = intent.transactionHash
     const signerId = intent.signerId
-    const deadline = intent.submittedAt + NEAR_ACCOUNT_CREATION_CONFIRM_WINDOW_MS
     const signal = signalFor(scopeKey(intent))
-    while (deps.now() < deadline) {
-      if (signal.aborted) return { status: 'abandoned' }
-      const current = await readIntent(intent)
-      if (signal.aborted) return { status: 'abandoned' }
-      if (!current || current.phase !== 'submitted') return { status: 'abandoned' }
-      let transaction: Awaited<ReturnType<typeof transactionState>>
-      try {
-        transaction = await transactionState(transactionHash, signerId, signal)
-      } catch (error) {
-        if (signal.aborted) return { status: 'abandoned' }
-        throw error
-      }
-      if (signal.aborted) return { status: 'abandoned' }
-      if (transaction === 'failed') {
-        await deps.intents.delete(current)
-        return settle(quiet, { status: 'unavailable' })
-      }
-      let observation: NearAccountAccessObservation
-      try {
-        observation = await observeKeys(current.nearAccountId, current.keys, signal)
-      } catch (error) {
-        if (signal.aborted) return { status: 'abandoned' }
-        throw error
-      }
-      if (signal.aborted) return { status: 'abandoned' }
-      if (observation === 'full-access') {
-        const result = await commit(current, quiet)
-        if (result.status === 'created' && current.kind === 'named') {
-          confirmed.set(
-            scopeKey(current),
-            Object.freeze({ status: 'created', accountId: result.accountId })
-          )
-        }
-        return result
-      }
-      const remaining = deadline - deps.now()
-      if (remaining <= 0) break
-      await deps.sleep(Math.min(NEAR_ACCOUNT_CREATION_POLL_INTERVAL_MS, remaining), signal)
+    const step = await pollNearAccountCreation({
+      now: deps.now,
+      sleep: deps.sleep,
+      submittedAt: intent.submittedAt,
+      deadlineMs: NEAR_ACCOUNT_CREATION_CONFIRM_WINDOW_MS,
+      intervalMs: NEAR_ACCOUNT_CREATION_POLL_INTERVAL_MS,
+      signal,
+      async stillPending() {
+        const current = await readIntent(intent)
+        return current !== null && current.phase === 'submitted'
+      },
+      transactionStatus: current => transactionState(transactionHash, signerId, current),
+      observeAccess: current => observeKeys(intent.nearAccountId, intent.keys, current)
+    })
+    if (step.status === 'abandoned') return { status: 'abandoned' }
+    if (step.status === 'transaction-failed') {
+      await deps.intents.delete(intent)
+      return settle(quiet, { status: 'unavailable' })
     }
-    if (signal.aborted) return { status: 'abandoned' }
-    await deps.intents.delete(intent)
-    return settle(quiet, { status: 'timeout' })
+    if (step.status === 'timeout') {
+      await deps.intents.delete(intent)
+      return settle(quiet, { status: 'timeout' })
+    }
+    const result = await commit(intent, quiet)
+    if (result.status === 'created' && intent.kind === 'named') {
+      confirmed.set(
+        scopeKey(intent),
+        Object.freeze({ status: 'created', accountId: result.accountId })
+      )
+    }
+    return result
   }
 
   async function commit(
@@ -548,33 +536,6 @@ export function createNearAccountCreationController(
     abortScope(key)
     if (current?.kind === 'named') await current.promise.catch(() => undefined)
     await deps.intents.delete(scope)
-    if (!(await mainnet())) return { status: 'abandoned' }
-    try {
-      const records = await deps.keys.read({
-        walletId: scope.walletId,
-        accountId: scope.accountId,
-        chainId: 'near:mainnet'
-      })
-      await revertNamedMnemonicKeys({
-        records,
-        implicitAddress: intent?.implicitAddress ?? null,
-        deleteRecord: publicKey =>
-          deps.keys.deleteRecord(scope.walletId, scope.accountId, 'near:mainnet', publicKey),
-        setPrimary: publicKey =>
-          deps.keys.setPrimary(scope.walletId, scope.accountId, 'near:mainnet', publicKey),
-        pinImplicit: implicitAddress =>
-          deps.pins.write(
-            createNearIdentityPin({
-              walletId: scope.walletId,
-              accountId: scope.accountId,
-              address: implicitAddress,
-              implicitAddress
-            })
-          )
-      })
-    } catch {
-      return { status: 'unavailable' }
-    }
     return { status: 'abandoned' }
   }
 
@@ -625,29 +586,18 @@ export function createNearAccountCreationController(
     }
   }
 
-  async function observeKeys(
+  function observeKeys(
     accountId: string,
     keys: readonly { readonly publicKey: string }[],
     signal?: AbortSignal
   ): Promise<NearAccountAccessObservation> {
-    const readAccount = deps.chain.viewAccount
-    if (readAccount) {
-      let presence: NearAccountPresence
-      try {
-        presence = await readAccount(accountId, signal)
-      } catch (error) {
-        if (signal?.aborted) throw error
-        presence = 'unknown'
-      }
-      if (signal?.aborted) throw signal.reason
-      if (presence === 'missing-account' || presence === 'unknown') return presence
-    }
-    const observations: NearAccountAccessObservation[] = []
-    for (const key of keys) {
-      if (signal?.aborted) throw signal.reason
-      observations.push(await observe(accountId, key.publicKey, signal))
-    }
-    return combineObservations(observations)
+    return readNearCreationObservation({
+      accountId,
+      publicKeys: keys.map(key => key.publicKey),
+      signal,
+      viewAccount: deps.chain.viewAccount,
+      viewAccessKey: (id, publicKey, current) => observe(id, publicKey, current)
+    })
   }
 
   async function transactionState(
@@ -717,17 +667,6 @@ function sameTarget(intent: NearAccountCreationIntent, target: NearAccountCreati
     intent.keys.length === target.publicKeys.length &&
     intent.keys.every((key, index) => key.publicKey === target.publicKeys[index]?.publicKey)
   )
-}
-
-function combineObservations(
-  observations: readonly NearAccountAccessObservation[]
-): NearAccountAccessObservation {
-  if (observations.length === 0 || observations.some(item => item === 'unknown')) return 'unknown'
-  if (observations.every(item => item === 'full-access')) return 'full-access'
-  if (observations.every(item => item === 'missing-account')) return 'missing-account'
-  // A missing account and an existing account cannot both be true.
-  if (observations.some(item => item === 'missing-account')) return 'unknown'
-  return 'present'
 }
 
 function alignCreationKeys(

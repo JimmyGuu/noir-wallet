@@ -295,6 +295,13 @@ export function nearImportDirectIntent(
   }
 }
 
+export function planNearMnemonicImportAfterChainOpen(
+  plan: NearMnemonicImportPlan
+): NearMnemonicImportPlan {
+  if (!plan.startImplicit) return plan
+  return Object.freeze({ ...plan, startImplicit: false })
+}
+
 export function planNearMnemonicImport(input: NearMnemonicImportInput): NearMnemonicImportPlan {
   if (!canImportNearAccount(input) || input.choice.kind === 'skip') return SKIPPED
   if (input.choice.kind === 'pending' || input.choice.kind === 'create-named') {
