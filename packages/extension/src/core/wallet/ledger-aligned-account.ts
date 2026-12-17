@@ -64,7 +64,7 @@ const CHAIN_NAME: Record<LedgerChainFamily, string> = {
 const SOLANA_ROOT = "m/44'/501'"
 const EVM_LEDGER_LIVE = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/0$/
 const EVM_STANDARD = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/(0|[1-9]\d*)$/
-const EVM_LEGACY = /^m\/44'\/60'\/0'\/(0|[1-9]\d*)$/
+const EVM_LEGACY = /^m\/44'\/60'\/(0|[1-9]\d*)'\/(0|[1-9]\d*)$/
 const BITCOIN_MAINNET = /^m\/84'\/0'\/(0|[1-9]\d*)'$/
 const BITCOIN_TESTNET = /^m\/84'\/1'\/(0|[1-9]\d*)'$/
 const SOLANA_STANDARD = /^m\/44'\/501'\/(0|[1-9]\d*)'\/0'$/
@@ -87,15 +87,20 @@ function matchedIndex(path: string, pattern: RegExp): number | null {
   return match ? Number(match[1]) : null
 }
 
+function sharedAccountOrIndex(account: number, index: number): number {
+  return account === 0 ? index : account
+}
+
 function evmSharedIndex(path: string): number | null {
   const live = matchedIndex(path, EVM_LEDGER_LIVE)
   if (live !== null) return live
   const standard = EVM_STANDARD.exec(path)
-  if (standard) {
-    const account = Number(standard[1])
-    return account === 0 ? Number(standard[2]) : account
+  if (standard?.[1] !== undefined && standard[2] !== undefined) {
+    return sharedAccountOrIndex(Number(standard[1]), Number(standard[2]))
   }
-  return matchedIndex(path, EVM_LEGACY)
+  const legacy = EVM_LEGACY.exec(path)
+  if (legacy?.[1] === undefined || legacy[2] === undefined) return null
+  return sharedAccountOrIndex(Number(legacy[1]), Number(legacy[2]))
 }
 
 function bitcoinSharedIndex(path: string, network: Network): number | null {

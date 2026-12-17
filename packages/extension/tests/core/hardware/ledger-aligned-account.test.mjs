@@ -152,6 +152,17 @@ it('reads a nonzero EVM standard account slot instead of the address index', () 
   assert.equal(follow(result, 'zcash').page, 1)
 })
 
+it('keeps the stored EVM shared index for old paths and reads a legacy account', () => {
+  assert.equal(aligned(read([evm("m/44'/60'/8'/0/0")])).sharedIndex, 8)
+  assert.equal(aligned(read([evm("m/44'/60'/0'/0/6")])).sharedIndex, 6)
+  assert.equal(aligned(read([evm("m/44'/60'/0'/9")])).sharedIndex, 9)
+  assert.equal(aligned(read([evm("m/44'/60'/0'/0/3")])).sharedIndex, 3)
+  assert.equal(aligned(read([evm("m/44'/60'/5'/0/0")])).sharedIndex, 5)
+  assert.equal(aligned(read([evm("m/44'/60'/5'/0/3")])).sharedIndex, 5)
+  assert.equal(aligned(read([evm("m/44'/60'/2'/7")])).sharedIndex, 2)
+  assert.equal(aligned(read([evm("m/44'/60'/0'/7")])).sharedIndex, 7)
+})
+
 it('reads an EVM legacy account index', () => {
   const result = aligned(read([evm("m/44'/60'/0'/4")]))
   assert.equal(result.sharedIndex, 4)

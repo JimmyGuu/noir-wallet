@@ -90,7 +90,7 @@ export function validateLedgerEvmDerivationPath(path: string): string {
         /^\d+'$/.test(parts[2]) &&
         parts[3] === '0' &&
         /^\d+$/.test(parts[4])) ||
-      (parts.length === 4 && parts[2] === "0'" && /^\d+$/.test(parts[3]))
+      (parts.length === 4 && /^\d+'$/.test(parts[2]) && /^\d+$/.test(parts[3]))
     )
   ) {
     throw new Error('Unsupported Ledger EVM derivation path')
