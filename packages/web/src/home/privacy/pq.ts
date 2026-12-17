@@ -487,6 +487,24 @@ export function schemeFamilies(schemes: readonly string[]): string[] {
  */
 export type QuantumSafeZec = 'before-nu8' | 'switching-on' | 'rolling-out' | 'live'
 
+/**
+ * PQ Tracker is read every hour and the RPC registry every fifteen minutes: copies older than
+ * this mean the refresh has failed at least twice, or the page is showing its saved snapshot
+ */
+export const PQ_STALE_AFTER_MS = 3 * 60 * 60_000
+
+/** When the tab's data was last read: the older of the stages and the Bonsai flags */
+export function pqUpdatedAt(data: PqData, bonsai: BonsaiFlags): string {
+  return Date.parse(bonsai.fetchedAt) < Date.parse(data.fetchedAt)
+    ? bonsai.fetchedAt
+    : data.fetchedAt
+}
+
+export function isPqStale(updatedAt: string, now: number): boolean {
+  const time = Date.parse(updatedAt)
+  return Number.isNaN(time) || now - time > PQ_STALE_AFTER_MS
+}
+
 export function quantumSafeZec(height: number | null, bonsai: BonsaiFlags | null): QuantumSafeZec {
   if (height === null || height < NU8_HEIGHT) return 'before-nu8'
   if (!bonsai || (!bonsai.chromeStore && !bonsai.nonStore)) return 'switching-on'

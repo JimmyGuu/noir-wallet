@@ -17,6 +17,8 @@ import {
   furthestStage,
   groupChains,
   isDay,
+  isPqStale,
+  pqUpdatedAt,
   matchesPqSearch,
   parseBonsai,
   parsePqTracker,
@@ -439,4 +441,19 @@ test('the chains in Noir and coming soon match the extension', () => {
   assert.ok(!ids.includes(undefined), 'a built-in EVM network the dashboard does not list')
   assert.deepEqual([...ids].sort(), [...NOIR_EVM_CHAINS].sort())
   assert.ok(NOIR_CHAINS.includes('zcash'))
+})
+
+test('the tab shows when its data was last read, and marks it stale after three missed hours', () => {
+  const stages = { ...PQ_SNAPSHOT, fetchedAt: '2026-12-17T10:00:30.000Z' }
+  const flags = { ...BONSAI_SNAPSHOT, fetchedAt: '2026-12-17T10:15:02.000Z' }
+  // The older of the two reads
+  assert.equal(pqUpdatedAt(stages, flags), '2026-12-17T10:00:30.000Z')
+  assert.equal(
+    pqUpdatedAt({ ...stages, fetchedAt: '2026-12-17T11:00:00.000Z' }, flags),
+    flags.fetchedAt
+  )
+  const at = Date.parse('2026-12-17T10:00:30.000Z')
+  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 2 * 60 * 60_000), false)
+  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 3 * 60 * 60_000 + 1), true)
+  assert.equal(isPqStale('soon', at), true)
 })

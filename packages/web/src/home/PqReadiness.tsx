@@ -8,7 +8,7 @@
  * snapshot saved with the site stands in until the privacy-data Worker answers.
  */
 import { useMemo, useState } from 'react'
-import { formatDay } from './privacy/format'
+import { formatAgo, formatDay } from './privacy/format'
 import {
   METRIC_LABELS,
   NU8_EXPECTED,
@@ -20,8 +20,10 @@ import {
   evmAccounts,
   furthestStage,
   groupChains,
+  isPqStale,
   matchesPqSearch,
   partLabel,
+  pqUpdatedAt,
   quantumSafeZec,
   schemeFamilies,
   stageStep,
@@ -40,8 +42,6 @@ import {
   type PqPart
 } from './privacy/types'
 
-/** Stages read longer ago than this are marked as stale */
-const STALE_AFTER_MS = 7 * 24 * 60 * 60_000
 /** Schemes a row names before "+N" */
 const SCHEMES_SHOWN = 2
 
@@ -267,7 +267,8 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
         .filter(group => group.chains.length > 0),
     [noir, soon, other, scope, query]
   )
-  const stale = now - Date.parse(data.fetchedAt) > STALE_AFTER_MS
+  const updatedAt = pqUpdatedAt(data, bonsai)
+  const stale = isPqStale(updatedAt, now)
   return (
     <section id="post-quantum" className="wrap-n pd-title pd-pq" aria-labelledby="pd-pq-title">
       <h1 id="pd-pq-title">Post-Quantum Readiness</h1>
@@ -276,6 +277,11 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
         more: the elliptic-curve signatures behind every wallet and validator on these chains,
         BLS12-381 and Pallas included. Here is how far each chain has got in replacing them, and
         where Noir already signs with post-quantum keys.
+      </p>
+      <p className="pd-updated">
+        {stale ? <span className="pd-stale">Stale data · </span> : null}
+        Updated {formatAgo(updatedAt, now).replace(/^Just now$/, 'just now')} · PQ Tracker, checked{' '}
+        {formatDay(data.generatedAt)} · Noir RPC registry · <a href="#pq-sources">Sources</a>
       </p>
 
       <p className="pd-k pd-pq-q">Does Noir sign with post-quantum keys?</p>
@@ -384,7 +390,7 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
         </div>
       )}
 
-      <p className="pd-pq-source">
+      <p id="pq-sources" className="pd-pq-source">
         Stages and milestones:{' '}
         <a href={PQTRACKER_CHAINS} target="_blank" rel="noopener noreferrer">
           PQ Tracker (pqtracker.xyz)
