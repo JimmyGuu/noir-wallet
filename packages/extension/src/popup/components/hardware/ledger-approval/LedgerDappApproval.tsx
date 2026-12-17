@@ -178,7 +178,6 @@ export function LedgerDappApproval({
       lifetime.current.abort()
     }
     // The listener is registered once, before Confirm sends the approval result.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [approvalRequestId, expectedApp])
 
   async function deviceApi(): Promise<LedgerApprovalDevice> {
