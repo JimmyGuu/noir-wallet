@@ -4,9 +4,10 @@ import { findAssetPrice } from '@/core/prices'
 import type { TransactionGraph, TransactionId } from '@/core/transactions/domain'
 import {
   fallbackTransferMaximum,
-  isTransferAmountSpendable
+  isTransferAmountSpendable,
+  selectNativeMaximumRaw
 } from '@/core/transactions/transfer-maximum'
-import { formatBaseUnitAmount } from '@/lib/number-format'
+import { formatBaseUnitAmount, formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
 import type {
   SendTransferNotice,
@@ -157,16 +158,19 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
             review === null &&
             !preparing,
           requestKey: `${asset.asset.id}:${asset.balance.availableRaw}:${parsedRecipient}`,
-          fallback: () =>
-            fallbackTransferMaximum(
-              createNativeTransferSource({
-                asset,
-                chain,
-                availableRaw: asset.balance.availableRaw,
-                sender: ''
-              }),
-              priceUsd
-            ),
+          fallback:
+            config.family === 'near'
+              ? undefined
+              : () =>
+                  fallbackTransferMaximum(
+                    createNativeTransferSource({
+                      asset,
+                      chain,
+                      availableRaw: asset.balance.availableRaw,
+                      sender: ''
+                    }),
+                    priceUsd
+                  ),
           estimate: () =>
             estimateNativeTransferMaximum({
               source: createNativeTransferSource({
@@ -180,16 +184,33 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
         }
       : undefined
   })
+  const nativeMaximumRaw = isNative ? selectNativeMaximumRaw(maximum.value?.amountRaw) : null
   const availability = resolvePortfolioTransferAvailability({
     balanceRaw: asset.balance.availableRaw,
     decimals: asset.metadata.decimals,
     isNative,
-    maximumRaw: maximum.value?.amountRaw ?? null
+    maximumRaw: isNative ? nativeMaximumRaw : (maximum.value?.amountRaw ?? null)
   })
-  const amount = maxSelected ? (selectedAmount ?? '') : manualAmount
+  const amount = maxSelected
+    ? isNative
+      ? nativeMaximumRaw === null
+        ? ''
+        : formatBaseUnitDecimalAmount(nativeMaximumRaw, asset.metadata.decimals)
+      : (selectedAmount ?? '')
+    : manualAmount
   const amountRaw = maxSelected
-    ? selectedRaw
+    ? isNative
+      ? nativeMaximumRaw
+      : selectedRaw
     : parseSendAmount(manualAmount, asset.metadata.decimals)
+  const maximumNotice =
+    isNative &&
+    maxSelected &&
+    !maximum.loading &&
+    nativeMaximumRaw === null &&
+    maximum.error != null
+      ? asSendNotice(config.prepareError(maximum.error, networkName, asset.metadata.symbol))
+      : null
   const amountWithinBalance = isTransferAmountSpendable(amountRaw, availability.amountRaw)
   const publicBlock =
     parsedRecipient && amountRaw
@@ -393,7 +414,7 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
       : null,
     approving,
     privacy: config.privacy,
-    error: publicBlock === null ? error : { message: publicBlock },
+    error: publicBlock === null ? (error ?? maximumNotice) : { message: publicBlock },
     review:
       review && reviewAmounts
         ? {

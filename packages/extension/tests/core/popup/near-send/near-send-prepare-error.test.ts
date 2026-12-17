@@ -30,6 +30,32 @@ test('an unavailable NEAR account has no key link', () => {
   )
 })
 
+test('storage reserve and a missing recipient keep their send sentences', () => {
+  assert.deepEqual(
+    describeNearSendPrepareError(
+      new NearWalletClientError(
+        'insufficient-fee-reserve',
+        'The NEAR balance cannot cover the reserved network fee and account storage'
+      ),
+      'NEAR'
+    ),
+    {
+      kind: 'literal',
+      message: 'Not enough NEAR left for the reserved network fee and account storage.'
+    }
+  )
+  assert.deepEqual(
+    describeNearSendPrepareError(
+      new NearWalletClientError('invalid-request', 'The NEAR wallet request is invalid'),
+      'NEAR'
+    ),
+    {
+      kind: 'literal',
+      message: 'Check the amount and ensure the recipient account already exists.'
+    }
+  )
+})
+
 test('a network failure stays a literal sentence', () => {
   const notice = describeNearSendPrepareError(
     new NearWalletClientError('network-unavailable', 'The NEAR network is unavailable'),
