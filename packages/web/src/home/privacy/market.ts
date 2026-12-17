@@ -328,7 +328,7 @@ export interface FetchMarketOptions {
   readonly previous?: MarketDocument | null
   /**
    * 'prices' refreshes CoinGecko only, for the frequent price updates; 'all' reads every source
-   * but the flows and PQ Tracker, which change slowly; 'hourly' reads those as well. 'all' reads
+   * but the flows, which are large and change slowly; 'hourly' reads the flows as well. 'all' reads
    * them too while the last document has none.
    */
   readonly scope?: RefreshScope
@@ -357,7 +357,6 @@ export async function fetchMarket(
   const scope = options.scope ?? 'all'
   const all = scope !== 'prices'
   const flowsDue = scope === 'hourly' || (scope === 'all' && !previous?.flows)
-  const pqDue = scope === 'hourly' || (scope === 'all' && !previous?.pq)
   const readJson = async (
     url: string,
     headers: Record<string, string> = {},
@@ -388,7 +387,7 @@ export async function fetchMarket(
     all && needs.zecstats
       ? readJson(ZECSTATS_URL).then(value => parseZecStats(value, now().toISOString()), failed)
       : null,
-    pqDue
+    all
       ? readJson(PQTRACKER_URL).then(value => parsePqTracker(value, now().toISOString()), failed)
       : null,
     all

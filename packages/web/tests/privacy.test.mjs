@@ -297,9 +297,11 @@ test('a source that fails keeps its last figures; a price refresh reads CoinGeck
   }
   const now = () => new Date(NOW)
   const all = await fetchMarket(needsOf(ENTRIES), { fetch: fakeFetch, now, previous: MARKET })
-  // DefiLlama, CoinGecko, ZecStats and the RPC registry; PQ Tracker waits for the hourly refresh
-  assert.equal(calls.length, 4)
+  // DefiLlama, CoinGecko, ZecStats, PQ Tracker and the RPC registry; PQ Tracker's answer here
+  // is not a chains file, so its last stages stay
+  assert.equal(calls.length, 5)
   assert.ok(calls.some(url => url.includes('rpc.zknoir.com')))
+  assert.ok(calls.some(url => url.includes('pqtracker.xyz')))
   assert.equal(all.defillama, MARKET.defillama)
   assert.equal(all.pq, MARKET.pq)
   assert.equal(all.bonsai, MARKET.bonsai)

@@ -357,7 +357,7 @@ test('the saved snapshot is valid and covers every chain the table lists', () =>
   for (const id of [...NOIR_CHAINS, ...COMING_SOON]) assert.ok(ids.includes(id), id)
 })
 
-test('PQ Tracker is read every hour and the RPC registry every fifteen minutes; failures keep the last', async () => {
+test('PQ Tracker and the RPC registry are read every fifteen minutes; failures keep the last', async () => {
   const calls = []
   const answers = {
     [PQTRACKER_URL]: () => Response.json(tracker()),
@@ -381,8 +381,9 @@ test('PQ Tracker is read every hour and the RPC registry every fifteen minutes; 
 
   calls.length = 0
   const quarter = await fetchMarket(NO_NEEDS, { fetch: fakeFetch, now, previous: first })
-  assert.deepEqual(calls, [RPC_REGISTRY_URL])
-  assert.equal(quarter.pq, first.pq)
+  assert.deepEqual(calls.sort(), [PQTRACKER_URL, RPC_REGISTRY_URL].sort())
+  assert.notEqual(quarter.pq, first.pq)
+  assert.deepEqual(quarter.pq.chains, first.pq.chains)
 
   calls.length = 0
   await fetchMarket(NO_NEEDS, { fetch: fakeFetch, now, previous: first, scope: 'prices' })
@@ -443,7 +444,7 @@ test('the chains in Noir and coming soon match the extension', () => {
   assert.ok(NOIR_CHAINS.includes('zcash'))
 })
 
-test('the tab shows when its data was last read, and marks it stale after three missed hours', () => {
+test('the tab shows when its data was last read, and marks it stale after two hours', () => {
   const stages = { ...PQ_SNAPSHOT, fetchedAt: '2026-12-17T10:00:30.000Z' }
   const flags = { ...BONSAI_SNAPSHOT, fetchedAt: '2026-12-17T10:15:02.000Z' }
   // The older of the two reads
@@ -453,7 +454,7 @@ test('the tab shows when its data was last read, and marks it stale after three 
     flags.fetchedAt
   )
   const at = Date.parse('2026-12-17T10:00:30.000Z')
-  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 2 * 60 * 60_000), false)
-  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 3 * 60 * 60_000 + 1), true)
+  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 90 * 60_000), false)
+  assert.equal(isPqStale('2026-12-17T10:00:30.000Z', at + 2 * 60 * 60_000 + 1), true)
   assert.equal(isPqStale('soon', at), true)
 })
