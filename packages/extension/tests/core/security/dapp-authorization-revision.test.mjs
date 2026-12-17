@@ -12,6 +12,7 @@ import {
 import { initializeEvmSiteNetworks } from '../../../src/background/wallet-dapp-evm-networks.ts'
 import { AccountContextTransitionCoordinator } from '../../../src/background/account-context-transition.ts'
 import { signApprovedDAppMessage } from '../../../src/background/dapp-message-signing.ts'
+import { readPromptSourceWindowId } from '../../../src/background/extension-prompt-surface.ts'
 import { shouldAutoConnectDApp } from '../../../src/core/dapp/first-party-policy.ts'
 import { isAccountProjected } from '../../../src/core/wallet/account-network-selection.ts'
 import { toZcashProviderBalance } from '../../../src/core/wallet/balance-summary.ts'
@@ -320,6 +321,7 @@ function balanceHandlerFixture(manager) {
       withTxSyncPause: (_walletId, operation) => withSyncPriority(operation)
     },
     './dapp-message-signing': { signApprovedDAppMessage },
+    './extension-prompt-surface': { readPromptSourceWindowId },
     '@/core/wallet/identity-cache': { fetchCachedIdentity },
     './account-context-transition': {
       accountContextTransition: new AccountContextTransitionCoordinator()
