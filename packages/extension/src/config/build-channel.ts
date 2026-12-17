@@ -5,3 +5,8 @@
 export function isDevelopmentBuild(): boolean {
   return typeof __BUILD_CHANNEL__ !== 'undefined' && __BUILD_CHANNEL__ === 'development'
 }
+
+/** Beta-channel builds: this repository's PR previews and the published Betas. */
+export function isBetaBuild(): boolean {
+  return typeof __BUILD_CHANNEL__ !== 'undefined' && __BUILD_CHANNEL__ === 'beta'
+}

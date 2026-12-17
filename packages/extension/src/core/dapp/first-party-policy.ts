@@ -1,4 +1,4 @@
-import { isDevelopmentBuild } from '@/config/build-channel'
+import { isBetaBuild, isDevelopmentBuild } from '@/config/build-channel'
 
 const AUTO_CONNECT_DAPP_ORIGINS: ReadonlySet<string> = new Set([
   'https://app.zknoir.com',
@@ -18,24 +18,33 @@ const WORKBENCH_DAPP_ORIGINS: ReadonlySet<string> = new Set([
   HOSTED_WORKBENCH_ORIGIN
 ])
 
-// Development builds, test packages included, also serve the workbench from a local dev server
-// and the Dashboard's preview deployments while the two are integrated: its Pages project and the
-// per-branch and per-commit subdomains only that project creates. Release builds never do.
+// Development builds, test packages included, also serve the workbench from a local dev server.
 const DEVELOPMENT_WORKBENCH_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1):[0-9]{2,5}$/
+// Development and Beta builds also serve the Dashboard's preview deployments while the two are
+// integrated, so its testers can use this repository's PR builds: its Pages project and the
+// per-branch and per-commit subdomains only that project creates. Production builds never do.
 const DASHBOARD_PREVIEW_ORIGIN = /^https:\/\/(?:[a-z0-9-]{1,63}\.)?noir-meme-preview\.pages\.dev$/
 
 export function isDevelopmentWorkbenchOrigin(
   origin: string,
   development: boolean = isDevelopmentBuild()
 ): boolean {
-  return (
-    development &&
-    (DEVELOPMENT_WORKBENCH_ORIGIN.test(origin) || DASHBOARD_PREVIEW_ORIGIN.test(origin))
-  )
+  return development && DEVELOPMENT_WORKBENCH_ORIGIN.test(origin)
+}
+
+export function isDashboardPreviewOrigin(
+  origin: string,
+  prerelease: boolean = isDevelopmentBuild() || isBetaBuild()
+): boolean {
+  return prerelease && DASHBOARD_PREVIEW_ORIGIN.test(origin)
 }
 
 export function isWorkbenchOrigin(origin: string): boolean {
-  return WORKBENCH_DAPP_ORIGINS.has(origin) || isDevelopmentWorkbenchOrigin(origin)
+  return (
+    WORKBENCH_DAPP_ORIGINS.has(origin) ||
+    isDevelopmentWorkbenchOrigin(origin) ||
+    isDashboardPreviewOrigin(origin)
+  )
 }
 
 /**
@@ -44,11 +53,14 @@ export function isWorkbenchOrigin(origin: string): boolean {
  */
 export function workbenchOriginFor(
   origin: string | null,
-  development: boolean = isDevelopmentBuild()
+  development: boolean = isDevelopmentBuild(),
+  beta: boolean = isBetaBuild()
 ): string {
   if (
     origin !== null &&
-    (WORKBENCH_DAPP_ORIGINS.has(origin) || isDevelopmentWorkbenchOrigin(origin, development))
+    (WORKBENCH_DAPP_ORIGINS.has(origin) ||
+      isDevelopmentWorkbenchOrigin(origin, development) ||
+      isDashboardPreviewOrigin(origin, development || beta))
   ) {
     return origin
   }

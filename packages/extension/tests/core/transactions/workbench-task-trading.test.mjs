@@ -25,8 +25,10 @@ import {
 } from '../../../src/core/accounts/task-pea-authorization.ts'
 import { taskPeaAccountKey } from '../../../src/core/accounts/task-pea.ts'
 import {
+  isDashboardPreviewOrigin,
   isDevelopmentWorkbenchOrigin,
-  isWorkbenchOrigin
+  isWorkbenchOrigin,
+  workbenchOriginFor
 } from '../../../src/core/dapp/first-party-policy.ts'
 import { TaskFundingLoopService } from '../../../src/background/task-funding-loop.ts'
 import { createJupiterTokenInfoReader } from '../../../src/core/services/task-funding/jupiter-tokens.ts'
@@ -212,24 +214,28 @@ test('every build serves the hosted workbench, and only development builds a loc
   assert.equal(isDevelopmentWorkbenchOrigin('http://localhost.evil.com:5005', true), false)
   assert.equal(isDevelopmentWorkbenchOrigin('https://localhost:5005', true), false)
   // The Dashboard's preview deployments, its branch and commit subdomains included, in
-  // development and test builds only.
+  // development and Beta builds only. They are never a local workbench.
   for (const origin of [
     'https://noir-meme-preview.pages.dev',
     'https://c259074f.noir-meme-preview.pages.dev',
     'https://feat-flap.noir-meme-preview.pages.dev'
   ]) {
-    assert.equal(isDevelopmentWorkbenchOrigin(origin, true), true)
-    assert.equal(isDevelopmentWorkbenchOrigin(origin, false), false)
+    assert.equal(isDashboardPreviewOrigin(origin, true), true)
+    assert.equal(isDashboardPreviewOrigin(origin, false), false)
+    assert.equal(isDevelopmentWorkbenchOrigin(origin, true), false)
     assert.equal(isWorkbenchOrigin(origin), false)
+    assert.equal(workbenchOriginFor(origin, false, true), origin)
+    assert.equal(workbenchOriginFor(origin, false, false), 'https://noir-workbench.pages.dev')
   }
   for (const origin of [
     'http://noir-meme-preview.pages.dev',
     'https://a.b.noir-meme-preview.pages.dev',
     'https://noir-meme-preview.pages.dev.evil.com',
     'https://evilnoir-meme-preview.pages.dev',
-    'https://noir-meme-preview.pages.dev:8443'
+    'https://noir-meme-preview.pages.dev:8443',
+    'http://localhost:5005'
   ]) {
-    assert.equal(isDevelopmentWorkbenchOrigin(origin, true), false)
+    assert.equal(isDashboardPreviewOrigin(origin, true), false)
   }
   assert.equal(isWorkbenchOrigin('https://noir-workbench.pages.dev'), true)
   assert.equal(isWorkbenchOrigin('https://app.zknoir.com'), true)
@@ -248,6 +254,32 @@ test('every build serves the hosted workbench, and only development builds a loc
   // Preview deployments get their own subdomain and are not the workbench.
   assert.equal(isWorkbenchOrigin('https://f28e0764.noir-workbench.pages.dev'), false)
   assert.equal(isWorkbenchOrigin('http://noir-workbench.pages.dev'), false)
+})
+
+test('Beta builds serve the Dashboard preview but no local workbench, and production neither', () => {
+  const preview = 'https://feat-flap.noir-meme-preview.pages.dev'
+  const local = 'http://localhost:5005'
+  const previous = globalThis.__BUILD_CHANNEL__
+  try {
+    for (const [channel, previewServed, localServed] of [
+      ['development', true, true],
+      ['beta', true, false],
+      ['production', false, false]
+    ]) {
+      globalThis.__BUILD_CHANNEL__ = channel
+      assert.equal(isWorkbenchOrigin(preview), previewServed, channel)
+      assert.equal(isWorkbenchOrigin(local), localServed, channel)
+      assert.equal(isWorkbenchOrigin('https://www.zknoir.com'), true, channel)
+      assert.equal(
+        workbenchOriginFor(preview),
+        previewServed ? preview : 'https://noir-workbench.pages.dev',
+        channel
+      )
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.__BUILD_CHANNEL__
+    else globalThis.__BUILD_CHANNEL__ = previous
+  }
 })
 
 test('the Jupiter client checks the quote it gets and builds each quote once', async () => {
