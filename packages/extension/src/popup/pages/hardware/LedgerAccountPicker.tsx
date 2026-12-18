@@ -1,5 +1,13 @@
+import { Icon } from '@iconify/react'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { ChainIcon } from '../../components/common/ChainIcon'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger
+} from '../../components/ui/dropdown-menu'
 import { DerivationAddressRow } from '../../components/derivation/DerivationAddressRow'
 import { DerivationIndexPager } from '../../components/derivation/DerivationIndexPager'
 import {
@@ -49,6 +57,7 @@ import {
 import {
   ledgerAccountPreviewLabel,
   ledgerAccountPreviewNetworkName,
+  listLedgerEvmPreviewChains,
   type LedgerAccountPreview
 } from '../../services/ledger-account-preview'
 import {
@@ -160,6 +169,8 @@ export function LedgerAccountPicker(props: {
   readonly onPage: (page: LedgerPageNumber) => void
   readonly onPathCommit: (commit: LedgerPathCommit) => void
   readonly onSelect: (candidate: LedgerAccountCandidate) => void
+  readonly evmChainId: string
+  readonly onEvmChain: (chainId: string) => void
   readonly onRetryPreview: () => void
   readonly onToggleNearAccount: (accountId: string) => void
   readonly onRetryNearBound: () => void
@@ -193,6 +204,9 @@ export function LedgerAccountPicker(props: {
   const showBound = props.family === 'near' && props.selectedPath !== undefined
   const accepted = (): DerivationEditResult => ({ ok: true })
   const rejected = (message: string): DerivationEditResult => ({ ok: false, message })
+  const evmPreviewChains = props.family === 'evm' ? listLedgerEvmPreviewChains(props.network) : []
+  const selectedEvmPreviewChain =
+    evmPreviewChains.find(chain => chain.chainId === props.evmChainId) ?? evmPreviewChains[0]
 
   const commit = (result: {
     readonly ok: true
@@ -298,13 +312,52 @@ export function LedgerAccountPicker(props: {
       <div className="flex items-center gap-2">
         <ChainIcon chain={props.family} showTooltip={false} className="size-6 rounded-full" />
         <h2 className="text-sm font-medium">Select an account</h2>
-        <span className="ml-auto max-w-32 truncate text-xs text-muted">
-          {props.family === 'zcash'
-            ? props.network === 'mainnet'
-              ? 'Zcash'
-              : 'Zcash Testnet'
-            : ledgerAccountPreviewNetworkName(props.previews)}
-        </span>
+        {props.family === 'evm' && selectedEvmPreviewChain ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="EVM network"
+                disabled={props.busy}
+                className="wallet-interactive group ml-auto inline-flex h-6 min-w-0 max-w-40 items-center gap-1 rounded-md px-1 text-xs text-muted focus-visible:outline-2 focus-visible:outline-primary enabled:hover:bg-accent disabled:opacity-50"
+              >
+                <ChainIcon
+                  chain={selectedEvmPreviewChain.iconChain}
+                  showTooltip={false}
+                  className="size-4 shrink-0"
+                />
+                <span className="min-w-0 truncate">{selectedEvmPreviewChain.displayName}</span>
+                <Icon
+                  icon="lucide:chevron-down"
+                  className="size-3.5 shrink-0 group-data-[state=open]:rotate-180"
+                  aria-hidden="true"
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuRadioGroup value={props.evmChainId} onValueChange={props.onEvmChain}>
+                {evmPreviewChains.map(chain => (
+                  <DropdownMenuRadioItem key={chain.chainId} value={chain.chainId}>
+                    <ChainIcon
+                      chain={chain.iconChain}
+                      showTooltip={false}
+                      className="size-4 shrink-0"
+                    />
+                    {chain.displayName}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <span className="ml-auto max-w-32 truncate text-xs text-muted">
+            {props.family === 'zcash'
+              ? props.network === 'mainnet'
+                ? 'Zcash'
+                : 'Zcash Testnet'
+              : ledgerAccountPreviewNetworkName(props.previews)}
+          </span>
+        )}
       </div>
       {showMode && (
         <select
