@@ -47,6 +47,7 @@ import {
 import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
+  nearFirstChainSharedIndex,
   readSharedLedgerIndex,
   type LedgerPickerConstraint,
   type LedgerSharedPath
@@ -586,7 +587,8 @@ export function LedgerConnect() {
     selectIndex?: LedgerDerivationIndex,
     showWaiting = false,
     failureStep: 'accounts' | 'connect' = 'accounts',
-    evmPage?: LedgerEvmCandidatePage
+    evmPage?: LedgerEvmCandidatePage,
+    nearHeldIndex?: LedgerDerivationIndex
   ) => {
     const current = connection.current
     const controller = abort.current
@@ -603,7 +605,7 @@ export function LedgerConnect() {
     setPageNumber(page)
     setPathFixed(family === 'evm' ? undefined : fixed)
     setEvmHeld(evmPage?.held ?? ledgerIndex(0))
-    setPagedIndex(selectIndex ?? ledgerPageStart(page))
+    setPagedIndex(nearHeldIndex ?? selectIndex ?? ledgerPageStart(page))
     const app = ledgerAppName(family, network)
     setDeviceStatus(ledgerDeviceStatus(app))
     if (showWaiting) setStep('waiting')
@@ -621,6 +623,10 @@ export function LedgerConnect() {
         existing: existingCredential,
         fixed,
         evmPage,
+        nearPage:
+          nearHeldIndex === undefined
+            ? undefined
+            : { heldIndex: nearHeldIndex, paging: 'follower' },
         onInteraction: interaction => {
           if (!controller.signal.aborted) setDeviceStatus(ledgerDeviceStatus(app, interaction))
         }
@@ -736,6 +742,21 @@ export function LedgerConnect() {
       )
       return
     }
+    if (constraint.kind === 'near-field-locked') {
+      const account = ledgerIndex(0)
+      await readPage(
+        family,
+        'standard',
+        ledgerPage(1),
+        { templateId: 'near', account },
+        account,
+        true,
+        failureStep,
+        undefined,
+        constraint.sharedIndex
+      )
+      return
+    }
     await readPage(
       family,
       constraint.mode,
@@ -780,7 +801,8 @@ export function LedgerConnect() {
     }
     if (
       pickerConstraintRef.current.kind === 'index-locked' ||
-      pickerConstraintRef.current.kind === 'evm-field-locked'
+      pickerConstraintRef.current.kind === 'evm-field-locked' ||
+      pickerConstraintRef.current.kind === 'near-field-locked'
     ) {
       if (sharedLedger.current) await openFollower(next, 'accounts')
       return
@@ -788,6 +810,7 @@ export function LedgerConnect() {
     if (current.families.length >= 2) {
       const sourcePath =
         picked.kind === 'zcash' ? picked.preview.derivationPath : picked.account.derivationPath
+      const nearIndex = pickerFamily === 'near' ? nearFirstChainSharedIndex(sourcePath) : null
       const sharedIndex =
         pickerFamily === 'evm' && isEvmMode(pathMode)
           ? evmFirstChainSharedIndex(
@@ -798,7 +821,9 @@ export function LedgerConnect() {
                 paging: 'free'
               })
             )
-          : picked.deviceIndex
+          : pickerFamily === 'near'
+            ? nearIndex
+            : picked.deviceIndex
       if (!isLedgerDerivationIndex(sharedIndex)) return
       sharedLedger.current = {
         sharedIndex,
@@ -1236,6 +1261,13 @@ export function LedgerConnect() {
                 setEvmHeld(pager.held)
                 return
               }
+              if (pickerConstraintRef.current.kind === 'near-field-locked') {
+                // Rows on this page number the account. The locked index stays put.
+                if (isLedgerDerivationIndex(candidate.deviceIndex)) {
+                  setPathFixed({ templateId: 'near', account: candidate.deviceIndex })
+                }
+                return
+              }
               if (isLedgerDerivationIndex(candidate.deviceIndex))
                 setPagedIndex(candidate.deviceIndex)
             }}
@@ -1262,6 +1294,21 @@ export function LedgerConnect() {
             }}
             onPage={page => {
               const constraint = pickerConstraintRef.current
+              if (constraint.kind === 'near-field-locked') {
+                const account = ledgerPageStart(page)
+                void readPage(
+                  pickerFamily,
+                  'standard',
+                  page,
+                  { templateId: 'near', account },
+                  undefined,
+                  false,
+                  'accounts',
+                  undefined,
+                  constraint.sharedIndex
+                )
+                return
+              }
               if (constraint.kind === 'index-locked') {
                 void readPage(
                   pickerFamily,
@@ -1286,7 +1333,34 @@ export function LedgerConnect() {
               )
             }}
             onPathCommit={commit => {
-              if (pickerConstraintRef.current.kind === 'index-locked') return
+              const constraint = pickerConstraintRef.current
+              if (constraint.kind === 'index-locked') return
+              if (constraint.kind === 'near-field-locked') {
+                const account =
+                  commit.fixed?.templateId === 'near' ? commit.fixed.account : undefined
+                if (commit.reread) {
+                  void readPage(
+                    pickerFamily,
+                    'standard',
+                    commit.page,
+                    commit.fixed,
+                    account,
+                    false,
+                    'accounts',
+                    undefined,
+                    constraint.sharedIndex
+                  )
+                  return
+                }
+                setPathFixed(commit.fixed)
+                setPagedIndex(constraint.sharedIndex)
+                setPicked(
+                  account === undefined
+                    ? null
+                    : (candidates.find(candidate => candidate.deviceIndex === account) ?? null)
+                )
+                return
+              }
               const evmPage =
                 commit.held !== undefined && isLedgerDerivationIndex(commit.held)
                   ? { held: commit.held, paging: commit.paging ?? evmPaging }

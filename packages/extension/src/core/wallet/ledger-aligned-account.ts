@@ -10,7 +10,7 @@ import {
   type LedgerPageNumber
 } from './ledger-account-page'
 import { ledgerSolanaDerivationPath, type LedgerDerivationMode } from './ledger-derivation-path'
-import { ledgerTemplatePath, type LedgerPathFixed } from './ledger-path-template'
+import type { LedgerPathFixed } from './ledger-path-template'
 import { getZcashAccountIndexFromPath, getZip32AccountPath } from '@/lib/zcash-derivation'
 import type { Network } from '@/types'
 
@@ -38,6 +38,10 @@ export type LedgerPickerConstraint =
     })
   | (LedgerFollowerSource & {
       readonly kind: 'evm-field-locked'
+      readonly sharedIndex: LedgerDerivationIndex
+    })
+  | (LedgerFollowerSource & {
+      readonly kind: 'near-field-locked'
       readonly sharedIndex: LedgerDerivationIndex
     })
 
@@ -75,11 +79,7 @@ const SOLANA_STANDARD = /^m\/44'\/501'\/(0|[1-9]\d*)'\/0'$/
 const SOLANA_LEGACY = /^m\/44'\/501'\/(0|[1-9]\d*)'$/
 const NEAR_ACCOUNT_SLOT_ZERO = /^m\/44'\/397'\/0'\/0'\/(0|[1-9]\d*)'$/
 const NEAR_NOIR = /^m\/44'\/397'\/(0|[1-9]\d*)'\/0'\/1'$/
-
-function derivationIndex(value: number): LedgerDerivationIndex {
-  if (!isLedgerDerivationIndex(value)) throw new Error('Invalid Ledger derivation index')
-  return value
-}
+const NEAR_STANDARD = /^m\/44'\/397'\/(0|[1-9]\d*)'\/0'\/(0|[1-9]\d*)'$/
 
 function readableIndex(value: number | null): LedgerDerivationIndex | null {
   if (value === null || !isLedgerDerivationIndex(value)) return null
@@ -122,6 +122,15 @@ function nearSharedIndex(path: string): number | null {
   const slot = matchedIndex(path, NEAR_ACCOUNT_SLOT_ZERO)
   if (slot !== null) return slot
   return matchedIndex(path, NEAR_NOIR)
+}
+
+/** Address index of a new NEAR import. A changed account segment does not replace it. */
+export function nearFirstChainSharedIndex(path: string): LedgerDerivationIndex | null {
+  const match = NEAR_STANDARD.exec(path)
+  const indexText = match?.[2]
+  if (indexText === undefined) return null
+  const index = Number(indexText)
+  return isLedgerDerivationIndex(index) ? index : null
 }
 
 function sharedIndexOf(
@@ -211,13 +220,12 @@ export function readSharedLedgerIndex(input: {
 }
 
 function followerPath(
-  family: Exclude<LedgerChainFamily, 'evm'>,
+  family: Exclude<LedgerChainFamily, 'evm' | 'near'>,
   network: Network,
   sharedIndex: LedgerDerivationIndex
 ): {
   readonly mode: LedgerDerivationMode
   readonly path: string
-  readonly fixed?: LedgerPathFixed
 } {
   switch (family) {
     case 'zcash':
@@ -229,10 +237,6 @@ function followerPath(
       }
     case 'solana':
       return { mode: 'standard', path: ledgerSolanaDerivationPath('standard', sharedIndex) }
-    case 'near': {
-      const fixed: LedgerPathFixed = { templateId: 'near', account: derivationIndex(0) }
-      return { mode: 'standard', path: ledgerTemplatePath(fixed, sharedIndex), fixed }
-    }
   }
 }
 
@@ -280,13 +284,19 @@ export function ledgerFollowerConstraint(input: {
       ...source
     }
   }
+  if (input.family === 'near') {
+    return {
+      kind: 'near-field-locked',
+      sharedIndex: input.sharedIndex,
+      ...source
+    }
+  }
   const follower = followerPath(input.family, input.network, input.sharedIndex)
   return {
     kind: 'index-locked',
     mode: follower.mode,
     page: ledgerPageForIndex(input.sharedIndex),
     pagedIndex: input.sharedIndex,
-    ...(follower.fixed === undefined ? {} : { fixed: follower.fixed }),
     derivationPath: follower.path,
     ...source
   }

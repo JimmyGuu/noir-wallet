@@ -24,6 +24,26 @@ it('pages independent device paths and preserves Ledger Live versus legacy addre
     })[4],
     "m/44'/397'/2'/0'/4'"
   )
+  assert.deepEqual(
+    ledgerCandidatePaths('near', 'standard', 0, 'mainnet', undefined, undefined, {
+      heldIndex: 10,
+      paging: 'follower'
+    }),
+    [
+      "m/44'/397'/0'/0'/10'",
+      "m/44'/397'/1'/0'/10'",
+      "m/44'/397'/2'/0'/10'",
+      "m/44'/397'/3'/0'/10'",
+      "m/44'/397'/4'/0'/10'"
+    ]
+  )
+  assert.equal(
+    ledgerCandidatePaths('near', 'standard', 5, 'mainnet', undefined, undefined, {
+      heldIndex: 10,
+      paging: 'follower'
+    })[0],
+    "m/44'/397'/5'/0'/10'"
+  )
   assert.throws(() => ledgerCandidatePaths('near', 'noir', 2, 'mainnet'))
   assert.deepEqual(ledgerCandidatePaths('evm', 'standard', 2147483645, 'mainnet'), [
     "m/44'/60'/0'/0/2147483645",

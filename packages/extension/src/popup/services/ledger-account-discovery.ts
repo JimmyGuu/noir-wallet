@@ -17,12 +17,14 @@ import {
   ledgerPickerRowRegistered,
   type LedgerAccountCandidate,
   type LedgerEvmCandidatePage,
+  type LedgerNearCandidatePage,
   type LedgerSelectableFamily
 } from './ledger-account-discovery-model'
 export { LEDGER_PATH_MODES } from './ledger-account-discovery-model'
 export type {
   LedgerAccountCandidate,
   LedgerEvmCandidatePage,
+  LedgerNearCandidatePage,
   LedgerSelectableFamily
 } from './ledger-account-discovery-model'
 
@@ -36,6 +38,7 @@ export async function loadLedgerAccountCandidates(
     readonly existing?: LedgerHardwareCredential
     readonly fixed?: LedgerPathFixed
     readonly evmPage?: LedgerEvmCandidatePage
+    readonly nearPage?: LedgerNearCandidatePage
   }
 ): Promise<readonly LedgerAccountCandidate[]> {
   const paths = ledgerCandidatePaths(
@@ -44,7 +47,8 @@ export async function loadLedgerAccountCandidates(
     input.start,
     input.network,
     input.fixed,
-    input.evmPage
+    input.evmPage,
+    input.nearPage
   )
   if (input.family === 'zcash') {
     const accountIndexes = paths.map(path => {

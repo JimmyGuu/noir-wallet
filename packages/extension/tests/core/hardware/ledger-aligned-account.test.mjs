@@ -16,6 +16,7 @@ import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
   ledgerFollowerNotice,
+  nearFirstChainSharedIndex,
   readSharedLedgerIndex
 } from '../../../src/core/wallet/ledger-aligned-account.ts'
 import {
@@ -210,7 +211,7 @@ it('opens an EVM follower on the shared field and leaves the other field at 0', 
   )
 })
 
-it('reads a NEAR account-slot path and keeps the follower on account slot 0', () => {
+it('reads a NEAR account-slot address index and locks that index for a NEAR follower', () => {
   const result = aligned(read([near("m/44'/397'/0'/0'/4'")]))
   assert.equal(result.sharedIndex, 4)
   const evmFollower = follow(result, 'evm')
@@ -221,17 +222,22 @@ it('reads a NEAR account-slot path and keeps the follower on account slot 0', ()
     "m/44'/60'/0'/0/4"
   )
   const nearFollower = follow(result, 'near')
-  assert.equal(nearFollower.mode, 'standard')
-  assert.equal(nearFollower.page, 1)
-  assert.equal(nearFollower.pagedIndex, 4)
-  assert.equal(nearFollower.derivationPath, "m/44'/397'/0'/0'/4'")
-  assert.deepEqual(nearFollower.fixed, { templateId: 'near', account: 0 })
+  assert.equal(nearFollower.kind, 'near-field-locked')
+  if (nearFollower.kind !== 'near-field-locked') return
+  assert.equal(nearFollower.sharedIndex, 4)
 })
 
 it('reads a NEAR Noir account index', () => {
   const result = aligned(read([near("m/44'/397'/2'/0'/1'")]))
   assert.equal(result.sharedIndex, 2)
   assert.equal(result.sourcePath, "m/44'/397'/2'/0'/1'")
+})
+
+it('exports the NEAR address index from a new path even when the account changed', () => {
+  assert.equal(nearFirstChainSharedIndex("m/44'/397'/5'/0'/10'"), 10)
+  assert.equal(nearFirstChainSharedIndex("m/44'/397'/0'/0'/10'"), 10)
+  assert.equal(nearFirstChainSharedIndex("m/44'/397'/2'/0'/1'"), 1)
+  assert.equal(nearFirstChainSharedIndex("m/44'/397'/5'/1'/10'"), null)
 })
 
 it('treats a Solana root account as shared index 0', () => {
@@ -316,13 +322,12 @@ it('reads a Bitcoin native SegWit account index for the active network', () => {
   assert.equal(follow(result, 'zcash').derivationPath, "m/32'/133'/6'")
 })
 
-it('keeps Solana, Zcash, Bitcoin, and NEAR followers index-locked', () => {
+it('keeps Solana, Zcash, and Bitcoin followers index-locked', () => {
   const result = aligned(read([zcash("m/32'/133'/7'", 7)]))
   for (const [family, path] of [
     ['zcash', "m/32'/133'/7'"],
     ['solana', "m/44'/501'/7'/0'"],
-    ['bitcoin', "m/84'/0'/7'"],
-    ['near', "m/44'/397'/0'/0'/7'"]
+    ['bitcoin', "m/84'/0'/7'"]
   ]) {
     const follower = follow(result, family)
     assert.equal(follower.kind, 'index-locked', family)
@@ -344,6 +349,36 @@ it('leaves the first EVM picker free and mode-locks the first Solana page', () =
     mode: 'standard'
   })
   assert.deepEqual(ledgerChooserConstraint({ family: 'zcash', multiChain: true }), { kind: 'free' })
+})
+
+it('keeps the Zcash source path and follows the NEAR account the user is viewing', () => {
+  const follower = ledgerFollowerConstraint({
+    family: 'near',
+    network: 'mainnet',
+    sharedIndex: derivationIndex(10),
+    sourceFamily: 'zcash',
+    sourcePath: "m/32'/133'/10'",
+    sourceOrigin: 'picked',
+    otherPaths: []
+  })
+  assert.equal(follower.kind, 'near-field-locked')
+  if (follower.kind !== 'near-field-locked') return
+  assert.equal(follower.sharedIndex, 10)
+  const source = {
+    sourceOrigin: follower.sourceOrigin,
+    sourceFamily: follower.sourceFamily,
+    sourcePath: follower.sourcePath,
+    followerFamily: 'near',
+    otherPaths: follower.otherPaths
+  }
+  assert.equal(
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/397'/0'/0'/10'" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/10'. Path: m/44'/397'/0'/0'/10'. To import a different path, import a single-chain NEAR wallet."
+  )
+  assert.equal(
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/397'/4'/0'/10'" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/10'. Path: m/44'/397'/4'/0'/10'. To import a different path, import a single-chain NEAR wallet."
+  )
 })
 
 it('names the picked Zcash path, the follower path, and a single-chain EVM import', () => {
