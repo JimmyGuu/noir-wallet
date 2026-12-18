@@ -639,6 +639,7 @@ function lockHarness({
 } = {}) {
   const state = {
     syncPaused: false,
+    mempoolStopped: false,
     syncDrained: false,
     keystoneSigningCancelled: false,
     ledgerSigningCancelled: false,
@@ -650,6 +651,11 @@ function lockHarness({
   }
   const zcashError = new Error('Zcash cleanup failed')
   const dependencies = {
+    mempool: {
+      stop() {
+        state.mempoolStopped = true
+      }
+    },
     cancelAllKeystoneEvmSigning() {
       state.keystoneSigningCancelled = true
     },
@@ -721,6 +727,7 @@ test('wallet lock drains active sync before recreating workers when Zcash cleanu
   })
   const { functions, state, zcashError } = lockHarness({ zcashFails: true, drain })
   const result = functions.performWalletLockState()
+  assert.equal(state.mempoolStopped, true)
   const rejected = assert.rejects(result, error => error === zcashError)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(state.syncPaused, true)

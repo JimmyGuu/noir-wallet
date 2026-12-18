@@ -15,6 +15,7 @@ import {
 import type { SyncStateSnapshot } from '@/background/sync-scheduler'
 import { useSettingsStore } from '@/store/settings-store'
 import { VisibleRecovery } from '@/store/visible-recovery'
+import { isWalletPageActive, watchWalletActivity } from '@/store/wallet-activity'
 import { useWalletStore } from '@/store/wallet-store'
 import type { Network } from '@/types/wallet'
 import {
@@ -446,7 +447,7 @@ export function watchZcashBalance(network: Network, walletId: string, accountId:
     return (
       !cancelled &&
       typeof document !== 'undefined' &&
-      document.visibilityState === 'visible' &&
+      isWalletPageActive() &&
       matchesScope(current) &&
       syncReadState.scope === scope &&
       syncReadState.status === 'error'
@@ -462,7 +463,8 @@ export function watchZcashBalance(network: Network, walletId: string, accountId:
     else recovery.reset()
   }
   const stopWatchingSyncStatus = subscribeZcashSyncStatus(updateRecovery)
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', updateRecovery)
+  const stopWatchingActivity =
+    typeof document !== 'undefined' ? watchWalletActivity(updateRecovery) : undefined
   refreshWatchedZcashBalance = refresh
   stopWatchingBalances ??= watchBalanceVisibility()
   updateRecovery()
@@ -471,8 +473,7 @@ export function watchZcashBalance(network: Network, walletId: string, accountId:
     cancelled = true
     stopWatchingScope()
     stopWatchingSyncStatus()
-    if (typeof document !== 'undefined')
-      document.removeEventListener('visibilitychange', updateRecovery)
+    stopWatchingActivity?.()
     recovery.reset()
     chrome.runtime.onMessage.removeListener(listener)
     if (refreshWatchedZcashBalance === refresh) refreshWatchedZcashBalance = undefined
@@ -635,7 +636,7 @@ function watchBalanceVisibility(): () => void {
   let connected = false
   let watching = true
   const coldPortfolioKeys = () =>
-    watching && document.visibilityState === 'visible'
+    watching && isWalletPageActive()
       ? [...entries.entries()].flatMap(([key, entry]) =>
           entry.listeners.size &&
           !entry.scope.detailAssetId &&
@@ -650,10 +651,10 @@ function watchBalanceVisibility(): () => void {
     return coldPortfolioKeys().length > 0
   })
   const scheduleReconnect = () => {
-    if (!watching || reconnect || document.visibilityState !== 'visible') return
+    if (!watching || reconnect || !isWalletPageActive()) return
     reconnect = setTimeout(() => {
       reconnect = undefined
-      if (document.visibilityState === 'visible') connect()
+      if (isWalletPageActive()) connect()
     }, 1_000)
   }
   const reportVisibility = () => {
@@ -667,7 +668,7 @@ function watchBalanceVisibility(): () => void {
       const active = [...entries.values()].filter(scopeIsActive)
       const confidential = active.flatMap(entry => [...entry.confidentialRecovery.values()])
       port.postMessage({
-        visible: document.visibilityState === 'visible',
+        visible: isWalletPageActive(),
         confidential:
           confidential.length && active[0]
             ? {
@@ -707,18 +708,17 @@ function watchBalanceVisibility(): () => void {
       scheduleReconnect()
     }
   }
+  let unsubscribe: (() => void) | undefined
   if (typeof document !== 'undefined') {
     reportBalanceDemand = reportVisibility
-    document.addEventListener('visibilitychange', reportVisibility)
+    unsubscribe = watchWalletActivity(reportVisibility)
     connect()
   }
   return () => {
     watching = false
     recovery.reset()
     reportBalanceDemand = undefined
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', reportVisibility)
-    }
+    unsubscribe?.()
     clearTimeout(reconnect)
     port?.disconnect()
     port = undefined
@@ -1012,6 +1012,7 @@ function refreshChainBalances(
     ...new Set([...(options.chainIds ?? []), ...(options.additionalChainIds ?? [])])
   ].sort()
   const automatic = !force && !options.forceDiscovery
+  if (automatic && !isWalletPageActive()) return Promise.resolve(entry.snapshot.model)
   const requestKey = JSON.stringify([
     automatic,
     !!options.forceDiscovery,

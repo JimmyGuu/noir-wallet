@@ -1379,7 +1379,18 @@ export class WebWallet {
     return takeObject(ret)
   }
   /**
-   * Read confirmed Bonsai UTXOs for the supplied receiver from the configured network.
+   * Read the balance of one receiver using this wallet's confirmation policy.
+   * @param {string} address
+   * @returns {BonsaiBalance}
+   */
+  bonsai_get_balance(address) {
+    const ptr0 = passStringToWasm0(address, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len0 = WASM_VECTOR_LEN
+    const ret = wasm.webwallet_bonsai_get_balance(this.__wbg_ptr, ptr0, len0)
+    return takeObject(ret)
+  }
+  /**
+   * Read raw mined UTXOs. Use bonsai_get_balance for spendable and pending totals.
    * @param {string} address
    * @returns {BonsaiUtxo[]}
    */
@@ -1391,6 +1402,7 @@ export class WebWallet {
   }
   /**
    * Derive and record a Bonsai receiver for a software account on an activated NU8 network.
+   * Index zero can be verified against RPC checkpoints while historical scanning is in progress.
    * @param {number} account_id
    * @param {string} phrase
    * @param {string} passphrase
@@ -1411,6 +1423,13 @@ export class WebWallet {
       len1,
       receiver_index
     )
+    return takeObject(ret)
+  }
+  /**
+   * @returns {Promise<boolean>}
+   */
+  bonsai_receive_ready() {
+    const ret = wasm.webwallet_bonsai_receive_ready(this.__wbg_ptr)
     return takeObject(ret)
   }
   /**
@@ -2657,6 +2676,19 @@ export class WebWallet {
     return takeObject(ret)
   }
   /**
+   * @param {Uint8Array[]} transactions
+   * @param {Map<any, any> | null} [bonsai_defaults]
+   * @returns {MempoolReceive[]}
+   */
+  scan_mempool_transactions(transactions, bonsai_defaults) {
+    const ret = wasm.webwallet_scan_mempool_transactions(
+      this.__wbg_ptr,
+      addHeapObject(transactions),
+      isLikeNone(bonsai_defaults) ? 0 : addHeapObject(bonsai_defaults)
+    )
+    return takeObject(ret)
+  }
+  /**
    * @param {Uint8Array} txids
    * @returns {TransferResult}
    */
@@ -2833,6 +2865,45 @@ export function mnemonic_to_addresses(network, phrase, passphrase, account_index
     return takeObject(r0)
   } finally {
     wasm.__wbindgen_add_to_stack_pointer(16)
+  }
+}
+
+/**
+ * @param {string} network
+ * @param {string} phrase
+ * @param {string} passphrase
+ * @param {number} account_index
+ * @returns {string}
+ */
+export function mnemonic_to_bonsai_address(network, phrase, passphrase, account_index) {
+  let deferred5_0
+  let deferred5_1
+  try {
+    const retptr = wasm.__wbindgen_add_to_stack_pointer(-16)
+    const ptr0 = passStringToWasm0(network, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len0 = WASM_VECTOR_LEN
+    const ptr1 = passStringToWasm0(phrase, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len1 = WASM_VECTOR_LEN
+    const ptr2 = passStringToWasm0(passphrase, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len2 = WASM_VECTOR_LEN
+    wasm.mnemonic_to_bonsai_address(retptr, ptr0, len0, ptr1, len1, ptr2, len2, account_index)
+    var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true)
+    var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true)
+    var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true)
+    var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true)
+    var ptr4 = r0
+    var len4 = r1
+    if (r3) {
+      ptr4 = 0
+      len4 = 0
+      throw takeObject(r2)
+    }
+    deferred5_0 = ptr4
+    deferred5_1 = len4
+    return getStringFromWasm0(ptr4, len4)
+  } finally {
+    wasm.__wbindgen_add_to_stack_pointer(16)
+    wasm.__wbindgen_export4(deferred5_0, deferred5_1, 1)
   }
 }
 
@@ -3090,6 +3161,62 @@ export function set_sync_timing_enabled(enabled) {
 }
 
 /**
+ * Sign the same UTF-8 message digest as sign_message_with_transparent using
+ * Bonsai and the wallet-specific ZcashMsg context. The account is a ZIP 32
+ * index and the external receiver index defaults to zero.
+ * Returns a Bonsai-only address, hex public key (40 bytes) and standard Base64 signature (7812 bytes).
+ * @param {string} network
+ * @param {string} phrase
+ * @param {string} passphrase
+ * @param {number} account_index
+ * @param {string} message
+ * @param {number | null} [receiver_index]
+ * @returns {MessageSignature}
+ */
+export function sign_message_with_bonsai(
+  network,
+  phrase,
+  passphrase,
+  account_index,
+  message,
+  receiver_index
+) {
+  try {
+    const retptr = wasm.__wbindgen_add_to_stack_pointer(-16)
+    const ptr0 = passStringToWasm0(network, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len0 = WASM_VECTOR_LEN
+    const ptr1 = passStringToWasm0(phrase, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len1 = WASM_VECTOR_LEN
+    const ptr2 = passStringToWasm0(passphrase, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len2 = WASM_VECTOR_LEN
+    const ptr3 = passStringToWasm0(message, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+    const len3 = WASM_VECTOR_LEN
+    wasm.sign_message_with_bonsai(
+      retptr,
+      ptr0,
+      len0,
+      ptr1,
+      len1,
+      ptr2,
+      len2,
+      account_index,
+      ptr3,
+      len3,
+      isLikeNone(receiver_index) ? Number.MAX_SAFE_INTEGER : receiver_index >>> 0
+    )
+    var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true)
+    var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true)
+    var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true)
+    if (r2) {
+      throw takeObject(r1)
+    }
+    return takeObject(r0)
+  } finally {
+    wasm.__wbindgen_add_to_stack_pointer(16)
+  }
+}
+
+/**
  * Sign a message with the transparent address private key
  *
  * This implements the Bitcoin/Zcash message signing convention compatible with
@@ -3119,7 +3246,7 @@ export function set_sync_timing_enabled(enabled) {
  * @param {UnifiedSpendingKey} usk
  * @param {string} message
  * @param {number | null} [address_index]
- * @returns {any}
+ * @returns {MessageSignature}
  */
 export function sign_message_with_transparent(network, usk, message, address_index) {
   try {
@@ -3210,6 +3337,42 @@ export function validate_mnemonic(phrase) {
   } finally {
     wasm.__wbindgen_add_to_stack_pointer(16)
   }
+}
+
+/**
+ * Verify a standard Base64 ZcashMsg signature and hex public key against the expected
+ * network and single-key Bonsai address. Malformed inputs and mismatches return false.
+ * @param {string} network
+ * @param {string} address
+ * @param {string} message
+ * @param {string} pubkey
+ * @param {string} signature
+ * @returns {boolean}
+ */
+export function verify_message_with_bonsai(network, address, message, pubkey, signature) {
+  const ptr0 = passStringToWasm0(network, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+  const len0 = WASM_VECTOR_LEN
+  const ptr1 = passStringToWasm0(address, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+  const len1 = WASM_VECTOR_LEN
+  const ptr2 = passStringToWasm0(message, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+  const len2 = WASM_VECTOR_LEN
+  const ptr3 = passStringToWasm0(pubkey, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+  const len3 = WASM_VECTOR_LEN
+  const ptr4 = passStringToWasm0(signature, wasm.__wbindgen_export, wasm.__wbindgen_export2)
+  const len4 = WASM_VECTOR_LEN
+  const ret = wasm.verify_message_with_bonsai(
+    ptr0,
+    len0,
+    ptr1,
+    len1,
+    ptr2,
+    len2,
+    ptr3,
+    len3,
+    ptr4,
+    len4
+  )
+  return ret !== 0
 }
 
 /**
@@ -3795,7 +3958,7 @@ function __wbg_get_imports(memory) {
           const a = state0.a
           state0.a = 0
           try {
-            return __wasm_bindgen_func_elem_22225(a, state0.b, arg0, arg1)
+            return __wasm_bindgen_func_elem_22314(a, state0.b, arg0, arg1)
           } finally {
             state0.a = a
           }
@@ -3835,7 +3998,7 @@ function __wbg_get_imports(memory) {
           const a = state0.a
           state0.a = 0
           try {
-            return __wasm_bindgen_func_elem_22225(a, state0.b, arg0, arg1)
+            return __wasm_bindgen_func_elem_22314(a, state0.b, arg0, arg1)
           } finally {
             state0.a = a
           }
@@ -4148,23 +4311,23 @@ function __wbg_get_imports(memory) {
       console.warn(getObject(arg0), getObject(arg1), getObject(arg2), getObject(arg3))
     },
     __wbindgen_cast_0000000000000001: function (arg0, arg1) {
-      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 4720, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_14685)
+      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 4625, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_14319)
       return addHeapObject(ret)
     },
     __wbindgen_cast_0000000000000002: function (arg0, arg1) {
-      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 7102, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_22208)
+      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 7130, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_22297)
       return addHeapObject(ret)
     },
     __wbindgen_cast_0000000000000003: function (arg0, arg1) {
-      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 7104, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_22210)
+      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 7132, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_22299)
       return addHeapObject(ret)
     },
     __wbindgen_cast_0000000000000004: function (arg0, arg1) {
-      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 4691, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_14609)
+      // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 4596, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+      const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_14243)
       return addHeapObject(ret)
     },
     __wbindgen_cast_0000000000000005: function (arg0) {
@@ -4231,22 +4394,22 @@ function __wbg_get_imports(memory) {
   }
 }
 
-function __wasm_bindgen_func_elem_14609(arg0, arg1) {
-  wasm.__wasm_bindgen_func_elem_14609(arg0, arg1)
+function __wasm_bindgen_func_elem_14243(arg0, arg1) {
+  wasm.__wasm_bindgen_func_elem_14243(arg0, arg1)
 }
 
-function __wasm_bindgen_func_elem_14685(arg0, arg1, arg2) {
-  wasm.__wasm_bindgen_func_elem_14685(arg0, arg1, addHeapObject(arg2))
+function __wasm_bindgen_func_elem_14319(arg0, arg1, arg2) {
+  wasm.__wasm_bindgen_func_elem_14319(arg0, arg1, addHeapObject(arg2))
 }
 
-function __wasm_bindgen_func_elem_22210(arg0, arg1, arg2) {
-  wasm.__wasm_bindgen_func_elem_22210(arg0, arg1, addHeapObject(arg2))
+function __wasm_bindgen_func_elem_22299(arg0, arg1, arg2) {
+  wasm.__wasm_bindgen_func_elem_22299(arg0, arg1, addHeapObject(arg2))
 }
 
-function __wasm_bindgen_func_elem_22208(arg0, arg1, arg2) {
+function __wasm_bindgen_func_elem_22297(arg0, arg1, arg2) {
   try {
     const retptr = wasm.__wbindgen_add_to_stack_pointer(-16)
-    wasm.__wasm_bindgen_func_elem_22208(retptr, arg0, arg1, addHeapObject(arg2))
+    wasm.__wasm_bindgen_func_elem_22297(retptr, arg0, arg1, addHeapObject(arg2))
     var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true)
     var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true)
     if (r1) {
@@ -4257,8 +4420,8 @@ function __wasm_bindgen_func_elem_22208(arg0, arg1, arg2) {
   }
 }
 
-function __wasm_bindgen_func_elem_22225(arg0, arg1, arg2, arg3) {
-  wasm.__wasm_bindgen_func_elem_22225(arg0, arg1, addHeapObject(arg2), addHeapObject(arg3))
+function __wasm_bindgen_func_elem_22314(arg0, arg1, arg2, arg3) {
+  wasm.__wasm_bindgen_func_elem_22314(arg0, arg1, addHeapObject(arg2), addHeapObject(arg3))
 }
 
 const __wbindgen_enum_ReadableStreamType = ['bytes']

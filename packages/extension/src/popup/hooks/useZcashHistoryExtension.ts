@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import type { MessageKey } from '@/i18n'
 import { isSyncBusyError } from '@/core/zcash/wallet-rpc-errors'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import type { ZcashHistoryStatus } from '@/lib/zcash-history-extension'
@@ -60,7 +61,7 @@ export function useZcashHistoryStatus(scope: ZcashHistoryScope) {
   const { walletId, accountId, isActive } = scope
   const [status, setStatus] = useState<ZcashHistoryStatus | null>(null)
   const [statusError, setStatusError] = useState<ReadFailure | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<MessageKey | null>(null)
   const [pending, setPending] = useState<HistoryAction['kind'] | null>(null)
   const [requestId, setRequestId] = useState(0)
   const [retryingStatus, setRetryingStatus] = useState(false)
@@ -126,9 +127,7 @@ export function useZcashHistoryStatus(scope: ZcashHistoryScope) {
     } catch {
       if (isActive()) {
         setActionError(
-          action.kind === 'start'
-            ? 'Unable to start the earlier history scan.'
-            : 'Unable to resume the earlier history scan.'
+          action.kind === 'start' ? 'account.startScanFailed' : 'account.resumeScanFailed'
         )
       }
       return false

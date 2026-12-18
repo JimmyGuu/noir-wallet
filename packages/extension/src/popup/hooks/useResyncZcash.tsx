@@ -1,4 +1,5 @@
 import type { Network } from '@/types'
+import { useTranslation, type MessageKey, type Translator } from '@/i18n'
 import { useWalletStore } from '@/store/wallet-store'
 import { ResyncZcashContent } from '../components/account/AccountModals'
 import { ZcashSyncSettings } from '../components/account/ZcashSyncSettings'
@@ -47,19 +48,22 @@ async function openScopedZcashRecoveryModal(
   })
 }
 
-export function openZcashResync(input: {
-  walletId: string
-  accountId: string
-  birthdayHeight: number
-  network: Network
-  requiredOnNetwork?: Network
-  beforeResync?: () => Promise<void>
-}) {
+export function openZcashResync(
+  t: Translator,
+  input: {
+    walletId: string
+    accountId: string
+    birthdayHeight: number
+    network: Network
+    requiredOnNetwork?: Network
+    beforeResync?: () => Promise<MessageKey | undefined>
+  }
+) {
   return openScopedZcashRecoveryModal(
     input.walletId,
     input.accountId,
     {
-      title: 'Resync Zcash',
+      title: t('account.resyncZcash'),
       body: controls => <ResyncZcashContent {...input} {...controls} />
     },
     input.network
@@ -67,6 +71,7 @@ export function openZcashResync(input: {
 }
 
 export function useResyncZcash() {
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
 
   return async (
@@ -75,7 +80,7 @@ export function useResyncZcash() {
     birthdayHeight: number,
     requiredOnNetwork?: Network
   ) => {
-    const confirmed = await openZcashResync({
+    const confirmed = await openZcashResync(t, {
       walletId,
       accountId,
       birthdayHeight,
@@ -87,6 +92,7 @@ export function useResyncZcash() {
 }
 
 export function useZcashSyncSettings() {
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
 
   return async (input: {
@@ -97,7 +103,7 @@ export function useZcashSyncSettings() {
     onHistoryDayChange: (day: string | null) => void
   }) => {
     const confirmed = await openScopedZcashRecoveryModal(input.walletId, input.accountId, {
-      title: 'Sync Settings',
+      title: t('account.syncSettings'),
       scroll: 'body',
       className: 'gap-3 px-4 pt-5 pb-4',
       body: controls => <ZcashSyncSettings {...input} {...controls} />

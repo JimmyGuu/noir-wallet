@@ -1,10 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent
+} from 'react'
 import { Icon } from '@iconify/react'
+import { useTranslation } from '@/i18n'
 import dayjs from '@/lib/dayjs'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const YEARS_PER_PAGE = 12
 
 export type CalendarDayState = 'available' | 'scanned' | 'disabled'
@@ -16,6 +24,9 @@ export interface DateCalendarProps {
   maxDate?: dayjs.Dayjs
   initialMonth?: dayjs.Dayjs
   compact?: boolean
+  locale?: string
+  previousMonthLabel?: string
+  nextMonthLabel?: string
   getDayState?: (date: dayjs.Dayjs) => CalendarDayState
   onMonthChange?: (month: dayjs.Dayjs) => void
 }
@@ -27,6 +38,23 @@ const VIEWS = {
 } as const
 
 type CalendarView = keyof typeof VIEWS
+
+function calendarFormats(locale: string) {
+  const formatter = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' })
+  const shortDay = formatter({ weekday: 'short' })
+  const longDay = formatter({ weekday: 'long' })
+  return {
+    day: formatter({ dateStyle: 'long' }),
+    month: formatter({ month: 'long' }),
+    shortMonth: formatter({ month: 'short' }),
+    monthYear: formatter({ month: 'long', year: 'numeric' }),
+    weekdays: Array.from({ length: 7 }, (_, index) => {
+      const sunday = Date.UTC(2024, 0, 7 + index)
+      return { label: longDay.format(sunday), short: shortDay.format(sunday) }
+    })
+  }
+}
 
 function clampDay(
   date: dayjs.Dayjs,
@@ -44,9 +72,14 @@ export function DateCalendar({
   maxDate,
   initialMonth,
   compact = false,
+  locale,
+  previousMonthLabel,
+  nextMonthLabel,
   getDayState,
   onMonthChange
 }: DateCalendarProps) {
+  const { locale: walletLocale, t } = useTranslation()
+  const formats = useMemo(() => calendarFormats(locale ?? walletLocale), [locale, walletLocale])
   const bounds = { minDate, maxDate }
   const today = dayjs()
   const valueKey = value?.format('YYYY-MM-DD') ?? null
@@ -90,9 +123,10 @@ export function DateCalendar({
     view === 'days'
       ? month.subtract(month.day(), 'day')
       : activeDay.startOf('year').year(view === 'years' ? pageYear : activeDay.year())
+  const monthLabel = formats.month.format(month.utc(true).valueOf())
   const heading =
     view === 'days'
-      ? month.format('MMMM YYYY')
+      ? formats.monthYear.format(month.utc(true).valueOf())
       : view === 'months'
         ? month.format('YYYY')
         : `${pageYear}–${pageYear + YEARS_PER_PAGE - 1}`
@@ -171,7 +205,14 @@ export function DateCalendar({
 
   const previous = navigate(-1)
   const next = navigate(1)
-  const periodLabel = view === 'days' ? 'month' : view === 'months' ? 'year' : 'year range'
+  const [previousLabel, nextLabel] = {
+    days: [
+      previousMonthLabel ?? t('onboarding.previousMonth'),
+      nextMonthLabel ?? t('onboarding.nextMonth')
+    ],
+    months: [t('onboarding.previousYear'), t('onboarding.nextYear')],
+    years: [t('onboarding.previousYearRange'), t('onboarding.nextYearRange')]
+  }[view]
 
   return (
     <div>
@@ -180,7 +221,8 @@ export function DateCalendar({
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={`Previous ${periodLabel}`}
+          aria-label={previousLabel}
+          title={previousLabel}
           aria-disabled={!previous.enabled}
           className="aria-disabled:cursor-default aria-disabled:opacity-50"
           onClick={() => previous.enabled && setCursor(clampDay(previous.date, bounds))}
@@ -192,17 +234,17 @@ export function DateCalendar({
             type="button"
             variant="ghost"
             size="sm"
-            aria-label={`Choose month, ${month.format('MMMM')}`}
+            aria-label={t('onboarding.chooseMonth', { month: monthLabel })}
             aria-pressed={view === 'months'}
             onClick={() => showGrid(view === 'months' ? 'days' : 'months')}
           >
-            {month.format('MMMM')}
+            {monthLabel}
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            aria-label={`Choose year, ${month.format('YYYY')}`}
+            aria-label={t('onboarding.chooseYear', { year: month.year() })}
             aria-pressed={view === 'years'}
             onClick={() => showGrid(view === 'years' ? 'days' : 'years')}
           >
@@ -213,7 +255,8 @@ export function DateCalendar({
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={`Next ${periodLabel}`}
+          aria-label={nextLabel}
+          title={nextLabel}
           aria-disabled={!next.enabled}
           className="aria-disabled:cursor-default aria-disabled:opacity-50"
           onClick={() => next.enabled && setCursor(clampDay(next.date, bounds))}
@@ -244,14 +287,14 @@ export function DateCalendar({
       >
         {view === 'days' && (
           <div role="row" className="grid grid-cols-7">
-            {WEEKDAYS.map(day => (
+            {formats.weekdays.map(day => (
               <span
-                key={day}
+                key={day.label}
                 role="columnheader"
-                aria-label={day}
+                aria-label={day.label}
                 className="py-1 text-center text-[11px] text-muted"
               >
-                {day.slice(0, 2)}
+                {day.short}
               </span>
             ))}
           </div>
@@ -272,9 +315,13 @@ export function DateCalendar({
               const selected = value?.isSame(date, unit) ?? false
               const active = activeDay.isSame(date, unit)
               const outsideMonth = view === 'days' && !date.isSame(month, 'month')
-              const label = date.format(
-                view === 'days' ? 'MMMM D, YYYY' : view === 'months' ? 'MMMM YYYY' : 'YYYY'
-              )
+              const timestamp = date.utc(true).valueOf()
+              const label =
+                view === 'days'
+                  ? formats.day.format(timestamp)
+                  : view === 'months'
+                    ? formats.monthYear.format(timestamp)
+                    : date.format('YYYY')
 
               return (
                 <div
@@ -287,7 +334,7 @@ export function DateCalendar({
                     ref={active ? activeCell : undefined}
                     type="button"
                     tabIndex={active ? 0 : -1}
-                    aria-label={scanned ? `${label}, scanned` : label}
+                    aria-label={scanned ? t('account.scannedDay', { date: label }) : label}
                     aria-current={view === 'days' && date.isSame(today, 'day') ? 'date' : undefined}
                     aria-disabled={!selectable || undefined}
                     onKeyDown={event => handleKeys(event, date, column)}
@@ -306,7 +353,9 @@ export function DateCalendar({
                   >
                     {view === 'days'
                       ? date.date()
-                      : date.format(view === 'months' ? 'MMM' : 'YYYY')}
+                      : view === 'months'
+                        ? formats.shortMonth.format(timestamp)
+                        : label}
                     {scanned && (
                       <span
                         aria-hidden="true"

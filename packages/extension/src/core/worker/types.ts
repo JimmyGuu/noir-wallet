@@ -13,6 +13,7 @@ import type { ZeroIndexerOptions } from '@/core/zcash/zero-indexer'
 import type { WorkerRpcErrorResponse } from './rpc-errors'
 import type {
   BallotDecision,
+  BonsaiBalance,
   BonsaiDiscovery,
   BonsaiStatus,
   BonsaiTransferQuote,
@@ -41,7 +42,7 @@ export type {
 }
 
 export type BonsaiDiscoveryCheckpoint = Pick<BonsaiDiscovery, 'height' | 'blockHash'>
-export const BONSAI_DISCOVERY_REORG = 'BonsaiDiscoveryReorg'
+
 /**
  * All wallet.* RPCs require walletId to route to the correct WebWallet instance.
  */
@@ -52,6 +53,11 @@ export interface ZcashTransactionContext {
 
 interface WalletRouted {
   walletId: string
+}
+
+export interface WalletSummaryOptions {
+  allowDuringSync?: boolean
+  requireFresh?: boolean
 }
 
 export interface JournalReplayOptions {
@@ -170,6 +176,10 @@ export interface RPCSchema {
     }
     response: 'locked' | 'unlocked'
   }
+  'credential.getBonsaiReceiveAddresses': {
+    request: WalletRouted & { network: Network; globalUnlockEpoch: string }
+    response: { walletId: string; accountIndex: number; bonsai: string }[]
+  }
   'credential.getBonsaiAccountPage': {
     request: WalletRouted & {
       accountId: number
@@ -268,6 +278,10 @@ export interface RPCSchema {
     request: WalletRouted & { requireReadable?: boolean }
     response: number[]
   }
+  'wallet.getBonsaiBalance': {
+    request: { walletId: string; address: string }
+    response: BonsaiBalance
+  }
   'wallet.getBonsaiStatus': {
     request: WalletRouted
     response: BonsaiStatus
@@ -297,7 +311,7 @@ export interface RPCSchema {
     response: WasmTransactionEntry[]
   }
   'wallet.getWalletSummary': {
-    request: WalletRouted & { allowDuringSync?: boolean; requireFresh?: boolean }
+    request: WalletRouted & WalletSummaryOptions
     response: {
       account_balances: Record<string, any>
       chain_tip_height: number
@@ -309,10 +323,6 @@ export interface RPCSchema {
   'wallet.syncNextBatch': {
     request: WalletRouted & { batchSize?: number }
     response: boolean
-  }
-  'wallet.getLatestHeight': {
-    request: WalletRouted
-    response: number
   }
   'wallet.getLatestBlock': {
     request: WalletRouted

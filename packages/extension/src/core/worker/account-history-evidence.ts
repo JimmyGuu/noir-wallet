@@ -1,7 +1,7 @@
 import { NETWORKS } from '@/config/networks'
 import { ZCASH_CHAIN_IDS } from '@/core/chains/registry/chain-ids'
 import { hexToBytes } from '@/lib/bytes'
-import { fetchJsonWithTimeout, jsonRequestInit } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 import type { AccountHistoryEvidenceLoader } from '@/lib/wasm-pkg/zcash_wallet_wasm'
 import type { Network } from '@/types'
 import type { ZcashRecoveryRange } from './types'
@@ -18,22 +18,14 @@ export function createAccountHistoryEvidenceLoader(
   let attestation: Promise<void> | undefined
 
   const rpc = async (method: string, params: (string | number)[], maxBytes: number) => {
-    const response = await fetchJsonWithTimeout<{
+    const response = await request<{
       id?: unknown
       error?: unknown
       result?: unknown
     }>(url, {
-      ...jsonRequestInit(
-        {
-          method: 'POST',
-          credentials: 'omit',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          cache: 'no-store',
-          signal
-        },
-        { jsonrpc: '2.0', id: 1, method, params }
-      ),
+      json: { jsonrpc: '2.0', id: 1, method, params },
+      purpose: 'history',
+      signal,
       timeoutMs: 10_000,
       maxBytes
     })

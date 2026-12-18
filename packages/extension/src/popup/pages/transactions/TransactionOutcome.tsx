@@ -22,6 +22,7 @@ import { isWalletSnapshotRecoveryError } from '@/lib/errors'
 import { isWalletSnapshotIntegrityError } from '@/lib/wallet-snapshot-errors'
 import { inspectWalletDb, loadTransactions, loadWalletDb } from '@/lib/indexed-db'
 import { openZcashResync } from '@/popup/hooks/useResyncZcash'
+import { useTranslation } from '@/i18n'
 import { useSpeedUp } from '@/popup/hooks/useSpeedUp'
 import { isTransactionStatusUpdatedMessage } from '@/types/transaction-messages'
 import { waitsForSwapZcashDestination } from '@/popup/services/swap-status-model'
@@ -32,7 +33,7 @@ import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { offerSaveRecipient } from '@/popup/services/save-recipient-prompt'
 import { evmWalletClient } from '@/popup/services/evm-wallet-client'
 import { resolveSwapStatusPollingProvider } from '@/popup/services/swap-page-model'
-import { homeActivityPath } from '@/popup/services/home-navigation'
+import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 import {
   confidentialFundingClient,
@@ -65,6 +66,7 @@ import { getNativeZecIntentsSwapStatus } from '@/popup/services/native-zec-inten
 const RHEA_STATUS_RECHECK_INTERVAL_MS = 15_000
 
 export function TransactionOutcome() {
+  const { t } = useTranslation()
   const { navigate, goBack, goBackIfPrevious, goBackSteps } = useNavigate()
   const location = useLocation()
   const { requestSpeedUp, speedUpSheet } = useSpeedUp()
@@ -120,10 +122,15 @@ export function TransactionOutcome() {
   const resultActivityView = (() => {
     if (!resultTransaction || !effectiveWalletId || !effectiveAccountId) return null
     try {
-      const item = mapZcashV1TransactionToActivityItem(resultTransaction, {
-        keyDomainId: parseKeyDomainId(effectiveWalletId),
-        accountId: parseAccountId(effectiveAccountId)
-      })
+      const item = mapZcashV1TransactionToActivityItem(
+        resultTransaction,
+        {
+          keyDomainId: parseKeyDomainId(effectiveWalletId),
+          accountId: parseAccountId(effectiveAccountId)
+        },
+        undefined,
+        true
+      )
       const catalog = buildActivityPresentationCatalog({
         network: currentNetwork,
         endpointSettings,
@@ -626,7 +633,7 @@ export function TransactionOutcome() {
   const handleSnapshotRecovery = async () => {
     const target = snapshotRecoveryTarget
     if (!target) return
-    const confirmed = await openZcashResync({
+    const confirmed = await openZcashResync(t, {
       ...target,
       beforeResync: async () => {
         const key = `${target.network}_${target.walletId}`
@@ -642,7 +649,7 @@ export function TransactionOutcome() {
           }
         }
         if (!stillNeedsRecovery) {
-          throw new Error('Wallet data has changed. Close this page and try sending again.')
+          return 'account.recoveryDataChanged'
         }
         const transactions = resultAccountKey ? await loadTransactions(resultAccountKey) : []
         const currentResult = useTransactionResultStore.getState().data
@@ -668,9 +675,7 @@ export function TransactionOutcome() {
           verifiedTarget.network !== target.network ||
           active.currentWalletId !== target.walletId
         ) {
-          throw new Error(
-            'Transaction account could not be verified. Resync it from Account details.'
-          )
+          return 'account.recoveryAccountChanged'
         }
       }
     })
@@ -726,7 +731,7 @@ export function TransactionOutcome() {
 
   if (data.type === 'zcash') {
     const recordCopy =
-      resultStep === data.step
+      resultStep === data.step && !resultTransaction?.failureReason
         ? undefined
         : resultStep === 'failed'
           ? getConfirmationFailureResultCopy(resultTransaction?.failureReason)
@@ -746,10 +751,10 @@ export function TransactionOutcome() {
         : snapshotRecoveryTarget &&
             snapshotRecoveryTarget.walletId === currentWalletId &&
             snapshotRecoveryTarget.accountId === currentAccountId
-          ? { label: 'Resync Zcash', onClick: handleSnapshotRecovery }
+          ? { label: t('account.resyncZcash'), onClick: handleSnapshotRecovery }
           : recoveryAction === 'speed_up'
-            ? { label: 'Speed Up', onClick: handleSpeedUp }
-            : { label: 'Retry', onClick: handleRetry, retry: true }
+            ? { label: t('activity.speedUp'), onClick: handleSpeedUp }
+            : { label: t('common.retry'), onClick: handleRetry, retry: true }
     const pendingDescription =
       resultStep === 'pending'
         ? data.error ||
@@ -778,8 +783,9 @@ export function TransactionOutcome() {
           txHash={resultView?.txHash}
           timestamp={resultView?.timestamp}
           error={data.error}
-          customTitle={recordCopy?.title ?? data.customTitle}
-          customDescription={recordCopy?.description ?? pendingDescription}
+          resultCopy={recordCopy}
+          customTitle={data.customTitle}
+          customDescription={pendingDescription}
           showFrom={data.showFrom}
           showTo={data.showTo}
           showTxHash={data.showTxHash}

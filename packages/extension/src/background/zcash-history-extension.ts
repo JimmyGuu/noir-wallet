@@ -156,7 +156,7 @@ async function scan(scope: RecoveryScope, running: RunningHistory) {
       canApply: () => !signal.aborted && scope.isCurrent(),
       signal
     }
-    await runtime.refreshBalances(scope.walletId, true, options)
+    await runtime.refreshBalances(scope.walletId, options)
     await runtime.refreshTransactionHistoryFromWasm(scope.walletId, scope.accountId, options)
     signal.throwIfAborted()
   })

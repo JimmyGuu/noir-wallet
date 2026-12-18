@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { Icon } from '@iconify/react'
+import { useTranslation } from '@/i18n'
 import dayjs from '@/lib/dayjs'
 import { cn } from '@/lib/utils'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
@@ -16,13 +17,18 @@ interface DatePickerProps extends DateCalendarProps {
 export function DatePicker({
   value,
   onChange,
-  ariaLabel = 'Date',
+  ariaLabel,
   maxDate = dayjs(),
   minDate = dayjs('2018-10-01'),
   className,
-  placeholder = 'Select date',
+  placeholder,
   ...calendarProps
 }: DatePickerProps) {
+  const { locale, t } = useTranslation()
+  const label = ariaLabel ?? t('onboarding.date')
+  const date = value?.utc(true).toDate()
+  const formatDate = (dateStyle: 'long' | 'medium') =>
+    date?.toLocaleDateString(calendarProps.locale ?? locale, { dateStyle, timeZone: 'UTC' })
   const [open, setOpen] = useState(false)
   const popoverContent = useRef<HTMLDivElement>(null)
 
@@ -36,7 +42,7 @@ export function DatePicker({
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={value ? `${ariaLabel}, ${value.format('MMMM D, YYYY')}` : ariaLabel}
+          aria-label={value ? `${label}, ${formatDate('long')}` : label}
           className={cn(
             'flex items-center justify-between w-full h-[46px] px-4 rounded-xl border border-input bg-transparent text-sm transition-colors',
             'hover:border-ring focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none',
@@ -44,7 +50,7 @@ export function DatePicker({
             className
           )}
         >
-          <span>{value ? value.format('MMM D, YYYY') : placeholder}</span>
+          <span>{formatDate('medium') ?? placeholder ?? t('onboarding.selectDate')}</span>
           <Icon
             icon="lucide:calendar"
             width={16}
@@ -56,7 +62,7 @@ export function DatePicker({
       </PopoverTrigger>
       <PopoverContent
         ref={popoverContent}
-        aria-label={ariaLabel}
+        aria-label={label}
         className="z-[60] w-[280px] p-3"
         align="start"
         onOpenAutoFocus={event => {

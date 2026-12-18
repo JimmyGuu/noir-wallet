@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from 'react'
 import { Icon } from '@iconify/react'
+import { useTranslation } from '@/i18n'
 import dayjs from '@/lib/dayjs'
 import type { ZcashHistoryJob, ZcashHistoryStatus } from '@/lib/zcash-history-extension'
 import {
@@ -23,13 +24,14 @@ type Props = ZcashHistoryScope & {
 }
 
 function HistoryProgress({ job }: { job: ZcashHistoryJob }) {
+  const { locale, t } = useTranslation()
   const progressId = useId()
   if (job.state === 'incompatible') return null
 
   const title = {
-    running: 'Scanning earlier history',
-    paused: 'Earlier history scan paused',
-    complete: 'Earlier history scan complete'
+    running: t('account.scanningHistory'),
+    paused: t('account.historyScanPaused'),
+    complete: t('account.historyScanComplete')
   }[job.state]
   const checked = job.nextHeight - job.startHeight
   const total = job.endExclusive - job.startHeight
@@ -45,7 +47,10 @@ function HistoryProgress({ job }: { job: ZcashHistoryJob }) {
           {title}
         </p>
         <span className="text-muted tabular-nums">
-          {checked.toLocaleString()} / {total.toLocaleString()} blocks
+          {t('account.scannedBlocks', {
+            checked: checked.toLocaleString(locale),
+            total: total.toLocaleString(locale)
+          })}
         </span>
       </div>
       <progress
@@ -60,11 +65,18 @@ function HistoryProgress({ job }: { job: ZcashHistoryJob }) {
       />
       {!complete && (
         <p className="text-xs text-muted">
-          {dayjs(job.targetDay).format('MMM D, YYYY')} → {dayjs(job.endDay).format('MMM D, YYYY')}
+          {formatHistoryDay(job.targetDay, locale)} → {formatHistoryDay(job.endDay, locale)}
         </p>
       )}
     </div>
   )
+}
+
+function formatHistoryDay(day: string, locale: string) {
+  return dayjs
+    .utc(day)
+    .toDate()
+    .toLocaleDateString(locale, { dateStyle: 'medium', timeZone: 'UTC' })
 }
 
 type EarlierHistoryProps = {
@@ -84,6 +96,7 @@ function EarlierHistory({
   setSelectedKey,
   reviewFullResync
 }: EarlierHistoryProps) {
+  const { locale, t } = useTranslation()
   const { startDay, endDay, minDay, job, compatible } = status
   const latestDay = startDay < endDay ? startDay : endDay
   const [browsedMonth, setBrowsedMonth] = useState<string | null>(null)
@@ -116,7 +129,9 @@ function EarlierHistory({
   const canSelect = showCalendar && !statusError && !pending
   const first = dayjs(minDay)
   const previousYear = dayjs(startDay).subtract(1, 'year')
-  const presetDay = previousYear.isBefore(first, 'day') ? first : previousYear
+  const presetDay = (previousYear.isBefore(first, 'day') ? first : previousYear).format(
+    'YYYY-MM-DD'
+  )
 
   function canScanDay(day: string) {
     return canSelect && day >= minDay && day <= latestDay
@@ -130,7 +145,7 @@ function EarlierHistory({
   }
 
   function selectOneYearEarlier() {
-    setSelectedKey(presetDay.format('YYYY-MM-DD'))
+    setSelectedKey(presetDay)
     setBrowsedMonth(null)
     setCalendarKey(current => current + 1)
   }
@@ -144,9 +159,7 @@ function EarlierHistory({
     <>
       <div className="min-h-0 space-y-2 overflow-y-auto overscroll-contain">
         {job && !showCalendar && <HistoryProgress job={job} />}
-        {incompatible && !needsSync && (
-          <InlineError message="Earlier history is unavailable for this account." />
-        )}
+        {incompatible && !needsSync && <InlineError message={t('account.historyUnavailable')} />}
         {showCalendar && (
           <div className="rounded-lg border border-border bg-card p-2">
             <DateCalendar
@@ -164,11 +177,11 @@ function EarlierHistory({
               {coverage?.kind === 'ready' ? (
                 <span className="flex items-center gap-1.5 text-xs text-muted">
                   <span className="size-1 rounded-full bg-primary" aria-hidden="true" />
-                  Scanned
+                  {t('account.scanned')}
                 </span>
               ) : (
                 <span role="status" className="text-xs text-muted">
-                  {!coverage && 'Loading dates…'}
+                  {!coverage && t('account.loadingDates')}
                 </span>
               )}
               <Button
@@ -176,11 +189,11 @@ function EarlierHistory({
                 variant="ghost"
                 size="xs"
                 className="-mr-1 text-primary"
-                disabled={!canScanDay(presetDay.format('YYYY-MM-DD'))}
+                disabled={!canScanDay(presetDay)}
                 onClick={selectOneYearEarlier}
               >
                 <Icon icon="lucide:calendar" className="size-3.5" aria-hidden="true" />
-                Start from {presetDay.format('MMM D, YYYY')}
+                {t('account.startFrom', { date: formatHistoryDay(presetDay, locale) })}
               </Button>
             </div>
           </div>
@@ -188,9 +201,7 @@ function EarlierHistory({
         {coverage?.kind === 'error' || coverage?.kind === 'busy' ? (
           <InlineError
             message={
-              coverage.kind === 'busy'
-                ? 'Finish the current Zcash sync, then retry.'
-                : 'Unable to load month coverage.'
+              coverage.kind === 'busy' ? t('account.finishSync') : t('account.loadCoverageFailed')
             }
             tone={coverage.kind === 'busy' ? 'muted' : 'error'}
             onRetry={retryCoverage}
@@ -202,41 +213,39 @@ function EarlierHistory({
           <InlineError
             message={
               selectionRequest.coverage.kind === 'busy'
-                ? 'Finish the current Zcash sync to check the selected date.'
-                : 'Unable to check the selected date.'
+                ? t('account.finishSync')
+                : t('account.checkDateFailed')
             }
             tone={selectionRequest.coverage.kind === 'busy' ? 'muted' : 'error'}
             onRetry={selectionRequest.retryCoverage}
             retrying={selectionRequest.retryingCoverage}
           />
         )}
-        {alreadyScanned && (
-          <InlineError message="This day has already been scanned." tone="muted" />
-        )}
-        {actionError && <InlineError message={actionError} />}
+        {alreadyScanned && <InlineError message={t('account.alreadyScanned')} tone="muted" />}
+        {actionError && <InlineError message={t(actionError)} />}
       </div>
       {showCalendar && (
         <div className="shrink-0" aria-live="polite">
           {selectedDay && selectedKey && selectedKey <= latestDay ? (
             <p className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted">
-              <span>Scan range</span>
+              <span>{t('account.scanRange')}</span>
               <span className="text-foreground">
-                {selectedDay.format('MMM D, YYYY')} → {dayjs(endDay).format('MMM D, YYYY')}
+                {formatHistoryDay(selectedKey, locale)} → {formatHistoryDay(endDay, locale)}
               </span>
             </p>
           ) : job?.state === 'complete' ? (
             <HistoryProgress job={job} />
           ) : (
             <p className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted">
-              <span>Current sync start</span>
-              <span className="text-foreground">{dayjs(startDay).format('MMM D, YYYY')}</span>
+              <span>{t('account.currentSyncStart')}</span>
+              <span className="text-foreground">{formatHistoryDay(startDay, locale)}</span>
             </p>
           )}
         </div>
       )}
       {needsSync ? null : incompatible ? (
         <Button type="button" className="w-full shrink-0" onClick={reviewFullResync}>
-          Review full resync
+          {t('account.reviewFullResync')}
         </Button>
       ) : (
         <Button
@@ -252,7 +261,11 @@ function EarlierHistory({
             }
           }}
         >
-          {paused ? 'Resume scan' : running ? 'Scanning…' : 'Scan earlier history'}
+          {paused
+            ? t('account.resumeScan')
+            : running
+              ? t('account.scanning')
+              : t('account.scanHistory')}
         </Button>
       )}
     </>
@@ -270,6 +283,7 @@ export function ZcashSyncSettings({
   close,
   onResynced
 }: Props) {
+  const { t } = useTranslation()
   const [operation, setOperation] = useState('history')
   const [historyDay, setHistoryDay] = useState(initialHistoryDay)
   const scope = { walletId, accountId, network, isActive }
@@ -284,22 +298,18 @@ export function ZcashSyncSettings({
       onValueChange={setOperation}
       className="min-h-0 gap-3"
     >
-      <TabsList aria-label="Sync operation" className="w-full shrink-0 bg-card">
+      <TabsList aria-label={t('account.syncSettings')} className="w-full shrink-0 bg-card">
         <TabsTrigger value="history" className="text-xs">
-          Earlier history
+          {t('account.earlierHistory')}
         </TabsTrigger>
         <TabsTrigger value="resync" className="text-xs" disabled={scanning}>
-          Full resync
+          {t('account.fullResync')}
         </TabsTrigger>
       </TabsList>
       <TabsContent value="history" className="flex min-h-0 flex-col gap-3">
         {(statusError || waitingForSync) && (
           <InlineError
-            message={
-              waitingForSync
-                ? 'Finish the current Zcash sync, then retry.'
-                : 'Unable to load Zcash sync status.'
-            }
+            message={waitingForSync ? t('account.finishSync') : t('account.loadSyncFailed')}
             tone={waitingForSync ? 'muted' : 'error'}
             onRetry={retryStatus}
             retrying={retryingStatus}
@@ -319,7 +329,7 @@ export function ZcashSyncSettings({
           />
         ) : (
           !statusError && (
-            <div aria-label="Loading Zcash history" role="status">
+            <div aria-label={t('account.loadingHistory')} role="status">
               <Skeleton className="h-52 w-full" />
             </div>
           )

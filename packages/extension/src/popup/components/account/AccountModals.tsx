@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation, type MessageKey } from '@/i18n'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { DatePicker } from '../ui/date-picker'
@@ -7,7 +8,6 @@ import { resyncZcashWallet } from '@/popup/services/zcash-settings-client'
 import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import dayjs from '@/lib/dayjs'
 import {
-  formatBirthdayResyncHint,
   getBirthdayDateFromBlockTimestamp,
   getUtcDayStartTimestamp,
   type BirthdayHeightSource
@@ -26,7 +26,7 @@ interface ResyncZcashContentProps {
   birthdayHeight: number
   network: Network
   requiredOnNetwork?: Network
-  beforeResync?: () => Promise<void>
+  beforeResync?: () => Promise<MessageKey | undefined>
   isActive: () => boolean
   onResynced: () => void
   close: () => void
@@ -43,12 +43,14 @@ export function ResyncZcashContent({
   onResynced,
   close
 }: ResyncZcashContentProps) {
+  const { locale, t } = useTranslation()
   const [editMode, setEditMode] = useState<ResyncEditMode>('height')
   const [resolvedHeight, setResolvedHeight] = useState(birthdayHeight)
   const [editHeight, setEditHeight] = useState(birthdayHeight > 0 ? birthdayHeight.toString() : '')
-  const [syncDate, setSyncDate] = useState<dayjs.Dayjs | null>(null)
+  const [selectedDate, setSelectedDate] = useState<dayjs.Dayjs | null>(null)
   const [heightSource, setHeightSource] = useState<BirthdayHeightSource>('none')
-  const [blockTimestamp, setBlockTimestamp] = useState<number | null>(null)
+  const [birthdayDate, setBirthdayDate] = useState<dayjs.Dayjs | null>(null)
+  const syncDate = selectedDate ?? birthdayDate
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const lifetime = useRef<AbortController | null>(null)
@@ -82,25 +84,17 @@ export function ResyncZcashContent({
         source = 'none'
       }
       setResolvedHeight(height)
-      setEditHeight(height ? height.toString() : '')
+      if (height) setEditHeight(current => current || height.toString())
       setHeightSource(source)
 
-      if (height === 0 || source === 'fallback') {
-        setSyncDate(null)
-        setBlockTimestamp(null)
-        return
-      }
+      if (height === 0 || source === 'fallback') return
 
       try {
         const timestamp = await zcashWalletRuntimeClient.getBlockTime(height)
         if (!canLoad()) return
-        setBlockTimestamp(timestamp)
-        setSyncDate(getBirthdayDateFromBlockTimestamp(timestamp))
+        setBirthdayDate(getBirthdayDateFromBlockTimestamp(timestamp))
       } catch {
-        if (canLoad()) {
-          setSyncDate(null)
-          setBlockTimestamp(null)
-        }
+        if (canLoad()) setBirthdayDate(null)
       }
     }
 
@@ -125,13 +119,17 @@ export function ResyncZcashContent({
       }
 
       if (!isValidZcashBirthdayHeight(height)) {
-        setError('Enter a valid whole-number Zcash block height.')
+        setError(t('account.invalidHeight'))
         return
       }
 
       if (beforeResync) {
-        await beforeResync()
+        const failure = await beforeResync()
         if (!canSubmit()) return
+        if (failure) {
+          setError(t(failure))
+          return
+        }
       }
       await resyncZcashWallet({ walletId, accountId, birthdayHeight: height, requiredOnNetwork })
       if (canSubmit()) onResynced()
@@ -146,10 +144,7 @@ export function ResyncZcashContent({
   return (
     <div className="space-y-4">
       <div className="p-3 bg-warning-surface rounded-lg border border-warning/20">
-        <p className="text-xs text-warning">
-          Full resync rebuilds every Zcash account in this wallet. Choose a start before the
-          earliest Zcash transaction in any account.
-        </p>
+        <p className="text-xs text-warning">{t('account.resyncWarning')}</p>
       </div>
 
       <div>
@@ -165,7 +160,7 @@ export function ResyncZcashContent({
               setError(null)
             }}
           >
-            Birthday Height
+            {t('account.birthdayHeight')}
           </button>
           <button
             className={`text-xs font-medium px-3 py-1.5 rounded-full transition-colors ${
@@ -178,7 +173,7 @@ export function ResyncZcashContent({
               setError(null)
             }}
           >
-            By Date
+            {t('account.byDate')}
           </button>
         </div>
 
@@ -187,33 +182,46 @@ export function ResyncZcashContent({
             <Input
               type="text"
               inputMode="numeric"
-              aria-label="Zcash resync block height"
+              aria-label={t('account.resyncHeight')}
               value={editHeight}
               onChange={e => {
                 setEditHeight(e.target.value)
                 setError(null)
               }}
-              placeholder="e.g. 1000000"
+              placeholder={t('account.heightExample')}
               className="h-[46px] rounded-xl"
             />
             {editHeight && parsedHeight === null && (
               <p role="alert" className="mt-1.5 text-xs text-destructive">
-                Enter a valid whole-number Zcash block height.
+                {t('account.invalidHeight')}
               </p>
             )}
-            <p className="text-xs text-muted mt-1.5">
-              {requiredOnNetwork !== undefined && !isValidZcashBirthdayHeight(resolvedHeight)
-                ? 'Enter the earliest wallet birthday height or select a date.'
-                : formatBirthdayResyncHint(resolvedHeight, blockTimestamp, heightSource)}
-            </p>
+            {heightSource === 'fallback' ? (
+              <p className="text-xs text-muted mt-1.5">
+                {t('account.resyncTip', { height: resolvedHeight.toLocaleString(locale) })}
+              </p>
+            ) : birthdayDate ? (
+              <p className="text-xs text-muted mt-1.5">
+                {birthdayDate
+                  .toDate()
+                  .toLocaleDateString(locale, { dateStyle: 'medium', timeZone: 'UTC' })}
+                {' · #'}
+                {resolvedHeight.toLocaleString(locale)}
+              </p>
+            ) : requiredOnNetwork && !resolvedHeight ? (
+              <p className="text-xs text-muted mt-1.5">{t('account.resyncStartRequired')}</p>
+            ) : null}
           </>
         ) : (
           <DatePicker
             value={syncDate}
-            onChange={setSyncDate}
-            ariaLabel="Wallet creation date"
+            onChange={date => {
+              setSelectedDate(date)
+              setError(null)
+            }}
+            ariaLabel={t('account.creationDate')}
             minDate={dayjs(network === 'mainnet' ? '2018-10-01' : '2018-01-01')}
-            placeholder="Select wallet creation date"
+            placeholder={t('account.selectCreationDate')}
           />
         )}
       </div>
@@ -226,7 +234,7 @@ export function ResyncZcashContent({
 
       <div className="flex gap-3 pt-1">
         <Button variant="outline" onClick={close} disabled={isLoading} className="flex-1 h-[45px]">
-          Cancel
+          {t('common.cancel')}
         </Button>
         <Button
           variant="destructive"
@@ -239,7 +247,7 @@ export function ResyncZcashContent({
           }
           className="flex-1 h-[45px]"
         >
-          Resync
+          {t('account.resync')}
         </Button>
       </div>
     </div>
