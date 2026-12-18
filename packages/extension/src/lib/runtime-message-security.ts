@@ -12,6 +12,7 @@ import {
   type SolanaDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
 import { CAIP25_RUNTIME_METHODS, type Caip25RuntimeMethod } from '@/core/dapp/caip25'
+import { WORKBENCH_RUNTIME_METHODS, type WorkbenchRuntimeMethod } from '@/core/dapp/workbench'
 import {
   SHIELD_DAPP_RUNTIME_METHODS,
   type ShieldDAppRuntimeMethod
@@ -20,6 +21,9 @@ import {
   RHEA_SWAP_CHAIN_CATALOG,
   parseRheaSwapQuoteRequest
 } from '@/core/services/rhea-swap/rhea-swap-model'
+import { isTransportRouteGroup } from '@/core/transport/protocol'
+import { transportProvider } from '@/config/private-transport'
+import { isTransportTunnelStatusTime } from '@/core/transport/tunnel-status'
 import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
 import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
@@ -71,6 +75,7 @@ export const DAPP_RUNTIME_METHODS = Object.freeze([
   ...SOLANA_DAPP_RUNTIME_METHODS,
   ...NEAR_DAPP_RUNTIME_METHODS,
   ...CAIP25_RUNTIME_METHODS,
+  ...WORKBENCH_RUNTIME_METHODS,
   ...SHIELD_DAPP_RUNTIME_METHODS
 ] as const)
 
@@ -83,6 +88,7 @@ export type DAppRuntimeMethod =
   | SolanaDAppRuntimeMethod
   | NearDAppRuntimeMethod
   | Caip25RuntimeMethod
+  | WorkbenchRuntimeMethod
   | ShieldDAppRuntimeMethod
 
 export interface DAppRuntimeRequestMessage {
@@ -589,6 +595,37 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   },
   CONNECT_CURRENT_ACCOUNT_TO_DAPP: { required: { origin: isShortString } },
   DISCONNECT_DAPP: { required: { origin: isShortString } },
+  GET_TASK_AUTHORIZATIONS: {},
+  HAS_TASKS: {},
+  REVOKE_TASK_AUTHORIZATION: {
+    required: {
+      accountKey: isShortString,
+      taskSequence: value => Number.isSafeInteger(value) && Number(value) >= 0
+    }
+  },
+  TASK_FUNDING_LIST: {},
+  TASK_FUNDING_TICK: {},
+  TASK_FUNDING_WALLETS: {},
+  TASK_FUNDING_GET: { required: { loopId: isShortString } },
+  TASK_FUNDING_CREATE_REVIEW: { required: { request: isRecord } },
+  TASK_FUNDING_APPROVE: {
+    required: { loopId: isShortString, reviewFingerprint: isEvmPayloadFingerprint }
+  },
+  TASK_FUNDING_DISCARD: { required: { loopId: isShortString } },
+  TASK_FUNDING_START_WORK: {
+    required: {
+      loopId: isShortString,
+      shareBps: value => Number.isSafeInteger(value) && Number(value) >= 0
+    }
+  },
+  TASK_FUNDING_END: { required: { loopId: isShortString } },
+  TASK_FUNDING_CONTINUE: { required: { loopId: isShortString } },
+  TASK_FUNDING_RETRY_LEG: {
+    required: {
+      loopId: isShortString,
+      legIndex: value => Number.isSafeInteger(value) && Number(value) >= 0
+    }
+  },
   WALLET_CREATED: { required: { password: isLegacyPasswordString } },
   GENERATE_PRIMARY_WALLET_MNEMONIC: {
     required: { wordCount: isMnemonicWordCount, password: isLegacyPasswordString }
@@ -704,11 +741,26 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   },
   GET_WALLET_SESSION_STATE: {},
   CHECK_WALLET_AUTO_LOCK: {},
+  REFRESH_ACTIVE_WALLET: {},
   GET_BACKGROUND_INITIALIZATION_STATE: {},
   GET_NETWORK_MODE: {},
   GET_ZERO_INDEXER_OPTIONS: { required: { network: isNetworkMode } },
   GET_ZERO_INDEXER_ENABLED: {},
   SET_ZERO_INDEXER_ENABLED: { required: { enabled: isBoolean } },
+  GET_TRANSPORT_PRIVATE_BROADCAST_ENABLED: {},
+  SET_TRANSPORT_PROVIDER: { required: { providerId: value => !!transportProvider(value) } },
+  SET_TRANSPORT_PRIVATE_BROADCAST_ENABLED: { required: { enabled: isBoolean } },
+  SET_TRANSPORT_ROUTE_GROUP: { required: { group: isTransportRouteGroup, enabled: isBoolean } },
+  GET_TRANSPORT_PREWARM_ORIGINS: {},
+  GET_TRANSPORT_SESSION: {
+    required: { providerId: value => !!transportProvider(value), reset: isBoolean }
+  },
+  TRANSPORT_TUNNEL_STATUS: {
+    required: {
+      connectingSince: isTransportTunnelStatusTime,
+      failedAt: isTransportTunnelStatusTime
+    }
+  },
   GET_ZERO_INDEXER_NODE_STATUS: { optional: { refresh: isBoolean } },
   SELECT_ZERO_INDEXER_NODE: { required: { endpointId: isNullableShortString } },
   ADD_CUSTOM_ZERO_INDEXER_NODE: {
@@ -1204,6 +1256,20 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     SET_CURRENT_DAPP_EVM_NETWORK: ['extension-page'],
     CONNECT_CURRENT_ACCOUNT_TO_DAPP: ['extension-page'],
     DISCONNECT_DAPP: ['extension-page'],
+    GET_TASK_AUTHORIZATIONS: ['extension-page'],
+    HAS_TASKS: ['extension-page'],
+    REVOKE_TASK_AUTHORIZATION: ['extension-page'],
+    TASK_FUNDING_LIST: ['extension-page'],
+    TASK_FUNDING_TICK: ['extension-page'],
+    TASK_FUNDING_WALLETS: ['extension-page'],
+    TASK_FUNDING_GET: ['extension-page'],
+    TASK_FUNDING_CREATE_REVIEW: ['extension-page'],
+    TASK_FUNDING_APPROVE: ['extension-page'],
+    TASK_FUNDING_DISCARD: ['extension-page'],
+    TASK_FUNDING_START_WORK: ['extension-page'],
+    TASK_FUNDING_END: ['extension-page'],
+    TASK_FUNDING_CONTINUE: ['extension-page'],
+    TASK_FUNDING_RETRY_LEG: ['extension-page'],
     WALLET_CREATED: ['extension-page'],
     GENERATE_PRIMARY_WALLET_MNEMONIC: ['extension-page'],
     PROVISION_PRIMARY_SOFTWARE_WALLET: ['extension-page'],
@@ -1235,11 +1301,19 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     GET_HARDWARE_TRANSFER_VENDOR: ['extension-page'],
     GET_WALLET_SESSION_STATE: ['extension-page'],
     CHECK_WALLET_AUTO_LOCK: ['extension-page'],
+    REFRESH_ACTIVE_WALLET: ['extension-page'],
     GET_BACKGROUND_INITIALIZATION_STATE: ['extension-page'],
     GET_NETWORK_MODE: ['extension-page'],
     GET_ZERO_INDEXER_OPTIONS: ['offscreen-document'],
     GET_ZERO_INDEXER_ENABLED: ['extension-page'],
     SET_ZERO_INDEXER_ENABLED: ['extension-page'],
+    GET_TRANSPORT_PRIVATE_BROADCAST_ENABLED: ['extension-page', 'offscreen-document'],
+    SET_TRANSPORT_PROVIDER: ['extension-page'],
+    SET_TRANSPORT_PRIVATE_BROADCAST_ENABLED: ['extension-page'],
+    SET_TRANSPORT_ROUTE_GROUP: ['extension-page'],
+    GET_TRANSPORT_PREWARM_ORIGINS: ['offscreen-document'],
+    GET_TRANSPORT_SESSION: ['offscreen-document'],
+    TRANSPORT_TUNNEL_STATUS: ['offscreen-document'],
     GET_ZERO_INDEXER_NODE_STATUS: ['extension-page'],
     SELECT_ZERO_INDEXER_NODE: ['extension-page'],
     ADD_CUSTOM_ZERO_INDEXER_NODE: ['extension-page'],
@@ -1397,7 +1471,10 @@ const evmDappMethodSet = new Set<string>(EVM_DAPP_RUNTIME_METHODS)
 const bitcoinDappMethodSet = new Set<string>(BITCOIN_DAPP_RUNTIME_METHODS)
 const solanaDappMethodSet = new Set<string>(SOLANA_DAPP_RUNTIME_METHODS)
 const nearDappMethodSet = new Set<string>(NEAR_DAPP_RUNTIME_METHODS)
-const caip25DappMethodSet = new Set<string>(CAIP25_RUNTIME_METHODS)
+const caip25DappMethodSet = new Set<string>([
+  ...CAIP25_RUNTIME_METHODS,
+  ...WORKBENCH_RUNTIME_METHODS
+])
 const shieldDappMethodSet = new Set<string>(SHIELD_DAPP_RUNTIME_METHODS)
 const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 

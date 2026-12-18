@@ -1,6 +1,8 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { attestZcashLightwalletdEndpoint } from '@/infrastructure/chains/zcash/zcash-network-attestation'
-import { probeZeroIndexerEndpoint } from '@/infrastructure/chains/zcash/zero-indexer-probe'
+import {
+  attestZcashLightwalletdEndpoint,
+  probeZeroIndexerEndpoint
+} from '@/infrastructure/chains/zcash/lightwalletd-client'
 import {
   readZeroIndexerEnabled,
   ZERO_INDEXER_NODES_STORAGE_KEY,
@@ -9,7 +11,7 @@ import {
 } from '@/infrastructure/chains/zero-indexer-preferences'
 import { DEFAULT_ZERO_INDEXER_REGISTRY, ZERO_INDEXER_REGISTRY_URL } from '@/config/zero-indexer'
 import { DedupPromise, SerialTaskQueue } from '@/lib/async-utils'
-import { fetchJsonWithTimeout } from '@/lib/fetch-utils'
+import { request } from '@/lib/fetch'
 import {
   createCustomZeroIndexerEndpoint,
   normalizeZeroIndexerUrl,
@@ -70,11 +72,7 @@ function preferCurrentRegistry(
 }
 
 async function fetchRegistry(): Promise<ZeroIndexerRegistryDocument> {
-  const document = await fetchJsonWithTimeout(ZERO_INDEXER_REGISTRY_URL, {
-    cache: 'no-store',
-    credentials: 'omit',
-    redirect: 'error',
-    referrerPolicy: 'no-referrer',
+  const document = await request(ZERO_INDEXER_REGISTRY_URL, {
     timeoutMs: REGISTRY_TIMEOUT_MS
   })
   const parsed = parseZeroIndexerRegistryDocument(document)
