@@ -191,7 +191,11 @@ export function normalizeConfidentialWithdrawRequest(
             row.signed_payload.standard === 'nep413'
               ? {
                   standard: row.signed_payload.standard,
-                  payload: row.signed_payload.payload,
+                  payload: Object.freeze({
+                    recipient: row.signed_payload.payload.recipient,
+                    nonce: row.signed_payload.payload.nonce,
+                    message: row.signed_payload.payload.message
+                  }),
                   public_key: row.signed_payload.public_key,
                   signature: row.signed_payload.signature
                 }

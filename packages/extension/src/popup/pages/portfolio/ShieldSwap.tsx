@@ -234,7 +234,8 @@ function ShieldSwapForm({
   const confirmationAttempt = useRef<string | null>(null)
   const hardware = activeAccount?.walletSource.kind === 'hardware'
   const {
-    balances: trustedBalances,
+    balances: heldBalances,
+    spendableBalances: trustedBalances,
     loading: loadingBalances,
     connecting,
     error: balanceError,
@@ -299,8 +300,13 @@ function ShieldSwapForm({
     () => listShieldFundingAssets(model, managedAssets, tokens, network),
     [model, managedAssets, tokens, network]
   )
-  const portfolioBalances = useMemo(() => shieldPortfolioBalances(model), [model])
-  const displayBalances = trustedBalances ?? portfolioBalances
+  const portfolioSpendableBalances = useMemo(
+    () => shieldPortfolioBalances(model, 'spendableRaw'),
+    [model]
+  )
+  const portfolioHeldBalances = useMemo(() => shieldPortfolioBalances(model), [model])
+  const displayBalances = trustedBalances ?? portfolioSpendableBalances
+  const destinationBalances = heldBalances ?? portfolioHeldBalances
   const balanceLoading = !displayBalances && loadingBalances
   const connectShieldRequired =
     hardware && (needsHardwareAuthorization || error === CONFIDENTIAL_SESSION_REQUIRED_ERROR)
@@ -621,7 +627,7 @@ function ShieldSwapForm({
         ? buildShieldDestinationPickerRows({
             options,
             prices,
-            balances: displayBalances,
+            balances: destinationBalances,
             network,
             source: from,
             nativeZecDestinations: zcashAccountEnabled ? nativeZecDestinations : undefined,
@@ -632,7 +638,7 @@ function ShieldSwapForm({
       toPickerReady,
       options,
       prices,
-      displayBalances,
+      destinationBalances,
       network,
       from,
       zcashAccountEnabled,

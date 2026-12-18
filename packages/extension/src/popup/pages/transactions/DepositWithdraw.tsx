@@ -835,6 +835,7 @@ function DepositWithdrawForm({
   const shieldBalanceKey = `${currentNetwork}:${effective?.walletId ?? ''}:${effective?.accountId ?? ''}`
   const {
     balances: shieldBalances,
+    spendableBalances: shieldSpendableBalances,
     loading: loadingShieldBalances,
     connecting: shieldConnecting,
     error: shieldBalanceError,
@@ -1001,8 +1002,11 @@ function DepositWithdrawForm({
     [eligibleChainIds, privateChainIds, nearMoveChainIds]
   )
   const currentShieldBalances = useMemo(
-    () => shieldBalances ?? shieldPortfolioBalances(portfolio),
-    [shieldBalances, portfolio]
+    () =>
+      from === 'shield'
+        ? (shieldSpendableBalances ?? shieldPortfolioBalances(portfolio, 'spendableRaw'))
+        : (shieldBalances ?? shieldPortfolioBalances(portfolio)),
+    [from, shieldBalances, shieldSpendableBalances, portfolio]
   )
   const shieldAssets = useMemo(
     () => listShieldFundingAssets(portfolio, managedAssets, catalogTokens, currentNetwork),
@@ -1879,10 +1883,11 @@ function DepositWithdrawForm({
       : to === 'private'
         ? (targetNetwork?.privateExecutionAddress ?? '')
         : (targetNetwork?.addresses.find(address => address.preferredForReceive)?.value ?? '')
-  const hasShieldSnapshot = shieldBalances !== null
+  const freshShieldBalances = from === 'shield' ? shieldSpendableBalances : shieldBalances
+  const hasShieldSnapshot = freshShieldBalances !== null
   const refreshedShieldRaw =
     managedAsset && hasShieldSnapshot
-      ? (getConfidentialAvailableForAsset(shieldBalances, managedAsset.protocolAssetId) ?? '0')
+      ? (getConfidentialAvailableForAsset(freshShieldBalances, managedAsset.protocolAssetId) ?? '0')
       : null
   const shieldSourceRaw =
     from === 'shield'

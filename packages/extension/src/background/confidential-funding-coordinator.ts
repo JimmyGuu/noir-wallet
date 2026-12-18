@@ -6074,6 +6074,34 @@ export class ConfidentialFundingCoordinator {
         (!shieldIntent || isUnfundedIntentStatus(priorStatus))
       ) {
         if (row.deadline <= this.now()) {
+          const stillUnfunded =
+            (prior === 'PENDING_DEPOSIT' || prior === 'INCOMPLETE_DEPOSIT') &&
+            row.intentHash === undefined &&
+            row.transactionHash === undefined &&
+            !priorStatus.transactionHash &&
+            !/[1-9]/.test(priorStatus.depositedAmountRaw ?? '') &&
+            !/[1-9]/.test(priorStatus.settledAmountOutRaw ?? '')
+          if (
+            current.operation === 'withdraw' &&
+            current.sourceDomain === 'shield' &&
+            !current.requiresDeposit &&
+            !needsConfidentialSubmissionCheck(current) &&
+            stillUnfunded
+          ) {
+            await this.applyGraphStatus(
+              current,
+              `withdraw:${row.sequence}`,
+              'failed',
+              undefined,
+              'expired'
+            )
+            await this.applyGraphStatus(current, 'relay', 'failed', undefined, 'expired')
+            return this.updatePlan(current, {
+              phase: 'failed',
+              resumePhase: undefined,
+              errorStatus: 'INTENT_DEADLINE_EXPIRED'
+            })
+          }
           if (!needsConfidentialSubmissionCheck(current)) await this.scheduleMonitoring()
           return current
         }

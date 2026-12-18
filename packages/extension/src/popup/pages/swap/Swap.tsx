@@ -1254,14 +1254,18 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       ),
     [shieldManagedAssets]
   )
-  const shieldDisplayBalances = useMemo(() => shieldPortfolioBalances(portfolio), [portfolio])
+  const shieldAvailableBalances = useMemo(() => shieldPortfolioBalances(portfolio), [portfolio])
+  const shieldSpendableBalances = useMemo(
+    () => shieldPortfolioBalances(portfolio, 'spendableRaw'),
+    [portfolio]
+  )
   const shieldDestinationPickerRows = useMemo(
     () =>
       shieldDestinationPickerReady
         ? buildShieldDestinationPickerRows({
             options: nativeConfidentialDestinations,
             prices: cachedAssetPrices,
-            balances: shieldDisplayBalances,
+            balances: shieldAvailableBalances,
             network: currentNetwork
           })
         : [],
@@ -1269,7 +1273,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
       shieldDestinationPickerReady,
       nativeConfidentialDestinations,
       cachedAssetPrices,
-      shieldDisplayBalances,
+      shieldAvailableBalances,
       currentNetwork
     ]
   )
@@ -1288,21 +1292,21 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     [portfolio, shieldManagedAssets, shieldFundingCatalogTokens, currentNetwork, shieldPickerReady]
   )
   const shieldSourceChoices = useMemo(() => {
-    const funded = shieldFundingSources(shieldFundingOptions, shieldDisplayBalances)
+    const funded = shieldFundingSources(shieldFundingOptions, shieldSpendableBalances)
     const fundedIds = new Set(funded.map(asset => asset.asset.asset.id))
     return [
       ...funded,
       ...shieldFundingOptions.filter(asset => !fundedIds.has(asset.asset.asset.id))
     ]
-  }, [shieldFundingOptions, shieldDisplayBalances])
+  }, [shieldFundingOptions, shieldSpendableBalances])
   const shieldZecSourceOption = useMemo(
     () =>
       buildShieldSwapZecSourceOption({
         network: currentNetwork,
         sources: shieldSourceChoices,
-        balances: shieldDisplayBalances
+        balances: shieldSpendableBalances
       }),
-    [currentNetwork, shieldSourceChoices, shieldDisplayBalances]
+    [currentNetwork, shieldSourceChoices, shieldSpendableBalances]
   )
   const nativeZecAssetId = resolveRheaSwapCanonicalAssetId(ZEC_ZCASH_ASSET, currentNetwork)
   const walletZecPrice = nativeZecAssetId
@@ -1345,7 +1349,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
             asset.chain.chain.displayName,
             asset.chain.chain.id
           ),
-          availableRaw: shieldFundingAvailableRaw(asset, shieldDisplayBalances),
+          availableRaw: shieldFundingAvailableRaw(asset, shieldSpendableBalances),
           decimals: asset.asset.metadata.decimals,
           priceUsd: findAssetPrice(cachedAssetPrices, asset.asset.asset.id)?.priceUsd
         }))
@@ -1354,7 +1358,7 @@ function SwapWorkflow({ crossChainSend }: { crossChainSend?: CrossChainSendOptio
     zecSourceRows,
     shieldZecSourceOption,
     shieldSourceChoices,
-    shieldDisplayBalances,
+    shieldSpendableBalances,
     cachedAssetPrices,
     walletZecPrice
   ])

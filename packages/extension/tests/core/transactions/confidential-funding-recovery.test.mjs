@@ -17,6 +17,7 @@ import {
   createConfidentialFundingGraph,
   fingerprintConfidentialValue,
   fingerprintDirectConfidentialApproval,
+  normalizeConfidentialWithdrawRequest,
   projectLegacyUnifiedZecSwapActivityGraph
 } from '../../../src/core/services/confidential-funding/index.ts'
 import { InMemoryTransactionRepository } from '../../../src/infrastructure/persistence/repositories/in-memory-transaction-repository.ts'
@@ -286,9 +287,9 @@ async function harness(
       ? {
           standard: 'nep413',
           payload: {
-            message: `frozen-${sequence}`,
             recipient: 'intents.near',
-            nonce: String(sequence).padStart(32, '0')
+            nonce: String(sequence).padStart(32, '0'),
+            message: `frozen-${sequence}`
           },
           public_key: `ed25519:${'1'.repeat(32)}`,
           signature: 'signature'
@@ -508,7 +509,9 @@ async function harness(
     async submitIntent(signedData) {
       state.submissions.push(structuredClone(signedData))
       if (state.submitError) throw state.submitError
-      const sequence = Number(signedData.payload.split('-').at(-1))
+      const payload = signedData.payload
+      const sequenceSource = typeof payload === 'string' ? payload : payload.message
+      const sequence = Number(String(sequenceSource).split('-').at(-1))
       return { intentHash: `intent-${sequence}`, correlationId: `submit-${sequence}` }
     },
     async getStatus(address) {
@@ -6114,6 +6117,42 @@ test.describe('confidential funding persisted recovery', () => {
     expect(h.state.intentSignatures).toBe(0)
     expect(h.state.submissions).not.toContainEqual(oldPayload)
     const graph = await h.repository.get(scope, plan.transactionId)
+    expect(graph.segments.find(row => row.role === 'relay').status).toBe('failed')
+    expect(graph.segments.find(row => row.role === 'destination').status).toBe('failed')
+  })
+
+  test('submits a stored NEAR unshield after storage reorders the nep413 payload keys', async () => {
+    const h = await harness('submitting', true, false, false, true)
+    const canonical = normalizeConfidentialWithdrawRequest(h.initial.frozenRequest)
+    const stored = structuredClone(h.initial)
+    const payload = stored.frozenRequest.withdraws[0].signed_payload.payload
+    const reordered = {
+      message: payload.message,
+      nonce: payload.nonce,
+      recipient: payload.recipient
+    }
+    stored.frozenRequest.withdraws[0].signed_payload.payload = reordered
+    stored.withdraws[0].signedPayload.payload = reordered
+    stored.requestFingerprint = await fingerprintConfidentialValue(canonical)
+    await h.store.putPlan(stored)
+    const result = await h.restart().continuePlan(h.initial.planId)
+    expect(result.phase).toBe('processing')
+    expect(h.state.submissions).toHaveLength(1)
+    expect(h.state.submissions[0].payload).toMatchObject({
+      recipient: 'intents.near',
+      nonce: '0'.repeat(32),
+      message: 'frozen-0'
+    })
+  })
+
+  test('fails an unsubmitted direct NEAR unshield after its intent deadline', async () => {
+    const h = await harness('submitting', true, false, false, true)
+    h.state.now = 70_000
+    const result = await h.restart().continuePlan(h.initial.planId)
+    expect(result.phase).toBe('failed')
+    expect(result.errorStatus).toBe('INTENT_DEADLINE_EXPIRED')
+    expect(h.state.submissions).toHaveLength(0)
+    const graph = await h.repository.get(scope, result.transactionId)
     expect(graph.segments.find(row => row.role === 'relay').status).toBe('failed')
     expect(graph.segments.find(row => row.role === 'destination').status).toBe('failed')
   })
