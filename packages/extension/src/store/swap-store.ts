@@ -4,7 +4,6 @@ import { createChromeStorageAdapter } from '@/lib/chrome-storage-adapter'
 import type { AddressType } from '@/types'
 import type { RheaSwapQuoteMode } from '@/core/services/rhea-swap'
 import {
-  inferSavedWrapNative,
   normalizeSavedSwapTokenSelection,
   type SavedSwapTokenSelection
 } from './saved-swap-selection'
@@ -19,7 +18,6 @@ const MAX_RECENT_ADDRESSES = 5
 export const SWAP_PREFERENCES_STORAGE_KEY = 'swap_preferences'
 export type SwapQuoteSettings = Pick<SwapPreferences, 'slippage' | 'quoteMode'>
 
-type SwapTokenChoice = Readonly<{ assetId: string; symbol: string; isNative?: boolean }>
 type PersistedSwapPreferences = Pick<
   SwapPreferences,
   | 'slippage'
@@ -45,7 +43,6 @@ interface SwapPreferences {
   getRecentRefundAddresses: (chain: string) => string[]
   getRecentRecipientAddresses: (chain: string) => string[]
   setSavedTokenSelection: (scope: string, selection: SavedSwapTokenSelection) => void
-  setSavedSwapToken: (scope: string, side: 'in' | 'out', token: SwapTokenChoice) => void
 }
 
 let tokenSelectionsAtHydrationStart: SwapPreferences['tokenSelections'] | undefined
@@ -82,38 +79,6 @@ export const useSwapPreferences = create<SwapPreferences>()(
           tokenSelections: { ...state.tokenSelections, [scope]: normalized }
         }))
       },
-      setSavedSwapToken: (scope, side, token) => {
-        if (!scope) return
-        const native = inferSavedWrapNative(token.assetId, token.symbol, token.isNative)
-        set(state => {
-          const previous = state.tokenSelections[scope] ?? { tokenInId: null, tokenOutId: null }
-          const selection =
-            side === 'in'
-              ? {
-                  ...previous,
-                  tokenInId: token.assetId,
-                  tokenInSymbol: token.symbol,
-                  ...(native === undefined
-                    ? { tokenInNative: undefined }
-                    : { tokenInNative: native })
-                }
-              : {
-                  ...previous,
-                  tokenOutId: token.assetId,
-                  tokenOutSymbol: token.symbol,
-                  ...(native === undefined
-                    ? { tokenOutNative: undefined }
-                    : { tokenOutNative: native })
-                }
-          return {
-            tokenSelections: {
-              ...state.tokenSelections,
-              [scope]: normalizeSavedSwapTokenSelection(selection)
-            }
-          }
-        })
-      },
-
       addRecentRefundAddress: (chain, address) => {
         if (!address.trim()) return
         set({ recentRefundAddresses: addToRecent(get().recentRefundAddresses, chain, address) })

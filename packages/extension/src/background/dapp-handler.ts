@@ -57,6 +57,7 @@ import { fetchCachedIdentity, type IdentitySigningMode } from '@/core/wallet/ide
 import { formatWalletName, getAccountDisplayName } from '@/lib/format'
 import {
   getRetryableWalletRpcUserMessage,
+  zcashSubmissionFailure,
   isRetryableWalletRpcError,
   WALLET_BUSY_MESSAGE
 } from '@/core/zcash/wallet-rpc-errors'
@@ -65,7 +66,10 @@ import {
   hasEnoughTransparentBalanceToShield,
   MIN_SHIELDING_BALANCE_MESSAGE
 } from '@/core/zcash/shielding'
-import { requireSuccessfulTransfer } from '@/core/zcash/transfer-result'
+import {
+  isTransactionSubmissionUnknown,
+  requireSuccessfulTransfer
+} from '@/core/zcash/transfer-result'
 import { parseZcashRecipient, resolveZcashTransferFundingSource } from '@/core/zcash/address'
 import {
   isOwnExtensionRouteSender,
@@ -531,8 +535,7 @@ export class DAppHandler {
           bound.accountId,
           bound.revision
         )
-        await backgroundZcashWalletRuntime.refreshBalances(bound.walletId, true, {
-          localOnly: true,
+        await backgroundZcashWalletRuntime.refreshBalances(bound.walletId, {
           canApply: () => {
             const state = useWalletStore.getState()
             return (
@@ -1311,23 +1314,11 @@ export class DAppHandler {
       const sourceAccount = useWalletStore.getState().getAccount(walletId, accountId)
       if (!sourceAccount) throw new Error('Wallet account no longer available')
       const approvedAccountIndex = sourceAccount.derivationIndex
-      const fromAddress = sourceAccount?.addresses[fundingSource] || ''
-      let txPaused = false
+      const fromAddress = sourceAccount.addresses[fundingSource] || ''
       let transactionId: string | undefined
       let broadcastHash: string | undefined
 
       try {
-        syncScheduler.pauseForTx()
-        txPaused = true
-
-        const syncIdle = await syncScheduler.waitForWalletSyncIdle(
-          walletId,
-          WALLET_CONFIG.SYNC.MAX_BLOCKING_WAIT_MS
-        )
-        if (!syncIdle) {
-          throw new Error('Wallet is syncing. Please try again after sync completes.')
-        }
-
         const walletCore = await backgroundZcashWalletRuntime.getWalletCore(walletId, accountId)
         const approvedFeeZats = String(approvedFee.feeZats)
         const feeZec = formatBaseUnitDecimalAmount(approvedFeeZats, ZEC_DECIMALS)
@@ -1356,7 +1347,7 @@ export class DAppHandler {
           approvedFeeZats,
           undefined,
           approvedAccountIndex,
-          undefined,
+          { accountKey, transactionId: tx.id },
           fundingSource === 'transparent'
         )
         const { txHash: hash, txHashes } = requireSuccessfulTransfer(transferResult)
@@ -1397,63 +1388,44 @@ export class DAppHandler {
           console.error('[DAppHandler] catchUpAfterOnChainTx failed:', err)
           backgroundZcashWalletRuntime.requestSync()
         })
-
-        chrome.runtime
-          .sendMessage({
-            type: 'DAPP_TX_RESULT',
-            requestId,
-            success: true,
-            txHash: hash
-          })
-          .catch(() => {})
-
-        return hash
-      } catch (err: any) {
-        if (broadcastHash) {
-          chrome.runtime
-            .sendMessage({
-              type: 'DAPP_TX_RESULT',
-              requestId,
-              success: true,
-              txHash: broadcastHash
-            })
-            .catch(() => {})
-          return broadcastHash
-        }
-        if (err instanceof TimeoutError) {
+      } catch (error) {
+        if (!broadcastHash) {
+          const uncertain = isTransactionSubmissionUnknown(error)
+          const pending = uncertain || error instanceof TimeoutError
+          if (transactionId && uncertain) {
+            await zcashTxMonitor.recoverUncertainSend(
+              { accountKey, walletId, accountId },
+              transactionId,
+              error
+            )
+          } else if (transactionId && !pending) {
+            await transactionRecorder
+              .updateTransaction(accountKey, transactionId, zcashSubmissionFailure(error), {
+                onlyIfUnsubmitted: true
+              })
+              .catch(() => {})
+          }
+          const userMessage = pending
+            ? TRANSACTION_PENDING_MESSAGE
+            : getRetryableWalletRpcUserMessage(
+                error instanceof Error ? error.message : 'Transaction failed'
+              )
           chrome.runtime
             .sendMessage({
               type: 'DAPP_TX_RESULT',
               requestId,
               success: false,
-              error: TRANSACTION_PENDING_MESSAGE,
-              completionPending: true
+              error: userMessage,
+              ...(pending ? { completionPending: true } : {})
             })
             .catch(() => {})
-          throw new Error(TRANSACTION_PENDING_MESSAGE)
-        }
-        if (transactionId) {
-          await transactionRecorder
-            .updateTransaction(accountKey, transactionId, { status: 'failed', notified: true })
-            .catch(() => {})
-        }
-        const rawMessage = err?.message || 'Transaction failed'
-        const userMessage = getRetryableWalletRpcUserMessage(rawMessage)
-        chrome.runtime
-          .sendMessage({
-            type: 'DAPP_TX_RESULT',
-            requestId,
-            success: false,
-            error: userMessage
-          })
-          .catch(() => {})
-
-        throw new Error(userMessage)
-      } finally {
-        if (txPaused) {
-          syncScheduler.resumeAfterTx()
+          throw new Error(userMessage)
         }
       }
+      chrome.runtime
+        .sendMessage({ type: 'DAPP_TX_RESULT', requestId, success: true, txHash: broadcastHash })
+        .catch(() => {})
+      return broadcastHash
     })
   }
 
@@ -1856,7 +1828,7 @@ export class DAppHandler {
         }
         if (transactionId) {
           await transactionRecorder
-            .updateTransaction(accountKey, transactionId, { status: 'failed', notified: true })
+            .updateTransaction(accountKey, transactionId, zcashSubmissionFailure(err))
             .catch(() => {})
         }
         const rawMessage = err?.message || 'Shield failed'

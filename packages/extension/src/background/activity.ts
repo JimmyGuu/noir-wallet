@@ -1,5 +1,9 @@
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import {
+  incomingEvmTokenReceipts,
+  type EvmTokenReceipt
+} from '@/services/tokens/detected-evm-asset-coordinator'
+import {
   hasExternalShieldDepositFunding,
   isLegacyShieldWithdrawActivityGraph,
   isLegacyUnifiedZecMoveActivityGraph,
@@ -291,7 +295,12 @@ export function createBackgroundActivityCoordinator(
   readNearPrivateExecutionAddress?: (
     scope: ActivityScope,
     chainId: string
-  ) => Promise<string | null>
+  ) => Promise<string | null>,
+  onTokenReceipts?: (
+    scope: ActivityScope,
+    main: string,
+    receipts: readonly EvmTokenReceipt[]
+  ) => Promise<void>
 ) {
   const storageRepository = new IndexedDbStorageV2Repository()
   const peaSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
@@ -589,6 +598,10 @@ export function createBackgroundActivityCoordinator(
         const selected = selectedAddresses.find(entry => entry.address === record.address)
         if (selected) onHistoryRead(scope, record.chainId, selected.accountMode)
       }
+    }
+    if (onTokenReceipts && !locked && historyPageCount === 1) {
+      const receipts = incomingEvmTokenReceipts(items, fallbackItems, addresses)
+      if (receipts.length) void onTokenReceipts(scope, addresses.main, receipts).catch(() => {})
     }
     return historyPageCount > 1
       ? mergeActivityHistoryItems([], items, 10_000)

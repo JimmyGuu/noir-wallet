@@ -245,7 +245,7 @@ function preferredAssetEffects(
   return primary.completeness === 'complete' ? primary : rpc
 }
 
-function normalizeHexHash(chainId: string, hash: string): string {
+export function normalizeHexHash(chainId: string, hash: string): string {
   const namespace = chainId.slice(0, chainId.indexOf(':'))
   return (namespace === 'eip155' || namespace === 'bip122') && /^(?:0x)?[0-9a-fA-F]+$/.test(hash)
     ? hash.toLowerCase()
@@ -260,6 +260,47 @@ export function isActivityReceive(item: ActivityItem): boolean {
 
 function activityRecordKey(item: ActivityItem): string {
   return `${item.source}:${item.id}`
+}
+
+function publicZcashTransferKey(item: ActivityItem): string | undefined {
+  if (
+    item.source !== 'zcash-v1' ||
+    item.assetDomains?.[0] !== 'public' ||
+    item.segments.length !== 1
+  )
+    return undefined
+  const [segment] = item.segments
+  const hash = segment.evidence?.transactionHash
+  if (segment.target.kind !== 'onchain' || !hash) return undefined
+  return `${segment.target.chainId}:${normalizeHexHash(segment.target.chainId, hash)}`
+}
+
+function sortActivityItems(items: ActivityItem[]) {
+  const sends = new Map<string, ActivityItem>()
+  for (const item of items) {
+    if (item.kind !== 'transfer' || item.snapshot?.direction !== 'outgoing') continue
+    const key = publicZcashTransferKey(item)
+    if (key) sends.set(key, item)
+  }
+  const pairedSends = new Map<ActivityItem, ActivityItem>()
+  if (sends.size) {
+    for (const item of items) {
+      if (!isActivityReceive(item)) continue
+      const key = publicZcashTransferKey(item)
+      const send = key && sends.get(key)
+      if (send) pairedSends.set(item, send)
+    }
+  }
+  items.sort((left, right) => {
+    const leftAnchor = pairedSends.get(left) ?? left
+    const rightAnchor = pairedSends.get(right) ?? right
+    return (
+      rightAnchor.createdAt - leftAnchor.createdAt ||
+      rightAnchor.updatedAt - leftAnchor.updatedAt ||
+      leftAnchor.id.localeCompare(rightAnchor.id) ||
+      Number(pairedSends.has(right)) - Number(pairedSends.has(left))
+    )
+  })
 }
 
 export function mergeActivityHistoryItems(
@@ -554,7 +595,8 @@ export function parseActivityItem(value: unknown, scope: ActivityScope): Activit
       (value.provisional !== true ||
         value.source !== 'zcash-v1' ||
         value.kind !== 'receive' ||
-        value.status !== 'broadcast')) ||
+        (value.status !== 'broadcast' &&
+          !(value.status === 'failed' && value.failureCode === 'cancelled')))) ||
     (value.cancellationStatus !== undefined &&
       !isActivityCancellationStatus(value.cancellationStatus))
   ) {
@@ -925,12 +967,7 @@ export function buildActivityReadModel(input: {
     keys.forEach(key => identityIndexes.set(key, index))
     deduplicated.push(item)
   }
-  deduplicated.sort(
-    (left, right) =>
-      right.createdAt - left.createdAt ||
-      right.updatedAt - left.updatedAt ||
-      left.id.localeCompare(right.id)
-  )
+  sortActivityItems(deduplicated)
   const items = Object.freeze(deduplicated.slice(0, limit))
   return Object.freeze({
     scope,

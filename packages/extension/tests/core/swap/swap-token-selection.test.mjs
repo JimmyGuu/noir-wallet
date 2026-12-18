@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import {
   createSwapTokenPreferenceScope,
+  filterManuallyHiddenSwapTokens,
   filterTokenPickerRows,
   findSavedSwapToken,
   getSwapDestinationTokens,
@@ -106,6 +107,29 @@ test('shows a chain catalog without search and keeps All on the curated list', (
       searching: true
     })
   ).toEqual(tokens)
+})
+
+test('manual hiding excludes only the exact Swap chain and contract', () => {
+  function rheaToken(assetId, chainId, address, symbol, isNative = false) {
+    return {
+      ...token(assetId, chainId === 1 ? 'eth' : 'base', symbol),
+      contractAddress: isNative ? null : address,
+      rheaChainId: String(chainId),
+      tokenListChainId: chainId,
+      rheaAddress: address,
+      isNative,
+      sources: ['near-intents']
+    }
+  }
+
+  const curated = rheaToken('eth-usdc', 1, '0x1111111111111111111111111111111111111111', 'USDC')
+  const impostor = rheaToken('eth-fake', 1, '0x2222222222222222222222222222222222222222', 'USDC')
+  const otherChain = rheaToken('base-usdc', 8453, curated.contractAddress, 'USDC')
+  const native = rheaToken('eth-native', 1, 'native', 'ETH', true)
+  const tokens = [impostor, native, otherChain, curated]
+  const hidden = new Set([`eip155:1/erc20:${curated.contractAddress}`])
+  expect(filterManuallyHiddenSwapTokens(tokens, new Set())).toBe(tokens)
+  expect(filterManuallyHiddenSwapTokens(tokens, hidden)).toEqual([impostor, native, otherChain])
 })
 
 test.describe('account-scoped Swap token selection', () => {

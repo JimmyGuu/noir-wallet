@@ -202,7 +202,8 @@ export function SendTransferView({
           network: networkName,
           rows: [
             {
-              label: 'Recipient',
+              label: t('send.recipient'),
+              showDuringSubmission: true,
               content: (
                 <TransactionReviewParty
                   address={review.recipient}
@@ -216,7 +217,8 @@ export function SendTransferView({
               )
             },
             {
-              label: 'From',
+              label: t('send.from'),
+              showDuringSubmission: true,
               content: (
                 <TransactionReviewParty
                   domain="public"
@@ -237,7 +239,7 @@ export function SendTransferView({
               : []),
             ...(review.beforeFeeRows ?? []),
             {
-              label: 'Network fee',
+              label: t('send.networkFee'),
               content: review.feeContent ?? (
                 <AmountDisplay value={review.fee} symbol={feeSymbol} profile="fee" />
               )
@@ -252,7 +254,7 @@ export function SendTransferView({
               : []),
             ...(review.afterTotalRows ?? [])
           ],
-          confirmLabel: 'Confirm',
+          confirmLabel: t('common.confirm'),
           preparing: review.preparing
         }
       }}

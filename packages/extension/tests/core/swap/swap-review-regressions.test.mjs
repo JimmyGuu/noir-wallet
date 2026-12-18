@@ -12,10 +12,11 @@ import {
   buildLiveSwapQuoteRequest,
   confidentialDestinationFormToken,
   resolveNativeZecIntentsDestination,
+  resolveReviewedZcashDepositAmount,
   resolveScopedSwapZcashRecipient,
   resolveShieldDomainZecFundingSource,
-  resolveShieldSwapZecRouteSource,
-  shieldConfidentialSwapActive
+  resolveSwapEntry,
+  swapSessionReducer
 } from '../../../src/popup/services/swap-page-model.ts'
 import {
   rankTokenSearchFields,
@@ -136,6 +137,31 @@ it('does not reject a Ledger approval after the initiating Swap stops watching i
       hasUnsignedRequest: async () => true
     }),
     { name: 'AbortError' }
+  )
+})
+
+it('uses the prepared Zcash input, not the exact-output target, for the reviewed deposit', () => {
+  const review = {
+    quoteHandle: 'rhea-quote:prepared',
+    amountIn: '210000',
+    execution: { kind: 'zcash-transfer', target: 'deposit', amountRaw: '210000' }
+  }
+  const input = {
+    reviewing: true,
+    quoteHandle: review.quoteHandle,
+    review,
+    depositAddress: review.execution.target
+  }
+  assert.equal(resolveReviewedZcashDepositAmount(input), '0.0021')
+  assert.equal(resolveReviewedZcashDepositAmount({ ...input, reviewing: false }), null)
+  assert.equal(resolveReviewedZcashDepositAmount({ ...input, quoteHandle: 'other' }), null)
+  assert.equal(resolveReviewedZcashDepositAmount({ ...input, depositAddress: 'other' }), null)
+  assert.equal(
+    resolveReviewedZcashDepositAmount({
+      ...input,
+      review: { ...review, execution: { ...review.execution, amountRaw: '200000' } }
+    }),
+    null
   )
 })
 
@@ -1566,13 +1592,28 @@ it('identifies native gas insufficiency in Swap and Transfer without hiding unre
 
 it('keeps public Send privately on its selected receiver type and private Swap on Shield', () => {
   const source = {
-    ordinarySwapRequested: false,
-    shieldZecSource: null,
     isZecSource: true,
     selectedFundingSource: 'bonsai'
   }
   assert.equal(
     resolveShieldDomainZecFundingSource({ ...source, publicPrivacySendRequested: true }),
+    'bonsai'
+  )
+  assert.equal(
+    resolveShieldDomainZecFundingSource({
+      ...source,
+      publicPrivacySendRequested: true,
+      publicPrivacyFundingSource: 'transparent'
+    }),
+    'transparent'
+  )
+  assert.equal(
+    resolveShieldDomainZecFundingSource({
+      ...source,
+      selectedFundingSource: 'shielded',
+      publicPrivacySendRequested: true,
+      publicPrivacyFundingSource: 'bonsai'
+    }),
     'bonsai'
   )
   assert.equal(
@@ -1582,51 +1623,39 @@ it('keeps public Send privately on its selected receiver type and private Swap o
 })
 
 it('keeps Shield native ZEC routes on their selected funding source', () => {
-  const legacyShieldRoute = resolveShieldSwapZecRouteSource(
-    new URLSearchParams('balanceDomain=shield&fundingSource=shielded')
-  )
-  const bonsaiRoute = resolveShieldSwapZecRouteSource(
-    new URLSearchParams('balanceDomain=shield&fundingSource=bonsai')
-  )
-  assert.equal(legacyShieldRoute, 'native-shielded')
-  assert.equal(bonsaiRoute, 'native-bonsai')
-  assert.equal(
-    resolveShieldSwapZecRouteSource(new URLSearchParams('shieldZecSource=native-bonsai')),
-    bonsaiRoute
-  )
-  for (const [shieldZecSource, selectedFundingSource, expected] of [
-    [legacyShieldRoute, 'transparent', 'shielded'],
-    ['native-transparent', 'shielded', 'transparent'],
-    [bonsaiRoute, 'transparent', 'bonsai'],
-    [null, 'shielded', 'shielded'],
-    ['intents', 'transparent', 'transparent']
+  for (const [query, fundingSource] of [
+    ['fundingSource=shielded', 'shielded'],
+    ['fundingSource=bonsai', 'bonsai'],
+    ['shieldZecSource=native-bonsai', 'bonsai'],
+    ['fundingSource=shielded&shieldZecSource=native-transparent', 'transparent']
   ]) {
-    assert.equal(
-      resolveShieldDomainZecFundingSource({
-        ordinarySwapRequested: true,
-        shieldZecSource,
-        isZecSource: true,
-        selectedFundingSource
-      }),
-      expected
-    )
+    const entry = resolveSwapEntry('/swap', new URLSearchParams(`balanceDomain=shield&${query}`))
+    assert.deepEqual(entry.selection, { kind: 'native-zec', fundingSource })
   }
-  assert.equal(
-    shieldConfidentialSwapActive({ shieldSwapSelected: true, shieldZecSource: 'native-shielded' }),
-    false
+})
+
+it('reverses an explicit Zcash Shield entry without carrying its provider into Confidential', () => {
+  const params = new URLSearchParams(
+    'balanceDomain=shield&provider=zcash-shield&shieldZecSource=native'
   )
-  assert.equal(
-    shieldConfidentialSwapActive({ shieldSwapSelected: true, shieldZecSource: 'intents' }),
-    true
-  )
-  assert.equal(
-    resolveShieldSwapZecRouteSource(
-      new URLSearchParams(
-        'balanceDomain=shield&fundingSource=shielded&shieldZecSource=native-transparent'
-      )
-    ),
-    'native-transparent'
-  )
+  const entry = resolveSwapEntry('/swap', params)
+  const from = { assetId: 'nep141:zec.omft.near', symbol: 'ZEC' }
+  const to = { assetId: 'nep141:eth.omft.near', symbol: 'ETH' }
+  assert.equal(entry.selection.kind, 'native-zec')
+  const funded = swapSessionReducer(entry, { type: 'amount', value: '1' })
+  const reversed = swapSessionReducer(funded, {
+    type: 'reverse',
+    from,
+    to,
+    selection: { kind: 'confidential', destination: entry.selection.fundingSource }
+  })
+  assert.equal(reversed.domain, 'shield')
+  assert.deepEqual(reversed.selection, { kind: 'confidential', destination: 'shielded' })
+  assert.equal(reversed.pair.tokenInId, to.assetId)
+  assert.equal(reversed.pair.tokenOutId, from.assetId)
+  assert.equal(reversed.amount, '')
+  params.set('shieldZecSource', 'intents')
+  assert.equal(resolveSwapEntry('/swap', params), null)
 })
 
 it('lists Intents and native Shield ZEC as separate selectable sources with distinct balances', () => {
@@ -1952,10 +1981,8 @@ it('titles the on-chain wNEAR wallet asset wNEAR and keeps confidential NEAR sea
 })
 
 it('uses the green NEAR icon for a confidential NEAR form row', () => {
-  const whiteNear =
-    'https://ref-new-1.s3.amazonaws.com/token/7ed44e2efd01104e008d40a3a2269240.jpg'
-  const greenNear =
-    'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
+  const whiteNear = 'https://ref-new-1.s3.amazonaws.com/token/7ed44e2efd01104e008d40a3a2269240.jpg'
+  const greenNear = 'https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367'
   const holding = {
     asset: {
       asset: {

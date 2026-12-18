@@ -64,6 +64,7 @@ function ActivityNetworkLabel({ alias, name }: { readonly alias?: string; readon
 }
 
 export function ActivityTransactionHero({ view }: { readonly view: ActivityTransactionView }) {
+  const { t } = useTranslation()
   const { item, swap } = view
   if (swap) {
     return (
@@ -72,7 +73,13 @@ export function ActivityTransactionHero({ view }: { readonly view: ActivityTrans
         {swap.isExternalDeposit || view.actionSide === 'destination' ? (
           <div className="mt-4 max-w-full">
             <p className="text-sm text-muted">
-              {view.isRefunded ? 'Refund' : swap.destinationIsSettled ? 'Received' : 'Expected'}
+              {t(
+                view.isRefunded
+                  ? 'activity.refund'
+                  : swap.destinationIsSettled
+                    ? 'activity.received'
+                    : 'transaction.expected'
+              )}
             </p>
             <div
               className={cn(
@@ -116,10 +123,10 @@ export function ActivityTransactionHero({ view }: { readonly view: ActivityTrans
                 !isOwnedAccountTransfer(swap)) && (
                 <div className="mt-1 max-w-full break-all font-sans text-sm text-muted tabular-nums">
                   {view.isShieldSend
-                    ? 'Recipient receives'
+                    ? t('activity.recipientReceives')
                     : swap.destinationIsSettled
-                      ? 'Received'
-                      : 'Expected'}{' '}
+                      ? t('activity.received')
+                      : t('transaction.expected')}{' '}
                   <AmountDisplay
                     value={swap.destination.exact}
                     prefix={view.isShieldSend ? '' : '+'}
@@ -145,7 +152,7 @@ export function ActivityTransactionHero({ view }: { readonly view: ActivityTrans
         ) : view.displayMetadata && amount ? (
           <TokenIcon
             assetId={amount.assetId}
-            symbol={view.amount?.symbol ?? 'Asset'}
+            symbol={view.amount?.symbol ?? t('portfolio.asset')}
             icon={view.displayMetadata.iconUrl}
             size="xl"
             showBadge
@@ -226,8 +233,9 @@ function ActivitySwapRoute({
   readonly source?: { readonly name: string; readonly alias?: string }
   readonly destination?: { readonly name: string; readonly alias?: string }
 }) {
+  const { t } = useTranslation()
   return (
-    <DetailRow label="Route">
+    <DetailRow label={t('activity.route')}>
       {source && destination ? (
         <span className="flex min-w-0 max-w-[calc(100vw-110px)] items-center justify-end gap-1 whitespace-nowrap text-right text-xs">
           <ActivityNetworkLabel {...source} />
@@ -242,6 +250,7 @@ function ActivitySwapRoute({
 }
 
 function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTransactionView }) {
+  const { t } = useTranslation()
   const labels = useZcashFundingLabels()
   const { swap } = view
   if (
@@ -251,7 +260,7 @@ function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTran
   )
     return null
   return (
-    <DetailRow label="Direction">
+    <DetailRow label={t('activity.direction')}>
       {swap.destinationFundingSource ? (
         <span className="text-sm">{getActivityAccountRouteLabel(swap, labels)}</span>
       ) : (
@@ -261,7 +270,7 @@ function ActivityTransactionAccountRoute({ view }: { readonly view: ActivityTran
           ) : swap.sourceFundingSource ? (
             <ZcashFundingBadge source={swap.sourceFundingSource} />
           ) : swap.sourceAccountMode === 'External' ? (
-            <span className="text-sm">External</span>
+            <span className="text-sm">{t('activity.external')}</span>
           ) : (
             <AccountDomainBadge
               domain={
@@ -461,7 +470,7 @@ export function ActivityTransactionParties({
           <ActivityDetailPlaceholder />
         </DetailRow>
       ) : null}
-      <CopyToast show={showToast} error={copyFailed} message="Address copied" />
+      <CopyToast show={showToast} error={copyFailed} message={t('portfolio.addressCopied')} />
       <PrivateAddressWarningDialog
         address={privateCopyAddress}
         onClose={() => setPrivateCopyAddress(null)}
@@ -500,6 +509,7 @@ function ActivityTransactionReferences({
 }) {
   const { copyToClipboard, showToast, copyFailed, isCopied } = useCopyToClipboard()
   const confidentialReference = view.confidentialReference
+  const { t } = useTranslation()
   if (!showInlineHashes && !confidentialReference) return null
   return (
     <>
@@ -522,7 +532,7 @@ function ActivityTransactionReferences({
         ))}
       {showInlineHashes &&
         view.replacementReferences.map(reference => (
-          <DetailRow key={`${reference.id}:replacement`} label="Replacement Hash">
+          <DetailRow key={`${reference.id}:replacement`} label={t('activity.replacementHash')}>
             <TransactionReferenceValue
               hash={reference.hash}
               url={
@@ -566,7 +576,7 @@ function ActivityTransactionReferences({
           </span>
         </DetailRow>
       )}
-      <CopyToast show={showToast} error={copyFailed} message="Reference copied" />
+      <CopyToast show={showToast} error={copyFailed} message={t('activity.referenceCopied')} />
     </>
   )
 }
@@ -585,6 +595,7 @@ export function ActivityTransactionProgress({
   readonly showProgress?: boolean
 }) {
   const { copyToClipboard, showToast, copyFailed, isCopied } = useCopyToClipboard()
+  const { t } = useTranslation()
   if (!showProgress) return null
   const referenceByStepId = new Map<string, ReactNode>()
   if (precedingProgress?.reference) {
@@ -624,7 +635,7 @@ export function ActivityTransactionProgress({
       <div className="space-y-1">
         {depositAddress && (
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-muted">Deposit address</span>
+            <span className="text-muted">{t('activity.depositAddress')}</span>
             <AddressValue
               address={depositAddress}
               url={
@@ -658,7 +669,7 @@ export function ActivityTransactionProgress({
         ))}
         {replacement && (
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-muted">Replacement</span>
+            <span className="text-muted">{t('activity.replacement')}</span>
             <TransactionReferenceValue
               hash={replacement.hash}
               url={
@@ -686,7 +697,7 @@ export function ActivityTransactionProgress({
         referenceByStepId={referenceByStepId}
         className="mt-5"
       />
-      <CopyToast show={showToast} error={copyFailed} message="Address copied" />
+      <CopyToast show={showToast} error={copyFailed} message={t('portfolio.addressCopied')} />
     </>
   )
 }
@@ -696,14 +707,14 @@ function ActivityTransactionAmountDetails({ view }: { readonly view: ActivityTra
   const { swap } = view
   const destination = swap?.hideDestinationCredit ? null : swap?.destination
   const receiveLabel = view.isShieldSend
-    ? 'Recipient receives'
+    ? t('activity.recipientReceives')
     : swap?.destinationIsSettled
-      ? 'Received'
-      : 'Expected receive'
+      ? t('activity.received')
+      : t('activity.expected')
   if (swap && (swap.isExternalDeposit || view.actionSide === 'destination')) {
     const credit = view.isRefunded ? swap.source : (swap.destination ?? swap.source)
     return credit ? (
-      <DetailRow label={view.isRefunded ? 'Refund' : receiveLabel}>
+      <DetailRow label={view.isRefunded ? t('activity.refund') : receiveLabel}>
         <AmountDisplay
           value={credit.exact}
           symbol={credit.symbol}
@@ -718,9 +729,13 @@ function ActivityTransactionAmountDetails({ view }: { readonly view: ActivityTra
     return view.changes.map(change => (
       <DetailRow
         key={`${change.direction}:${change.assetId}`}
-        label={
-          singleChange ? t('send.amount') : change.direction === 'incoming' ? 'Received' : 'Sent'
-        }
+        label={t(
+          singleChange
+            ? 'send.amount'
+            : change.direction === 'incoming'
+              ? 'activity.received'
+              : 'activity.sent'
+        )}
       >
         <AmountDisplay
           value={change.value}
@@ -779,6 +794,7 @@ export function ActivitySwapResultDetails({
   readonly refunded: boolean
   readonly progress: ReactNode
 }) {
+  const { t } = useTranslation()
   const swap = view?.swap
   const amount = swap?.source
     ? { value: swap.source.exact, symbol: swap.source.symbol, prefix: '−' }
@@ -790,7 +806,7 @@ export function ActivitySwapResultDetails({
   return (
     <>
       <div className="mb-6 space-y-4 [&>div]:h-5">
-        <DetailRow label={refunded ? 'Refund' : 'Amount'}>
+        <DetailRow label={t(refunded ? 'activity.refund' : 'send.amount')}>
           {amount?.value ? (
             <AmountDisplay
               {...amount}
@@ -802,9 +818,11 @@ export function ActivitySwapResultDetails({
           )}
         </DetailRow>
         <DetailRow
-          label={
-            (swap?.destinationIsSettled ?? settled) && !refunded ? 'Received' : 'Expected receive'
-          }
+          label={t(
+            (swap?.destinationIsSettled ?? settled) && !refunded
+              ? 'activity.received'
+              : 'activity.expected'
+          )}
         >
           {expected?.value && !refunded && !swap?.hideDestinationCredit ? (
             <AmountDisplay {...expected} className="text-sm" />
@@ -826,7 +844,7 @@ export function ActivitySwapResultDetails({
           {...(view ? { label: view.statusLabel, tone: view.statusTone } : status)}
         />
         <ActivityTransactionParties view={parties ?? null} fallback={fallback} />
-        <DetailRow label={fee?.label ?? 'Network fee'}>
+        <DetailRow label={fee?.label ?? t('send.networkFee')}>
           {fee ? (
             <AmountDisplay
               value={fee.value}
@@ -908,23 +926,28 @@ export function ActivityTransactionBody({
 }
 
 function ActivityClusterTransfers({ plan }: { readonly plan: ConfidentialFundingPlan }) {
+  const { t, locale } = useTranslation()
   return (
     <>
-      <DetailRow label="Method">
+      <DetailRow label={t('activity.method')}>
         <span className="text-sm">Cluster</span>
       </DetailRow>
-      <DetailRow label="Transfers">
+      <DetailRow label={t('transaction.transfers')}>
         <span className="text-sm">{plan.withdraws.length}</span>
       </DetailRow>
       <div className="space-y-2 border-t border-border/60 pt-3">
         {plan.withdraws.map(row => (
           <div key={row.sequence} className="flex items-start justify-between gap-3 text-sm">
-            <span className="text-muted">Transfer {row.sequence + 1}</span>
+            <span className="text-muted">
+              {t('transaction.transferSequence', { number: row.sequence + 1 })}
+            </span>
             <div className="min-w-0 text-right">
               <div>{getClusterChildStatusLabel(row, plan)}</div>
               {row.scheduledAt && Number.isSafeInteger(row.scheduledAt) && (
                 <div className="text-xs text-muted">
-                  Earliest broadcast {new Date(row.scheduledAt).toLocaleString()}
+                  {t('transaction.earliestBroadcast', {
+                    time: new Date(row.scheduledAt).toLocaleString(locale)
+                  })}
                 </div>
               )}
             </div>

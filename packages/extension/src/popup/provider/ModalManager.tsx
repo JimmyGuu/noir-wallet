@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { useTranslation } from '@/i18n'
 import { didCredentialSessionEnd } from '@/core/wallet/credential-session-state'
 import {
   Dialog,
@@ -29,6 +30,7 @@ interface ModalConfig extends Omit<OpenModalOptions, 'body'> {
 let globalOpenModal: (<T>(options: OpenModalOptions<T>) => Promise<T>) | null = null
 
 export function ModalProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation()
   const [modals, setModals] = useState<ModalConfig[]>([])
   const pending = useRef(new Map<string, () => void>())
 
@@ -117,15 +119,11 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
             {modal.title && (
               <DialogHeader>
                 <DialogTitle>{modal.title}</DialogTitle>
-                <DialogDescription lang="en" className="sr-only">
-                  Modal dialog
-                </DialogDescription>
+                <DialogDescription className="sr-only">{t('common.modal')}</DialogDescription>
               </DialogHeader>
             )}
             {!modal.title && (
-              <DialogDescription lang="en" className="sr-only">
-                Modal dialog
-              </DialogDescription>
+              <DialogDescription className="sr-only">{t('common.modal')}</DialogDescription>
             )}
             {modal.body}
           </DialogContent>

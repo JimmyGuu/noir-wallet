@@ -1,3 +1,4 @@
+import { useTranslation, type MessageKey } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { LabeledCheckbox } from '@/popup/components/common/LabeledCheckbox'
 import {
@@ -43,10 +44,8 @@ import { classifyError, getResponseErrorMessage } from '@/lib/errors'
 import { TRANSACTION_PENDING_MESSAGE } from '@/lib/transaction-status-copy'
 import { getZcashTransactionFailureMessage } from '@/popup/services/zcash-transaction-completion'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
-import {
-  hasEnoughTransparentBalanceToShield,
-  MIN_SHIELDING_BALANCE_MESSAGE
-} from '@/core/zcash/shielding'
+import { hasEnoughTransparentBalanceToShield } from '@/core/zcash/shielding'
+import { minimumShieldMessage } from '@/popup/services/zcash-send-validation'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { ApprovalWindowLayout } from '@/popup/components/dapp/ApprovalWindowLayout'
 import { MultichainConnectionAccounts } from '@/popup/components/dapp/MultichainConnectionAccounts'
@@ -154,6 +153,7 @@ function ViewingKeyShareConfirmation({
   readonly isLoading: boolean
   readonly onConfirm: () => void
 }) {
+  const { t } = useTranslation()
   const [acknowledged, setAcknowledged] = useState(false)
 
   return (
@@ -166,7 +166,7 @@ function ViewingKeyShareConfirmation({
           size="lg"
           disabled={isLoading}
         >
-          Share viewing key
+          {t('dapp.shareKey')}
         </Button>
       </DialogTrigger>
       <DialogContent className="rounded-2xl bg-card px-5 pb-5 pt-10 sm:max-w-sm">
@@ -174,16 +174,15 @@ function ViewingKeyShareConfirmation({
           <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-danger/10 text-danger">
             <Icon icon="lucide:triangle-alert" className="size-7" aria-hidden="true" />
           </div>
-          <DialogTitle className="leading-snug">Share your viewing key?</DialogTitle>
+          <DialogTitle className="leading-snug">{t('dapp.shareKeyTitle')}</DialogTitle>
           <DialogDescription className="leading-relaxed text-danger">
-            This site can see past and future shielded transactions, amounts, and readable memos for
-            this account. It can keep using the key after you disconnect.
+            {t('dapp.shareKeyWarning')}
           </DialogDescription>
         </div>
         <LabeledCheckbox
           checked={acknowledged}
           onChange={checked => setAcknowledged(checked === true)}
-          label="I understand the privacy risk."
+          label={t('dapp.acknowledgeRisk')}
           className="mt-2 min-h-11 gap-3 px-1 [&_[role=checkbox]]:size-5 [&>span]:text-foreground"
           disabled={isLoading}
         />
@@ -197,7 +196,7 @@ function ViewingKeyShareConfirmation({
             if (acknowledged) onConfirm()
           }}
         >
-          Share viewing key
+          {t('dapp.shareKey')}
         </Button>
       </DialogContent>
     </Dialog>
@@ -211,6 +210,7 @@ const LedgerDappApproval = lazy(() =>
 )
 
 export function Approval() {
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const [searchParams] = useSearchParams()
   const {
@@ -242,7 +242,7 @@ export function Approval() {
           currentAccount.name,
           accountDisplayNames
         )
-      : 'Account 1')
+      : t('onboarding.accountNameExample'))
   const { setResult, updateStep, data: resultData, clear } = useTransactionResultStore()
 
   const requestId = searchParams.get('requestId')
@@ -255,7 +255,9 @@ export function Approval() {
   const action = request?.action ?? 'unknown'
   const viewingKeyReview = request?.action === 'exportViewingKey' ? request : null
   const [data, setData] = useState<any>({})
-  const [error, setError] = useState(requestId ? '' : 'Invalid request')
+  const [error, setError] = useState<string | { key: MessageKey }>(
+    requestId ? '' : { key: 'dapp.invalidRequest' }
+  )
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [canRetryLoad, setCanRetryLoad] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
@@ -325,7 +327,7 @@ export function Approval() {
     typeof data.connectionNetwork?.icon === 'string'
       ? { label: data.connectionNetwork.label, icon: data.connectionNetwork.icon }
       : evmNetworkToEnable
-  const connectLabel = evmNetworkToEnable ? 'Enable EVM & Connect' : 'Connect'
+  const connectLabel = t(evmNetworkToEnable ? 'dapp.enableAndConnect' : 'dapp.connect')
   const isEvmNetwork = action === 'evmNetwork'
   const evmAddNetwork =
     isEvmNetwork && data.action === 'add' ? parseEvmAddNetworkApproval(data) : null
@@ -417,7 +419,7 @@ export function Approval() {
   const hasEnoughShieldingBalance = !isShield || hasEnoughTransparentBalanceToShield(data.amount)
   const estimateApprovalFee = useCallback(
     async (tier: FeeTier): Promise<QuotedFeeEstimate> => {
-      if (!requestId) throw new Error('Approval request is unavailable')
+      if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
       const response = await chrome.runtime.sendMessage({
         type: 'ESTIMATE_APPROVAL_FEE',
         requestId,
@@ -429,7 +431,7 @@ export function Approval() {
         typeof response?.marginalFeeZats !== 'string' ||
         !response.feeQuote
       ) {
-        throw new Error(getResponseErrorMessage(response) || 'Fee estimation failed')
+        throw new Error(getResponseErrorMessage(response) || t('dapp.feeEstimateFailed'))
       }
       return {
         feeZats: response.fee,
@@ -437,7 +439,7 @@ export function Approval() {
         feeQuote: response.feeQuote
       }
     },
-    [requestId]
+    [requestId, t]
   )
   const feeEstimate = useFeeEstimate({
     type: isShield ? 'shield' : 'send',
@@ -466,7 +468,7 @@ export function Approval() {
   latestFee.current = { feeQuote: feeEstimate.feeQuote, feeZats: feeEstimate.feeZats, feeTier }
 
   const handleNetworkFeeTierChange = async (nextTier: NetworkFeeTier) => {
-    if (!requestId) throw new Error('Approval request is unavailable')
+    if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
     setIsLoading(true)
     try {
       const response = (await chrome.runtime.sendMessage({
@@ -475,13 +477,13 @@ export function Approval() {
         feeTier: nextTier
       })) as unknown
       if (typeof response !== 'object' || response === null || Array.isArray(response)) {
-        throw new Error('The network fee could not be updated')
+        throw new Error(t('send.updateFeeFailed'))
       }
       const responseError = Reflect.get(response, 'error')
       if (typeof responseError === 'string') throw new Error(responseError)
       const updatedData = Reflect.get(response, 'data')
       if (typeof updatedData !== 'object' || updatedData === null || Array.isArray(updatedData)) {
-        throw new Error('The wallet returned an invalid fee review')
+        throw new Error(t('dapp.invalidFeeReview'))
       }
       setData(updatedData)
     } finally {
@@ -490,7 +492,7 @@ export function Approval() {
   }
 
   const handleEvmApprovalAmountChange = async (amountRaw: string) => {
-    if (!requestId) throw new Error('Approval request is unavailable')
+    if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
     setIsLoading(true)
     try {
       const response = (await chrome.runtime.sendMessage({
@@ -499,13 +501,13 @@ export function Approval() {
         amountRaw
       })) as unknown
       if (typeof response !== 'object' || response === null || Array.isArray(response)) {
-        throw new Error('The spending cap could not be updated')
+        throw new Error(t('dapp.capUpdateFailed'))
       }
       const responseError = Reflect.get(response, 'error')
       if (typeof responseError === 'string') throw new Error(responseError)
       const updatedData = Reflect.get(response, 'data')
       if (typeof updatedData !== 'object' || updatedData === null || Array.isArray(updatedData)) {
-        throw new Error('The wallet returned an invalid spending cap review')
+        throw new Error(t('dapp.invalidCapReview'))
       }
       setData(updatedData)
     } finally {
@@ -514,7 +516,7 @@ export function Approval() {
   }
 
   const handleEvmFeeSelectionChange = async (feeSelection: EvmFeeSelection) => {
-    if (!requestId) throw new Error('Approval request is unavailable')
+    if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
     setIsLoading(true)
     try {
       const response = (await chrome.runtime.sendMessage({
@@ -523,13 +525,13 @@ export function Approval() {
         feeSelection
       })) as unknown
       if (typeof response !== 'object' || response === null || Array.isArray(response)) {
-        throw new Error('The network fee could not be updated')
+        throw new Error(t('send.updateFeeFailed'))
       }
       const responseError = Reflect.get(response, 'error')
       if (typeof responseError === 'string') throw new Error(responseError)
       const updatedData = Reflect.get(response, 'data')
       if (typeof updatedData !== 'object' || updatedData === null || Array.isArray(updatedData)) {
-        throw new Error('The wallet returned an invalid fee review')
+        throw new Error(t('dapp.invalidFeeReview'))
       }
       setData(updatedData)
     } finally {
@@ -548,21 +550,19 @@ export function Approval() {
         enabled
       })) as unknown
       if (typeof response !== 'object' || response === null || Array.isArray(response)) {
-        throw new Error('The transfer route could not be updated')
+        throw new Error(t('dapp.updateRouteFailed'))
       }
       const responseError = Reflect.get(response, 'error')
       if (typeof responseError === 'string') throw new Error(responseError)
       const updatedData = Reflect.get(response, 'data')
       if (typeof updatedData !== 'object' || updatedData === null || Array.isArray(updatedData)) {
-        throw new Error('The wallet returned an invalid transfer review')
+        throw new Error(t('dapp.invalidTransferReview'))
       }
       setData(updatedData)
       setPrivacyRetryEnabled(null)
     } catch (cause) {
       setPrivacyRetryEnabled(enabled)
-      setPrivacyUpdateError(
-        cause instanceof Error ? cause.message : 'The transfer route could not be updated'
-      )
+      setPrivacyUpdateError(cause instanceof Error ? cause.message : t('dapp.updateRouteFailed'))
     } finally {
       setIsLoading(false)
     }
@@ -577,19 +577,19 @@ export function Approval() {
     }
   })()
   const loadEvmFeeTierPreviews = useCallback(async (): Promise<NetworkFeePreviews> => {
-    if (!requestId) throw new Error('Approval request is unavailable')
+    if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
     const response: unknown = await chrome.runtime.sendMessage({
       type: 'DAPP_EVM_FEE_TIER_PREVIEWS',
       requestId
     })
     if (!response || typeof response !== 'object' || Array.isArray(response)) {
-      throw new Error('Fee preview is unavailable')
+      throw new Error(t('dapp.feePreviewUnavailable'))
     }
     const error = Reflect.get(response, 'error')
     if (typeof error === 'string') throw new Error(error)
     const values = Reflect.get(response, 'previews')
     if (!values || typeof values !== 'object' || Array.isArray(values)) {
-      throw new Error('Invalid fee preview')
+      throw new Error(t('dapp.invalidFeePreview'))
     }
     const decimals =
       Number.isInteger(data.nativeCurrency?.decimals) &&
@@ -612,7 +612,8 @@ export function Approval() {
     data.nativeCurrency?.decimals,
     data.nativeCurrency?.symbol,
     data.feeSelection,
-    data.feeTier
+    data.feeTier,
+    t
   ])
 
   const fetchedRequestId = useRef<string | null>(null)
@@ -633,7 +634,7 @@ export function Approval() {
       const runtimeError = chrome.runtime.lastError
       if (runtimeError) {
         setCanRetryLoad(true)
-        setError('Unable to load this approval request.')
+        setError({ key: 'dapp.loadApprovalFailed' })
         return
       }
 
@@ -890,7 +891,7 @@ export function Approval() {
         resultListenerRef.current = null
       }
       if (action === 'exportViewingKey') {
-        setError('Could not share the Zcash viewing key. Ask the site to try again.')
+        setError({ key: 'dapp.shareKeyFailed' })
       } else if (hasShieldDepositFee) {
         toast.error(classifyError(err).userMessage)
       } else {
@@ -911,16 +912,16 @@ export function Approval() {
         <div className="flex-1 flex items-center justify-center">
           <div className="w-full px-5 text-center space-y-4">
             <Icon icon="lucide:triangle-alert" className="mx-auto size-9 text-warning" />
-            <h2 className="text-xl font-semibold">Request not completed</h2>
+            <h2 className="text-xl font-semibold">{t('dapp.requestIncomplete')}</h2>
             <InlineError
               tone="muted"
               role="alert"
-              message={error}
+              message={typeof error === 'string' ? error : t(error.key)}
               onRetry={canRetryLoad ? () => setLoadAttempt(value => value + 1) : undefined}
             />
             <div className="flex justify-center gap-3">
               <Button onClick={() => finishExtensionPrompt()} variant="outline">
-                Close
+                {t('common.close')}
               </Button>
             </div>
           </div>
@@ -941,11 +942,11 @@ export function Approval() {
             disabled={isLoading}
             size="lg"
           >
-            Reject
+            {t('dapp.reject')}
           </Button>
         }
       >
-        <div role="status" aria-label="Loading approval request" className="space-y-8 pt-6">
+        <div role="status" aria-label={t('dapp.loadingApproval')} className="space-y-8 pt-6">
           <div className="flex flex-col items-center gap-4">
             <Skeleton className="size-16 rounded-2xl bg-foreground/[0.08]" />
             <div className="flex w-full flex-col items-center gap-2">
@@ -1015,16 +1016,21 @@ export function Approval() {
       <DAppRequestHeader
         domain={dappDomain}
         pageUrl={dappPageUrl}
-        action={messageRequest ? 'Sign message' : 'Review transaction'}
+        action={t(messageRequest ? 'dapp.signMessage' : 'dapp.reviewTransaction')}
         tone="blocked"
       />
       <div className="space-y-3 rounded-xl border border-danger/40 bg-danger/10 p-4 text-center">
         <Icon icon="lucide:shield-alert" className="mx-auto size-10 text-danger" />
-        <h2 className="text-sm font-semibold">Unable to review signing request</h2>
+        <h2 className="text-sm font-semibold">{t('dapp.reviewFailed')}</h2>
         <p className="text-xs leading-5 text-foreground/70">{message}</p>
       </div>
     </div>
   )
+
+  const selectedAccountLabel = (count: number) =>
+    isEvmConnect
+      ? t(count === 1 ? 'dapp.selectedEvmAccount' : 'dapp.selectedEvmAccounts', { count })
+      : t(count === 1 ? 'dapp.selectedAccount' : 'dapp.selectedAccounts', { count })
 
   const renderContent = () => {
     switch (action) {
@@ -1063,7 +1069,7 @@ export function Approval() {
       case 'solanaConnect':
       case 'nearConnect':
       case 'evmConnect': {
-        const address = typeof data.address === 'string' ? data.address : 'Unavailable'
+        const address = typeof data.address === 'string' ? data.address : t('portfolio.unavailable')
         const accounts: ChainAccountOption[] = Array.isArray(data.accounts)
           ? data.accounts.filter(
               (item: unknown): item is ChainAccountOption =>
@@ -1107,7 +1113,7 @@ export function Approval() {
                       onClick={() => setEditingAccounts(false)}
                     >
                       <ApprovalBackIcon />
-                      Done
+                      {t('common.done')}
                     </button>
                     <button
                       type="button"
@@ -1116,7 +1122,7 @@ export function Approval() {
                         setSelectedIds(allSelected ? requiredIds : accounts.map(item => item.id))
                       }
                     >
-                      {allSelected ? 'Deselect optional' : 'Select all'}
+                      {t(allSelected ? 'dapp.deselectOptional' : 'dapp.selectAll')}
                     </button>
                   </div>
                   <div className="space-y-2">
@@ -1154,7 +1160,7 @@ export function Approval() {
                                 <span className="truncate text-sm font-medium">{item.label}</span>
                                 {item.required && (
                                   <span className="shrink-0 text-[10px] text-muted-foreground">
-                                    Current
+                                    {t('dapp.current')}
                                   </span>
                                 )}
                               </div>
@@ -1172,8 +1178,7 @@ export function Approval() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-muted-foreground">
-                      {selectedAccounts.length} selected{isEvmConnect ? ' EVM' : ''}{' '}
-                      {selectedAccounts.length === 1 ? 'account' : 'accounts'}
+                      {selectedAccountLabel(selectedAccounts.length)}
                     </span>
                     {canEdit && (
                       <button
@@ -1182,7 +1187,7 @@ export function Approval() {
                         onClick={() => setEditingAccounts(true)}
                       >
                         <Icon icon="lucide:pencil" className="size-3.5" />
-                        Edit accounts
+                        {t('dapp.editAccounts')}
                       </button>
                     )}
                   </div>
@@ -1208,14 +1213,14 @@ export function Approval() {
 
       case 'evmNetwork':
         if (data.action === 'add' && evmAddNetwork === null) {
-          return renderInvalidSigningRequest('The network details are invalid.', false)
+          return renderInvalidSigningRequest(t('dapp.invalidNetwork'), false)
         }
         return (
           <div className="space-y-5">
             <DAppRequestHeader
               domain={dappDomain}
               pageUrl={dappPageUrl}
-              action={data.action === 'add' ? 'Add network' : 'Switch network'}
+              action={t(data.action === 'add' ? 'dapp.addNetwork' : 'dapp.switchNetwork')}
             />
             {evmAddNetwork ? (
               <EvmAddNetworkDetails network={evmAddNetwork} />
@@ -1231,16 +1236,13 @@ export function Approval() {
 
       case 'evmTransaction':
       case 'evmMessage': {
-        return renderInvalidSigningRequest(
-          'The request did not include a valid, immutable signing summary.',
-          action === 'evmMessage'
-        )
+        return renderInvalidSigningRequest(t('dapp.invalidSummary'), action === 'evmMessage')
       }
 
       case 'bitcoinTransaction':
       case 'bitcoinMessage':
         return renderInvalidSigningRequest(
-          'The request did not include a valid, immutable Bitcoin signing summary.',
+          t('dapp.invalidBitcoinSummary'),
           action === 'bitcoinMessage'
         )
 
@@ -1278,7 +1280,9 @@ export function Approval() {
                     <div className="font-medium text-sm">
                       {formatAccountName(accountDisplayName, 16)}
                     </div>
-                    <div className="text-xs text-muted-foreground">Connected Account</div>
+                    <div className="text-xs text-muted-foreground">
+                      {t('dapp.connectedAccount')}
+                    </div>
                   </div>
                 </div>
                 {currentAccount && renderAddresses(currentAccount.addresses)}
@@ -1292,14 +1296,14 @@ export function Approval() {
                     onClick={() => setEditingAccounts(false)}
                   >
                     <ApprovalBackIcon />
-                    Done
+                    {t('common.done')}
                   </button>
                   <button
                     type="button"
                     className="text-xs text-primary font-medium"
                     onClick={() => setSelectedIds(allSelected ? [] : accounts.map(a => a.id))}
                   >
-                    {allSelected ? 'Deselect all' : 'Select all'}
+                    {t(allSelected ? 'dapp.deselectAll' : 'dapp.selectAll')}
                   </button>
                 </div>
                 <div className="space-y-2">
@@ -1344,8 +1348,7 @@ export function Approval() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">
-                    {selectedAccounts.length} selected{' '}
-                    {selectedAccounts.length === 1 ? 'account' : 'accounts'}
+                    {selectedAccountLabel(selectedAccounts.length)}
                   </span>
                   {canEdit && (
                     <button
@@ -1354,14 +1357,14 @@ export function Approval() {
                       onClick={() => setEditingAccounts(true)}
                     >
                       <Icon icon="lucide:pencil" className="w-3.5 h-3.5" />
-                      Edit accounts
+                      {t('dapp.editAccounts')}
                     </button>
                   )}
                 </div>
                 <div className="space-y-2">
                   {selectedAccounts.length === 0 ? (
                     <div className="rounded-xl p-4 border border-border/50 bg-card/40 text-xs text-muted text-center">
-                      No accounts selected. Tap "Edit accounts" to choose.
+                      {t('dapp.noAccounts')}
                     </div>
                   ) : (
                     selectedAccounts.map(acc => (
@@ -1381,11 +1384,8 @@ export function Approval() {
             {!editingAccounts && multi && selectedAccounts.length > 1 && (
               <WarningBox>
                 <div className="flex-1">
-                  <span className="font-medium">Privacy notice:</span>
-                  <p className="mt-1 text-xs">
-                    This site will see the addresses and balances of every selected account and can
-                    link them together.
-                  </p>
+                  <span className="font-medium">{t('dapp.privacyNotice')}</span>
+                  <p className="mt-1 text-xs">{t('dapp.linkAccounts')}</p>
                 </div>
               </WarningBox>
             )}
@@ -1401,24 +1401,24 @@ export function Approval() {
             <DAppRequestHeader
               domain={dappDomain}
               pageUrl={dappPageUrl}
-              action="Review transaction"
+              action={t('dapp.reviewTransaction')}
             />
-            <ApprovalDetailCard title="Transaction">
+            <ApprovalDetailCard title={t('dapp.transaction')}>
               <div className="space-y-3">
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">Amount</span>
+                  <span className="text-xs text-muted">{t('send.amount')}</span>
                   <span className="text-right font-sans text-xs tabular-nums text-foreground/90">
                     <AmountDisplay value={data.amount} symbol="ZEC" />
                   </span>
                 </div>
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">Recipient</span>
+                  <span className="text-xs text-muted">{t('send.recipient')}</span>
                   <span className="break-all text-right font-mono text-xs text-foreground/90">
                     {data.to}
                   </span>
                 </div>
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">Funding source</span>
+                  <span className="text-xs text-muted">{t('dapp.fundingSource')}</span>
                   <span className="flex items-center justify-end gap-2 text-xs text-foreground/90">
                     <ZcashFundingBadge source={fundingSource} />
                   </span>
@@ -1426,17 +1426,14 @@ export function Approval() {
               </div>
             </ApprovalDetailCard>
             {data.memo && (
-              <ApprovalDetailCard title="Memo">
+              <ApprovalDetailCard title={t('activity.memo')}>
                 <p className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground/90">
                   {data.memo}
                 </p>
               </ApprovalDetailCard>
             )}
             {fundingSource === 'transparent' && (
-              <WarningBox>
-                Spending transparent funds reveals and may link the selected transparent UTXOs
-                on-chain.
-              </WarningBox>
+              <WarningBox>{t('dapp.transparentRisk')}</WarningBox>
             )}
             <DAppNetworkCard
               chain="Zcash"
@@ -1464,31 +1461,35 @@ export function Approval() {
             <DAppRequestHeader
               domain={dappDomain}
               pageUrl={dappPageUrl}
-              action="Zcash viewing key"
+              action={t('dapp.viewingKey')}
             />
             <ApprovalContextCard
               rows={[
-                { label: 'Origin', value: origin },
-                { label: 'Account', value: viewingKeyReview.data.accountName },
-                { label: 'Network', value: NETWORKS[viewingKeyReview.network].name }
+                { label: t('dapp.origin'), value: origin },
+                { label: t('portfolio.account'), value: viewingKeyReview.data.accountName },
+                { label: t('send.network'), value: NETWORKS[viewingKeyReview.network].name }
               ]}
             />
-            <TransactionNotice message="This site can use the viewing key to see past and future shielded transactions for this account, including amounts and readable memos, even after you disconnect." />
+            <TransactionNotice message={t('dapp.viewingKeyNotice')} />
           </div>
         )
 
       case 'signMessage':
         return (
           <div className="space-y-5">
-            <DAppRequestHeader domain={dappDomain} pageUrl={dappPageUrl} action="Sign message" />
+            <DAppRequestHeader
+              domain={dappDomain}
+              pageUrl={dappPageUrl}
+              action={t('dapp.signMessage')}
+            />
             <CopyToast show={showCopyToast} />
-            <ApprovalDetailCard ariaLabel="Message">
+            <ApprovalDetailCard ariaLabel={t('dapp.message')}>
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm text-foreground/80">Message</h2>
+                <h2 className="text-sm text-foreground/80">{t('dapp.message')}</h2>
                 <button
                   type="button"
-                  aria-label="Copy message"
-                  title="Copy message"
+                  aria-label={t('dapp.copyMessage')}
+                  title={t('dapp.copyMessage')}
                   className="flex size-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-foreground/10 hover:text-foreground"
                   onClick={() => void copyToClipboard(data.message)}
                 >
@@ -1509,19 +1510,21 @@ export function Approval() {
             <DAppRequestHeader
               domain={dappDomain}
               pageUrl={dappPageUrl}
-              action="Review transaction"
+              action={t('dapp.reviewTransaction')}
             />
-            <ApprovalDetailCard title="Transaction">
+            <ApprovalDetailCard title={t('dapp.transaction')}>
               <div className="space-y-3">
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">Amount</span>
+                  <span className="text-xs text-muted">{t('send.amount')}</span>
                   <span className="text-right font-sans text-xs tabular-nums text-foreground/90">
                     <AmountDisplay value={data.amount} symbol="ZEC" />
                   </span>
                 </div>
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">Destination</span>
-                  <span className="text-right text-xs text-foreground/90">Shielded pool</span>
+                  <span className="text-xs text-muted">{t('dapp.destination')}</span>
+                  <span className="text-right text-xs text-foreground/90">
+                    {t('dapp.shieldedPool')}
+                  </span>
                 </div>
               </div>
             </ApprovalDetailCard>
@@ -1543,9 +1546,7 @@ export function Approval() {
             {preparationError && <InlineError message={preparationError} />}
 
             {!hasEnoughShieldingBalance && (
-              <p className="text-xs text-destructive text-center">
-                {MIN_SHIELDING_BALANCE_MESSAGE}
-              </p>
+              <p className="text-xs text-destructive text-center">{minimumShieldMessage(t)}</p>
             )}
           </div>
         )
@@ -1555,7 +1556,7 @@ export function Approval() {
       case 'nearTransaction':
       case 'nearMessage':
         return renderInvalidSigningRequest(
-          'The request did not include a valid, immutable signing summary.',
+          t('dapp.invalidSummary'),
           action === 'solanaMessage' || action === 'nearMessage'
         )
 
@@ -1565,12 +1566,12 @@ export function Approval() {
             <DAppRequestHeader
               domain={dappDomain}
               pageUrl={dappPageUrl}
-              action="Review request"
+              action={t('dapp.reviewRequest')}
               tone="blocked"
             />
             <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-center">
               <Icon icon="lucide:help-circle" className="mx-auto mb-3 size-10 text-danger" />
-              <p className="text-sm text-foreground/80">Unknown request type</p>
+              <p className="text-sm text-foreground/80">{t('dapp.unknownRequest')}</p>
             </div>
           </div>
         )
@@ -1632,7 +1633,7 @@ export function Approval() {
           evmMessageSummary.chainId,
           typeof data.iconChain === 'string' ? data.iconChain : undefined
         )}
-        networkName={typeof data.chainName === 'string' ? data.chainName : 'Unknown network'}
+        networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={evmMessageSummary.fields.signer}
         source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
@@ -1650,7 +1651,7 @@ export function Approval() {
   }
 
   const evmPrivacyControl = privacyTransferEligible ? (
-    <section aria-label="Transfer privacy" className="space-y-2">
+    <section aria-label={t('dapp.transferPrivacy')} className="space-y-2">
       {privacyTransferAvailable && (
         <button
           type="button"
@@ -1660,14 +1661,12 @@ export function Approval() {
           onClick={() => void handleEvmTransferPrivacyChange(!sendPrivately)}
           className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-card/35 px-3 py-2.5 text-sm text-foreground disabled:opacity-50"
         >
-          <span>Send privately</span>
+          <span>{t('send.sendPrivately')}</span>
           <Switch checked={sendPrivately} size="sm" />
         </button>
       )}
       {!sendPrivately && !privacyUpdateError && (
-        <p className="px-1 text-xs leading-5 text-warning">
-          This transfer is public and links your Incognito address to the recipient.
-        </p>
+        <p className="px-1 text-xs leading-5 text-warning">{t('dapp.publicLink')}</p>
       )}
       {(privacyUpdateError || (sendPrivately && data.privacyError)) && (
         <InlineError
@@ -1694,7 +1693,7 @@ export function Approval() {
               disabled={isLoading}
               size="lg"
             >
-              Reject
+              {t('dapp.reject')}
             </Button>
             <Button
               className="flex-1 bg-primary hover:bg-primary/90"
@@ -1703,7 +1702,7 @@ export function Approval() {
               disabled={!privateTransferReady || isLoading || !!privacyUpdateError}
               size="lg"
             >
-              Confirm
+              {t('common.confirm')}
             </Button>
           </div>
         }
@@ -1712,7 +1711,7 @@ export function Approval() {
           <DAppRequestHeader
             domain={dappDomain}
             pageUrl={dappPageUrl}
-            action="Confidential transfer"
+            action={t('dapp.confidentialTransfer')}
           />
           {evmPrivacyControl}
           {transfer?.exactOutput &&
@@ -1724,10 +1723,10 @@ export function Approval() {
                 network={transfer.chainName}
                 chainId={String(transfer.chainId)}
               />
-              <ApprovalDetailCard title="Transfer">
+              <ApprovalDetailCard title={t('activity.transfer')}>
                 <div className="space-y-3 text-sm">
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Recipient receives</span>
+                    <span className="text-muted">{t('activity.recipientReceives')}</span>
                     <span className="font-sans font-medium tabular-nums">
                       <AmountDisplay
                         value={formatAsset(transfer.estimatedOutputRaw)}
@@ -1736,7 +1735,7 @@ export function Approval() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Total sent</span>
+                    <span className="text-muted">{t('dapp.totalSent')}</span>
                     <span className="font-sans font-medium tabular-nums">
                       <AmountDisplay
                         value={formatAsset(transfer.amountRaw)}
@@ -1745,7 +1744,7 @@ export function Approval() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">From</span>
+                    <span className="text-muted">{t('send.from')}</span>
                     <span
                       className="flex min-w-0 flex-col items-end gap-1 font-mono"
                       title={transfer.sourceAddress}
@@ -1755,13 +1754,13 @@ export function Approval() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">To</span>
+                    <span className="text-muted">{t('send.to')}</span>
                     <span className="font-mono" title={transfer.recipient}>
                       {formatSortAddress(transfer.recipient)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Network fee</span>
+                    <span className="text-muted">{t('send.networkFee')}</span>
                     <span className="font-sans tabular-nums">
                       <AmountDisplay
                         value={formatBaseUnitDecimalAmount(
@@ -1776,11 +1775,11 @@ export function Approval() {
               </ApprovalDetailCard>
             </>
           ) : !data.privacyError && !privacyUpdateError ? (
-            <WarningBox>The private transfer review is unavailable.</WarningBox>
+            <WarningBox>{t('dapp.privateReviewUnavailable')}</WarningBox>
           ) : null}
           {transfer && transfer.expiresAt <= privacyNow && !data.privacyError && (
             <InlineError
-              message="The private transfer quote expired."
+              message={t('dapp.privateQuoteExpired')}
               onRetry={() => void handleEvmTransferPrivacyChange(true)}
               retrying={isLoading}
             />
@@ -1811,7 +1810,7 @@ export function Approval() {
           evmTransactionSummary.chainId,
           typeof data.iconChain === 'string' ? data.iconChain : undefined
         )}
-        networkName={typeof data.chainName === 'string' ? data.chainName : 'Unknown network'}
+        networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={evmTransactionSummary.fields.from}
         source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
@@ -1867,7 +1866,7 @@ export function Approval() {
               disabled={isLoading}
               size="lg"
             >
-              Reject
+              {t('dapp.reject')}
             </Button>
             <Button
               className="flex-1 bg-primary hover:bg-primary/90"
@@ -1876,7 +1875,7 @@ export function Approval() {
               disabled={!valid || isLoading}
               size="lg"
             >
-              Send privately
+              {t('send.sendPrivately')}
             </Button>
           </div>
         }
@@ -1885,7 +1884,7 @@ export function Approval() {
           <DAppRequestHeader
             domain={dappDomain}
             pageUrl={dappPageUrl}
-            action="Confidential transfer"
+            action={t('dapp.confidentialTransfer')}
           />
           {evmPrivateTransfer ? (
             <>
@@ -1894,10 +1893,10 @@ export function Approval() {
                 network={evmPrivateTransfer.chainName}
                 chainId={String(evmPrivateTransfer.chainId)}
               />
-              <ApprovalDetailCard title="Transfer">
+              <ApprovalDetailCard title={t('activity.transfer')}>
                 <div className="space-y-3 text-sm">
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Amount</span>
+                    <span className="text-muted">{t('send.amount')}</span>
                     <span className="font-sans font-medium tabular-nums">
                       <AmountDisplay
                         value={formatAsset(evmPrivateTransfer.amountRaw)}
@@ -1906,23 +1905,23 @@ export function Approval() {
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">From</span>
+                    <span className="text-muted">{t('send.from')}</span>
                     <span className="font-mono" title={evmPrivateTransfer.sourceAddress}>
                       {formatSortAddress(evmPrivateTransfer.sourceAddress)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">To</span>
+                    <span className="text-muted">{t('send.to')}</span>
                     <span className="font-mono" title={evmPrivateTransfer.recipient}>
                       {formatSortAddress(evmPrivateTransfer.recipient)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Route</span>
-                    <span>Confidential → Intents → Recipient</span>
+                    <span className="text-muted">{t('activity.route')}</span>
+                    <span>{t('dapp.confidentialRoute')}</span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted">Minimum received</span>
+                    <span className="text-muted">{t('dapp.minimumReceived')}</span>
                     <span className="font-sans tabular-nums">
                       <AmountDisplay
                         value={formatAsset(evmPrivateTransfer.minimumOutputRaw)}
@@ -1933,11 +1932,11 @@ export function Approval() {
                 </div>
               </ApprovalDetailCard>
               {evmPrivateTransfer.approvalRequired && (
-                <WarningBox>This request includes an exact Token spending approval.</WarningBox>
+                <WarningBox>{t('dapp.exactApproval')}</WarningBox>
               )}
             </>
           ) : (
-            <WarningBox>The Confidential transfer request is invalid or expired.</WarningBox>
+            <WarningBox>{t('dapp.confidentialInvalid')}</WarningBox>
           )}
         </div>
       </ApprovalWindowLayout>
@@ -1953,7 +1952,7 @@ export function Approval() {
       <SigningSummaryReview
         summary={bitcoinSigningSummary}
         chainName="Bitcoin"
-        networkName={typeof data.chainName === 'string' ? data.chainName : 'Unknown network'}
+        networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={address}
         source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
@@ -1990,7 +1989,7 @@ export function Approval() {
       <SigningSummaryReview
         summary={nativeSigningSummary}
         chainName={solana ? 'Solana' : 'NEAR'}
-        networkName={typeof data.chainName === 'string' ? data.chainName : 'Unknown network'}
+        networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={address}
         source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
@@ -2065,9 +2064,9 @@ export function Approval() {
     )
   }
 
-  let confirmLabel = 'Approve'
+  let confirmLabel = t('activity.approve')
   if (isMultichainConnect) {
-    confirmLabel = 'Connect'
+    confirmLabel = t('dapp.connect')
   } else if (MULTI_ACCOUNT_CONNECT_ACTIONS.has(action)) {
     confirmLabel = connectLabel
   } else if (
@@ -2077,13 +2076,13 @@ export function Approval() {
     isSolanaConnect ||
     isNearConnect
   ) {
-    confirmLabel = 'Connect'
+    confirmLabel = t('dapp.connect')
   } else if (isEvmNetwork) {
-    confirmLabel = data.action === 'add' ? 'Add Network' : 'Switch Network'
+    confirmLabel = t(data.action === 'add' ? 'networks.addNetwork' : 'dapp.confirmSwitchNetwork')
   } else if (isEvmMessage || isSolanaMessage || isNearMessage || action === 'signMessage') {
-    confirmLabel = 'Sign message'
+    confirmLabel = t('dapp.signMessage')
   } else if (isEvmTransaction || isSend || isShield) {
-    confirmLabel = 'Confirm'
+    confirmLabel = t('common.confirm')
   }
 
   return (
@@ -2097,7 +2096,11 @@ export function Approval() {
             disabled={isLoading}
             size="lg"
           >
-            {isMultichainConnect || MULTI_ACCOUNT_CONNECT_ACTIONS.has(action) ? 'Cancel' : 'Reject'}
+            {t(
+              isMultichainConnect || MULTI_ACCOUNT_CONNECT_ACTIONS.has(action)
+                ? 'common.cancel'
+                : 'dapp.reject'
+            )}
           </Button>
           {viewingKeyReview ? (
             <ViewingKeyShareConfirmation
@@ -2130,7 +2133,7 @@ export function Approval() {
               }
               size="lg"
             >
-              {retryFee ? 'Retry' : confirmLabel}
+              {retryFee ? t('common.retry') : confirmLabel}
             </Button>
           )}
         </div>

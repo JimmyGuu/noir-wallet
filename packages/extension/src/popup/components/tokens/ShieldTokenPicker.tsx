@@ -1,4 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from 'react'
+import { useTranslation } from '@/i18n'
 import { useTokenSelectorReady } from '@/popup/hooks/useTokenSelectorWindow'
 import {
   listShieldTokenPickerNetworks,
@@ -93,7 +94,7 @@ export function ShieldTokenPicker<Row extends ShieldTokenPickerItem>({
   toolbar,
   policy,
   spotPriceNetwork,
-  emptyMessage = 'No Shield tokens found'
+  emptyMessage
 }: {
   readonly rows: readonly Row[]
   readonly selectedKey?: string
@@ -107,6 +108,7 @@ export function ShieldTokenPicker<Row extends ShieldTokenPickerItem>({
   readonly spotPriceNetwork?: Network
   readonly emptyMessage?: string
 }) {
+  const { t } = useTranslation()
   const ready = useTokenSelectorReady()
   const networks = useMemo(
     () => (ready ? (suppliedNetworks ?? listShieldTokenPickerNetworks(rows)) : []),
@@ -137,7 +139,7 @@ export function ShieldTokenPicker<Row extends ShieldTokenPickerItem>({
       selectedKey={selectedKey}
       onSelect={onSelect}
       loading={!ready || loading}
-      emptyMessage={emptyMessage}
+      emptyMessage={emptyMessage ?? t('networks.noShieldTokens')}
       toolbar={toolbar}
     />
   )

@@ -14,7 +14,8 @@ import { isAccountNetworkEnabled } from '../../../src/core/wallet/account-networ
 import { lightwalletd } from '../../../src/infrastructure/chains/zcash/lightwalletd-client.ts'
 import { isRpcEndpointError } from '../../../src/lib/errors.ts'
 import { getZcashRpcPoolKey } from '../../../src/lib/runtime-network.ts'
-import { isNu8QuoteCatchUpError } from '../../../src/core/zcash/wallet-rpc-errors.ts'
+import { bonsaiQueryFailure } from '../../../src/core/zcash/wallet-rpc-errors.ts'
+import { ZcashSyncRequiredError } from '../../../src/core/zcash/transfer-result.ts'
 import { waitForSharedPromise } from '../../../src/lib/async-utils.ts'
 
 const require = createRequire(import.meta.url)
@@ -92,7 +93,8 @@ function createRuntime(overrides = {}) {
         overrides.getNetworkConfig ?? (() => ({ rpcUrl: 'https://example.invalid' })),
       getZcashRpcPoolKey
     },
-    '@/core/zcash/wallet-rpc-errors': { isNu8QuoteCatchUpError },
+    '@/core/zcash/wallet-rpc-errors': { bonsaiQueryFailure },
+    '@/core/zcash/transfer-result': { ZcashSyncRequiredError },
     '@/lib/errors': { isRpcEndpointError },
     '@/lib/async-utils': { waitForSharedPromise },
     '@/infrastructure/chains/rpc-endpoints': { async ensureRpcEndpointPreferencesLoaded() {} },
@@ -212,19 +214,47 @@ test('a mined Bonsai credit survives a history outage until discovery reconciles
   assert.equal(balance().bonsai, '0.00000029')
 })
 
-test('NU8 quote recovery requires scan progress and keeps the retried WASM verdict', async () => {
+test('NU8 send waits for the observed tip and rejects a stale scope before execution', async () => {
+  let rpcUrl = 'https://primary.invalid'
+  let currentHeight = 89
+  const { runtime, accountData, walletState } = createRuntime({
+    getNetworkConfig: () => ({ rpcUrl })
+  })
+  accountData.getWalletSyncState = () => ({ currentHeight })
+  const prepare = catchUp => runtime.prepareNu8Send('wallet', 'account', catchUp, () => true)
+  const incomplete = await prepare(async () => 'completed')
+  assert.throws(incomplete, ZcashSyncRequiredError)
+  const check = await prepare(async target => {
+    assert.equal(target, 100)
+    currentHeight = target
+    return 'completed'
+  })
+  check()
+  rpcUrl = 'https://secondary.invalid'
+  assert.throws(check, ZcashSyncRequiredError)
+  const verify = await prepare(assert.fail)
+  walletState.currentAccountId = 'other'
+  assert.throws(verify, ZcashSyncRequiredError)
+})
+
+test('NU8 quotes retry a PQ probe directly but require scan progress for unknown activation', async () => {
   const activationError = new Error(
     'An generic error occurred: Unable to confirm NU8 activation on the synced chain.'
   )
   const inactive = new Error('NU8 is not active on the synced chain.')
   for (const scenario of [
-    { name: 'advancing scan', expected: 'quote' },
+    { name: 'mainnet with fallback', expected: 'quote' },
+    {
+      name: 'PQ probe failed',
+      firstError: new Error('The selected Lightwalletd cannot serve Bonsai queries.'),
+      expected: 'quote',
+      syncs: 0
+    },
     { name: 'no scan progress', noProgress: true, expected: activationError },
     { name: 'still unknown after sync', retryError: activationError, expected: activationError },
     { name: 'activation boundary', retryError: inactive, expected: inactive },
     { name: 'already inactive', firstError: inactive, expected: inactive, syncs: 0 },
-    { name: 'mainnet single RPC', single: true, expected: 'quote' },
-    { name: 'testnet single RPC', network: 'testnet', single: true, expected: 'quote' },
+    { name: 'testnet single RPC', network: 'testnet', expected: 'quote' },
     { name: 'account changes', changed: true, expected: activationError }
   ]) {
     const network = scenario.network ?? 'mainnet'
@@ -232,7 +262,7 @@ test('NU8 quote recovery requires scan progress and keeps the retried WASM verdi
       network,
       getNetworkConfig: () => ({
         rpcUrl: 'https://primary.invalid',
-        lightwalletdFallbackUrls: scenario.single ? [] : ['https://secondary.invalid']
+        lightwalletdFallbackUrls: network === 'testnet' ? [] : ['https://secondary.invalid']
       })
     })
     runtime.setSessionPassword('test password')
@@ -442,13 +472,13 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
         }
       })
   })
-  const cached = { latestHeight: 90, summary: { fully_scanned_height: 89 }, fetchedAt: 1 }
+  const cached = { latestHeight: 90, summary: { fully_scanned_height: 89 } }
   fixture.runtime.walletSummaryCache.set('wallet', cached)
   const controller = new AbortController()
-  const read = fixture.runtime.getCachedWalletSummary(
+  const read = fixture.runtime.readSyncProgressFromWasm(
     'wallet',
     { getWalletSummary: () => summary.promise },
-    { force: true, signal: controller.signal }
+    { signal: controller.signal }
   )
   const rejected = assert.rejects(read, { name: 'AbortError' })
   await started.promise
@@ -468,15 +498,12 @@ test('cancelled chain-height reads abort transport, drain the summary and preser
   await rejected
   assert.strictEqual(fixture.runtime.walletSummaryCache.get('wallet'), cached)
 
-  fixture.runtime.walletSummaryCache.delete('wallet')
   const fresh = createRuntime()
   const localSummary = { fully_scanned_height: 99 }
-  const result = await fresh.runtime.getCachedWalletSummary(
-    'wallet',
-    { getWalletSummary: async () => localSummary },
-    { force: true }
-  )
-  assert.equal(result.latestHeight, 100)
+  const result = await fresh.runtime.readSyncProgressFromWasm('wallet', {
+    getWalletSummary: async () => localSummary
+  })
+  assert.equal(result.chainTip, 100)
   assert.strictEqual(result.summary, localSummary)
 })
 
@@ -562,12 +589,10 @@ test('unlock reloads a retained wallet core using its persisted snapshot key', a
   assert.equal(initializedKey, 'mainnet_wallet')
 })
 
-test('local persisted summary refreshes a cached balance without a network summary read', async () => {
-  const fixture = createRuntime()
+test('local persisted summary refreshes a cached balance without a network summary read', async context => {
+  const lightwalletd = context.mock.fn()
+  const fixture = createRuntime({ lightwalletd })
   const summary = withSummary(fixture)
-  fixture.runtime.getCachedWalletSummary = async () => {
-    throw new Error('network summary path should not run')
-  }
 
   const refresh = fixture.runtime.refreshCachedBalancesAfterReady('wallet', 'account', summary.core)
   await summary.started
@@ -575,6 +600,7 @@ test('local persisted summary refreshes a cached balance without a network summa
   await refresh
 
   assert.deepEqual(fixture.events, ['restore', 'summary', 'balance'])
+  assert.equal(lightwalletd.mock.callCount(), 0)
   assert.notStrictEqual(
     fixture.accountData.balances.get('mainnet_wallet_account'),
     fixture.oldBalance
@@ -658,17 +684,15 @@ test('another wallet preflight does not cancel this wallet readiness refresh', a
   assert.equal(fixture.accountData.balances.get('mainnet_wallet_account').transparent, '0.002')
 })
 
-test('Max above cached confirmed funds refreshes the local balance before returning', async () => {
-  const fixture = createRuntime()
+test('Max above cached confirmed funds refreshes the local balance before returning', async context => {
+  const lightwalletd = context.mock.fn()
+  const fixture = createRuntime({ lightwalletd })
   const summary = withSummary(fixture)
   fixture.runtime.getWalletCore = async () => summary.core
   summary.core.estimateMaxTransfer = async () => ({
     maxAmountZats: '190000',
     feeZats: '10000'
   })
-  fixture.runtime.getCachedWalletSummary = async () => {
-    throw new Error('Max refresh must not read a network summary')
-  }
 
   const estimate = fixture.runtime.estimateMaxTransferFor(
     'wallet',
@@ -681,6 +705,7 @@ test('Max above cached confirmed funds refreshes the local balance before return
   await summary.started
   summary.release()
   assert.deepEqual(await estimate, { maxAmountZats: '190000', feeZats: '10000' })
+  assert.equal(lightwalletd.mock.callCount(), 0)
   assert.equal(
     fixture.accountData.balances.get('mainnet_wallet_account').confirmed.transparent,
     '0.002'

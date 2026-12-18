@@ -1,4 +1,5 @@
 import { Icon } from '@iconify/react'
+import { useTranslation, type Translator } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { ChainIcon } from '../../components/common/ChainIcon'
 import {
@@ -50,6 +51,7 @@ import {
   ledgerPathEditorModel,
   stepLedgerPagedIndex,
   type LedgerPathDraft,
+  type LedgerPathFieldCode,
   type LedgerPathFixed,
   type LedgerPathTemplateId
 } from '@/core/wallet/ledger-path-template'
@@ -119,6 +121,15 @@ function pathLabel(path: string): string {
 function shortenAddress(address: string): string {
   if (address.length <= 24) return address
   return `${address.slice(0, 12)}…${address.slice(-10)}`
+}
+
+function previewLabel(t: Translator, preview?: LedgerAccountPreview): string {
+  if (!preview) return t('common.loading')
+  if (preview.status === 'unavailable') return t('hardware.unavailable')
+  if (preview.used && (preview.balanceRaw === undefined || preview.decimals === undefined)) {
+    return t('hardware.activityFound')
+  }
+  return ledgerAccountPreviewLabel(preview)
 }
 
 function nearBoundBalance(balanceYocto: string): string {
@@ -204,6 +215,7 @@ export function LedgerAccountPicker(props: {
   readonly onToggleNearAccount: (accountId: string) => void
   readonly onRetryNearBound: () => void
 }) {
+  const { t } = useTranslation()
   const modes = LEDGER_PATH_MODES[props.family]
   const pageLocked = props.constraint.kind === 'index-locked'
   const nearLocked = props.constraint.kind === 'near-field-locked'
@@ -239,6 +251,27 @@ export function LedgerAccountPicker(props: {
   const showBound = props.family === 'near' && props.selectedPath !== undefined
   const accepted = (): DerivationEditResult => ({ ok: true })
   const rejected = (message: string): DerivationEditResult => ({ ok: false, message })
+  const rejectPrefix = (code: LedgerPathFieldCode): DerivationEditResult => {
+    switch (code) {
+      case 'empty':
+        return rejected(t('hardware.emptyPath'))
+      case 'non-canonical':
+        return rejected(t('hardware.invalidAccountField'))
+      case 'out-of-range':
+        return rejected(t('hardware.accountIndexRange', { max: LEDGER_PAGED_INDEX_LIMIT }))
+      case 'disallowed-field':
+        return rejected(
+          t(
+            nearLocked || lockedField === 'address-index'
+              ? 'hardware.onlyAccountIndex'
+              : props.family === 'zcash'
+                ? 'hardware.onlyIndex'
+                : 'hardware.onlyThirdAndIndex'
+          )
+        )
+    }
+  }
+  const rejectIndex = () => rejected(t('hardware.indexRange', { max: LEDGER_PAGED_INDEX_LIMIT }))
   const evmPreviewChains = props.family === 'evm' ? listLedgerEvmPreviewChains(props.network) : []
   const selectedEvmPreviewChain =
     evmPreviewChains.find(chain => chain.chainId === props.evmChainId) ?? evmPreviewChains[0]
@@ -273,7 +306,7 @@ export function LedgerAccountPicker(props: {
   }
 
   const confirmPrefix = (prefixDraft: string, indexDraft: string): DerivationEditResult => {
-    if (lockedField === 'account') return rejected('Only the index can be changed.')
+    if (lockedField === 'account') return rejected(t('hardware.onlyIndex'))
     if (evmSelection) {
       const result = evmConfirmControl({
         selection: evmSelection,
@@ -282,13 +315,13 @@ export function LedgerAccountPicker(props: {
         accountText: prefixDraft,
         indexText: indexDraft
       })
-      if (!result.ok) return rejected(result.message)
+      if (!result.ok) return rejectPrefix(result.code)
       commitEvm(result)
       return accepted()
     }
     if (!draft) return accepted()
     const result = confirmLedgerPathText(draft, props.page, prefixDraft)
-    if (!result.ok) return rejected(result.message)
+    if (!result.ok) return rejectPrefix(result.code)
     if (nearLocked && result.draft.templateId === 'near') {
       const page = ledgerPageForIndex(result.draft.account)
       props.onPathCommit({
@@ -320,13 +353,13 @@ export function LedgerAccountPicker(props: {
         accountText: prefixDraft,
         indexText: String(next)
       })
-      if (!result.ok) return rejected(result.message)
+      if (!result.ok) return rejectIndex()
       commitEvm(result)
       return accepted()
     }
     if (!draft) return accepted()
     const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(String(next)))
-    if (!result.ok) return rejected(result.message)
+    if (!result.ok) return rejectIndex()
     commit(result)
     return accepted()
   }
@@ -341,13 +374,13 @@ export function LedgerAccountPicker(props: {
         accountText: prefixDraft,
         indexText: indexDraft
       })
-      if (!result.ok) return rejected(result.message)
+      if (!result.ok) return rejectIndex()
       if (result.reread) commitEvm(result)
       return accepted()
     }
     if (!draft) return accepted()
     const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(indexDraft))
-    if (!result.ok) return rejected(result.message)
+    if (!result.ok) return rejectIndex()
     if (result.draft.paged !== props.pagedIndex || result.page !== props.page) commit(result)
     return accepted()
   }
@@ -356,13 +389,13 @@ export function LedgerAccountPicker(props: {
     <div className="page-content min-h-0 w-full max-w-[440px] space-y-2">
       <div className="flex items-center gap-2">
         <ChainIcon chain={props.family} showTooltip={false} className="size-6 rounded-full" />
-        <h2 className="text-sm font-medium">Select an account</h2>
+        <h2 className="text-sm font-medium">{t('hardware.selectAccount')}</h2>
         {props.family === 'evm' && selectedEvmPreviewChain ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label="EVM network"
+                aria-label={t('hardware.evmNetworks')}
                 disabled={props.busy}
                 className="wallet-interactive group ml-auto inline-flex h-6 min-w-0 max-w-40 items-center gap-1 rounded-md px-1 text-xs text-muted focus-visible:outline-2 focus-visible:outline-primary enabled:hover:bg-accent disabled:opacity-50"
               >
@@ -406,7 +439,7 @@ export function LedgerAccountPicker(props: {
       </div>
       {showMode && (
         <select
-          aria-label="Derivation mode"
+          aria-label={t('hardware.derivationMode')}
           value={props.mode}
           disabled={props.busy}
           className="h-8 w-full rounded-md border border-input bg-card px-3 text-xs"
@@ -417,7 +450,9 @@ export function LedgerAccountPicker(props: {
         >
           {modes.map(mode => (
             <option key={mode.value} value={mode.value}>
-              {mode.label}
+              {mode.value === 'ledger-live' || mode.value === 'noir'
+                ? mode.label
+                : t(`hardware.${mode.value}`)}
             </option>
           ))}
         </select>
@@ -464,8 +499,8 @@ export function LedgerAccountPicker(props: {
                   trailingText={
                     candidate.kind === 'public'
                       ? added
-                        ? 'Added'
-                        : ledgerAccountPreviewLabel(props.previews[path])
+                        ? t('hardware.added')
+                        : previewLabel(t, props.previews[path])
                       : undefined
                   }
                   selected={selected}
@@ -484,7 +519,12 @@ export function LedgerAccountPicker(props: {
           page={props.page}
           pageCount={LEDGER_PAGE_COUNT}
           disabled={props.busy}
-          parsePage={parseLedgerPageNumber}
+          parsePage={text => {
+            const parsed = parseLedgerPageNumber(text)
+            return parsed.ok
+              ? parsed
+              : { ok: false, message: t('hardware.pageRange', { max: LEDGER_PAGE_COUNT }) }
+          }}
           onPage={page => {
             const parsed = parseLedgerPageNumber(String(page))
             if (parsed.ok) props.onPage(parsed.page)
@@ -512,7 +552,7 @@ export function LedgerAccountPicker(props: {
           {props.nearBound.load.status === 'pending' && (
             <div
               role="status"
-              aria-label="Loading NEAR accounts"
+              aria-label={t('hardware.loadingNear')}
               className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2"
             >
               <Skeleton className="size-4 shrink-0 rounded-sm" />
@@ -546,7 +586,7 @@ export function LedgerAccountPicker(props: {
                       {shortenAddress(row.accountId)}
                     </span>
                     <span className="shrink-0 text-muted">
-                      {row.imported ? 'Added' : nearBoundBalance(row.balanceYocto)}
+                      {row.imported ? t('hardware.added') : nearBoundBalance(row.balanceYocto)}
                     </span>
                   </span>
                 </span>
@@ -555,7 +595,7 @@ export function LedgerAccountPicker(props: {
           })}
           {props.nearBound.load.status === 'failed' && (
             <InlineError
-              message={props.nearBound.load.message}
+              message={t('hardware.nearUnavailable')}
               retrying={props.busy}
               onRetry={props.onRetryNearBound}
             />
@@ -564,7 +604,7 @@ export function LedgerAccountPicker(props: {
       )}
       {Object.values(props.previews).some(preview => preview.status === 'unavailable') && (
         <InlineError
-          message="Some balances are unavailable"
+          message={t('hardware.balancesUnavailable')}
           retrying={props.busy}
           onRetry={props.onRetryPreview}
         />

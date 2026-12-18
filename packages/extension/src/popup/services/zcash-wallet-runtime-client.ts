@@ -7,6 +7,7 @@ import type { NearMnemonicCreateRouteName } from '@/core/chains/near/mnemonic-cr
 import type { SoftwareWalletAddressPreview } from '@/background/software-wallet-provisioning'
 import { getResponseErrorMessage } from '@/lib/errors'
 import { parseVotingProgress, votingProgressMessage } from '@/lib/voting'
+import type { Translator } from '@/i18n/translator'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import type { WalletRemovalNearAck } from '@/background/near/wallet-removal-near-ack'
 import type { WalletBackupVerification } from '@/core/wallet/secret-phrase-backup'
@@ -900,7 +901,8 @@ export const zcashWalletRuntimeClient = Object.freeze({
           readonly roundId: string
           readonly decisions?: readonly BallotDecision[]
         },
-    onProgress?: (message: string) => void
+    onProgress?: (message: string) => void,
+    t?: Translator
   ): Promise<T> {
     const reportsProgress =
       input.action === 'submitDelegation' ||
@@ -911,7 +913,7 @@ export const zcashWalletRuntimeClient = Object.freeze({
       if (getOwnExtensionSenderContext(sender, chrome.runtime.id) !== 'offscreen-document') return
       const progress = parseVotingProgress(message)
       if (!progress || progress.progressId !== progressId) return
-      const label = votingProgressMessage(progress)
+      const label = votingProgressMessage(progress, t)
       if (label) onProgress?.(label)
     }
     if (progressId) chrome.runtime.onMessage.addListener(listener)

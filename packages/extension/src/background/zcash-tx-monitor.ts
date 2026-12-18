@@ -17,10 +17,14 @@ import {
 import { DEFAULT_EXPIRY_DELTA_BLOCKS } from '@/config/fee'
 import { finalizeTxCatchUp, parseAccountKey } from './tx-sync'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
-import { isWalletSettlementComplete } from '@/lib/wallet-settlement'
+import { isWalletSettlementComplete, needsReceiveBalanceRefresh } from '@/lib/wallet-settlement'
 import { loadTransactions } from '@/lib/indexed-db'
 import type { TransactionStatusUpdatedMessage } from '@/types/transaction-messages'
-import { isRecoverableZcashFailure, type ZcashConfirmation } from '@/lib/transaction-status'
+import {
+  isMinedZcashHeight,
+  isRecoverableZcashFailure,
+  type ZcashConfirmation
+} from '@/lib/transaction-status'
 import type { Network, TransactionDetail, TransactionType } from '@/types'
 import { isIntentsSettledTransaction } from '@/lib/cross-chain-transaction'
 import type { AccountScope } from '@/core/wallet/account-scope'
@@ -118,7 +122,7 @@ export class ZcashTxMonitor {
     for (const tx of transactions) {
       if (tx.type !== 'receive' || tx.network !== DEFAULT_NETWORK || tx.status === 'failed')
         continue
-      if (tx.blockHeight && Number.isSafeInteger(tx.blockHeight) && tx.blockHeight > 0) {
+      if (isMinedZcashHeight(tx.blockHeight)) {
         height = Math.max(height, tx.blockHeight + ZCASH_CONFIRMATIONS - 1)
       } else if (
         (tx.status === 'pending' || tx.status === 'confirming') &&
@@ -134,7 +138,8 @@ export class ZcashTxMonitor {
     network: Network,
     walletId: string,
     scannedHeight: number,
-    now: number
+    now: number,
+    hasUnlockSession: boolean
   ) {
     const { getCurrentWallet, currentAccountId } = useWalletStore.getState()
     const wallet = getCurrentWallet()
@@ -144,7 +149,7 @@ export class ZcashTxMonitor {
         .filter(account => isAccountNetworkEnabled(account, network, 'zcash'))
         .map(account => account.id)
     )
-    if (currentAccountId && accountIds.has(currentAccountId)) {
+    if (hasUnlockSession && currentAccountId && accountIds.has(currentAccountId)) {
       const balance = useAccountDataStore.getState().getBalance(network, walletId, currentAccountId)
       if (Number(balance?.bonsaiAccount?.pendingZats) > 0) return true
     }
@@ -165,9 +170,60 @@ export class ZcashTxMonitor {
           this.observeReceives({ accountKey, walletId, accountId }, history)
       }
       const target = this.receiveTargets.get(accountKey)
-      if (target && (scannedHeight < target.height || now < target.until)) return true
+      if (!target) continue
+      if (scannedHeight < target.height) return true
+      if (
+        hasUnlockSession &&
+        accountId === currentAccountId &&
+        this.needsReceiveBalanceSync(network, walletId, accountId, target, now)
+      )
+        return true
+      if (now < target.until) return true
     }
-    return hasRecentMempoolReceive(network, walletId, accountIds, now)
+    return hasUnlockSession && hasRecentMempoolReceive(network, walletId, accountIds, now)
+  }
+
+  private needsReceiveBalanceSync(
+    network: Network,
+    walletId: string,
+    accountId: string,
+    target: { height: number; until: number },
+    now: number
+  ): boolean {
+    const data = useAccountDataStore.getState()
+    const balance = data.getBalance(network, walletId, accountId)
+    const { balanceHeight, receiveRetry } = data.getSyncState(network, walletId, accountId)
+    if (!needsReceiveBalanceRefresh(balance, balanceHeight, target.height)) {
+      if (receiveRetry)
+        data.setSyncStateFor(network, walletId, accountId, { receiveRetry: undefined })
+      return false
+    }
+    const deadline = now + WALLET_CONFIG.SYNC.UNMINED_RECEIVE_SYNC_MS
+    if (receiveRetry?.target === target.height && receiveRetry.until <= deadline) {
+      return now < receiveRetry.until
+    }
+    const until = target.until > now ? Math.min(target.until, deadline) : deadline
+    data.setSyncStateFor(network, walletId, accountId, {
+      receiveRetry: { target: target.height, until }
+    })
+    return true
+  }
+
+  async recoverUncertainSend(
+    scope: AccountScope,
+    transactionId: string,
+    result: { txId: string; txIds?: string[] }
+  ): Promise<void> {
+    const { walletId, accountId } = scope
+    await transactionRecorder
+      .recordUncertainSend(scope, transactionId, result)
+      .catch(() => logger.error('Uncertain broadcast could not be recorded', walletId, accountId))
+    void this.restoreStuckWithdrawals([scope]).catch(() =>
+      logger.warn('Transaction monitoring deferred', walletId, accountId)
+    )
+    void backgroundZcashWalletRuntime
+      .refreshTransactionHistoryFromWasm(walletId, accountId, { localOnly: true })
+      .catch(() => logger.warn('Transaction history refresh deferred', walletId, accountId))
   }
 
   /**

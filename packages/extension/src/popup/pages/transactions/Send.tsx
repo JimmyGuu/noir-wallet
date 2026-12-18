@@ -50,6 +50,10 @@ import { ShieldTokenPicker } from '@/popup/components/tokens/ShieldTokenPicker'
 import { canAuthorizeNearConfidentialShield } from '@/popup/services/shield-login'
 import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
 import {
+  selectZecSendAlternatives,
+  selectZecShieldSendProvider
+} from '@/popup/services/shield-action-selection'
+import {
   ConfidentialSendForm,
   type ShieldWithdrawEntry,
   type ShieldWithdrawSourcePickerState
@@ -205,7 +209,7 @@ function AssetSelection({
           <ListSkeleton label={t('send.loadingTokens')} className="py-2" />
         ) : (
           <TransactionNotice
-            message="Unable to load tokens."
+            message={t('swap.loadTokensFailed')}
             onRetry={() => void onRetry()}
             className="mt-2 px-3 py-2.5"
           />
@@ -221,7 +225,7 @@ function AssetSelection({
           id: option.id,
           label: option.label,
           iconChain: option.iconAlias,
-          disabledReason: option.disabled ? 'Coming soon' : undefined
+          disabledReason: option.disabled ? t('common.comingSoon') : undefined
         }))}
         filter={{
           search: query,
@@ -245,7 +249,8 @@ function AssetSelection({
           accountScope
             ? {
                 scopeKey: `${runtimeNetwork}:${accountScope.walletId}:${accountScope.accountId}`,
-                chainId: selectedNetwork.startsWith('eip155:') ? selectedNetwork : null,
+                chainIds: selectedNetwork.startsWith('eip155:') ? [selectedNetwork] : [],
+                rpcOnly: true,
                 onAdded: async () => {
                   await onRetry()
                   return t('send.addedToWallet')
@@ -349,7 +354,7 @@ function AssetSelection({
             )}
             {additionalError && (
               <TransactionNotice
-                message="Additional networks are unavailable."
+                message={t('send.moreNetworksUnavailable')}
                 onRetry={onRetry}
                 className="mt-2 px-3 py-2.5"
               />
@@ -362,9 +367,19 @@ function AssetSelection({
 }
 
 export function Send({ multiChainEnabled }: { readonly multiChainEnabled: boolean }) {
+  const [searchParams] = useSearchParams()
   return (
     <SendFormLayout>
-      {multiChainEnabled ? <SendAssetFlow /> : <ZcashSendForm standalone />}
+      {multiChainEnabled ? (
+        <SendAssetFlow />
+      ) : (
+        <ZcashSendForm
+          standalone
+          initialFundingSource={
+            searchParams.get('sourceMode') === 'shield' ? 'shielded' : 'transparent'
+          }
+        />
+      )}
     </SendFormLayout>
   )
 }
@@ -373,11 +388,13 @@ function ZcashSendForm({
   standalone = false,
   active = true,
   renderAssets,
+  onOpenSourcePicker,
   destinationNetworks = [],
   onSelectDestinationNetwork,
   ...options
 }: Omit<NonNullable<Parameters<typeof useZcashTransfer>[0]>, 'shieldReceive'> & {
   readonly standalone?: boolean
+  readonly onOpenSourcePicker?: () => void
   readonly renderAssets?: (
     receiverControl: ReactNode,
     close: () => void,
@@ -547,9 +564,7 @@ function ZcashSendForm({
               ? {
                   id: 'zcash-send-memo',
                   ...memoField,
-                  notice: memoError
-                    ? { message: 'This recipient cannot receive a memo.', tone: 'warning' }
-                    : null
+                  notice: memoError ? { message: t('send.noMemo'), tone: 'warning' } : null
                 }
               : undefined,
             asset: {
@@ -559,7 +574,8 @@ function ZcashSendForm({
               nativeChain: 'zcash',
               blockchain: 'zec',
               onSelectAsset:
-                renderAssets || receiverControl ? () => setAssetPickerOpen(true) : undefined,
+                onOpenSourcePicker ??
+                (renderAssets || receiverControl ? () => setAssetPickerOpen(true) : undefined),
               disabled: funding.disabled,
               ariaLabel: t('send.selectZecSource', {
                 source: zcashFundingLabels[funding.source],
@@ -801,18 +817,20 @@ function SendAssetFlow() {
     setZcashFundingSelection(null)
   }, [sendEntryKey])
   const [domainSession, setDomainSession] = useState<SendDomainSession | null>(null)
+  const requestedProvider = searchParams.get('provider')
   const requestedZcashProvider =
-    entryScopeValid && zcashEnabled && searchParams.get('provider') === 'zcash-shield'
-  const requestedNearProvider = searchParams.get('provider') === 'near-confidential'
+    entryScopeValid && zcashEnabled && requestedProvider === 'zcash-shield'
+  const requestedNearProvider = requestedProvider === 'near-confidential'
   const requestedFrom = searchParams.get('from')
   const initialZcashSource = isFundingSource(requestedFrom) ? requestedFrom : undefined
   const publicZcashRequested =
     requestedZcashProvider && !!initialZcashSource && initialZcashSource !== 'shielded'
   const initialPublicZcash =
     publicZcashRequested && !getFundingSourceUnavailableReason(zcashKeySource, initialZcashSource)
-  const shieldedZcashAvailable =
-    zcashEnabled &&
-    zcashSources.some(source => source.type === 'shielded' && !source.disabledReason)
+  const shieldedZcash = zcashEnabled
+    ? zcashSources.find(source => source.type === 'shielded' && !source.disabledReason)
+    : undefined
+  const shieldedZcashAvailable = Boolean(shieldedZcash)
   const initialSource =
     domainSession?.routeKey === location.key
       ? domainSession.source
@@ -821,11 +839,28 @@ function SendAssetFlow() {
         : requestedZcashProvider || requestedSourceMode === 'shield'
           ? 'shield'
           : 'main'
-  const initialShieldProvider: ShieldProvider = requestedZcashProvider
-    ? 'zcash-shield'
-    : requestedNearProvider || confidentialEnabled || accountLoading || contextChanging
-      ? 'near-confidential'
-      : 'zcash-shield'
+  const zecAssetId = `${getZcashChainId(currentNetwork)}/slip44:133`
+  const zecShieldEntry =
+    entryScopeValid && requestedSourceMode === 'shield' && requestedAssetId === zecAssetId
+  const preferenceScope =
+    entryScopeValid && effectiveAccount
+      ? JSON.stringify([currentNetwork, effectiveWalletId, effectiveAccountId])
+      : null
+  const preferConfidential = useSettingsStore(state =>
+    Boolean(preferenceScope && state.confidentialZecSendScopes[preferenceScope])
+  )
+  const initialShieldProvider: ShieldProvider = zecShieldEntry
+    ? selectZecShieldSendProvider({
+        requested: requestedProvider ?? (initialZcashSource === 'shielded' ? 'zcash-shield' : null),
+        preferConfidential,
+        nativeAvailable: shieldedZcashAvailable,
+        confidentialAvailable: confidentialEnabled
+      })
+    : requestedZcashProvider
+      ? 'zcash-shield'
+      : requestedNearProvider || confidentialEnabled || accountLoading || contextChanging
+        ? 'near-confidential'
+        : 'zcash-shield'
   const currentSession: SendDomainSession =
     domainSession?.key === sendEntryKey
       ? domainSession
@@ -853,8 +888,7 @@ function SendAssetFlow() {
           shieldEntry:
             initialSource === 'shield'
               ? {
-                  assetId:
-                    initialShieldProvider === 'zcash-shield' ? ZEC_ZCASH_ASSET : requestedAssetId,
+                  assetId: initialShieldProvider === 'zcash-shield' ? zecAssetId : requestedAssetId,
                   networkId: requestedNetworkId,
                   recipient: requestedRecipient ?? '',
                   amount: requestedAmount,
@@ -904,7 +938,7 @@ function SendAssetFlow() {
         ? currentSession.zcashInitialFundingSource
         : source,
       shieldEntry: currentSession.shieldEntry ?? {
-        assetId: ZEC_ZCASH_ASSET,
+        assetId: zecAssetId,
         networkId: null,
         recipient: '',
         provider: 'near-confidential'
@@ -1385,6 +1419,7 @@ function SendAssetFlow() {
   useEffect(() => {
     if (
       shieldActive ||
+      currentSession.publicZcash ||
       !selectedAssetId ||
       !visibleModel ||
       appliedRequestedAssetRef.current === `${sendEntryKey}:${selectedAssetId}`
@@ -1400,39 +1435,47 @@ function SendAssetFlow() {
     const chain = visibleModel.chains.find(item => item.chain.id === requested.asset.chainId)
     appliedRequestedAssetRef.current = `${sendEntryKey}:${selectedAssetId}`
     if (chain?.chain.family === 'zcash') {
-      selectZcash(currentSession.zcashInitialFundingSource)
-      return
+      const source = zecShieldEntry ? publicZcashSource : currentSession.zcashInitialFundingSource
+      if (source) selectZcash(source)
     }
-  }, [loadStatus, visibleModel, selectedAssetId, shieldActive, sendEntryKey])
+  }, [
+    loadStatus,
+    visibleModel,
+    selectedAssetId,
+    shieldActive,
+    zecShieldEntry,
+    publicZcashSource,
+    currentSession.publicZcash,
+    sendEntryKey
+  ])
 
   const nearPicker = nearSourceOptions?.key === sendEntryKey ? nearSourceOptions.value : null
   const shieldPickerRows = useMemo((): readonly ShieldTokenPickerItem[] => {
     if (!sourcePicker) return []
-    const zec = zcashEnabled
-      ? zcashSources.find(source => source.type === 'shielded' && !source.disabledReason)
-      : undefined
+    const confidential = confidentialEnabled ? (nearPicker?.items ?? []) : []
     return [
-      ...(zec
+      ...(shieldedZcash
         ? [
             {
               ...getZcashTokenPickerChain(currentNetwork),
               key: 'zcash:shielded',
-              assetId: ZEC_ZCASH_ASSET,
+              assetId: zecAssetId,
               symbol: 'ZEC',
               nativeIconChain: 'zcash',
               zcashFundingSource: 'shielded' as const,
               decimals: ZEC_DECIMALS,
-              displayBalance: zec.available,
+              displayBalance: shieldedZcash.available,
               priceUsd: zecPrice
             }
           ]
         : []),
-      ...(confidentialEnabled ? (nearPicker?.items ?? []) : [])
+      ...(zecShieldEntry ? selectZecSendAlternatives(confidential, zecAssetId) : confidential)
     ]
   }, [
     sourcePicker,
-    zcashEnabled,
-    zcashSources,
+    zecShieldEntry,
+    zecAssetId,
+    shieldedZcash,
     currentNetwork,
     zecPrice,
     confidentialEnabled,
@@ -1637,7 +1680,7 @@ function SendAssetFlow() {
             <ShieldTokenPicker
               key={sendEntryKey}
               rows={shieldPickerRows}
-              policy="funded"
+              policy={zecShieldEntry ? 'all' : 'funded'}
               balancesHidden={nearPicker?.balancesHidden ?? false}
               selectedKey={
                 currentSession.shieldProvider === 'zcash-shield'
@@ -1647,16 +1690,22 @@ function SendAssetFlow() {
               onSelect={item => {
                 if (item.zcashFundingSource) selectZcash(item.zcashFundingSource)
                 else {
-                  nearPicker?.onSelect(item.assetId)
+                  if (!nearPicker) return
+                  nearPicker.onSelect(item.assetId)
                   setDomainSession({
                     ...currentSession,
                     source: 'shield',
                     shieldProvider: 'near-confidential'
                   })
                 }
+                if (preferenceScope && item.assetId === zecAssetId) {
+                  useSettingsStore
+                    .getState()
+                    .setConfidentialZecSend(preferenceScope, !item.zcashFundingSource)
+                }
                 setSourcePicker(null)
               }}
-              emptyMessage="No tokens found"
+              emptyMessage={t('common.noTokens')}
               loading={loadingSendAssets}
             />
           </div>
@@ -1706,6 +1755,11 @@ function SendAssetFlow() {
         <ZcashSendForm
           key={sendEntryKey}
           active={zcashActive}
+          onOpenSourcePicker={
+            shieldActive && zecShieldEntry && confidentialEnabled
+              ? () => setSourcePicker({})
+              : undefined
+          }
           initialFundingSource={currentSession.zcashInitialFundingSource}
           fundingSourceSelection={
             zcashFundingSelection?.key === sendEntryKey ? zcashFundingSelection : null
@@ -1740,8 +1794,8 @@ function SendAssetFlow() {
             <TransactionNotice
               message={
                 requestedZcashProvider
-                  ? 'Shielded ZEC is unavailable for this account.'
-                  : 'Shield is unavailable for this account.'
+                  ? t('send.shieldZecUnavailable')
+                  : t('send.shieldUnavailable')
               }
             />
           </div>
@@ -1812,10 +1866,10 @@ function SendAssetFlow() {
             ) : (
               <div className="px-4 py-6">
                 {accountCatalogLoading ? (
-                  <ListSkeleton rows={1} label="Loading account" />
+                  <ListSkeleton rows={1} label={t('portfolio.loadingAccount')} />
                 ) : (
                   <TransactionNotice
-                    message="Unable to load account."
+                    message={t('portfolio.accountLoadFailed')}
                     onRetry={() => void refreshAccountCatalog()}
                   />
                 )}

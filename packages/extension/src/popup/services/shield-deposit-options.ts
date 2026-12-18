@@ -1,4 +1,5 @@
 import { getSolanaNetworkConfig } from '@/config/networks'
+import { english, type Translator } from '@/i18n/translator'
 import { getActiveChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { parseSolanaPublicKey } from '@/core/chains/solana'
 import { resolveShieldSolanaAsset } from '@/core/services/intents-wallet-assets'
@@ -250,18 +251,21 @@ function formatRoundedUpDepositUsd(value: Big): string {
 export function formatShieldReceiveMinimumDeposit(
   record: ExternalShieldDeposit,
   priceUsd: string | undefined,
-  symbol: string
+  symbol: string,
+  t: Translator = english
 ): string {
   const minimumRaw = record.minimumInputRaw ?? record.amountRaw
   const amount = formatDepositAmount(minimumRaw, record.sourceDecimals)
   const price = positiveCatalogPrice(priceUsd)
-  if (amount !== null && price && price.times(amount).lte(1)) return 'Minimum deposit $1'
+  const value = amount !== null && price ? price.times(amount) : null
+  if (value?.lte(1)) return t('portfolio.minimumDeposit')
   const tokenAmount = formatMinimumDepositPaymentAmount(minimumRaw, record.sourceDecimals)
-  if (!tokenAmount) return 'Minimum deposit $1'
-  const usd = amount !== null && price ? formatRoundedUpDepositUsd(price.times(amount)) : null
-  return usd
-    ? `Minimum deposit ${usd} (at least ${tokenAmount} ${symbol} on this network)`
-    : `Minimum deposit $1 (at least ${tokenAmount} ${symbol} on this network)`
+  if (!tokenAmount) return t('portfolio.minimumDeposit')
+  return t('portfolio.minimumOnNetwork', {
+    usd: value ? formatRoundedUpDepositUsd(value) : '$1',
+    amount: tokenAmount,
+    symbol
+  })
 }
 
 export function hasDepositSettlementShortfall(record: ExternalShieldDeposit): boolean {
@@ -272,33 +276,39 @@ export function hasDepositSettlementShortfall(record: ExternalShieldDeposit): bo
   )
 }
 
-export function depositStatusLabel(record: ExternalShieldDeposit, now: number): string {
+export function depositStatusLabel(
+  record: ExternalShieldDeposit,
+  now: number,
+  t: Translator = english
+): string {
   if (record.phase === 'awaiting-payment' && depositRemainingRaw(record) === '0') {
-    return 'Awaiting confirmation'
+    return t('portfolio.awaitingConfirmation')
   }
   if (
     record.phase === 'awaiting-payment' &&
     (record.providerStatus === 'INCOMPLETE_DEPOSIT' ||
       BigInt(record.depositedAmountRaw ?? '0') > 0n)
   ) {
-    return 'Partial deposit'
+    return t('portfolio.partialDeposit')
   }
   if (record.phase === 'awaiting-payment' && hasExternalShieldDepositFunding(record)) {
-    return 'Deposit detected'
+    return t('portfolio.depositDetected')
   }
   if (record.phase === 'awaiting-payment' && isExternalShieldDepositExpired(record, now))
-    return 'Quote expired'
+    return t('portfolio.quoteExpired')
   switch (record.phase) {
     case 'awaiting-payment':
-      return 'Awaiting deposit'
+      return t('portfolio.awaitingDeposit')
     case 'processing':
-      return 'Processing'
+      return t('portfolio.processing')
     case 'ready':
-      return hasDepositSettlementShortfall(record) ? 'Received less than minimum' : 'Received'
+      return t(
+        hasDepositSettlementShortfall(record) ? 'portfolio.shortfall' : 'portfolio.receivedAmount'
+      )
     case 'refunded':
-      return 'Refunded'
+      return t('activity.refunded')
     case 'failed':
-      return 'Failed'
+      return t('activity.failed')
   }
 }
 

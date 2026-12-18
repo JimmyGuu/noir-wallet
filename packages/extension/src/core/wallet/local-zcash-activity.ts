@@ -16,7 +16,8 @@ import {
 import {
   applyExternalReceiveConfirmations,
   associateIncomingIntentsTransactions,
-  mergeTransactionsWithWasmHistory
+  mergeTransactionsWithWasmHistory,
+  type ReceiveObservation
 } from './transparent-history.ts'
 
 type TerminalStatus = 'success' | 'failed'
@@ -39,7 +40,14 @@ export type LocalZcashActivityWrite =
       confirmation?: ZcashConfirmation
     }
   | { kind: 'notified'; id: string; status: TerminalStatus }
-  | { kind: 'broadcast'; id: string; hash: string; hashes: string[]; expiryHeight?: number }
+  | {
+      kind: 'broadcast'
+      id: string
+      hash: string
+      hashes: string[]
+      expiryHeight?: number
+      submissionUnknown?: true
+    }
   | {
       kind: 'worker-broadcast'
       context: ZcashTransactionContext
@@ -53,7 +61,7 @@ export type LocalZcashActivityWrite =
       receipts: Transaction[]
       addresses?: AccountAddresses
     }
-  | { kind: 'receive-confirmations'; observed: ReadonlyMap<string, number> }
+  | { kind: 'receive-confirmations'; observed: ReadonlyMap<string, ReceiveObservation> }
   | {
       kind: 'recipients'
       addresses: ReadonlyMap<string, string>
@@ -206,7 +214,8 @@ export function applyLocalZcashActivityWrite(
         write.id,
         write.hash,
         write.expiryHeight,
-        write.hashes
+        write.hashes,
+        write.submissionUnknown
       )
       break
     case 'worker-broadcast':

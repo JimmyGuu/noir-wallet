@@ -133,11 +133,56 @@ async function mempoolActivity(context, network = 'mainnet', addresses, siblingS
     entries = [hit],
     { isActive = () => true, source = target, id = subscription.id } = {}
   ) => acceptMempoolHits(source, { subscriptionId: id, entries }, 119, isActive)
+  const scan = (height = hit.expiryHeight, bonsai = false) =>
+    reconcileMempoolReceives({ ...subscription, accountId: scope.accountId }, history, {
+      scan: { height, isActive: () => true, bonsai }
+    })
   const coordinator = new ActivityCoordinator(sources)
   const read = async (options = {}) =>
     (await coordinator.readActive({ forDisplay: true, ...options })).items
   const credits = async options => (await read(options)).filter(item => item.kind === 'receive')
-  return { descriptor, messages, history, sources, target, hit, read, receive, credits }
+  return { descriptor, messages, history, sources, target, hit, read, receive, credits, scan }
+}
+
+async function receiptMonitor(context) {
+  const activity = await mempoolActivity(context)
+  globalThis.location = new URL('chrome-extension://test/index.html')
+  context.after(() => delete globalThis.location)
+  const { ZcashTxMonitor } = await import('../../../src/background/zcash-tx-monitor.ts')
+  const { useWalletStore } = await import('../../../src/store/wallet-store.ts')
+  const { useAccountDataStore } = await import('../../../src/store/account-data-store.ts')
+  const { network, walletId } = activity.target.subscription
+  const { accountId } = scope
+  const wallet = { id: walletId, accounts: [{ id: 'other' }, { id: accountId }] }
+  const selection = {
+    ...useWalletStore.getState(),
+    currentAccountId: accountId,
+    getCurrentWallet: () => wallet
+  }
+  context.mock.method(useWalletStore, 'getState', () => selection)
+  const balance = {}
+  const sync = {}
+  const data = useAccountDataStore.getState()
+  context.mock.method(data, 'getBalance', (chain, wallet, account) =>
+    chain === network && wallet === walletId && account === accountId ? balance : null
+  )
+  context.mock.method(data, 'getSyncState', () => sync)
+  context.mock.method(data, 'setSyncStateFor', (_network, _wallet, _account, patch) =>
+    Object.assign(sync, patch)
+  )
+  const createMonitor = () => {
+    const monitor = new ZcashTxMonitor()
+    const observe = (transactions, id = accountId) =>
+      monitor.observeReceives(
+        { walletId, accountId: id, accountKey: `${network}_${walletId}_${id}` },
+        transactions
+      )
+    for (const account of wallet.accounts) observe([], account.id)
+    const active = (height, unlocked = true, now = Date.now()) =>
+      monitor.hasActiveTransactions(network, walletId, height, now, unlocked)
+    return { observe, active }
+  }
+  return { ...activity, createMonitor, selection, balance, sync }
 }
 
 async function repositoryWithEvmTransfer(transactionHash) {
@@ -290,27 +335,13 @@ test.describe('Activity coordinator', () => {
   })
 
   test('bounds unmined acceleration and keeps scanning through receipt settlement', async context => {
-    const { hit, history, read, receive, target } = await mempoolActivity(context)
-    globalThis.location = new URL('chrome-extension://test/index.html')
-    context.after(() => delete globalThis.location)
-    const { ZcashTxMonitor } = await import('../../../src/background/zcash-tx-monitor.ts')
-    const { useWalletStore } = await import('../../../src/store/wallet-store.ts')
-    const { useAccountDataStore } = await import('../../../src/store/account-data-store.ts')
-    const { network, walletId } = target.subscription
-    const { accountId } = scope
-    const wallet = { id: walletId, accounts: [{ id: 'other' }, { id: accountId }] }
-    context.mock.method(useWalletStore.getState(), 'getCurrentWallet', () => wallet)
+    const { hit, history, read, receive, scan, createMonitor, selection, balance } =
+      await receiptMonitor(context)
     context.mock.timers.enable({ apis: ['Date'], now: 1_500 })
-    const monitor = new ZcashTxMonitor()
-    const accountScope = id => ({
-      walletId,
-      accountId: id,
-      accountKey: `${network}_${walletId}_${id}`
-    })
-    for (const account of wallet.accounts) monitor.observeReceives(accountScope(account.id), [])
-    const active = height => monitor.hasActiveTransactions(network, walletId, height, Date.now())
+    const { active, observe } = createMonitor()
     await receive()
     expect(await active(119)).toBe(true)
+    expect(await active(119, false)).toBe(false)
     context.mock.timers.tick(600_000)
     await receive()
     expect(await active(119)).toBe(false)
@@ -324,23 +355,46 @@ test.describe('Activity coordinator', () => {
         confirmations: 1
       })
     )
-    monitor.observeReceives(accountScope(accountId), history)
+    observe(history)
     expect((await read())[0].provisional).toBeFalsy()
-    expect(await active(121)).toBe(true)
-    expect(await active(122)).toBe(false)
-    const state = useWalletStore.getState()
-    const selection = { ...state, currentAccountId: accountId }
-    context.mock.method(useWalletStore, 'getState', () => selection)
-    const pending = { bonsaiAccount: { pendingZats: '5' } }
-    context.mock.method(useAccountDataStore.getState(), 'getBalance', (chain, wallet, account) =>
-      chain === network && wallet === walletId && account === accountId ? pending : null
-    )
+    expect(await active(121, false)).toBe(true)
+    expect(await active(122, false)).toBe(false)
+    balance.bonsaiAccount = { pendingZats: '5' }
     expect(await active(122)).toBe(true)
+    expect(await active(122, false)).toBe(false)
     selection.currentAccountId = 'other'
     expect(await active(122)).toBe(false)
-    selection.currentAccountId = accountId
-    pending.bonsaiAccount.pendingZats = '0'
+    selection.currentAccountId = scope.accountId
+    balance.bonsaiAccount.pendingZats = '0'
     expect(await active(123)).toBe(false)
+    await receive([{ ...hit, txid: 'b'.repeat(64), expiryHeight: 124 }])
+    expect(await active(123)).toBe(true)
+    await scan(124)
+    expect(await active(124)).toBe(false)
+  })
+
+  test('keeps Legacy receipts active through balance refresh and bounds missing-height recovery across restarts', async context => {
+    const { createMonitor, sync, balance } = await receiptMonitor(context)
+    const active = (height, now, blockHeight, unlocked = true) => {
+      const monitor = createMonitor()
+      monitor.observe([
+        zcashTransaction({ fromType: 'transparent', confirmations: 8, blockHeight })
+      ])
+      return monitor.active(height, unlocked, now)
+    }
+    sync.balanceHeight = 101
+    expect(await active(102, 1000, 100)).toBe(true)
+    sync.balanceHeight = 102
+    balance.pending = { transparent: '0.005428' }
+    expect(await active(102, 2000, 100)).toBe(true)
+    balance.pending.transparent = '0'
+    expect(await active(102, 3000, 100)).toBe(false)
+    balance.pending.transparent = '0.005428'
+    expect(await active(102, 4000, undefined, false)).toBe(false)
+    expect(await active(102, 4000)).toBe(true)
+    expect(await active(104, 603999)).toBe(true)
+    expect(await active(104, 604000)).toBe(false)
+    expect(await active(104, 605000, 104)).toBe(true)
   })
 
   test('keeps EVM confirmation evidence and new shielded receipts in a full history window', async context => {
@@ -364,8 +418,8 @@ test.describe('Activity coordinator', () => {
     expect(items).toHaveLength(2_000)
   })
 
-  test('keeps Bonsai outputs until their own history takes over or scans through expiry', async context => {
-    const { hit, read, history, target, receive } = await mempoolActivity(context, 'testnet')
+  test('settles Bonsai outputs individually and cancels only on a Bonsai expiry scan', async context => {
+    const { hit, read, history, target, receive, scan } = await mempoolActivity(context, 'testnet')
     const outputs = [0, 1].map(outputIndex => ({
       ...hit,
       bonsaiAddress: `utest1receiver${outputIndex}`,
@@ -375,17 +429,15 @@ test.describe('Activity coordinator', () => {
     expect(await read()).toEqual([])
     await receive([hit, ...outputs, ...outputs])
     expect(await read()).toHaveLength(3)
-    const scan = bonsai =>
-      reconcileMempoolReceives({ ...target.subscription, accountId: scope.accountId }, history, {
-        scan: { height: 121, isActive: () => true, bonsai }
-      })
     history.push(zcashTransaction({ network: 'testnet', txHash: hit.txid, id: `wasm_${hit.txid}` }))
-    await scan(false)
+    await scan(121)
     const pending = (await read()).filter(item => item.provisional)
     expect(pending.map(item => item.id).sort()).toEqual(
       [0, 1].map(index => `wasm_bonsai_${hit.txid}:output:${index}`)
     )
-    expect(pending.every(item => item.assetDomains[0] === 'public')).toBe(true)
+    expect(
+      pending.every(item => item.assetDomains[0] === 'public' && item.status === 'broadcast')
+    ).toBe(true)
     for (const [index, item] of pending.entries()) {
       history.push(
         zcashTransaction({
@@ -402,8 +454,10 @@ test.describe('Activity coordinator', () => {
     }
     await receive([...outputs, { ...hit, txid: 'c'.repeat(64), bonsaiAddress: 'utest1receiver0' }])
     expect((await read()).filter(item => item.provisional)).toHaveLength(1)
-    await scan(true)
-    expect((await read()).filter(item => item.provisional)).toEqual([])
+    await scan(121, true)
+    expect((await read()).filter(item => item.provisional)).toMatchObject([
+      { status: 'failed', failureCode: 'cancelled' }
+    ])
   })
 
   test('credits only the broadcast recipient, then defers to its own pool history', async context => {
@@ -486,8 +540,8 @@ test.describe('Activity coordinator', () => {
     expect(await read()).toEqual([])
   })
 
-  test('rejects stale writes and respects scan-based pruning even during a slow refresh', async context => {
-    const { hit, read, sources, messages, target, receive } = await mempoolActivity(context)
+  test('rejects stale writes and retains expired receipts as cancelled during a slow refresh', async context => {
+    const { hit, read, sources, messages, receive, scan } = await mempoolActivity(context)
     let active = true
     const session = chrome.storage.session
     const save = session.set
@@ -501,14 +555,14 @@ test.describe('Activity coordinator', () => {
     session.set = save
     const unbounded = { ...hit, txid: 'c'.repeat(64), expiryHeight: undefined }
     await receive([hit, unbounded])
-    sources.loadSupplementalItems = async () => {
-      await reconcileMempoolReceives({ ...target.subscription, accountId: scope.accountId }, [], {
-        scan: { height: 121, isActive: () => true }
-      })
-      return []
-    }
-    expect(await read()).toMatchObject([{ id: `wasm_${unbounded.txid}` }])
-    expect(messages).toEqual([{ type: 'TRANSACTION_UPDATED' }])
+    sources.loadSupplementalItems = () => scan()
+    const { items } = parseActivityReadModel({ scope, items: await read(), partialItemCount: 0 })
+    const cancelled = items.find(item => item.id === `wasm_${hit.txid}`)
+    expect(getActivityStatusPresentation(cancelled).label).toBe('Cancelled')
+    expect(items.find(item => item.id === `wasm_${unbounded.txid}`).status).toBe('broadcast')
+    await receive()
+    expect(await read()).toEqual(items)
+    expect(messages).toEqual([{ type: 'TRANSACTION_UPDATED' }, { type: 'TRANSACTION_UPDATED' }])
     await pruneMempoolReceives(() => false)
     expect(await read({ includeSupplemental: false })).toEqual([])
   })

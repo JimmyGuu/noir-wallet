@@ -113,7 +113,10 @@ import {
   markWalletNeedsCatchUp,
   refreshAfterOnChainBroadcast
 } from './tx-sync'
-import { getRetryableWalletRpcUserMessage } from '@/core/zcash/wallet-rpc-errors'
+import {
+  getRetryableWalletRpcUserMessage,
+  zcashSubmissionFailure
+} from '@/core/zcash/wallet-rpc-errors'
 import {
   clearPreparedHardwareSignRequest,
   consumePreparedHardwareSignRequest,
@@ -168,6 +171,7 @@ import {
   addCustomZeroIndexerNode,
   getZeroIndexerBroadcastOptions,
   getZeroIndexerNodeStatus,
+  refreshZeroIndexerRegistry,
   removeCustomZeroIndexerNode,
   selectZeroIndexerNode
 } from './zero-indexer-node-settings'
@@ -348,7 +352,10 @@ import {
   resolveSolanaFeatureRuntimePolicy
 } from '@/core/chains/feature-runtime-policy'
 import { accountContextTransition } from './account-context-transition'
-import { createBackgroundAdditionalReceiveTargetsCoordinator } from './receive-targets'
+import {
+  createBackgroundAdditionalReceiveTargetsCoordinator,
+  type AdditionalReceiveTargetsSnapshot
+} from './receive-targets'
 import { createBackgroundAccountNetworksCoordinator } from './account-networks'
 import { WalletDAppConnectionCoordinator } from './wallet-dapp-connection'
 import {
@@ -529,7 +536,10 @@ import { readLedgerProvisioningCredential } from './ledger-signing-bridge'
 
 import type { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chrome-token-visibility'
 import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/user-assets'
-import type { DetectedEvmAssetCoordinator } from '@/services/tokens/detected-evm-asset-coordinator'
+import type {
+  DetectedEvmAssetCoordinator,
+  EvmTokenReceipt
+} from '@/services/tokens/detected-evm-asset-coordinator'
 import { backgroundTokenTradability, createBackgroundUserEvmAssetRuntime } from './user-evm-assets'
 import type { SwapToken } from '@/core/services/intents-api'
 import { ASSET_PRICE_ALARM, ASSET_PRICE_PORT } from '@/core/prices/asset-price-channel'
@@ -552,9 +562,9 @@ import {
   initializeExtensionDisplayMode,
   persistSidePanelMode
 } from './extension-display-mode'
-import { computePassiveSyncDelayMinutes, shouldRequestPeriodicSync } from './passive-sync-policy'
+import { computePassiveSyncDelayMinutes, getPeriodicSyncGap } from './passive-sync-policy'
 import { lightwalletd } from '@/infrastructure/chains/zcash/lightwalletd-client'
-import { DedupPromise, SerialTaskQueue, TimeoutError, withTimeout } from '@/lib/async-utils'
+import { InFlightRequests, SerialTaskQueue, TimeoutError, withTimeout } from '@/lib/async-utils'
 
 import {
   refreshRpcEndpointRegistry,
@@ -1699,7 +1709,8 @@ async function reloadMultichainRuntime(
       }
     },
     (scope, chainId) =>
-      readDirectoryNearPrivateExecutionAddress(scope.keyDomainId, scope.accountId, chainId)
+      readDirectoryNearPrivateExecutionAddress(scope.keyDomainId, scope.accountId, chainId),
+    discoverIncomingEvmTokens
   )
   additionalReceiveTargetsCoordinator = createBackgroundAdditionalReceiveTargetsCoordinator(
     customEvmNetworks,
@@ -2112,7 +2123,65 @@ async function readTokenDisplayPolicy(): Promise<TokenDisplayPolicy> {
   }
 }
 
-const tokenDiscoveryRefreshes = new Map<string, DedupPromise<void>>()
+const tokenDiscoveryRefreshes = new InFlightRequests<void>()
+
+function evmDiscoveryTargets(active: AdditionalReceiveTargetsSnapshot) {
+  const byAddress = new Map<string, Set<string>>()
+  for (const target of active.targets) {
+    if (target.kind !== 'evm') continue
+    const address = target.address.toLowerCase()
+    const chains = byAddress.get(address) ?? new Set<string>()
+    chains.add(target.chainId)
+    byAddress.set(address, chains)
+  }
+  return byAddress
+}
+
+async function publishDetectedEvmAssets(chainIds?: readonly string[]): Promise<void> {
+  await refreshMultichainRuntimeForUserAssets(false, chainIds)
+  const model = await balanceStore.readCachedActive()
+  if (model) await notifyBalanceChanged(model.scope)
+}
+
+async function discoverIncomingEvmTokens(
+  scope: PortfolioScope,
+  main: string,
+  receipts: readonly EvmTokenReceipt[]
+): Promise<void> {
+  const coordinator = detectedEvmAssetCoordinator
+  if (
+    !coordinator ||
+    networkRestartRequired ||
+    walletLockCleanupPending ||
+    !(await coordinator.hasActivityWork(receipts)) ||
+    !(await credentialSession.hasUnlockSession())
+  )
+    return
+  const active = await additionalReceiveTargetsCoordinator.readActive(scope)
+  if (!active || coordinator !== detectedEvmAssetCoordinator) return
+  const address = main.toLowerCase()
+  const enabled = evmDiscoveryTargets(active).get(address)
+  if (!enabled) return
+  const incoming = receipts.filter(receipt => enabled.has(receipt.chainId))
+  if (!incoming.length) return
+  const known = new Set([
+    ...userEvmAssetRecords.map(record => record.assetId),
+    ...intentsProtocolAssetIds
+  ])
+  const chainIds = [...new Set(incoming.map(receipt => receipt.chainId))]
+  const changed = await coordinator.refreshFromActivity(incoming, known, async () => {
+    const current = await additionalReceiveTargetsCoordinator.readActive(scope)
+    if (!current || current.generationId !== active.generationId) return false
+    const chains = evmDiscoveryTargets(current).get(address)
+    return (
+      chainIds.every(id => chains?.has(id)) &&
+      !networkRestartRequired &&
+      !walletLockCleanupPending &&
+      (await credentialSession.hasUnlockSession())
+    )
+  })
+  if (changed) await publishDetectedEvmAssets(chainIds)
+}
 
 async function refreshDetectedEvmAssetsForActiveAccount(
   scope: PortfolioScope,
@@ -2122,36 +2191,20 @@ async function refreshDetectedEvmAssetsForActiveAccount(
   if (!coordinator) return
   const active = await additionalReceiveTargetsCoordinator.readActive(scope)
   if (!active || coordinator !== detectedEvmAssetCoordinator) return
-  const byAddress = new Map<string, Set<string>>()
-  for (const target of active.targets) {
-    if (target.kind !== 'evm') continue
-    const key = target.address.toLowerCase()
-    const chainIds = byAddress.get(key) ?? new Set<string>()
-    chainIds.add(target.chainId)
-    byAddress.set(key, chainIds)
-  }
   const key = JSON.stringify([active.generationId, active.keyDomainId, active.accountId])
-  const refresh = tokenDiscoveryRefreshes.get(key) ?? new DedupPromise<void>()
-  tokenDiscoveryRefreshes.set(key, refresh)
-  try {
-    await refresh.run(async () => {
-      const changed = await coordinator.refresh(
-        [...byAddress].map(([address, chainIds]) =>
-          Object.freeze({ address, chainIds: Object.freeze([...chainIds]) })
-        ),
-        { force }
-      )
-      if (!changed) return
-      await refreshMultichainRuntimeForUserAssets(false)
-      const model = await balanceStore.readCachedActive()
-      if (!model) return
-      await notifyBalanceChanged(model.scope)
+  const pending = tokenDiscoveryRefreshes.get(key)
+  if (pending && force) await pending
+  if (coordinator !== detectedEvmAssetCoordinator) return
+  return (
+    tokenDiscoveryRefreshes.get(key) ??
+    tokenDiscoveryRefreshes.start([key], async () => {
+      const targets = [...evmDiscoveryTargets(active)].map(([address, chains]) => ({
+        address,
+        chainIds: [...chains]
+      }))
+      if (await coordinator.refresh(targets, { force })) await publishDetectedEvmAssets()
     })
-  } finally {
-    if (!refresh.isPending && tokenDiscoveryRefreshes.get(key) === refresh) {
-      tokenDiscoveryRefreshes.delete(key)
-    }
-  }
+  )
 }
 
 async function prepareSoftwareWalletNetworkMetadata(target: Network): Promise<void> {
@@ -2717,15 +2770,8 @@ async function ensureBalanceSyncAlarm(probeFailed?: boolean): Promise<void> {
   }
 }
 
-function routineLagKey(network: Network, walletId: string): string {
-  return `zcash-routine-lag:${network}:${walletId}`
-}
-
-syncScheduler.onPassiveSyncOutcome = (status, network, walletId) => {
+syncScheduler.onPassiveSyncOutcome = status => {
   if (status === 'aborted' || status === 'skipped') return
-  if (status === 'completed') {
-    void chrome.storage.session.remove(routineLagKey(network, walletId)).catch(() => {})
-  }
   void ensureBalanceSyncAlarm(status === 'failed').catch(error => {
     console.warn('[Background] Failed to schedule next balance sync after scan:', error)
   })
@@ -2870,9 +2916,6 @@ async function checkOffscreenHealth(): Promise<void> {
   }
 }
 
-const routineTipProbes = new Map<string, DedupPromise<number>>()
-let routineTip: { key: string; height: number; observedAt: number } | undefined
-
 async function requestPeriodicBalanceSync(
   homeSignal?: AbortSignal
 ): Promise<'scheduled' | 'idle' | 'skipped' | 'probe-failed'> {
@@ -2911,70 +2954,58 @@ async function requestPeriodicBalanceSync(
       isAccountNetworkEnabled(account, currentNetwork, 'zcash')
     )
   }
-  const [hasUnlockSession, snapshot] = await Promise.all([
+  const probeKey = `zcash-tip-probe:${currentNetwork}:${currentWalletId}`
+  const [hasUnlockSession, snapshot, job, stored] = await Promise.all([
     credentialSession.hasUnlockSession(),
-    hasWalletDb(`${currentNetwork}_${currentWalletId}`)
+    hasWalletDb(`${currentNetwork}_${currentWalletId}`),
+    syncJobStore.get(currentWalletId, currentNetwork),
+    chrome.storage.session.get(probeKey)
   ])
-  if (!isCurrent() || (!hasUnlockSession && (homeSignal || !snapshot))) return 'skipped'
-  const key = `${currentNetwork}:${currentWalletId}:${rpcPoolKey}`
+  if (!isCurrent() || (!hasUnlockSession && homeSignal)) return 'skipped'
+  const scannedHeight = () =>
+    useAccountDataStore.getState().getWalletSyncState(currentNetwork, currentWalletId).currentHeight
+  const now = Date.now()
+  const minGap = await getPeriodicSyncGap({
+    isWalletLocked: !hasUnlockSession,
+    hasPersistedSnapshot: snapshot,
+    job,
+    currentHeight: scannedHeight(),
+    lastProbe: stored[probeKey],
+    now,
+    hasActiveTransactions: () =>
+      zcashTxMonitor.hasActiveTransactions(
+        currentNetwork,
+        currentWalletId,
+        scannedHeight(),
+        now,
+        hasUnlockSession
+      )
+  })
+  if (!isCurrent() || minGap === null) return 'skipped'
   let networkHeight: number
   try {
-    if (
-      routineTip?.key === key &&
-      Date.now() - routineTip.observedAt < WALLET_CONFIG.SYNC.ROUTINE_TIP_CACHE_MS
-    ) {
-      networkHeight = routineTip.height
-    } else {
-      let probe = routineTipProbes.get(key)
-      if (!probe) {
-        probe = new DedupPromise<number>()
-        routineTipProbes.set(key, probe)
-      }
-      try {
-        networkHeight = await probe.run(lightwalletd(rpcConfig).getLatestBlockHeight, height => {
-          routineTip = { key, height, observedAt: Date.now() }
-        })
-      } finally {
-        if (routineTipProbes.get(key) === probe) routineTipProbes.delete(key)
-      }
-    }
+    networkHeight = await lightwalletd(rpcConfig).getLatestBlockHeight(
+      WALLET_CONFIG.SYNC.TARGET_BLOCK_INTERVAL_MS
+    )
   } catch {
     return isCurrent() ? 'probe-failed' : 'skipped'
   }
   if (!isCurrent()) return 'skipped'
-  const { currentHeight } = useAccountDataStore
-    .getState()
-    .getWalletSyncState(currentNetwork, currentWalletId)
-  const lagKey = routineLagKey(currentNetwork, currentWalletId)
-  const now = Date.now()
-  const stored = (await chrome.storage.session.get(lagKey))[lagKey]
-  if (!isCurrent()) return 'skipped'
-  if (networkHeight <= currentHeight) {
-    if (typeof stored === 'number') await chrome.storage.session.remove(lagKey)
+  if (!Number.isSafeInteger(networkHeight) || networkHeight <= 0) return 'probe-failed'
+  if (networkHeight - scannedHeight() < minGap) {
+    if (hasUnlockSession && minGap === 1) {
+      const { balanceHeight, receiveRetry } = useAccountDataStore
+        .getState()
+        .getSyncState(currentNetwork, currentWalletId, currentAccount.id)
+      if (receiveRetry && now < receiveRetry.until && (balanceHeight ?? 0) < scannedHeight()) {
+        await backgroundZcashWalletRuntime.refreshBalances(currentWalletId, { canApply: isCurrent })
+        if (!isCurrent()) return 'skipped'
+      }
+    }
+    await chrome.storage.session.set({ [probeKey]: { height: networkHeight, observedAt: now } })
     return 'idle'
   }
-  const lagObservedAt = typeof stored === 'number' && stored <= now ? stored : now
-  if (lagObservedAt !== stored) await chrome.storage.session.set({ [lagKey]: lagObservedAt })
-  if (!isCurrent() || (homeSignal && !(await credentialSession.hasUnlockSession())))
-    return 'skipped'
-  if (
-    !(await shouldRequestPeriodicSync({
-      isSchedulerRunning: syncScheduler.isRunning(),
-      isWalletLocked: !hasUnlockSession,
-      hasPersistedSnapshot: snapshot,
-      currentHeight,
-      networkHeight,
-      lagObservedAt,
-      now,
-      minBlockGap: WALLET_CONFIG.SYNC.BACKGROUND_MIN_GAP_BLOCKS,
-      maxLagMs: WALLET_CONFIG.SYNC.ROUTINE_MAX_LAG_MS,
-      hasActiveTransactions: () =>
-        zcashTxMonitor.hasActiveTransactions(currentNetwork, currentWalletId, currentHeight, now)
-    }))
-  ) {
-    return 'idle'
-  }
-
+  if (homeSignal && !(await credentialSession.hasUnlockSession())) return 'skipped'
   return isCurrent() && syncScheduler.requestPassiveSync() ? 'scheduled' : 'skipped'
 }
 
@@ -3120,6 +3151,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
         })
       }
       if (alarm.name === BALANCE_SYNC_ALARM) {
+        void refreshManagedBroadcastNodes()
         void handlePeriodicBalanceSyncAlarm()
       }
       if (alarm.name === SYNC_KEEPALIVE_ALARM) {
@@ -3207,6 +3239,17 @@ const walletCleanupCoordinator = new WalletCleanupCoordinator(
 )
 
 const zeroIndexerUpdateQueue = new SerialTaskQueue()
+let zeroIndexerRuntimePending = false
+
+void runtimeNetworkReady.then(() => refreshManagedBroadcastNodes()).catch(() => {})
+
+async function refreshManagedBroadcastNodes(): Promise<void> {
+  if (networkRestartRequired) return
+  const changed = await refreshZeroIndexerRegistry().catch(() => false)
+  if ((changed || zeroIndexerRuntimePending) && !networkRestartRequired) {
+    await enqueueZeroIndexerUpdate(applyLatestZeroIndexerRuntime)
+  }
+}
 
 function enqueueZeroIndexerUpdate<T>(operation: () => Promise<T>): Promise<T> {
   return zeroIndexerUpdateQueue.run(operation)
@@ -3223,8 +3266,10 @@ async function getWorkerBroadcastOptions() {
 async function applyLatestZeroIndexerRuntime(): Promise<string | undefined> {
   try {
     await applyZeroIndexerOptionsToActiveWorker(DEFAULT_NETWORK, await getWorkerBroadcastOptions())
+    zeroIndexerRuntimePending = false
     return undefined
   } catch {
+    zeroIndexerRuntimePending = true
     return 'Saved. The active wallet will use this setting after it reconnects.'
   }
 }
@@ -4335,7 +4380,12 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       return true
     }
     void getZeroIndexerNodeStatus(message.refresh === true)
-      .then(status => sendResponse({ success: true, status }))
+      .then(async status => {
+        const warning = message.refresh
+          ? await enqueueZeroIndexerUpdate(applyLatestZeroIndexerRuntime)
+          : undefined
+        sendResponse({ success: true, status, ...(warning ? { warning } : {}) })
+      })
       .catch(() => sendResponse({ success: false, error: 'Could not load broadcast nodes' }))
     return true
   }
@@ -8060,7 +8110,7 @@ async function handleDAppDisconnect(origin: string): Promise<boolean> {
 
 function withZcashAccountOperation<T>(walletId: string, operation: () => Promise<T>): Promise<T> {
   return accountContextTransition.runActiveOperationWhenReady(
-    whenReady => withTxSyncPause(walletId, whenReady),
+    whenReady => syncScheduler.withPaymentWindow(walletId, whenReady),
     operation
   )
 }
@@ -8404,8 +8454,7 @@ async function handleImportPrivateKeyWallet(input: {
 
 /**
  * Rehydrate state, unlock from the session if needed, restore the account into
- * the wallet core and return it ready for a transaction. Must run inside
- * withTxSyncPause so the account restore isn't blocked by an active sync.
+ * the wallet core and return it ready for a transaction.
  */
 async function prepareWalletCoreForTx(walletId?: string, accountId?: string, siteBound = false) {
   await rehydrateWalletStore()
@@ -8555,7 +8604,8 @@ async function recordUncertainBroadcast(
     kind: 'broadcast',
     id: transactionId,
     hash: txHash,
-    hashes: txHashes
+    hashes: txHashes,
+    submissionUnknown: true
   })
 }
 
@@ -8751,31 +8801,28 @@ const taskZcashFundingPort = createTaskZcashFundingPort({
   prepareSwap: input => requireNativeZecSwaps().prepareNativeZecIntentsSwap(input),
   getSwap: quoteId => requireNativeZecSwaps().getNativeZecIntentsSwap(quoteId),
   estimateFee: (account, to, amountZats) =>
-    accountContextTransition.runActiveOperationWhenReady(
-      whenReady => withTxSyncPause(account.walletId, whenReady),
-      async () => {
-        await prepareWalletCoreForTx(account.walletId, account.accountId)
-        const selected = useWalletStore.getState().getAccount(account.walletId, account.accountId)
-        if (!selected) throw new Error('Account is no longer available')
-        const client = getWorkerClient(account.walletId)
-        const quote = await client.getFeeQuote(undefined, selected.derivationIndex)
-        const fee = await client.estimateTransferFee({
-          accountIndex: selected.derivationIndex,
-          to,
-          value: amountZats,
-          memo: '',
-          marginalFeeZats: marginalFeeForTier('standard', quote.standardMarginalFeeZats),
-          feeQuoteId: quote.id,
-          fundingSource: 'shielded'
-        })
-        return {
-          feeZats: fee.feeZats,
-          marginalFeeZats: Number(fee.marginalFeeZats),
-          feeQuoteId: fee.feeQuote.id,
-          expiresAt: fee.feeQuote.expiresAt
-        }
+    withZcashAccountOperation(account.walletId, async () => {
+      await prepareWalletCoreForTx(account.walletId, account.accountId)
+      const selected = useWalletStore.getState().getAccount(account.walletId, account.accountId)
+      if (!selected) throw new Error('Account is no longer available')
+      const client = getWorkerClient(account.walletId)
+      const quote = await client.getFeeQuote(undefined, selected.derivationIndex)
+      const fee = await client.estimateTransferFee({
+        accountIndex: selected.derivationIndex,
+        to,
+        value: amountZats,
+        memo: '',
+        marginalFeeZats: marginalFeeForTier('standard', quote.standardMarginalFeeZats),
+        feeQuoteId: quote.id,
+        fundingSource: 'shielded'
+      })
+      return {
+        feeZats: fee.feeZats,
+        marginalFeeZats: Number(fee.marginalFeeZats),
+        feeQuoteId: fee.feeQuote.id,
+        expiresAt: fee.feeQuote.expiresAt
       }
-    ),
+    }),
   addTransaction: async (account, review, feeZec) =>
     (
       await transactionRecorder.addTransaction({
@@ -8868,6 +8915,17 @@ async function handleBackgroundZcashTx(params: {
 
   try {
     await assertActiveBackgroundAccountScope(walletId, accountId, accountKey)
+    const scope = createZcashRecoveryScope(walletId, accountId)
+    const assertPrepared =
+      action === 'send' && nu8
+        ? await backgroundZcashWalletRuntime.prepareNu8Send(
+            walletId,
+            accountId,
+            height =>
+              syncScheduler.runTransactionSettlement(scope.network, walletId, accountId, height),
+            scope.isCurrent
+          )
+        : undefined
     await withZcashAccountOperation(walletId, async () => {
       await assertActiveBackgroundAccountScope(walletId, accountId, accountKey)
       const approvedAccount = useWalletStore.getState().getAccount(walletId, accountId)
@@ -8894,6 +8952,7 @@ async function handleBackgroundZcashTx(params: {
           : undefined
       if (action === 'send' && !claim) return
       backgroundSendStarted = Boolean(claim)
+      assertPrepared?.()
       const pendingRecord =
         claim?.record ??
         (await transactionRecorder.requirePendingTransaction(accountKey, transactionId))
@@ -8985,6 +9044,7 @@ async function handleBackgroundZcashTx(params: {
         if (claim?.submissionDeadline !== undefined) {
           assertRheaSwapSubmissionDeadline(claim.submissionDeadline)
         }
+        assertPrepared?.()
         const transferResult = await walletCore.sendTransaction(
           { ...sendParams, marginalFeeZats, feeQuoteId },
           approvedFeeZats,
@@ -9108,21 +9168,11 @@ async function handleBackgroundZcashTx(params: {
   } catch (error: any) {
     if (isTransactionSubmissionUnknown(error)) {
       broadcastTxHash = error.txId
-      await transactionRecorder
-        .recordUncertainSend({ accountKey, walletId, accountId }, transactionId, error, nu8)
-        .catch(() =>
-          logger.error(
-            `${actionLabel} uncertain broadcast could not be recorded`,
-            walletId,
-            accountId
-          )
-        )
-      void zcashTxMonitor
-        .restoreStuckWithdrawals([{ accountKey, walletId, accountId }])
-        .catch(() => logger.warn('Transaction monitoring deferred', walletId, accountId))
-      void backgroundZcashWalletRuntime
-        .refreshTransactionHistoryFromWasm(walletId, accountId, { localOnly: true })
-        .catch(() => logger.warn('Transaction history refresh deferred', walletId, accountId))
+      await zcashTxMonitor.recoverUncertainSend(
+        { accountKey, walletId, accountId },
+        transactionId,
+        error
+      )
       transactionRecorder.publishPendingCompletion(accountKey, transactionId)
       return
     }
@@ -9191,7 +9241,7 @@ async function handleBackgroundZcashTx(params: {
       await transactionRecorder.updateTransaction(
         accountKey,
         transactionId,
-        { status: 'failed', notified: true },
+        zcashSubmissionFailure(error),
         { onlyIfUnsubmitted: action === 'send' && !backgroundSendStarted }
       )
     } catch (e) {

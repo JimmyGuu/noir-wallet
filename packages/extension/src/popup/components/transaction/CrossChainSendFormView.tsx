@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useTranslation } from '@/i18n'
 import { QuoteFeeAmount } from './QuoteFeeAmount'
 import type { RheaSwapToken } from '@/core/services/rhea-swap'
-import { formatChainName, formatInsufficientBalance, formatSymbol } from '@/lib/format'
+import { formatChainName, formatSymbol } from '@/lib/format'
 import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
+import { insufficientBalanceLabel } from '@/popup/components/swap/swap-copy'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import {
   getSwapQuoteNotice,
@@ -114,15 +115,15 @@ export function CrossChainSendFormView({
 }: CrossChainSendFormViewProps) {
   const { t } = useTranslation()
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
-  const sourceSymbol = formatSymbol(tokenIn?.symbol) || sourceSymbolFallback || 'Token'
-  const quoteNotice = getSwapQuoteNotice(quoteError)
+  const sourceSymbol = formatSymbol(tokenIn?.symbol) || sourceSymbolFallback || t('portfolio.token')
+  const quoteNotice = getSwapQuoteNotice(quoteError, t)
   const nearBalanceShortage = quoteError ? readNearBalanceShortage(quoteError) : null
   const destinationId = selectedDestinationChainId ?? tokenOut?.rheaChainId ?? null
   const destination = destinationOptions.find(option => option.id === destinationId)
   const destinationName =
     destination?.name ??
     destinationNameFallback ??
-    (tokenOut ? formatChainName(tokenOut.blockchain) : 'Select network')
+    (tokenOut ? formatChainName(tokenOut.blockchain) : t('common.selectNetwork'))
 
   return (
     <>
@@ -133,7 +134,7 @@ export function CrossChainSendFormView({
             id: 'cross-chain-send-recipient',
             value: recipient,
             onChange: onRecipientChange,
-            placeholder: 'Enter address',
+            placeholder: t('send.enterAddress'),
             readOnly: initializing,
             invalid: Boolean(recipientError),
             onSelectRecipient,
@@ -153,7 +154,7 @@ export function CrossChainSendFormView({
             disabled: initializing || sourceAssetsLoading,
             invalid: hasInsufficientFunds,
             notice: hasInsufficientFunds
-              ? { message: formatInsufficientBalance(tokenIn?.symbol), tone: 'warning' }
+              ? { message: insufficientBalanceLabel(t, tokenIn?.symbol), tone: 'warning' }
               : null
           },
           asset: {
@@ -170,12 +171,12 @@ export function CrossChainSendFormView({
           maximum: {
             onClick: onMaxClick,
             disabled: initializing || !onMaxClick || maxDisabled,
-            title: maxDisabled ? maxDisabledReason : 'Max'
+            title: maxDisabled ? maxDisabledReason : t('send.max')
           }
         }}
         globalNotice={
           catalogError
-            ? { message: 'Unable to load assets', onRetry: onRetryCatalog }
+            ? { message: t('swap.assetsFailed'), onRetry: onRetryCatalog }
             : !recipientError && !hasInsufficientFunds && !isQuoting && quoteError
               ? {
                   message: nearBalanceShortage
@@ -189,7 +190,7 @@ export function CrossChainSendFormView({
                         ? 'warning'
                         : 'error',
                   onRetry:
-                    nearBalanceShortage || quoteNotice === NO_SWAP_ROUTE_NOTICE
+                    nearBalanceShortage || quoteError === NO_SWAP_ROUTE_NOTICE
                       ? undefined
                       : onRetryQuote
                 }
@@ -232,7 +233,7 @@ export function CrossChainSendFormView({
             ) : isQuoting || routeCost === undefined ? (
               '—'
             ) : routeCost === null ? (
-              'Unavailable'
+              t('portfolio.unavailable')
             ) : (
               <AmountDisplay value={routeCost} symbol={sourceSymbol} profile="fee" />
             )

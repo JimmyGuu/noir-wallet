@@ -1,12 +1,7 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from '@/i18n'
 import type { RheaSwapReviewView, RheaSwapToken } from '@/core/services/rhea-swap'
-import {
-  formatChainName,
-  formatInsufficientBalance,
-  formatSortAddress,
-  formatSymbol
-} from '@/lib/format'
+import { formatChainName, formatSortAddress, formatSymbol } from '@/lib/format'
 import { formatSwapReceiveSymbol } from '@/lib/swap-receive-symbol'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
@@ -15,7 +10,7 @@ import {
   presentNearBalanceShortage,
   readNearBalanceShortage
 } from '@/popup/services/swap-quote-error-message'
-import { quoteReviewPrimaryAction } from '@/popup/services/quote-review'
+import { localizedQuoteAction, insufficientBalanceLabel } from '@/popup/components/swap/swap-copy'
 import { isSwapAwaitingBroadcastMessage } from '@/popup/services/rhea-swap-client'
 import { QuoteFeeAmount } from './QuoteFeeAmount'
 import { RouteProviderLabel } from './RouteProviderLabel'
@@ -89,12 +84,12 @@ export function CrossChainSendReviewView({
   const awaitingBroadcast = Boolean(
     transferPreparationError && isSwapAwaitingBroadcastMessage(transferPreparationError)
   )
-  const primaryAction = quoteReviewPrimaryAction({
+  const primaryAction = localizedQuoteAction(t, {
     confirmLabel: combinedNetworkFee
-      ? 'Approve & Send'
+      ? t('send.approveAndSend')
       : approval
-        ? 'Approve Token'
-        : 'Confirm Send',
+        ? t('swap.approveToken')
+        : t('send.confirmSend'),
     onConfirm,
     confirmDisabled: !reviewedQuoteReady || Boolean(transferPreparationError) || insufficientFunds,
     refresh: awaitingBroadcast
@@ -108,7 +103,7 @@ export function CrossChainSendReviewView({
   })
   return (
     <TransactionReviewView
-      title="Review Send"
+      title={t('send.reviewSend')}
       showTitle={false}
       variant="figma"
       asset={{
@@ -121,7 +116,8 @@ export function CrossChainSendReviewView({
       network={sourceNetwork}
       rows={[
         {
-          label: 'From',
+          label: t('send.from'),
+          showDuringSubmission: true,
           content: (
             <TransactionReviewParty
               accountName={sourceAccountName}
@@ -132,7 +128,8 @@ export function CrossChainSendReviewView({
           )
         },
         {
-          label: 'Recipient',
+          label: t('send.recipient'),
+          showDuringSubmission: true,
           content: (
             <TransactionReviewParty
               address={review.recipient}
@@ -144,22 +141,22 @@ export function CrossChainSendReviewView({
           )
         },
         {
-          label: 'Est. receive',
+          label: t('send.estimatedReceive'),
           content: isPreparingReview ? (
-            'Updating...'
+            t('swap.updating')
           ) : reviewedQuoteReady ? (
             <AmountDisplay
               value={formatBaseUnitDecimalAmount(review.estimatedOut, destination.decimals)}
               symbol={formatSwapReceiveSymbol(destination)}
             />
           ) : (
-            'Unavailable'
+            t('portfolio.unavailable')
           )
         },
         {
-          label: 'Fee',
+          label: t('send.fee'),
           content: isPreparingReview ? (
-            'Updating...'
+            t('swap.updating')
           ) : reviewedQuoteReady && review.appFeeBps ? (
             <QuoteFeeAmount
               sourceAmountRaw={review.amountIn}
@@ -169,7 +166,7 @@ export function CrossChainSendReviewView({
               fallbackAmount={routeCost}
             />
           ) : routeCost === null ? (
-            'Unavailable'
+            t('portfolio.unavailable')
           ) : (
             <AmountDisplay value={routeCost} symbol={formatSymbol(source.symbol)} profile="fee" />
           )
@@ -177,7 +174,7 @@ export function CrossChainSendReviewView({
         ...(combinedNetworkFee
           ? [
               {
-                label: 'Network fee',
+                label: t('send.networkFee'),
                 content: (
                   <AmountDisplay
                     value={combinedNetworkFee.amount}
@@ -191,7 +188,7 @@ export function CrossChainSendReviewView({
         ...(sourceNetworkFee
           ? [
               {
-                label: combinedNetworkFee ? 'Approval network fee' : 'Network fee',
+                label: t(combinedNetworkFee ? 'swap.approvalFee' : 'send.networkFee'),
                 content: sourceFeeControl ?? (
                   <AmountDisplay
                     value={sourceNetworkFee.amount}
@@ -217,7 +214,7 @@ export function CrossChainSendReviewView({
         ...(approval
           ? [
               {
-                label: 'Approval amount',
+                label: t('swap.approvalAmount'),
                 content: (
                   <AmountDisplay
                     value={formatBaseUnitDecimalAmount(approval.amountRaw, source.decimals)}
@@ -226,7 +223,7 @@ export function CrossChainSendReviewView({
                 )
               },
               {
-                label: 'Approval spender',
+                label: t('swap.spender'),
                 content: (
                   <span className="font-mono" title={approval.spender}>
                     {formatSortAddress(approval.spender)}
@@ -236,7 +233,7 @@ export function CrossChainSendReviewView({
             ]
           : []),
         {
-          label: 'Provider',
+          label: t('send.provider'),
           content: <RouteProviderLabel router={review.router} routerName={review.routerName} />
         }
       ]}
@@ -249,11 +246,11 @@ export function CrossChainSendReviewView({
           />
         ) : !isPreparingReview && !reviewedQuoteReady ? (
           <TransactionNotice
-            message={quoteExpired ? 'Quote expired.' : 'Quote unavailable.'}
+            message={t(quoteExpired ? 'swap.quoteExpired' : 'swap.quoteUnavailable')}
             tone={quoteExpired ? 'muted' : 'error'}
           />
         ) : insufficientFunds ? (
-          <TransactionNotice message={formatInsufficientBalance(insufficientSymbol)} />
+          <TransactionNotice message={insufficientBalanceLabel(t, insufficientSymbol)} />
         ) : undefined
       }
       {...primaryAction}

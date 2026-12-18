@@ -512,7 +512,7 @@ export function Home({
   const activityFilterAsset = activityFilterAssetId
     ? multichainPortfolio?.assets.find(asset => asset.asset.id === activityFilterAssetId)
     : undefined
-  const activityFilterLabel = activityFilterAsset?.metadata.symbol ?? 'Asset'
+  const activityFilterLabel = activityFilterAsset?.metadata.symbol ?? t('portfolio.asset')
   const previousActivityScope = useRef<string | null>(null)
   useEffect(() => {
     if (!effectiveWalletId || !effectiveAccountId) return
@@ -597,9 +597,14 @@ export function Home({
     scopeKey: modeScopeKey
   })
   // Task addresses on BSC hold BNB; the overview only prices SOL.
-  const taskWalletsSummary = summarizeTaskWallets(taskWallets.overview, {
-    bnbUsd: findAssetPrice(assetPrices, BNB_PRICE_ASSET_ID)?.priceUsd ?? null
-  })
+  const taskWalletsSummary = summarizeTaskWallets(
+    taskWallets.overview,
+    {
+      bnbUsd: findAssetPrice(assetPrices, BNB_PRICE_ASSET_ID)?.priceUsd ?? null
+    },
+    undefined,
+    t
+  )
   const portfolioDisplay = resolveHomeAssetDomainDisplay({
     portfolio: multichainPortfolio,
     walletId: effectiveWalletId,
@@ -662,7 +667,7 @@ export function Home({
     const current = dappExecutionMode.state
     if (!current) return
     if (mode === 'private' && !current.privateAvailable) {
-      toast.error('Incognito mode is unavailable for this account')
+      toast.error(t('portfolio.incognitoUnavailable'))
       return
     }
     requestedMode.current = mode
@@ -684,9 +689,9 @@ export function Home({
         const confirmPrivateSetup = target === 'private' && !committed.privateSetupCompleted
         if (confirmPrivateSetup) {
           const accepted = await confirm({
-            title: 'Enable Incognito DApp address?',
-            message: 'Connected sites will use your Incognito address for this account.',
-            confirmText: 'Enable'
+            title: t('portfolio.enableIncognitoAddress'),
+            message: t('portfolio.connectedSitesAddress'),
+            confirmText: t('common.enable')
           })
           if (runId !== modeChangeRunId.current || latestModeScopeKey.current !== modeScopeKey)
             return
@@ -716,9 +721,11 @@ export function Home({
               throw error
             const count = error.impact.pendingApprovalCount
             const accepted = await confirm({
-              title: 'Change DApp address?',
-              message: `${count} pending dApp ${count === 1 ? 'request' : 'requests'} will be cancelled.`,
-              confirmText: 'Change address'
+              title: t('portfolio.changeDappAddress'),
+              message: t(count === 1 ? 'portfolio.cancelOneRequest' : 'portfolio.cancelRequests', {
+                count
+              }),
+              confirmText: t('portfolio.changeAddress')
             })
             if (runId !== modeChangeRunId.current || latestModeScopeKey.current !== modeScopeKey)
               return
@@ -733,14 +740,14 @@ export function Home({
         if (runId !== modeChangeRunId.current || latestModeScopeKey.current !== modeScopeKey) return
         if (next.mode === committed.mode) {
           if (requestedMode.current === committed.mode) break
-          throw new Error('Mode change was not applied')
+          throw new Error(t('portfolio.modeFailed'))
         }
         committed = next
       }
     })()
       .catch(error => {
         if (runId === modeChangeRunId.current && latestModeScopeKey.current === modeScopeKey) {
-          toast.error(error instanceof Error ? error.message : 'Unable to change dApp account mode')
+          toast.error(error instanceof Error ? error.message : t('portfolio.modeFailed'))
         }
       })
       .finally(() => {
@@ -906,7 +913,7 @@ export function Home({
             }
             quickShieldLabel={
               !shieldPortfolioEmpty && quickShield.eligible
-                ? (quickShield.label ?? 'Assets')
+                ? (quickShield.label ?? t('portfolio.assets'))
                 : undefined
             }
             onQuickShield={quickShield.onOpen}
@@ -1014,7 +1021,7 @@ export function Home({
             {assetDomain !== 'private' && (
               <WalletActionButton
                 icon={<WalletActionIcon action="shield" />}
-                label="Shield"
+                label={t('portfolio.shield')}
                 disabled={!accountActionsReady || !homeActions.canShield}
                 onClick={() => navigate.navigate('/shield')}
               />
@@ -1022,7 +1029,7 @@ export function Home({
             {isShieldView && (
               <WalletActionButton
                 icon={<WalletActionIcon action="unshield" />}
-                label="Unshield"
+                label={t('portfolio.unshield')}
                 disabled={!accountActionsReady || !homeActions.canUnshield}
                 onClick={() => navigate.navigate('/unshield')}
               />
@@ -1081,7 +1088,7 @@ export function Home({
               <PageTabsList className="h-full flex-1 gap-9">
                 <PageTabsTrigger value="assets">{t('portfolio.tokens')}</PageTabsTrigger>
                 <PageTabsTrigger value={showProviders ? 'providers' : 'dapp'}>
-                  {showProviders ? t('portfolio.providers') : 'DApps'}
+                  {t(showProviders ? 'portfolio.providers' : 'dapp.list')}
                 </PageTabsTrigger>
                 <PageTabsTrigger value="activity">{t('portfolio.activity')}</PageTabsTrigger>
               </PageTabsList>
@@ -1125,15 +1132,15 @@ export function Home({
                   <section className="mx-4 mt-12 rounded-lg bg-wallet-surface px-4 py-6 text-center">
                     <p className="text-base font-medium">
                       {showNearConfidentialSetup
-                        ? 'Set up NEAR Confidential'
+                        ? t('portfolio.setupNear')
                         : quickShield.label
-                          ? `${quickShield.label} available to shield`
-                          : 'Assets available to shield'}
+                          ? t('portfolio.availableToShield', { amount: quickShield.label })
+                          : t('portfolio.assetsToShield')}
                     </p>
                     <p className="mt-1 text-sm text-wallet-secondary">
                       {showNearConfidentialSetup
-                        ? 'Confirm on your hardware wallet.'
-                        : 'Move eligible tokens from Public to Shield.'}
+                        ? t('portfolio.confirmOnDevice')
+                        : t('portfolio.moveToShield')}
                     </p>
                     <Button
                       size="wallet"
@@ -1144,7 +1151,7 @@ export function Home({
                         else quickShield.onOpen(event.currentTarget)
                       }}
                     >
-                      {showNearConfidentialSetup ? 'Continue' : 'Shield tokens now'}
+                      {t(showNearConfidentialSetup ? 'common.continue' : 'portfolio.shieldNow')}
                       <Icon icon="lucide:arrow-right" width={14} aria-hidden="true" />
                     </Button>
                   </section>
@@ -1228,8 +1235,8 @@ export function Home({
                     </span>
                     <button
                       type="button"
-                      aria-label="Clear activity asset filter"
-                      title="Clear filter"
+                      aria-label={t('activity.clearAsset')}
+                      title={t('activity.clearFilter')}
                       onClick={() =>
                         navigate.replace(clearHomeActivityAssetFilter(location.search))
                       }

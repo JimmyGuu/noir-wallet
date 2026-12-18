@@ -591,7 +591,7 @@ export function AssetDetail() {
       setBitcoinAccountAction(current => (current === action ? null : current))
     } catch {
       setBitcoinAccountAction(current =>
-        current === action ? { ...action, error: 'Unable to switch the Bitcoin account.' } : current
+        current === action ? { ...action, error: t('portfolio.bitcoinSwitchFailed') } : current
       )
     }
   }
@@ -618,9 +618,9 @@ export function AssetDetail() {
 
   const confidentialActions = () => {
     if (!asset || !canUseNearConfidential) return []
-    return SHIELD_ACTIONS.map(({ action, label }) => ({
+    return SHIELD_ACTIONS.map(({ action, labelKey }) => ({
       action,
-      label,
+      label: t(labelKey),
       onClick: () => handleShieldAction(action, 'near-confidential')
     }))
   }
@@ -686,9 +686,9 @@ export function AssetDetail() {
   ]
 
   const nativeShieldActions = () =>
-    SHIELD_ACTIONS.map(({ action, label }) => ({
+    SHIELD_ACTIONS.map(({ action, labelKey }) => ({
       action,
-      label,
+      label: t(labelKey),
       disabled:
         action === 'receive'
           ? !canReceive
@@ -1116,14 +1116,14 @@ export function AssetDetail() {
             {preferredBitcoinAddress && (
               <div className="flex items-center gap-3 py-4">
                 <div className="min-w-0 flex-1">
-                  <dt className="text-xs text-muted">Receive address</dt>
+                  <dt className="text-xs text-muted">{t('portfolio.receiveAddress')}</dt>
                   <dd className="mt-2 break-all font-mono text-sm">
                     {preferredBitcoinAddress.value}
                   </dd>
                 </div>
                 <button
                   type="button"
-                  aria-label="Copy Bitcoin receive address"
+                  aria-label={t('portfolio.copyNetworkAddress', { network: 'Bitcoin' })}
                   onClick={() =>
                     void copyToClipboard(preferredBitcoinAddress.value, 'bitcoin-address')
                   }
@@ -1133,7 +1133,7 @@ export function AssetDetail() {
                 </button>
                 <button
                   type="button"
-                  aria-label="Receive Bitcoin"
+                  aria-label={t('portfolio.receiveBitcoin')}
                   onClick={() => handleReceive()}
                   disabled={!canReceive}
                   className="wallet-interactive flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-white/10 hover:text-foreground"
@@ -1167,7 +1167,7 @@ export function AssetDetail() {
               referrerPolicy="no-referrer"
               className="mt-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
             >
-              {contractAddress ? 'View token on explorer' : 'View network explorer'}
+              {t(contractAddress ? 'portfolio.explorerToken' : 'portfolio.explorerNetwork')}
               <Icon icon="lucide:external-link" width={15} height={15} />
             </a>
           )}
@@ -1202,7 +1202,7 @@ export function AssetDetail() {
         showBack
         onBack={goBack}
         action={{
-          ariaLabel: 'Token details',
+          ariaLabel: t('portfolio.tokenDetails'),
           icon: <Icon icon="lucide:ellipsis-vertical" width={19} height={19} />,
           onClick: () => {
             const query = new URLSearchParams(searchParams)
@@ -1428,9 +1428,9 @@ export function AssetDetail() {
           >
             <div className="flex min-w-0 flex-col items-start gap-1">
               <div className="flex flex-wrap items-center gap-x-1 text-base">
-                <span>Lending APR</span>
+                <span>{t('portfolio.lendingApr')}</span>
                 {lendingRate.apr === undefined ? (
-                  <div role="status" aria-label="Loading APR">
+                  <div role="status" aria-label={t('portfolio.loadingApr')}>
                     <Skeleton className="h-3.5 w-12" />
                   </div>
                 ) : (
@@ -1438,7 +1438,7 @@ export function AssetDetail() {
                 )}
               </div>
               <span className="inline-flex min-h-6 items-center gap-1 rounded-full bg-white/[0.06] px-2 text-xs text-wallet-secondary">
-                Earn now
+                {t('portfolio.earnNow')}
                 <Icon aria-hidden="true" icon="lucide:chevron-right" width={12} height={12} />
               </span>
             </div>
@@ -1529,10 +1529,13 @@ export function AssetDetail() {
           )}
 
         {bitcoinCatalog && (
-          <section className="border-t border-border py-4" aria-label="Bitcoin accounts">
+          <section
+            className="border-t border-border py-4"
+            aria-label={t('portfolio.bitcoinAccount')}
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-sm font-semibold">Bitcoin account</h2>
+                <h2 className="text-sm font-semibold">{t('portfolio.bitcoinAccount')}</h2>
               </div>
               <button
                 type="button"
@@ -1546,7 +1549,7 @@ export function AssetDetail() {
                 }}
                 className="shrink-0 text-xs font-medium text-primary hover:underline"
               >
-                Addresses
+                {t('account.addresses')}
               </button>
             </div>
             <BitcoinAccountTypeSelector
@@ -1661,7 +1664,7 @@ export function AssetDetail() {
               onRangeChange={setHistoryRange}
               error={
                 historyStatus === 'error' && !visibleHistory?.points.length
-                  ? 'Chart unavailable'
+                  ? t('portfolio.chartUnavailable')
                   : null
               }
               onRetry={retryHistory}

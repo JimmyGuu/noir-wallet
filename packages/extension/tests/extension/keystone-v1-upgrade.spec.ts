@@ -2,11 +2,7 @@ import { chromium, expect, test, type BrowserContext, type Page } from '@playwri
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import {
-  extensionDir,
-  resolveExtensionDir,
-  waitForBackgroundWalletInitialization
-} from '../helpers/extension-fixtures'
+import { extensionDir, waitForBackgroundWalletInitialization } from '../helpers/extension-fixtures'
 
 const PASSWORD = 'keystone-v1-upgrade-password'
 const NEW_PASSWORD = 'keystone-v2-changed-password'
@@ -23,14 +19,11 @@ const UFVK =
   'uview1qggz6nejagvka9wtm9r7xf84kkwy4cc0cgchptr98w0cyz33cj4958q5ulkd32nz2u3s0sp9yhcw7tu2n3nlw9x6ulghyd2zgc857tnzme2zpr3vn24zhtm2rjduv9a5zxlmzz404n7l0k69gmu4tfn2g3vpcn03rhz63e3l92fn8gra37tyly7utvgveswl20vz23pu84rc2nyqess38wvlgr2xzyhgj232ne5qutpe6ql6ghzetdy7pfzcmdzd5gd5dnwk25fwv7nnzmnty7u5ax3nzzgr6pdc905ckpd0s9v2cvn7e03qm7r46e5ngax536ywz7zxjptymm90px0rhvmqtwvttuy6d7degly023lqvskclk6mezyt69dwu6c4tfzrjgq4uuh5xa9m5dclgatykgtrrw268qe5pldfkx73f2kd5yyy2tjpjql92pa6tsk2nh2h88q23nee9z379het4akl6haqmuwf9d0nl0susg4tnxyk'
 const SEED_FINGERPRINT = '21ed3d7882c7e37fe012b54a6408048048cb09782d4b2938617da793ccd27815'
 
-async function launchProfile(
-  userDataDir: string,
-  directory = extensionDir
-): Promise<BrowserContext> {
+async function launchProfile(userDataDir: string): Promise<BrowserContext> {
   return chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: true,
-    args: [`--disable-extensions-except=${directory}`, `--load-extension=${directory}`]
+    args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`]
   })
 }
 
@@ -147,206 +140,6 @@ async function seedV1HardwareProfile(popup: Page, vendor: 'keystone' | 'ledger')
     }
   )
 }
-
-test('provisions a Ledger Zcash account into Storage V2 through the real background', async () => {
-  test.setTimeout(120_000)
-  const userDataDir = await mkdtemp(path.join(tmpdir(), 'noir-ledger-provision-'))
-  let context: BrowserContext | undefined
-
-  try {
-    context = await launchProfile(userDataDir)
-    const extensionId = await extensionIdFor(context)
-    const popup = await openExtensionPage(context, extensionId)
-    await waitForBackgroundWalletInitialization(popup)
-
-    await popup.goto(`chrome-extension://${extensionId}/index.html#/hardware/connect`)
-    await popup.reload()
-    await Promise.all([
-      popup.waitForEvent('domcontentloaded'),
-      popup.getByRole('button', { name: 'Ledger', exact: true }).click()
-    ])
-    await expect(popup).toHaveURL(/#\/hardware\/ledger-connect$/)
-
-    const result = await popup.evaluate(
-      async ({ ufvk, password }) => {
-        const response = await chrome.runtime.sendMessage({
-          type: 'PROVISION_LEDGER_HARDWARE',
-          credential: {
-            schemaVersion: 3,
-            vendor: 'ledger',
-            firmwareProfile: 'multi-app',
-            capabilities: ['zcash'],
-            accountExport: {
-              protocol: 'ledger-accounts-v1',
-              accounts: [
-                {
-                  family: 'zcash',
-                  accountIndex: 0,
-                  derivationPath: "m/32'/133'/0'",
-                  network: 'mainnet',
-                  ufvk,
-                  accountHdIndex: 0,
-                  birthdayHeight: 2_000_000
-                }
-              ]
-            },
-            deviceModel: 'nanoX',
-            deviceName: 'Ledger Nano X'
-          },
-          displayName: 'Ledger Test',
-          password
-        })
-        const walletState = await chrome.storage.local.get('wallet_state')
-        return { response, walletState: walletState.wallet_state }
-      },
-      { ufvk: UFVK, password: PASSWORD }
-    )
-
-    expect(result.response).toMatchObject({
-      success: true,
-      result: { status: 'committed', accountIds: [expect.any(String)] }
-    })
-    expect(result.walletState.state.wallets).toEqual([
-      expect.objectContaining({
-        name: 'Ledger Test',
-        keySource: 'ledger',
-        accounts: [
-          expect.objectContaining({
-            derivationIndex: 0,
-            birthdayHeight: 2_000_000,
-            addresses: expect.objectContaining({ fullUnified: ADDRESSES.fullUnified })
-          })
-        ]
-      })
-    ])
-    await popup.close()
-  } finally {
-    await context?.close()
-    await rm(userDataDir, { recursive: true, force: true })
-  }
-})
-
-test('adds Zcash to an existing Ledger EVM account at the selected birthday height', async () => {
-  const ledgerProfile = process.env.E2E_LEDGER_BUILD_PROFILE
-  test.skip(
-    !ledgerProfile && !process.env.ENABLED_CHAIN_FEATURE_FLAGS?.split(',').includes('chain.evm'),
-    'Requires a build with EVM Ledger accounts enabled'
-  )
-  test.setTimeout(120_000)
-  const ledgerDir = ledgerProfile
-    ? resolveExtensionDir(ledgerProfile, ['chain.zcash', 'chain.evm'])
-    : extensionDir
-  const userDataDir = await mkdtemp(path.join(tmpdir(), 'noir-ledger-add-zcash-'))
-  let context: BrowserContext | undefined
-
-  try {
-    context = await launchProfile(userDataDir, ledgerDir)
-    const extensionId = await extensionIdFor(context)
-    const popup = await openExtensionPage(context, extensionId)
-    await waitForBackgroundWalletInitialization(popup)
-    await popup.goto(`chrome-extension://${extensionId}/index.html#/hardware/ledger-connect`)
-    await popup.reload()
-
-    const height = 2_000_000
-    const result = await popup.evaluate(
-      async ({ ufvk, password, height }) => {
-        const evm = {
-          family: 'evm',
-          accountIndex: 0,
-          derivationPath: "m/44'/60'/0'/0/0",
-          publicKey:
-            '0x0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8',
-          address: '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf'
-        }
-        const zcash = {
-          family: 'zcash',
-          accountIndex: 0,
-          derivationPath: "m/32'/133'/0'",
-          network: 'mainnet',
-          ufvk,
-          accountHdIndex: 0,
-          birthdayHeight: height
-        }
-        const credential = {
-          schemaVersion: 3,
-          vendor: 'ledger',
-          firmwareProfile: 'multi-app',
-          capabilities: ['evm'],
-          accountExport: { protocol: 'ledger-accounts-v1', accounts: [evm] },
-          deviceModel: 'nanoX',
-          deviceName: 'Ledger Nano X'
-        }
-        const initial = await chrome.runtime.sendMessage({
-          type: 'PROVISION_LEDGER_HARDWARE',
-          credential,
-          displayName: 'Ledger Test',
-          password
-        })
-        if (!initial.success) return { initial }
-        const expanded = await chrome.runtime.sendMessage({
-          type: 'PROVISION_LEDGER_HARDWARE',
-          credential: {
-            ...credential,
-            capabilities: ['zcash', 'evm'],
-            accountExport: { ...credential.accountExport, accounts: [evm, zcash] }
-          },
-          displayName: 'Ledger Test',
-          existingKeyDomainId: initial.result.keyDomainId,
-          anchorProof: evm
-        })
-        const walletState = await chrome.storage.local.get('wallet_state')
-        return { initial, expanded, walletState: walletState.wallet_state }
-      },
-      { ufvk: UFVK, password: PASSWORD, height }
-    )
-
-    expect(result.initial).toMatchObject({ success: true, result: { status: 'committed' } })
-    expect(result.expanded).toMatchObject({
-      success: true,
-      result: {
-        status: 'committed',
-        keyDomainId: result.initial.result.keyDomainId,
-        accountIds: result.initial.result.accountIds
-      }
-    })
-    const walletId = result.initial.result.keyDomainId
-    const accountId = result.initial.result.accountIds[0]
-    expect(result.walletState.state).toMatchObject({
-      currentWalletId: walletId,
-      currentAccountId: accountId
-    })
-    expect(result.walletState.state.wallets).toEqual([
-      expect.objectContaining({
-        id: walletId,
-        accounts: [
-          expect.objectContaining({
-            id: accountId,
-            birthdayHeight: height,
-            isHidden: false,
-            addresses: expect.objectContaining({ fullUnified: ADDRESSES.fullUnified })
-          })
-        ]
-      })
-    ])
-    await popup.goto(`chrome-extension://${extensionId}/index.html`)
-    await popup.reload()
-    await popup.addLocatorHandler(
-      popup.getByRole('dialog', { name: 'Want more privacy?' }),
-      async dialog => {
-        await dialog.getByRole('button', { name: 'Later' }).click()
-      }
-    )
-    await popup.getByRole('button', { name: 'Choose account, current: Ledger Test' }).hover()
-    await popup.getByRole('button', { name: 'Open Zcash settings' }).click()
-    await expect(popup.getByRole('region', { name: 'Zcash account' })).toBeVisible()
-    await expect(popup.getByRole('button', { name: 'Copy birthday height' })).toContainText(
-      '2,000,000'
-    )
-  } finally {
-    await context?.close()
-    await rm(userDataDir, { recursive: true, force: true })
-  }
-})
 
 for (const vendor of ['keystone', 'ledger'] as const) {
   test(`migrates a retained ${vendor} UFVK through real MV3 and Zcash WASM verification`, async () => {

@@ -1,15 +1,17 @@
 import { CONFIDENTIAL_SESSION_REQUIRED_ERROR } from '@/core/services/confidential-funding/confidential-funding-model'
 import {
-  getRheaSwapMinimumAmountMessage,
+  getRheaSwapMinimumAmount,
   NO_SWAP_ROUTE_NOTICE
 } from '@/core/services/rhea-swap/rhea-swap-error'
 import { readNearBalanceShortage } from '@/infrastructure/chains/near/near-rpc-client'
-import type { Translator } from '@/i18n/translator'
+import { english, type Translator } from '@/i18n/translator'
 import { classifyError, isWalletLockedError, type ErrorBalanceSymbols } from '@/lib/errors'
 
 export { readNearBalanceShortage }
 
 export { NO_SWAP_ROUTE_NOTICE }
+
+const PRICE_CHANGED = 'The price changed. Get a new quote.'
 
 export function presentNearBalanceShortage(
   message: string | null | undefined,
@@ -17,17 +19,28 @@ export function presentNearBalanceShortage(
 ): string | null {
   if (!message) return null
   const shortage = readNearBalanceShortage(message)
-  if (!shortage) return message
-  return t('swap.notEnoughNear', shortage)
+  return shortage ? t('swap.notEnoughNear', shortage) : message
 }
 
-export function getSwapQuoteNotice(message: string | null | undefined): string | null {
+export function getSwapQuoteNotice(
+  message: string | null | undefined,
+  t: Translator = english
+): string | null {
   if (!message) return null
-  if (message === NO_SWAP_ROUTE_NOTICE || message === 'Quote expired.') return message
-  if (message === 'Quote expired. Try again.' || message === 'Shield quote expired. Try again.') {
-    return 'Quote expired.'
+  if (message === NO_SWAP_ROUTE_NOTICE) return t('swap.noRoute')
+  if (message === PRICE_CHANGED) return t('swap.priceChanged')
+  if (
+    message === 'Quote expired.' ||
+    message === 'Quote expired. Try again.' ||
+    message === 'Shield quote expired. Try again.'
+  ) {
+    return t('swap.quoteExpired')
   }
-  return getRheaSwapMinimumAmountMessage(message)
+  const minimum = getRheaSwapMinimumAmount(message)
+  if (!minimum) return null
+  return minimum.amount
+    ? t('swap.minimumAmount', { amount: minimum.amount })
+    : t('swap.belowRouteMinimum')
 }
 
 export function isSwapQuoteTimeout(error: unknown): boolean {
@@ -104,11 +117,11 @@ export function isSwapRouteUnavailable(error: unknown): boolean {
 
 export function getSwapQuoteFailureMessage(error: unknown, symbols?: ErrorBalanceSymbols): string {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  const minimum = getRheaSwapMinimumAmountMessage(message)
-  if (minimum) return minimum
-  const reason = readSwapErrorReason(message)
+  const notice = getSwapQuoteNotice(message)
+  if (notice) return notice
   if (message === CONFIDENTIAL_SESSION_REQUIRED_ERROR) return message
-  if (isSwapQuotePriceMoved(error)) return 'The price changed. Get a new quote.'
+  if (isSwapQuotePriceMoved(error)) return PRICE_CHANGED
+  const reason = readSwapErrorReason(message)
   if (/\bquote (?:has )?expired\b/i.test(message) || /\bquote (?:has )?expired\b/i.test(reason)) {
     return 'Quote expired.'
   }

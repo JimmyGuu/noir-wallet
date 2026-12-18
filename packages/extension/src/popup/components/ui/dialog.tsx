@@ -5,6 +5,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { Icon } from '@iconify/react'
 
 import { cn } from '@/lib/utils'
+import { useTranslation } from '@/i18n'
 
 const dialogHeightClassName = 'min-h-[min(150px,80dvh)] max-h-[80dvh]'
 
@@ -41,9 +42,9 @@ function DialogContent({
   overlayClassName,
   children,
   showCloseButton = true,
-  closeLabel = 'Close',
+  closeLabel,
   onBack,
-  backLabel = 'Back',
+  backLabel,
   position = 'center',
   scroll = 'content',
   fixedHeight = false,
@@ -63,6 +64,7 @@ function DialogContent({
   fixedHeight?: boolean
   closeDisabled?: boolean
 }) {
+  const { t } = useTranslation()
   const positionClasses = {
     center:
       'top-[50%] left-[50%] translate-x-[-50%] translate-y-[-50%] data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 max-w-[calc(100%-2rem)] sm:max-w-lg rounded-lg',
@@ -91,7 +93,7 @@ function DialogContent({
       >
         <path d="m18 6-12 12M6 6l12 12" />
       </svg>
-      <span className="sr-only">{closeLabel}</span>
+      <span className="sr-only">{closeLabel ?? t('common.close')}</span>
     </DialogPrimitive.Close>
   ) : null
   const backButton = onBack ? (
@@ -102,7 +104,7 @@ function DialogContent({
       onClick={onBack}
     >
       <Icon icon="lucide:chevron-left" aria-hidden="true" />
-      <span className="sr-only">{backLabel}</span>
+      <span className="sr-only">{backLabel ?? t('common.back')}</span>
     </button>
   ) : null
 

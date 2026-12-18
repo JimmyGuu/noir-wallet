@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
+import { useTranslation } from '@/i18n'
 import type { SwapApprovalContinuation } from '@/background/swap-approval-continuation'
 import { parseAccountId } from '@/core/accounts/domain'
 import { parseKeyDomainId } from '@/core/keyring/domain'
@@ -61,6 +62,7 @@ export function useSwapApprovalContinuation({
   readonly onApprovalSubmitted: (approval: SubmittedSwapApproval) => void
   readonly onReady: (result: SwapApprovalReview) => void
 }) {
+  const { t } = useTranslation()
   const completedApprovalId = useRef<string | null>(null)
   const chainId = getSubmittedSwapApprovalChainId(approval)
 
@@ -88,7 +90,7 @@ export function useSwapApprovalContinuation({
       if (requestSequence !== sequence.current) return
       console.error(error)
       if (automatic && isRetryableSwapRead(error)) return 'pending'
-      onError({ message: 'Check the swap details before continuing.', approvalFailed: false })
+      onError({ message: t('swap.checkDetails'), approvalFailed: false })
     } finally {
       preparing.current = false
       onPreparing(false)
@@ -151,7 +153,7 @@ export function useSwapApprovalContinuation({
                   ? 'The signing request expired. Review the Swap again.'
                   : signerEnd
                     ? 'The signing tab is unavailable. Review the Swap again.'
-                    : 'Token approval failed. Start a new Swap.',
+                    : t('swap.approveAgain'),
               approvalFailed: true
             })
           }
@@ -165,7 +167,7 @@ export function useSwapApprovalContinuation({
         if (!active) return
         if (status.status === 'failed') {
           console.error(status.failure ?? 'Token approval failed')
-          onError({ message: 'Approve the token again to continue.', approvalFailed: true })
+          onError({ message: t('swap.approveAgain'), approvalFailed: true })
           return
         }
         if (status.status === 'pending') {
@@ -202,7 +204,8 @@ export function useSwapApprovalContinuation({
     preparing,
     requestKey,
     onError,
-    onApprovalSubmitted
+    onApprovalSubmitted,
+    t
   ])
 
   useEffect(() => {

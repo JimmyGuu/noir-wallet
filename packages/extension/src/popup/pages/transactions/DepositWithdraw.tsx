@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate as useRouterNavigate, useSearchParams } from 'react-router-dom'
 import { Icon } from '@iconify/react'
@@ -19,7 +20,6 @@ import {
 import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
 import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { cn } from '@/lib/utils'
-import { classifyError, type ErrorBalanceSymbols } from '@/lib/errors'
 import {
   INCOGNITO_VIEWER_UNAUTHORIZED,
   NEAR_ML_DSA_VIEWER_UNAVAILABLE
@@ -27,8 +27,7 @@ import {
 import {
   getSwapQuoteFailureMessage,
   getSwapQuoteNotice,
-  isSwapRouteUnavailable,
-  NO_SWAP_ROUTE_NOTICE
+  isSwapRouteUnavailable
 } from '@/popup/services/swap-quote-error-message'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
@@ -86,6 +85,7 @@ import {
   ZcashTransferSyncStatus
 } from '@/popup/components/zcash/ZcashTransferDetails'
 import { useZcashTransfer } from '@/popup/hooks/useZcashTransfer'
+import { useReviewSnapshot } from '@/popup/hooks/useReviewSnapshot'
 import type { FundingSource } from '@/types'
 import { canFundNativeZecConfidential } from '@/popup/services/shield-swap-zec-sources'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
@@ -175,7 +175,6 @@ import { homeActivityPath } from '@/lib/wallet-entry'
 import { homeAssetDomainPath } from '@/popup/services/home-navigation'
 import {
   balanceTransferDomainLabel as domainLabel,
-  balanceTransferLabel,
   incognitoAddressFamilyLabel,
   buildCrossChainPrivateWithdrawReviewPath,
   buildNearPrivateDepositReviewPath,
@@ -345,13 +344,15 @@ function MethodCard({
   unavailableReason?: string | null
   onClick: () => void
 }) {
+  const { t } = useTranslation()
+  const methodTitle = title === 'Cluster' ? title : t('swap.direct')
   const networkFee =
     'networkFee' in fee && typeof fee.networkFee === 'string' ? fee.networkFee : null
   return (
     <button
       type="button"
       role="radio"
-      aria-label={title}
+      aria-label={methodTitle}
       aria-checked={selected}
       onClick={onClick}
       disabled={disabled}
@@ -362,11 +363,11 @@ function MethodCard({
     >
       {recommended && !disabled && (
         <span className="absolute -top-2.5 left-3 rounded-full bg-primary px-2 py-0.5 text-primary-foreground">
-          Recommended
+          {t('swap.recommended')}
         </span>
       )}
       <span className="flex items-center justify-between gap-1 font-medium leading-[18px]">
-        <span>{title}</span>
+        <span>{methodTitle}</span>
         <Icon
           icon={selected ? 'lucide:circle-check' : 'lucide:circle'}
           width={17}
@@ -376,11 +377,11 @@ function MethodCard({
       </span>
       <span className="mt-2 text-muted">{unavailableReason ?? detail}</span>
       <span className="mt-4 flex justify-between gap-2">
-        <span className="text-muted">Privacy</span>
-        <span>{title === 'Cluster' ? 'Strong' : 'Standard'}</span>
+        <span className="text-muted">{t('settings.privacy')}</span>
+        <span>{title === 'Cluster' ? t('swap.strong') : t('send.feeStandard')}</span>
       </span>
       <span className="mt-2 flex justify-between gap-1">
-        <span className="shrink-0 text-muted">Time</span>
+        <span className="shrink-0 text-muted">{t('send.time')}</span>
         <span className="min-w-0 text-right">
           {loading ? (
             <Skeleton className="ml-auto h-4 w-12 max-w-full" />
@@ -390,7 +391,7 @@ function MethodCard({
         </span>
       </span>
       <span className="mt-2 flex justify-between gap-2">
-        <span className="shrink-0 text-muted">Fee</span>
+        <span className="shrink-0 text-muted">{t('send.fee')}</span>
         <span className="min-w-0 break-words text-right">
           {loading ? (
             <Skeleton className="ml-auto h-4 w-20 max-w-full" />
@@ -403,21 +404,13 @@ function MethodCard({
       </span>
       {networkFee && !loading && (
         <span className="mt-2 flex justify-between gap-2">
-          <span className="shrink-0 text-muted">Network fee</span>
+          <span className="shrink-0 text-muted">{t('send.networkFee')}</span>
           <span className="min-w-0 break-words text-right">{networkFee}</span>
         </span>
       )}
     </button>
   )
 }
-
-function shieldActionErrorMessage(error: unknown, balanceSymbols?: ErrorBalanceSymbols): string {
-  const quoteMessage = getSwapQuoteFailureMessage(error)
-  if (quoteMessage) return getSwapQuoteNotice(quoteMessage) ?? quoteMessage
-  return classifyError(error, balanceSymbols).userMessage
-}
-
-const shieldNoRouteNotice = getSwapQuoteNotice(NO_SWAP_ROUTE_NOTICE)
 
 export function DepositWithdraw({
   receiveEntry = false,
@@ -458,17 +451,22 @@ function ZcashPublicAddressPicker({
   readonly onChange: (address: string) => void
   readonly disabled: boolean
 }) {
-  const title = label === 'From' ? 'Shield source' : 'Unshield destination'
+  const { t } = useTranslation()
+  const title = label === 'From' ? t('swap.shieldSource') : t('swap.unshieldDestination')
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Select ${title}`}
+          aria-label={
+            label === 'From' ? t('swap.selectShieldSource') : t('swap.selectUnshieldDestination')
+          }
           disabled={disabled}
           className="wallet-interactive group w-full min-w-0 rounded-xl border border-white/5 bg-wallet-surface px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-primary"
         >
-          <span className="block text-xs text-muted">{label}</span>
+          <span className="block text-xs text-muted">
+            {label === 'From' ? t('swap.from') : t('swap.to')}
+          </span>
           <span className="mt-2 flex min-w-0 items-center gap-2.5">
             <ExecutionAccountIcon mode="main" />
             <span className="min-w-0 flex-1">
@@ -535,6 +533,7 @@ function NativeZcashMoveForm({
     readonly open: (draft: MigrationDraft) => void
   }
 }) {
+  const { t } = useTranslation()
   const transfer = useZcashTransfer({
     active: !migration,
     shieldReceive: {
@@ -558,7 +557,7 @@ function NativeZcashMoveForm({
   const notice = migration
     ? maximumError
       ? {
-          message: maximumError instanceof Error ? maximumError.message : 'Unable to estimate Max.'
+          message: maximumError instanceof Error ? maximumError.message : t('swap.maxFailed')
         }
       : transfer.balanceError
     : (transfer.depositErrors.find(Boolean) ??
@@ -569,7 +568,7 @@ function NativeZcashMoveForm({
   if (!transfer.available) {
     return (
       <div className="flex flex-1 items-center justify-center px-5">
-        <p className="text-center text-muted">No account available</p>
+        <p className="text-center text-muted">{t('send.noAccount')}</p>
       </div>
     )
   }
@@ -581,7 +580,7 @@ function NativeZcashMoveForm({
           <BalanceTransferAmount
             asset={asset}
             amount={{
-              label: 'ZEC amount',
+              label: t('send.assetAmount', { symbol: 'ZEC' }),
               ...amountField,
               ...(migration && {
                 value: amount,
@@ -642,6 +641,7 @@ function DepositWithdrawForm({
   readonly receiveEntry: boolean
   readonly fixedShield?: ShieldFundsFormProps
 }) {
+  const { t } = useTranslation()
   const [params] = useSearchParams()
   const swapSlippageBps = useSwapPreferences(state => Math.round(state.slippage * 100))
   const quoteMode = useSwapPreferences(state => state.quoteMode)
@@ -789,8 +789,9 @@ function DepositWithdrawForm({
   const zecPrice = selectZcashUsdPrice(assetPrices, currentNetwork)
   const fixedActionLabel =
     fixedDirection === 'shield' ? 'Shield' : fixedDirection ? 'Unshield' : undefined
-  const actionLabel =
-    fixedActionLabel ?? balanceTransferLabel(intent ?? (to === 'public' ? 'withdraw' : 'deposit'))
+  const actionLabel = t(
+    `portfolio.${fixedDirection ?? intent ?? (to === 'public' ? 'withdraw' : 'deposit')}`
+  )
   const [manualAmount, setAmount] = useState(initialDraft.amount)
   const [method, setMethod] = useState<'cluster' | 'directly'>(initialDraft.method)
   const [evmMoveFee, setEvmMoveFee] = useState<EvmFeeSelection>({
@@ -1199,10 +1200,13 @@ function DepositWithdrawForm({
   )
   const shieldSources =
     fixedDirection === 'shield' ? getZcashShieldSources(fundingOptions, zcashBalance) : []
-  const shieldSource =
+  const reviewScope = nativeReceiveState.reviewing || nativeReceiveState.busy ? scopeKey : null
+  const shieldSource = useReviewSnapshot(
+    reviewScope,
     shieldSources.find(item => item.address === publicAddress) ??
-    shieldSources.find(item => Number(item.available) > 0) ??
-    shieldSources[0]
+      shieldSources.find(item => Number(item.available) > 0) ??
+      shieldSources[0]
+  )
   const fixedZcashSource =
     fixedDirection === 'unshield' ? 'shielded' : (shieldSource?.type ?? 'transparent')
   const fixedZcashSelfTransfer = fixedDirection
@@ -1268,16 +1272,19 @@ function DepositWithdrawForm({
       : receiveZec
         ? 'public'
         : from
-  const { assetId: fixedAssetId, provider: fixedProvider } = selectShieldFundsAsset({
-    direction: fixedDirection,
-    selectedAssetId,
-    defaultAssetId,
-    zcashAssetId,
-    preferredProvider: preferredReceiveProvider,
-    nativeAvailable: fixedZcashNativeAvailable,
-    nativeFunded: Number(fixedZcashAvailable) > 0,
-    confidentialZecFunded: BigInt(fixedNearZecRaw ?? '0') > 0n
-  })
+  const { assetId: fixedAssetId, provider: fixedProvider } = useReviewSnapshot(
+    reviewScope,
+    selectShieldFundsAsset({
+      direction: fixedDirection,
+      selectedAssetId,
+      defaultAssetId,
+      zcashAssetId,
+      preferredProvider: preferredReceiveProvider,
+      nativeAvailable: fixedZcashNativeAvailable,
+      nativeFunded: Number(fixedZcashAvailable) > 0,
+      confidentialZecFunded: BigInt(fixedNearZecRaw ?? '0') > 0n
+    })
+  )
   const fixedZec = fixedAssetId === zcashAssetId
   const fixedAvailableProviders = {
     'zcash-shield': fixedZec && fixedZcashNativeAvailable,
@@ -1429,7 +1436,7 @@ function DepositWithdrawForm({
     decimals: item.asset.metadata.decimals,
     priceUsd: findAssetPrice(assetPrices, item.asset.asset.id)?.priceUsd,
     disabledReason:
-      withdrawalPicker && BigInt(item.sourceRaw) === 0n ? 'No available balance' : undefined
+      withdrawalPicker && BigInt(item.sourceRaw) === 0n ? t('swap.noBalance') : undefined
   }))
   const receivePickerRows: ShieldTokenPickerItem[] = receiveEntry
     ? [
@@ -1490,7 +1497,7 @@ function DepositWithdrawForm({
                 priceUsd: zecPrice,
                 disabledReason:
                   withdrawalPicker && Number(fixedZcashAvailable) <= 0
-                    ? 'No available balance'
+                    ? t('swap.noBalance')
                     : undefined
               } satisfies ShieldTokenPickerItem
             ]
@@ -1508,7 +1515,7 @@ function DepositWithdrawForm({
                 decimals: ZEC_DECIMALS,
                 priceUsd: zecPrice,
                 disabledReason:
-                  BigInt(fixedNearZecRaw ?? '0') > 0n ? undefined : 'No available balance'
+                  BigInt(fixedNearZecRaw ?? '0') > 0n ? undefined : t('swap.noBalance')
               }
             ]
           : []),
@@ -1538,14 +1545,14 @@ function DepositWithdrawForm({
             availableRaw,
             decimals: item.asset.metadata.decimals,
             priceUsd: findAssetPrice(assetPrices, item.asset.asset.id)?.priceUsd,
-            disabledReason: BigInt(availableRaw) > 0n ? undefined : 'No available balance'
+            disabledReason: BigInt(availableRaw) > 0n ? undefined : t('swap.noBalance')
           } satisfies ShieldTokenPickerItem
         })
       ]
     : receiveEntry
       ? receivePickerRows
       : evmShieldPickerRows
-  const groupedAssetPicker = !receiveEntry && Boolean(fixedDirection || intent)
+  const groupedAssetPicker = Boolean(fixedDirection || intent)
   const getTokenPickerBalance = (item: TransferPickerRow) =>
     'key' in item
       ? shieldTokenPickerBalance({ ...item, pinned: item.key === zcashAssetId })
@@ -2411,7 +2418,7 @@ function DepositWithdrawForm({
         activeAccount.accountDisplayName,
         accountDisplayNames
       )
-    : 'Account'
+    : t('portfolio.account')
   const networkIcon = selected
     ? resolveChainIconAlias(
         selected.chain.chain.family,
@@ -2431,7 +2438,7 @@ function DepositWithdrawForm({
           )
         )
   const walletDisplayName = formatWalletNameAtIndex(
-    pickerAccount?.walletDisplayName ?? activeAccount?.walletDisplayName ?? 'Wallet',
+    pickerAccount?.walletDisplayName ?? activeAccount?.walletDisplayName ?? t('onboarding.wallet'),
     walletIndex
   )
   const pickerAccountName = pickerAccount
@@ -2441,7 +2448,7 @@ function DepositWithdrawForm({
         pickerAccount.accountDisplayName,
         accountDisplayNames
       )
-    : 'Account'
+    : t('portfolio.account')
   const pickerIsActive = Boolean(
     pickerAccount &&
     effective &&
@@ -2533,7 +2540,7 @@ function DepositWithdrawForm({
           return
         void confidentialFundingClient.cancel(activeShieldReview.planId).catch(() => {})
         setPreparedShield(null)
-        setShieldError('Shield review expired. Try again.')
+        setShieldError(t('swap.shieldReviewExpired'))
       },
       Math.max(0, activeShieldReview.expiresAt - Date.now())
     )
@@ -2650,15 +2657,10 @@ function DepositWithdrawForm({
           setHardwareReviewNeedsAuthorization(true)
           return false
         }
-        const userMessage =
-          getSwapQuoteFailureMessage(error, {
-            source: selected.asset.metadata.symbol,
-            fee: nativeFeeAsset?.metadata.symbol
-          }) ||
-          classifyError(error, {
-            source: selected.asset.metadata.symbol,
-            fee: nativeFeeAsset?.metadata.symbol
-          }).userMessage
+        const userMessage = getSwapQuoteFailureMessage(error, {
+          source: selected.asset.metadata.symbol,
+          fee: nativeFeeAsset?.metadata.symbol
+        })
         setShieldError(userMessage)
         if (replacingReview) throw new Error(userMessage)
       }
@@ -2724,12 +2726,12 @@ function DepositWithdrawForm({
         if (maximumShield) confirmAttemptedPlanId.current = null
         setPreparedShield(null)
         setConfirmUncertain(false)
-        setShieldError('Transfer was not started. Try again.')
+        setShieldError(t('swap.transferNotStarted'))
         return 'failed'
       }
       if (plan.phase !== 'prepared') {
         setConfirmUncertain(true)
-        setShieldError('Approval did not complete. Check status before trying again.')
+        setShieldError(t('swap.approvalIncomplete'))
         return 'pending'
       }
       if (maximumShield && plan.phase === 'prepared') confirmAttemptedPlanId.current = null
@@ -2738,7 +2740,7 @@ function DepositWithdrawForm({
     } catch {
       if (!scopeStillCurrent()) return null
       setConfirmUncertain(true)
-      setShieldError('Transfer status unavailable. Check status before trying again.')
+      setShieldError(t('swap.unknownTransfer'))
       return null
     }
   }
@@ -2775,7 +2777,7 @@ function DepositWithdrawForm({
     )
       return
     if (!confirmUncertain && pending.expiresAt <= Date.now()) {
-      setShieldError('Shield review expired. Try again.')
+      setShieldError(t('swap.shieldReviewExpired'))
       return
     }
     confirmingShieldRef.current = true
@@ -2784,8 +2786,7 @@ function DepositWithdrawForm({
     try {
       if (confirmUncertain) {
         const status = await checkShieldPlan(pending.planId)
-        if (status === 'prepared' && scopeStillCurrent())
-          setShieldError('Transfer not started. Review and try again.')
+        if (status === 'prepared' && scopeStillCurrent()) setShieldError(t('swap.reviewAgain'))
         return
       }
       confirmAttemptedPlanId.current = pending.planId
@@ -2798,7 +2799,7 @@ function DepositWithdrawForm({
     } catch (error) {
       const status = await checkShieldPlan(pending.planId)
       if (status === 'prepared' && scopeStillCurrent())
-        setShieldError(shieldActionErrorMessage(error))
+        setShieldError(getSwapQuoteFailureMessage(error))
     } finally {
       confirmingShieldRef.current = false
       if (scopeStillCurrent()) setConfirmingShield(false)
@@ -2847,7 +2848,7 @@ function DepositWithdrawForm({
         updateFeeRefresh({ ...refresh, cancelled: true })
       }
     } catch (error) {
-      const message = getSwapQuoteFailureMessage(error) || classifyError(error).userMessage
+      const message = getSwapQuoteFailureMessage(error)
       if (scopeStillCurrent()) setShieldError(message)
       throw new Error(message)
     } finally {
@@ -2889,6 +2890,8 @@ function DepositWithdrawForm({
     )
   }
 
+  const shieldNotice = getSwapQuoteNotice(shieldError, t)
+  const transferNotice = getSwapQuoteNotice(transferError, t)
   if (activeShieldReview && selected && draftScope === scopeKey) {
     const creditSymbol =
       to === 'shield' && managedAsset
@@ -2933,7 +2936,7 @@ function DepositWithdrawForm({
       <div className="page-container">
         <TransactionReviewView
           variant="figma"
-          title={`Confirm ${actionLabel}`}
+          title={t('swap.confirmAction', { action: actionLabel })}
           asset={{
             assetId: selected.asset.asset.id,
             symbol,
@@ -2954,7 +2957,7 @@ function DepositWithdrawForm({
             ...(fixedDirection === 'shield'
               ? [
                   {
-                    label: 'Provider',
+                    label: t('send.provider'),
                     content: (
                       <span className="inline-flex items-center gap-1.5">
                         <ShieldProviderLogo provider="near-confidential" size={16} /> Confidential
@@ -2964,7 +2967,8 @@ function DepositWithdrawForm({
                 ]
               : []),
             {
-              label: 'From',
+              label: t('swap.from'),
+              showDuringSubmission: true,
               content: (
                 <TransactionReviewParty
                   accountName={accountName}
@@ -2976,7 +2980,8 @@ function DepositWithdrawForm({
               )
             },
             {
-              label: 'To',
+              label: t('swap.to'),
+              showDuringSubmission: true,
               content: (
                 <TransactionReviewParty
                   accountName={accountName}
@@ -2988,30 +2993,36 @@ function DepositWithdrawForm({
               )
             },
             {
-              label: 'Estimated receive',
+              label: t('swap.estimatedReceive'),
+              showDuringSubmission: true,
               content: <AmountDisplay value={output} symbol={creditSymbol} />
             },
             {
-              label: 'Minimum receive',
+              label: t('swap.minimumTransfer'),
               content: <AmountDisplay value={minimum} symbol={creditSymbol} />
             },
             ...(Number.isSafeInteger(activeShieldReview.quoteTimeEstimateSeconds) &&
             (activeShieldReview.quoteTimeEstimateSeconds ?? 0) > 0
               ? [
                   {
-                    label: 'Estimated time',
-                    content: formatShieldQuoteTime(activeShieldReview.quoteTimeEstimateSeconds!)
+                    label: t('swap.estimatedTime'),
+                    content: formatShieldQuoteTime(activeShieldReview.quoteTimeEstimateSeconds!, t)
                   }
                 ]
               : []),
             ...(activeShieldReview.operation === 'cluster'
-              ? [{ label: 'Split transfers', content: `${activeShieldReview.withdrawCount}` }]
+              ? [
+                  {
+                    label: t('swap.splitTransfers'),
+                    content: `${activeShieldReview.withdrawCount}`
+                  }
+                ]
               : []),
-            ...(quoteFee ? [{ label: 'Fee', content: quoteFee }] : []),
+            ...(quoteFee ? [{ label: t('send.fee'), content: quoteFee }] : []),
             ...(networkFee
               ? [
                   {
-                    label: 'Network fee',
+                    label: t('send.networkFee'),
                     content: activeShieldReview.sourceEvmFee ? (
                       <NetworkFeeTierPicker
                         chainFamily="evm"
@@ -3064,10 +3075,8 @@ function DepositWithdrawForm({
             shieldError ? (
               <TransactionNotice
                 className="mt-3"
-                message={shieldError}
-                tone={
-                  shieldError === shieldNoRouteNotice ? 'muted' : feeRefresh ? 'warning' : 'error'
-                }
+                message={shieldNotice ?? shieldError}
+                tone={shieldNotice ? 'muted' : feeRefresh ? 'warning' : 'error'}
                 retrying={cancellingShield || preparingShield}
                 onRetry={
                   feeRefresh
@@ -3077,7 +3086,7 @@ function DepositWithdrawForm({
               />
             ) : undefined
           }
-          confirmLabel={confirmUncertain ? 'Check status' : actionLabel}
+          confirmLabel={confirmUncertain ? t('activity.check') : actionLabel}
           confirming={confirmingShield}
           submitting={submittingShield}
           cancelDisabled={cancellingShield}
@@ -3131,11 +3140,11 @@ function DepositWithdrawForm({
       onClick={() => setAssetPickerOpen(true)}
       disabled={!receiveEntry && !selected && !fixedZec && loadState === 'loading'}
       className="wallet-interactive flex h-9 max-w-full items-center gap-2 rounded-full bg-card px-2 text-base font-medium leading-[21px] hover:bg-wallet-selected active:brightness-95 focus-visible:outline-2 focus-visible:outline-primary"
-      aria-label="Select transfer asset"
+      aria-label={t('swap.transferAsset')}
     >
       {assetSymbol ? assetIcon : <Icon icon="lucide:coins" width={20} height={20} />}
       <span className="max-w-32 truncate">
-        {assetSymbol || (loadState === 'loading' ? '…' : 'Select asset')}
+        {assetSymbol || (loadState === 'loading' ? '…' : t('swap.selectAsset'))}
       </span>
       <Icon icon="lucide:chevron-down" width={14} height={14} />
     </button>
@@ -3259,10 +3268,10 @@ function DepositWithdrawForm({
         <PageHeader
           title={
             receiveEntry ? (
-              'Receive'
+              t('portfolio.receive')
             ) : !fixedDirection && (to === 'private' || from === 'private') ? (
               <span className="block text-center text-balance">
-                {to === 'private' ? 'Deposit to Incognito' : 'Withdraw from Incognito'}
+                {to === 'private' ? t('swap.depositIncognito') : t('swap.withdrawIncognito')}
               </span>
             ) : (
               actionLabel
@@ -3373,7 +3382,7 @@ function DepositWithdrawForm({
               balanceLoading={from === 'shield' && !currentShieldBalances && loadingShieldBalances}
               amount={{
                 id: 'transfer-amount',
-                label: 'Transfer amount',
+                label: t('swap.transferAmount'),
                 value: currentAmount,
                 disabled: !selected,
                 onChange: value => {
@@ -3450,7 +3459,7 @@ function DepositWithdrawForm({
                     address={to === 'shield' ? '' : targetAddress}
                     networkName={
                       targetAsset?.chain.chain.displayName ??
-                      (crossChainPrivateTransfer ? 'Select network' : undefined)
+                      (crossChainPrivateTransfer ? t('common.selectNetwork') : undefined)
                     }
                     network={
                       targetAsset
@@ -3480,13 +3489,13 @@ function DepositWithdrawForm({
             )}
             {!selected && !pendingAssetHint && loadState !== 'loading' && loadState !== 'error' && (
               <p role="status" className="mt-3 text-center text-sm text-muted">
-                No transferable assets
+                {t('swap.noTransferableAssets')}
               </p>
             )}
             {(showClusterMethod || showDirectMethod) && (
               <div
                 role="radiogroup"
-                aria-label="Transfer method"
+                aria-label={t('swap.transferMethod')}
                 className={cn(
                   'mt-auto grid shrink-0 gap-2.5 pt-4',
                   showClusterMethod && showDirectMethod ? 'grid-cols-2' : 'grid-cols-1'
@@ -3495,7 +3504,7 @@ function DepositWithdrawForm({
                 {showClusterMethod && (
                   <MethodCard
                     title="Cluster"
-                    detail="Multiple transactions"
+                    detail={t('swap.multipleTransactions')}
                     recommended
                     selected={clusterSelected}
                     disabled={clusterUnavailable}
@@ -3512,7 +3521,7 @@ function DepositWithdrawForm({
                 {showDirectMethod && (
                   <MethodCard
                     title="Directly"
-                    detail="One transaction"
+                    detail={t('swap.singleTransaction')}
                     recommended={false}
                     selected={!clusterSelected}
                     disabled={!methodAvailable || directUnavailable}
@@ -3540,7 +3549,7 @@ function DepositWithdrawForm({
               clusterQuoted &&
               evmMoveFee.kind !== 'tier' && (
                 <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs">
-                  <span className="text-muted">Network fee</span>
+                  <span className="text-muted">{t('send.networkFee')}</span>
                   <NetworkFeeTierPicker
                     chainFamily="evm"
                     tier="standard"
@@ -3570,7 +3579,7 @@ function DepositWithdrawForm({
           <div className="page-footer space-y-2">
             {loadState === 'error' && !portfolio ? (
               <TransactionNotice
-                message="Assets could not be loaded."
+                message={t('swap.assetsFailed')}
                 onRetry={() => void refreshPortfolio(true, { forceDiscovery: true })}
               />
             ) : (shieldPair || (hardwareShield && canLoadShield && shieldNeedsAuthorization)) &&
@@ -3578,19 +3587,28 @@ function DepositWithdrawForm({
               shieldConnection === 'required' &&
               !shieldConnecting ? (
               <TransactionNotice
-                message={shieldError ?? shieldBalanceError ?? 'Shield balance unavailable.'}
-                onRetry={() => void loadShieldBalances(shieldNeedsAuthorization)}
-                retryLabel={shieldNeedsAuthorization ? 'Connect' : 'Refresh balances'}
+                message={
+                  shieldNotice ??
+                  shieldError ??
+                  shieldBalanceError ??
+                  t('swap.shieldBalanceUnavailable')
+                }
+                onRetry={() =>
+                  void (shieldNeedsAuthorization ? connectShield() : loadShieldBalances())
+                }
+                retryLabel={
+                  shieldNeedsAuthorization ? t('dapp.connect') : t('swap.refreshBalances')
+                }
               />
             ) : transferError ? (
               <TransactionNotice
-                message={transferError}
-                tone={getSwapQuoteNotice(transferError) ? 'muted' : 'warning'}
+                message={transferNotice ?? transferError}
+                tone={transferNotice ? 'muted' : 'warning'}
               />
             ) : shieldError && !activeShieldReview && shieldConnection !== 'required' ? (
               <TransactionNotice
-                message={shieldError}
-                tone={getSwapQuoteNotice(shieldError) ? 'muted' : 'error'}
+                message={shieldNotice ?? shieldError}
+                tone={shieldNotice ? 'muted' : 'error'}
               />
             ) : null}
             <Button
@@ -3619,9 +3637,9 @@ function DepositWithdrawForm({
               }
             >
               {connectShieldRequired
-                ? 'Connect'
+                ? t('dapp.connect')
                 : clusterSelected
-                  ? `Review ${actionLabel}`
+                  ? t('swap.reviewAction', { action: actionLabel })
                   : actionLabel}
             </Button>
           </div>
@@ -3634,13 +3652,13 @@ function DepositWithdrawForm({
           if (!open && startsWithPicker && !explicitAssetSelection.current) exitForm()
           else setAssetPickerOpen(open)
         }}
-        title="Select asset"
+        title={t('swap.selectAsset')}
       >
         {connectShieldRequired && (
           <TransactionNotice
             className="mx-4 mb-2"
             message={shieldBalanceError}
-            retryLabel="Connect"
+            retryLabel={t('dapp.connect')}
             retrying={shieldConnecting}
             onRetry={() => void connectShield()}
           />
@@ -3676,9 +3694,9 @@ function DepositWithdrawForm({
             loadState === 'loading' || (from === 'shield' && shieldConnection === 'checking')
           }
           visibility={
-            groupedAssetPicker
+            receiveEntry || groupedAssetPicker
               ? {
-                  policy: withdrawalPicker ? 'withdrawal' : 'grouped',
+                  policy: receiveEntry ? 'all' : withdrawalPicker ? 'withdrawal' : 'grouped',
                   balance: getTokenPickerBalance
                 }
               : undefined
@@ -3691,7 +3709,7 @@ function DepositWithdrawForm({
           emptyAction={
             withdrawalReady
               ? {
-                  label: fixedDirection ? 'Shield First' : 'Deposit First',
+                  label: fixedDirection ? t('swap.shieldFirst') : t('swap.depositFirst'),
                   onClick: () =>
                     routerNavigate(
                       fixedDirection
@@ -3728,9 +3746,7 @@ function DepositWithdrawForm({
               ),
               subtitle: item.chain.chain.displayName,
               disabledReason:
-                withdrawalPicker && BigInt(item.sourceRaw) === 0n
-                  ? 'No available balance'
-                  : undefined,
+                withdrawalPicker && BigInt(item.sourceRaw) === 0n ? t('swap.noBalance') : undefined,
               balance: (
                 <span className="block truncate text-base tabular-nums">
                   {balancesHidden
@@ -3791,8 +3807,8 @@ function DepositWithdrawForm({
           }}
           emptyMessage={
             (shieldAssetPicker ? providerAssetRows.length : pickerRows.length) === 0
-              ? 'No assets available'
-              : 'No assets found'
+              ? t('swap.noAssets')
+              : t('send.noAssets')
           }
         />
       </TokenSelectorDialog>
@@ -3801,7 +3817,7 @@ function DepositWithdrawForm({
         onOpenChange={setNetworkPickerOpen}
         options={destinationNetworkOptions}
         selectedId={targetAsset?.chain.chain.id ?? null}
-        label={`Networks for ${symbol}`}
+        label={t('send.networksFor', { symbol })}
         onSelect={id => {
           const item = networkAssets.find(option => option.chain.chain.id === id)
           if (!item) return
@@ -3828,11 +3844,15 @@ function DepositWithdrawForm({
         >
           <DialogHeader className="text-left">
             <DialogTitle className="text-sm font-medium leading-[18px]">
-              {domainPicker === 'from' ? 'From' : 'To'} · {walletDisplayName} · {pickerAccountName}
+              {domainPicker === 'from' ? t('swap.from') : t('swap.to')} · {walletDisplayName} ·{' '}
+              {pickerAccountName}
             </DialogTitle>
-            <DialogDescription className="sr-only">Select a balance.</DialogDescription>
+            <DialogDescription className="sr-only">{t('swap.selectBalance')}</DialogDescription>
           </DialogHeader>
-          <div aria-label={`${pickerAccountName} balances`} className="space-y-2 pb-2">
+          <div
+            aria-label={t('swap.balances', { name: pickerAccountName })}
+            className="space-y-2 pb-2"
+          >
             {(['public', 'private'] as const)
               .filter(
                 domain =>
@@ -3852,8 +3872,12 @@ function DepositWithdrawForm({
                 return (
                   <TransferBalanceOption
                     key={domain}
-                    label={`${domainLabel(domain)} account`}
-                    ariaLabel={`Select ${domainLabel(domain)} account`}
+                    label={t('swap.domainAccount', {
+                      domain: domain === 'public' ? t('portfolio.public') : domainLabel(domain)
+                    })}
+                    ariaLabel={t('swap.selectDomainAccount', {
+                      domain: domain === 'public' ? t('portfolio.public') : domainLabel(domain)
+                    })}
                     icon={<ExecutionAccountIcon mode={domain === 'private' ? 'private' : 'main'} />}
                     address={address ?? ''}
                     addressFamily={address ? fromAddressFamily : undefined}
@@ -3897,7 +3921,7 @@ function DepositWithdrawForm({
             )}
             {receiveEntry && domainPicker === 'from' && (
               <TransferBalanceOption
-                label="External transfer"
+                label={t('swap.externalTransfer')}
                 icon={<Icon icon="lucide:qr-code" width={20} height={20} />}
                 selected={externalReceive}
                 disabled={!pickerIsActive || (!canLoadShield && !zcashReceiveAddress)}
@@ -3916,7 +3940,7 @@ function DepositWithdrawForm({
                 className="space-y-2 pt-2"
               >
                 <p id="transfer-shield-providers" className="px-1 text-xs font-medium text-muted">
-                  Shield providers
+                  {t('swap.shieldProviders')}
                 </p>
                 <TransferBalanceOption
                   label={SHIELD_PROVIDERS['near-confidential'].name}
@@ -3924,7 +3948,8 @@ function DepositWithdrawForm({
                   selected={pickerIsActive && pickerValue === 'shield'}
                   disabled={!nearPickerAvailable}
                   balance={
-                    pickerBalance(shieldPickerRaw) ?? (loadingShieldBalances ? 'Updating…' : null)
+                    pickerBalance(shieldPickerRaw) ??
+                    (loadingShieldBalances ? t('swap.updating') : null)
                   }
                   onSelect={() => {
                     if (nearPickerAvailable && domainPicker) selectDomain('shield', domainPicker)

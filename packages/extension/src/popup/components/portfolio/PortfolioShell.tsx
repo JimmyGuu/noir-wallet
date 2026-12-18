@@ -259,7 +259,7 @@ export function PortfolioShell({
     lowValueRows,
     sortedChains,
     networkOptions,
-    pendingStarterZcash,
+    zcashPlaceholder,
     unavailableChains,
     hasPendingBalances
   } = useMemo(
@@ -292,6 +292,13 @@ export function PortfolioShell({
 
   const displayedChains = chainListExpanded ? sortedChains : sortedChains.slice(0, 3)
   const showContent = model.status === 'ready' || model.status === 'partial'
+  const zcashUnavailable =
+    zcashPlaceholder && getPortfolioChainBalanceStatus(zcashPlaceholder) === 'unavailable'
+  const hasAssetRows =
+    primaryRows.length > 0 ||
+    lowValueRows.length > 0 ||
+    visibleConfidential.length > 0 ||
+    (view === 'assets' && !!zcashPlaceholder)
   // Balances arrive from cache before prices resolve; show price/fiat skeletons
   // instead of a bare em dash until the first price model lands.
   const pricesLoading = priceStatus === 'loading'
@@ -356,7 +363,7 @@ export function PortfolioShell({
 
   return (
     <section
-      aria-label={domain === 'shield' ? 'Shield assets' : t('portfolio.portfolio')}
+      aria-label={t(domain === 'shield' ? 'portfolio.shieldAssets' : 'portfolio.portfolio')}
       className="flex min-h-0 flex-1 flex-col"
     >
       <h2 className="sr-only">{t('portfolio.portfolio')}</h2>
@@ -436,12 +443,9 @@ export function PortfolioShell({
 
       <div className="min-h-0 flex-1 pb-4">
         {listHeader}
-        {(model.status === 'loading' || model.status === 'error') &&
-        primaryRows.length === 0 &&
-        lowValueRows.length === 0 &&
-        visibleConfidential.length === 0 ? (
+        {(model.status === 'loading' || model.status === 'error') && !hasAssetRows ? (
           <LoadingPanel t={t} />
-        ) : model.status === 'empty' && visibleConfidential.length === 0 ? (
+        ) : model.status === 'empty' && !hasAssetRows ? (
           <StatePanel
             icon="lucide:layers"
             title={t(domain === 'all' ? 'portfolio.noNetworks' : 'portfolio.noAssets')}
@@ -450,9 +454,7 @@ export function PortfolioShell({
           <StatePanel icon="lucide:network" title={t('portfolio.noNetworkSelected')} />
         ) : showContent &&
           view === 'assets' &&
-          primaryRows.length === 0 &&
-          lowValueRows.length === 0 &&
-          visibleConfidential.length === 0 &&
+          !hasAssetRows &&
           unavailableChains.length === 0 &&
           !hasPendingBalances ? (
           <StatePanel
@@ -463,18 +465,27 @@ export function PortfolioShell({
           />
         ) : view === 'assets' ? (
           <div className="pb-2">
-            {pendingStarterZcash && (
+            {zcashUnavailable && (
+              <UnavailableChainBalance
+                chain={zcashPlaceholder}
+                t={t}
+                balancesHidden={balancesHidden}
+                onRetry={onRefresh}
+                disabled={refreshDisabled}
+              />
+            )}
+            {zcashPlaceholder && !zcashUnavailable && (
               <button
                 type="button"
                 aria-label={t('portfolio.viewDetailsOnNetwork', {
                   symbol: 'ZEC',
-                  network: pendingStarterZcash.chain.displayName
+                  network: zcashPlaceholder.chain.displayName
                 })}
                 className={cn(
                   portfolioAssetRowClassName,
                   'home-list-row wallet-interactive focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
                 )}
-                onClick={() => selectAsset(`${pendingStarterZcash.chain.id}/slip44:133`)}
+                onClick={() => selectAsset(`${zcashPlaceholder.chain.id}/slip44:133`)}
               >
                 <PortfolioAssetRowContent
                   icon={<TokenIcon symbol="ZEC" nativeChain="zcash" size={36} />}

@@ -16,6 +16,7 @@ import { DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS } from '../../src/config/multichain
 export { waitForBackgroundWalletInitialization } from './background-initialization'
 
 type ExtensionFixtures = {
+  extensionDirectory: string
   context: BrowserContext
   extensionId: string
   popup: Page
@@ -154,12 +155,16 @@ export async function terminateExtensionServiceWorker(
 }
 
 export const test = base.extend<ExtensionFixtures>({
-  context: async ({}, use) => {
+  extensionDirectory: extensionDir,
+  context: async ({ extensionDirectory }, use) => {
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       headless:
         process.env.NOIR_TESTNET_FUNDING_SOURCE !== '1' && process.env.APPROVAL_WINDOW_E2E !== '1',
-      args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`]
+      args: [
+        `--disable-extensions-except=${extensionDirectory}`,
+        `--load-extension=${extensionDirectory}`
+      ]
     })
     await use(context)
     await context.close()

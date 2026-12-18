@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { resolveActiveEvmNetworkConfig } from '@/core/chains/evm-runtime-config'
+import { useTranslation } from '@/i18n'
 import { resolveSolanaFeatureRuntimePolicy } from '@/core/chains/feature-runtime-policy'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
@@ -20,6 +21,7 @@ const taskFundingAvailable =
   resolveSolanaFeatureRuntimePolicy(__ENABLED_CHAIN_FEATURE_FLAGS__).newOperationsEnabled
 
 export function DeveloperSettings() {
+  const { t } = useTranslation()
   const { navigate } = useNavigate()
   const { confirm, alert } = useDialog()
   const { activeAccount, contextChanging } = useActiveAccountNetworks()
@@ -52,12 +54,16 @@ export function DeveloperSettings() {
     if (busy) return
     const target: Network = networkMode === 'mainnet' ? 'testnet' : 'mainnet'
     const accepted = await confirm({
-      title: target === 'testnet' ? 'Enable Testnet Mode?' : 'Return to Mainnet?',
-      message:
+      title: t(target === 'testnet' ? 'settings.enableTestnet' : 'settings.returnToMainnet'),
+      message: t(
         target === 'testnet'
-          ? 'Noir Wallet will lock and restart. Only test networks, test balances, and test activity will be visible. Test assets have no real value.'
-          : 'Noir Wallet will lock and restart. Only main networks, balances, and activity will be visible.',
-      confirmText: target === 'testnet' ? 'Enable & Restart' : 'Switch & Restart'
+          ? 'settings.enableTestnetDescription'
+          : 'settings.returnToMainnetDescription'
+      ),
+      cancelText: t('common.cancel'),
+      confirmText: t(
+        target === 'testnet' ? 'settings.enableAndRestart' : 'settings.switchAndRestart'
+      )
     })
     if (!accepted) return
 
@@ -68,8 +74,8 @@ export function DeveloperSettings() {
     } catch (error) {
       setSwitching(false)
       await alert({
-        title: 'Network switch unavailable',
-        message: error instanceof Error ? error.message : 'Network mode could not be switched.'
+        title: t('settings.networkSwitchUnavailable'),
+        message: error instanceof Error ? error.message : t('settings.networkSwitchFailed')
       })
     }
   }
@@ -107,7 +113,7 @@ export function DeveloperSettings() {
 
   return (
     <div className="page-container">
-      <PageHeader title="Developer Settings" showBack backDisabled={busy} />
+      <PageHeader title={t('settings.developerSettings')} showBack backDisabled={busy} />
 
       <div className="page-content space-y-4">
         <button
@@ -120,15 +126,17 @@ export function DeveloperSettings() {
         >
           <div className="min-w-0 pr-4">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-foreground">Testnet Mode</span>
+              <span className="text-sm font-medium text-foreground">
+                {t('settings.testnetMode')}
+              </span>
               {networkMode === 'testnet' && (
                 <span className="rounded-full bg-warning-surface px-2 py-0.5 text-[10px] font-medium text-warning">
-                  ACTIVE
+                  {t('settings.active')}
                 </span>
               )}
             </div>
             <p className="mt-1 text-xs leading-5 text-warning">
-              Show only test networks across Zcash, EVM, Bitcoin, and supported chains.
+              {t('settings.testnetDescription')}
             </p>
           </div>
           {switching ? (
@@ -149,10 +157,11 @@ export function DeveloperSettings() {
             className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-card p-4 text-left transition-colors hover:bg-white/5"
           >
             <div className="min-w-0">
-              <span className="text-sm font-medium text-foreground">Task Funding</span>
+              <span className="text-sm font-medium text-foreground">
+                {t('settings.taskFunding')}
+              </span>
               <p className="mt-1 text-xs leading-5 text-muted">
-                Fund task addresses from Shield by hand to test funding and returns. Real tasks
-                start on a site you connect to.
+                {t('settings.taskFundingDescription')}
               </p>
             </div>
             <Icon icon="lucide:chevron-right" width={18} className="shrink-0 text-muted" />
@@ -166,11 +175,7 @@ export function DeveloperSettings() {
               className="mt-0.5 shrink-0 text-warning"
               width={18}
             />
-            <p className="text-xs leading-5 text-warning">
-              Switching networks cancels unsigned approvals, disconnects dApps, locks the wallet,
-              and restarts the extension. Mainnet and testnet balances and activity remain isolated.
-              Keystone accounts may need to reconnect a firmware export for the target network.
-            </p>
+            <p className="text-xs leading-5 text-warning">{t('settings.networkSwitchWarning')}</p>
           </div>
         </div>
 

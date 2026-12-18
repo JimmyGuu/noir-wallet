@@ -88,6 +88,8 @@ export interface PortfolioAssetGroup {
   readonly symbol: string
   readonly name: string
   readonly entries: readonly PortfolioAssetGroupEntry[]
+  readonly amount: Big
+  readonly fiat: string | null
   readonly bundled: boolean
   readonly representativeAssetId: string
   readonly iconUrl?: string
@@ -261,32 +263,8 @@ export function sortPortfolioChains(
   })
 }
 
-function getCompletePortfolioAssetGroupUsdValue(
-  group: PortfolioAssetGroup,
-  prices: AssetPriceReadModel | null
-): string | null {
-  let total = new Big(0)
-  for (const entry of group.entries) {
-    const value = getPortfolioAssetUsdValue(entry.asset, prices)
-    if (value === null) return null
-    total = total.plus(value)
-  }
-  return group.entries.length > 0 ? total.toFixed() : null
-}
-
-export function getAvailablePortfolioAssetGroupUsdValue(
-  group: PortfolioAssetGroup,
-  prices: AssetPriceReadModel | null
-): string | null {
-  let total = new Big(0)
-  let priced = false
-  for (const entry of group.entries) {
-    const value = getPortfolioAssetUsdValue(entry.asset, prices)
-    if (value === null) continue
-    total = total.plus(value)
-    priced = true
-  }
-  return priced ? total.toFixed() : null
+function isNativeZec(chain: PortfolioChainView['chain'], asset: PortfolioAssetView): boolean {
+  return chain.family === 'zcash' && asset.asset.kind === 'native'
 }
 
 export function buildPortfolioAssetGroups(
@@ -298,12 +276,7 @@ export function buildPortfolioAssetGroups(
     readonly confidentialZec?: NearConfidentialZecRow | null
   } = {}
 ): readonly PortfolioAssetGroup[] {
-  const { confidentialZec } = options
-  const groupValue = (group: PortfolioAssetGroup) =>
-    addNearConfidentialZecFiat(
-      getCompletePortfolioAssetGroupUsdValue(group, prices),
-      group.representativeAssetId === confidentialZec?.assetId ? confidentialZec : null
-    )
+  let nativeZecKey: string | undefined
   const groups = new Map<
     string,
     {
@@ -319,6 +292,7 @@ export function buildPortfolioAssetGroups(
       if (!isAssetVisibleInAssetView(chain.chain, asset, options)) continue
       const bundled = asset.source !== 'user-added'
       const key = `asset:${asset.asset.id}`
+      if (isNativeZec(chain.chain, asset)) nativeZecKey = key
       const group = groups.get(key) ?? {
         symbol: asset.metadata.symbol,
         name: asset.metadata.name,
@@ -342,42 +316,48 @@ export function buildPortfolioAssetGroups(
           )
         )
         const iconEntry = entries.find(entry => entry.asset.metadata.iconUrl) ?? entries[0]
+        const representativeAssetId = iconEntry.asset.asset.id
+        const zec =
+          representativeAssetId === options.confidentialZec?.assetId
+            ? options.confidentialZec
+            : null
+        const amount = entries.reduce(
+          (sum, { asset }) =>
+            sum.plus(formatBaseUnitDecimalAmount(asset.balance.totalRaw, asset.metadata.decimals)),
+          new Big(zec?.amount ?? 0)
+        )
+        const quote = findAssetPrice(prices, representativeAssetId)
         return Object.freeze({
           key,
           symbol: group.symbol,
           name: group.name,
           entries,
           bundled: group.bundled,
-          representativeAssetId: iconEntry.asset.asset.id,
+          representativeAssetId,
+          amount,
+          fiat: quote ? amount.times(quote.priceUsd).toFixed() : null,
           ...(iconEntry.asset.metadata.iconUrl ? { iconUrl: iconEntry.asset.metadata.iconUrl } : {})
         })
       })
       .sort((left, right) => {
-        if (options.starterAssetRanks) {
-          const leftEmpty = left.entries.every(entry => BigInt(entry.asset.balance.totalRaw) === 0n)
-          const rightEmpty = right.entries.every(
-            entry => BigInt(entry.asset.balance.totalRaw) === 0n
-          )
-          if (leftEmpty !== rightEmpty) return leftEmpty ? 1 : -1
-          if (leftEmpty) {
-            const leftRank = options.starterAssetRanks.get(left.representativeAssetId) ?? Infinity
-            const rightRank = options.starterAssetRanks.get(right.representativeAssetId) ?? Infinity
-            if (leftRank !== rightRank) return leftRank - rightRank
-          }
+        const leftPinned = left.key === nativeZecKey
+        const rightPinned = right.key === nativeZecKey
+        if (leftPinned !== rightPinned) return leftPinned ? -1 : 1
+        const leftEmpty = left.amount.eq(0)
+        const rightEmpty = right.amount.eq(0)
+        if (leftEmpty !== rightEmpty) return leftEmpty ? 1 : -1
+        if (leftEmpty && options.starterAssetRanks) {
+          const leftRank = options.starterAssetRanks.get(left.representativeAssetId) ?? Infinity
+          const rightRank = options.starterAssetRanks.get(right.representativeAssetId) ?? Infinity
+          if (leftRank !== rightRank) return leftRank - rightRank
         }
-        const valueComparison = compareUsdValues(groupValue(left), groupValue(right))
-        return valueComparison || comparePortfolioSymbolOrder(left.symbol, right.symbol)
+        return (
+          compareUsdValues(left.fiat, right.fiat) ||
+          right.amount.cmp(left.amount) ||
+          comparePortfolioSymbolOrder(left.symbol, right.symbol)
+        )
       })
   )
-}
-
-function groupDisplayedFiat(
-  group: PortfolioAssetGroup,
-  prices: AssetPriceReadModel | null,
-  confidentialZec: NearConfidentialZecRow | null
-): string | null {
-  const zec = group.representativeAssetId === confidentialZec?.assetId ? confidentialZec : null
-  return addNearConfidentialZecFiat(getAvailablePortfolioAssetGroupUsdValue(group, prices), zec)
 }
 
 function assetDisplayedFiat(
@@ -397,10 +377,6 @@ function holdingSortKey(holding: StandaloneNearConfidentialHolding, index: numbe
   }
 }
 
-function isEmptyPortfolioGroup(group: PortfolioAssetGroup): boolean {
-  return group.entries.every(entry => BigInt(entry.asset.balance.totalRaw) === 0n)
-}
-
 function isLowValueTokenRow(
   row: PortfolioTokenRow,
   fiat: string | null,
@@ -412,16 +388,12 @@ function isLowValueTokenRow(
   const { group } = row
   const onlyTokens = group.entries.every(entry => entry.asset.asset.kind === 'token')
   if (!onlyTokens || starterAssetRanks?.has(group.representativeAssetId)) return false
-  return (
-    isEmptyPortfolioGroup(group) || (fiat !== null && new Big(fiat).lt(LOW_VALUE_USD_THRESHOLD))
-  )
+  return group.amount.eq(0) || (fiat !== null && new Big(fiat).lt(LOW_VALUE_USD_THRESHOLD))
 }
 
 function orderPortfolioTokenRows(
   groups: readonly PortfolioAssetGroup[],
   holdings: readonly StandaloneNearConfidentialHolding[],
-  prices: AssetPriceReadModel | null,
-  confidentialZec: NearConfidentialZecRow | null,
   starterAssetRanks: ReadonlyMap<string, number> | undefined
 ): Readonly<{
   primaryRows: readonly PortfolioTokenRow[]
@@ -430,28 +402,23 @@ function orderPortfolioTokenRows(
   const ranked = [
     ...groups.map((group, index) => ({
       row: Object.freeze({ kind: 'group' as const, group }),
-      fiat: groupDisplayedFiat(group, prices, confidentialZec),
-      symbol: group.symbol,
+      fiat: group.fiat,
+      pinned: group.entries.some(({ chain, asset }) => isNativeZec(chain.chain, asset)),
+      empty: group.amount.eq(0),
       index
     })),
     ...holdings.map((holding, index) => ({
       row: Object.freeze({ kind: 'confidential' as const, holding }),
-      ...holdingSortKey(holding, groups.length + index)
+      fiat: holding.entry.fiat,
+      pinned: false,
+      empty: false,
+      index: groups.length + index
     }))
   ].sort((left, right) => {
-    if (starterAssetRanks) {
-      const leftGroup = left.row.kind === 'group' ? left.row.group : null
-      const rightGroup = right.row.kind === 'group' ? right.row.group : null
-      const leftEmpty = leftGroup !== null && isEmptyPortfolioGroup(leftGroup)
-      const rightEmpty = rightGroup !== null && isEmptyPortfolioGroup(rightGroup)
-      if (leftEmpty !== rightEmpty) return leftEmpty ? 1 : -1
-      if (leftEmpty && rightEmpty && leftGroup && rightGroup) {
-        const leftRank = starterAssetRanks.get(leftGroup.representativeAssetId) ?? Infinity
-        const rightRank = starterAssetRanks.get(rightGroup.representativeAssetId) ?? Infinity
-        if (leftRank !== rightRank) return leftRank - rightRank
-      }
-    }
-    return compareFiatSymbolIndex(left, right)
+    if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
+    if (left.empty !== right.empty) return left.empty ? 1 : -1
+    if (left.empty) return left.index - right.index
+    return compareUsdValues(left.fiat, right.fiat) || left.index - right.index
   })
   const primaryRows: PortfolioTokenRow[] = []
   const lowValueRows: PortfolioTokenRow[] = []
@@ -540,8 +507,8 @@ export function buildPortfolioDisplay({
   const visibleConfidential = standalone.filter(({ chain }) =>
     chain ? selected.has(chain.chain.id) : selectedChainIds.length === availableChainIds.size
   )
-  const separateConfidential = visibleConfidential.filter(
-    entry => entry !== confidentialZec?.mergedHolding
+  const separateConfidential = sortStandaloneHoldings(
+    visibleConfidential.filter(entry => entry !== confidentialZec?.mergedHolding)
   )
   const standaloneChainIds = new Set(visibleConfidential.map(({ chain }) => chain?.chain.id))
   const visibleChains = selectableChains.filter(
@@ -565,9 +532,13 @@ export function buildPortfolioDisplay({
   const { primaryRows, lowValueRows } = orderPortfolioTokenRows(
     assetGroups,
     separateConfidential,
-    prices,
-    confidentialZec,
     starterAssetRanks
+  )
+  const zcashPlaceholder = visibleChains.find(
+    chain =>
+      chain.chain.family === 'zcash' &&
+      !chain.assets.some(({ asset }) => asset.kind === 'native') &&
+      getPortfolioChainBalanceStatus(chain) !== 'ready'
   )
 
   return {
@@ -575,7 +546,7 @@ export function buildPortfolioDisplay({
     confidentialZec,
     selectedChainIds,
     visibleConfidential,
-    separateConfidential: sortStandaloneHoldings(separateConfidential),
+    separateConfidential,
     primaryRows,
     lowValueRows,
     primaryAssetGroups: Object.freeze(
@@ -588,18 +559,12 @@ export function buildPortfolioDisplay({
     networkOptions: sortPortfolioChains(selectableChains, prices, confidentialZec).map(
       ({ chain }) => chain
     ),
-    pendingStarterZcash: starterAssetRanks
-      ? visibleChains.find(chain => {
-          const status = getPortfolioChainBalanceStatus(chain)
-          return (
-            chain.chain.family === 'zcash' &&
-            !chain.assets.some(({ asset }) => asset.kind === 'native') &&
-            (status === 'loading' || status === 'updating')
-          )
-        })
-      : undefined,
+    zcashPlaceholder,
     unavailableChains: visibleChains.filter(
-      chain => chain.assets.length === 0 && getPortfolioChainBalanceStatus(chain) === 'unavailable'
+      chain =>
+        chain !== zcashPlaceholder &&
+        chain.assets.length === 0 &&
+        getPortfolioChainBalanceStatus(chain) === 'unavailable'
     ),
     hasPendingBalances: visibleChains.some(
       chain => getPortfolioChainBalanceStatus(chain) === 'loading'
@@ -639,10 +604,10 @@ export function isAssetVisibleInAssetView(
   if (BigInt(asset.balance.totalRaw) !== 0n) return true
   if (asset.asset.kind === 'token') return true
   if (options.includeZeroBalanceNativeAssets) return true
+  if (isNativeZec(chain, asset)) return true
   if (options.starterAssetRanks) return options.starterAssetRanks.has(asset.asset.id)
 
   const symbol = asset.metadata.symbol.toUpperCase()
-  if (chain.family === 'zcash' && symbol === 'ZEC') return true
   if (chain.family === 'bitcoin' && symbol === 'BTC') return true
   if (chain.family === 'near' && symbol === 'NEAR') return true
   return ETHEREUM_CHAIN_IDS.has(chain.id) && symbol === 'ETH'

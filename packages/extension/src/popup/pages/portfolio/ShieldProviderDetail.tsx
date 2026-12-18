@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { Icon } from '@iconify/react'
@@ -32,7 +33,6 @@ import { ChainIcon } from '@/popup/components/common/ChainIcon'
 import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { PortfolioChainAssetRow } from '@/popup/components/portfolio/PortfolioAssetGroupCard'
 import {
-  IRONWOOD_SHIELD_DESCRIPTION,
   ShieldProviderSupport,
   ShieldProviderLogo,
   SHIELD_PROVIDERS
@@ -65,6 +65,7 @@ export function ShieldProviderDetail() {
 }
 
 function ShieldProviderContent() {
+  const { t } = useTranslation()
   const location = useLocation()
   const sendOriginPath = `${location.pathname}${location.search}`
   const [searchParams] = useSearchParams()
@@ -225,7 +226,7 @@ function ShieldProviderContent() {
       <div
         className="page-container items-center justify-center"
         role="status"
-        aria-label="Loading account"
+        aria-label={t('portfolio.loadingAccount')}
       >
         <Icon icon="lucide:loader-circle" width={22} className="animate-spin text-muted" />
       </div>
@@ -239,14 +240,14 @@ function ShieldProviderContent() {
         : null
     return (
       <div className="page-container items-center justify-center">
-        <p className="text-sm text-muted">Shield account unavailable</p>
+        <p className="text-sm text-muted">{t('portfolio.shieldAccountUnavailable')}</p>
         {manageKeysScope ? (
           <button
             type="button"
             onClick={() => navigate(nearAccessKeysPath(manageKeysScope))}
             className="wallet-interactive mt-4 rounded-sm text-sm text-primary hover:bg-primary/10 active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
           >
-            Manage keys
+            {t('send.manageKeys')}
           </button>
         ) : null}
         <button
@@ -254,7 +255,7 @@ function ShieldProviderContent() {
           onClick={() => navigate('/?domain=shield&tab=providers', { replace: true })}
           className="wallet-interactive mt-4 rounded-sm text-sm text-primary hover:bg-primary/10 active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
         >
-          Back
+          {t('common.back')}
         </button>
       </div>
     )
@@ -263,8 +264,8 @@ function ShieldProviderContent() {
   const info = SHIELD_PROVIDERS[provider]
   const description =
     provider === 'zcash-shield' && isIronwoodActiveAtHeight(currentNetwork, zcashHeight)
-      ? IRONWOOD_SHIELD_DESCRIPTION
-      : info.description
+      ? t('portfolio.ironwoodDescription')
+      : t(info.descriptionKey)
   const openAction = (action: (typeof SHIELD_ACTIONS)[number]['action']) => {
     navigate(
       buildShieldActionPath(action, {
@@ -287,7 +288,7 @@ function ShieldProviderContent() {
         >
           <button
             type="button"
-            aria-label="Back"
+            aria-label={t('common.back')}
             onClick={goBack}
             className="wallet-interactive absolute left-4 top-4 flex size-7 items-center justify-center rounded-md text-white hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
           >
@@ -306,7 +307,9 @@ function ShieldProviderContent() {
             </div>
           ) : (
             <div className="mt-5 flex min-h-5 items-center justify-between gap-3 text-left">
-              <span className="shrink-0 text-xs text-wallet-secondary">Supported networks</span>
+              <span className="shrink-0 text-xs text-wallet-secondary">
+                {t('portfolio.supportedNetworks')}
+              </span>
               <span className="flex min-w-0 flex-wrap justify-end gap-1.5">
                 {networks.map(chain => (
                   <ChainIcon
@@ -325,11 +328,11 @@ function ShieldProviderContent() {
             </div>
           )}
           <div className="mt-5 grid grid-cols-3 gap-2.5">
-            {SHIELD_ACTIONS.map(({ action, label }) => (
+            {SHIELD_ACTIONS.map(({ action, labelKey }) => (
               <WalletActionButton
                 key={action}
                 icon={<WalletActionIcon action={action} shielded />}
-                label={label}
+                label={t(labelKey)}
                 disabled={
                   !account ||
                   (provider === 'near-confidential'
@@ -354,17 +357,17 @@ function ShieldProviderContent() {
           className="gap-0"
         >
           <PageTabsList
-            aria-label="Shield funds"
+            aria-label={t('portfolio.shieldAssets')}
             className="h-[50px] w-full border-y border-white/[0.08] px-5"
           >
             {(['assets', 'activity'] as const).map(tab => (
               <PageTabsTrigger key={tab} value={tab}>
-                {tab === 'assets' ? 'Assets' : 'Activity'}
+                {t(tab === 'assets' ? 'portfolio.assets' : 'portfolio.activity')}
               </PageTabsTrigger>
             ))}
           </PageTabsList>
           <TabsContent value="assets" className="mt-0">
-            <section aria-label={`${info.name} balance`}>
+            <section aria-label={t('portfolio.namedBalance', { name: info.name })}>
               <div className="py-5 text-center">
                 <div className="break-all px-4 text-[26px] font-semibold leading-[37.4px]">
                   {!balancesHidden && providerFiat == null && providerLoading ? (
@@ -374,7 +377,11 @@ function ShieldProviderContent() {
                   )}
                 </div>
                 <div className="mt-0.5 text-sm text-[var(--color-wallet-secondary)]">
-                  {provider === 'near-confidential' ? 'Total balance' : 'Shield balance'}
+                  {t(
+                    provider === 'near-confidential'
+                      ? 'portfolio.totalBalance'
+                      : 'portfolio.shieldBalance'
+                  )}
                 </div>
                 {needsHardwareAuthorization && (
                   <button
@@ -383,7 +390,7 @@ function ShieldProviderContent() {
                     disabled={connecting}
                     className="wallet-interactive mt-2 rounded-md text-sm font-medium text-primary enabled:hover:bg-primary/10 enabled:active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-50"
                   >
-                    Connect
+                    {t('dapp.connect')}
                   </button>
                 )}
               </div>
@@ -430,7 +437,7 @@ function ShieldProviderContent() {
                 </div>
               ) : !providerLoading && !needsHardwareAuthorization ? (
                 <p className="px-4 pb-6 pt-7 text-center text-sm text-muted">
-                  No shielded assets yet.
+                  {t('portfolio.noShieldAssets')}
                 </p>
               ) : null}
               {provider === 'zcash-shield' &&
@@ -447,13 +454,17 @@ function ShieldProviderContent() {
                         navigate(shieldZcashEnablePath(currentWalletId, currentAccountId))
                       }
                     >
-                      Enable Zcash
+                      {t('portfolio.enableZcash')}
                     </Button>
                   </div>
                 )}
             </section>
           </TabsContent>
-          <TabsContent value="activity" className="mt-0 pt-4" aria-label="Shield activity">
+          <TabsContent
+            value="activity"
+            className="mt-0 pt-4"
+            aria-label={t('portfolio.shieldActivity')}
+          >
             {account ? (
               <MultichainActivityPanel
                 walletId={account.walletId}
@@ -469,7 +480,7 @@ function ShieldProviderContent() {
                 onItemClick={item => void handleActivityClick(item)}
               />
             ) : (
-              <p className="px-4 py-8 text-center text-sm text-muted">No activity yet.</p>
+              <p className="px-4 py-8 text-center text-sm text-muted">{t('activity.empty')}</p>
             )}
           </TabsContent>
         </Tabs>

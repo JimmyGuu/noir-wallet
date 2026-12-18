@@ -66,12 +66,10 @@ export function RemoveWalletContent({
       }}
     >
       <p className="text-sm text-muted">
-        Enter two words from your saved secret phrase to remove this wallet.
-        {removesLastWallet
-          ? ' This device returns to the welcome screen, and the next wallet needs a new password.'
-          : null}{' '}
+        {t('account.verifyToRemove')}
+        {removesLastWallet ? ` ${t('account.afterLastWalletRemoval')}` : null}{' '}
         <button type="button" className="text-primary underline" onClick={onViewBackup}>
-          View secret phrase
+          {t('account.viewSecretPhrase')}
         </button>
       </p>
       {nearAck === 'required' ? (
@@ -97,7 +95,7 @@ export function RemoveWalletContent({
           disabled={isSubmitting}
           className="flex-1"
         >
-          Cancel
+          {t('common.cancel')}
         </Button>
         <Button
           type="submit"
@@ -106,7 +104,7 @@ export function RemoveWalletContent({
           isLoading={nearAck === 'pending' || isSubmitting}
           className="flex-1"
         >
-          Remove
+          {t('common.remove')}
         </Button>
       </div>
     </form>
