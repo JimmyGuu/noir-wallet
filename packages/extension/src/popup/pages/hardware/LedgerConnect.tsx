@@ -47,6 +47,7 @@ import {
 import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
+  ledgerNewImportAlignedIndex,
   nearFirstChainSharedIndex,
   readSharedLedgerIndex,
   type LedgerPickerConstraint,
@@ -655,6 +656,22 @@ export function LedgerConnect() {
     }
   }
 
+  const importAlignedIndex = (): LedgerDerivationIndex | undefined => {
+    const chosen = sharedLedger.current?.sharedIndex
+    if (chosen !== undefined) return chosen
+    if (!picked) return undefined
+    const derivationPath =
+      picked.kind === 'zcash' ? picked.preview.derivationPath : picked.account.derivationPath
+    return (
+      ledgerNewImportAlignedIndex({
+        family: pickerFamily,
+        derivationPath,
+        network,
+        ...(pickerFamily === 'evm' && isEvmMode(pathMode) ? { evmMode: pathMode } : {})
+      }) ?? undefined
+    )
+  }
+
   const confirmAccounts = async () => {
     const current = connection.current
     const controller = abort.current
@@ -687,6 +704,7 @@ export function LedgerConnect() {
         },
         expectedAccounts: selectedAccounts.current,
         nearAccountIds: nearAccountIds.current,
+        alignedIndex: importAlignedIndex(),
         existing: existingCredential,
         signal: controller.signal,
         onStep: (app, interaction) => {

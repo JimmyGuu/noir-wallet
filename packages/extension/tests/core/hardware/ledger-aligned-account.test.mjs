@@ -16,6 +16,7 @@ import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
   ledgerFollowerNotice,
+  ledgerNewImportAlignedIndex,
   nearFirstChainSharedIndex,
   readSharedLedgerIndex
 } from '../../../src/core/wallet/ledger-aligned-account.ts'
@@ -228,7 +229,13 @@ it('reads a NEAR account-slot address index and locks that index for a NEAR foll
 })
 
 it('reads a NEAR Noir account index', () => {
-  const result = aligned(read([near("m/44'/397'/2'/0'/1'")]))
+  const accounts = [near("m/44'/397'/2'/0'/1'")]
+  const credential = createLedgerMultichainHardwareCredential({ ...device, accounts })
+  assert.equal(credential.schemaVersion, 3)
+  assert.equal('alignedIndex' in credential.accountExport.accounts[0], false)
+  const result = aligned(
+    readSharedLedgerIndex({ credential, logicalAccountIndex: 0, network: 'mainnet' })
+  )
   assert.equal(result.sharedIndex, 2)
   assert.equal(result.sourcePath, "m/44'/397'/2'/0'/1'")
 })
@@ -416,4 +423,79 @@ it('names the picked Zcash path, the follower path, and a single-chain EVM impor
     ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/7'/0/0" }),
     "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/0. To import a different path, import a single-chain EVM wallet."
   )
+})
+
+it('records the shared field of a new import instead of the other path field', () => {
+  const indexFor = (family, derivationPath, evmMode) =>
+    ledgerNewImportAlignedIndex({ family, derivationPath, network: 'mainnet', evmMode })
+  assert.equal(indexFor('evm', "m/44'/60'/123'/0/10", 'ledger-live'), 10)
+  assert.equal(indexFor('evm', "m/44'/60'/5'/0/0", 'ledger-live'), 0)
+  assert.equal(indexFor('evm', "m/44'/60'/10'/0/99", 'standard'), 10)
+  assert.equal(indexFor('evm', "m/44'/60'/0'/0/4", 'standard'), 0)
+  assert.equal(indexFor('evm', "m/44'/60'/10'/4", 'legacy'), 10)
+  assert.equal(indexFor('near', "m/44'/397'/5'/0'/10'"), 10)
+  assert.equal(indexFor('near', "m/44'/397'/2'/0'/1'"), 1)
+  assert.equal(indexFor('zcash', "m/32'/133'/10'"), 10)
+  assert.equal(indexFor('bitcoin', "m/84'/0'/8'"), 8)
+  assert.equal(indexFor('solana', "m/44'/501'"), 0)
+  assert.equal(indexFor('evm', "m/44'/60'/10'/4", 'ledger-live'), null)
+})
+
+it('uses a stored aligned index when the path would guess a different number', () => {
+  const result = aligned(read([{ ...evm("m/44'/60'/0'/0/4"), alignedIndex: 10 }]))
+  assert.equal(result.sharedIndex, 10)
+  assert.equal(result.sourceFamily, 'evm')
+  assert.equal(result.sourcePath, "m/44'/60'/0'/0/4")
+  assert.deepEqual(result.otherPaths, [])
+  assert.equal(
+    aligned(read([{ ...near("m/44'/397'/2'/0'/1'"), alignedIndex: 1 }])).sharedIndex,
+    1
+  )
+  const solanaCredential = createLedgerMultichainHardwareCredential({
+    ...device,
+    accounts: [{ ...solana("m/44'/501'"), alignedIndex: 4 }]
+  })
+  assert.equal(solanaCredential.accountExport.accounts[0].alignedIndex, 4)
+  assert.equal(
+    aligned(
+      readSharedLedgerIndex({
+        credential: solanaCredential,
+        logicalAccountIndex: 0,
+        network: 'mainnet'
+      })
+    ).sharedIndex,
+    4
+  )
+})
+
+it('rejects a logical account whose stored aligned indexes disagree', () => {
+  assert.equal(
+    read([
+      { ...evm("m/44'/60'/0'/0/4"), alignedIndex: 10 },
+      { ...zcash("m/32'/133'/10'", 10), alignedIndex: 4 }
+    ]).status,
+    'unreadable'
+  )
+})
+
+it('keeps an unstamped chain beside a stored aligned index', () => {
+  const matched = aligned(
+    read([{ ...evm("m/44'/60'/0'/0/4"), alignedIndex: 10 }, zcash("m/32'/133'/10'", 10)])
+  )
+  assert.equal(matched.sharedIndex, 10)
+  assert.deepEqual(matched.otherPaths, [])
+  const different = aligned(
+    read([{ ...evm("m/44'/60'/3'/0/0"), alignedIndex: 10 }, zcash("m/32'/133'/7'", 7)])
+  )
+  assert.equal(different.sharedIndex, 10)
+  assert.equal(different.sourceFamily, 'evm')
+  assert.deepEqual(different.otherPaths, [{ family: 'zcash', derivationPath: "m/32'/133'/7'" }])
+  const bothStored = aligned(
+    read([
+      { ...evm("m/44'/60'/3'/0/0"), alignedIndex: 10 },
+      { ...zcash("m/32'/133'/7'", 7), alignedIndex: 10 }
+    ])
+  )
+  assert.equal(bothStored.sharedIndex, 10)
+  assert.deepEqual(bothStored.otherPaths, [])
 })

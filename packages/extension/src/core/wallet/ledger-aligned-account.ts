@@ -9,7 +9,12 @@ import {
   type LedgerDerivationIndex,
   type LedgerPageNumber
 } from './ledger-account-page'
-import { ledgerSolanaDerivationPath, type LedgerDerivationMode } from './ledger-derivation-path'
+import { evmFirstChainSharedIndex, evmPathFields } from './evm-ledger-selection'
+import {
+  ledgerSolanaDerivationPath,
+  type LedgerDerivationMode,
+  type LedgerEvmDerivationMode
+} from './ledger-derivation-path'
 import type { LedgerPathFixed } from './ledger-path-template'
 import { getZcashAccountIndexFromPath, getZip32AccountPath } from '@/lib/zcash-derivation'
 import type { Network } from '@/types'
@@ -133,6 +138,35 @@ export function nearFirstChainSharedIndex(path: string): LedgerDerivationIndex |
   return isLedgerDerivationIndex(index) ? index : null
 }
 
+/** Shared index written on a new import. EVM and NEAR use the field a later chain locks. */
+export function ledgerNewImportAlignedIndex(input: {
+  readonly family: LedgerChainFamily
+  readonly derivationPath: string
+  readonly network: Network
+  readonly evmMode?: LedgerEvmDerivationMode
+}): LedgerDerivationIndex | null {
+  switch (input.family) {
+    case 'evm': {
+      if (input.evmMode === undefined) return null
+      const fields = evmPathFields(input.derivationPath)
+      if (!fields || fields.legacy !== (input.evmMode === 'legacy')) return null
+      return evmFirstChainSharedIndex({
+        mode: input.evmMode,
+        account: fields.account,
+        addressIndex: fields.addressIndex
+      })
+    }
+    case 'near':
+      return nearFirstChainSharedIndex(input.derivationPath)
+    case 'zcash':
+      return readableIndex(getZcashAccountIndexFromPath(input.network, input.derivationPath))
+    case 'bitcoin':
+      return readableIndex(bitcoinSharedIndex(input.derivationPath, input.network))
+    case 'solana':
+      return readableIndex(solanaSharedIndex(input.derivationPath))
+  }
+}
+
 function sharedIndexOf(
   account: LedgerPublicAccount,
   network: Network
@@ -175,6 +209,22 @@ function onNetwork(
   return !('network' in account) || account.network === network
 }
 
+function storedAlignedIndex(
+  accounts: readonly LedgerPublicAccount[]
+): LedgerDerivationIndex | 'absent' | 'unreadable' {
+  let stored: LedgerDerivationIndex | undefined
+  for (const account of accounts) {
+    if (account.alignedIndex === undefined) continue
+    if (!isLedgerDerivationIndex(account.alignedIndex)) return 'unreadable'
+    if (stored === undefined) {
+      stored = account.alignedIndex
+      continue
+    }
+    if (account.alignedIndex !== stored) return 'unreadable'
+  }
+  return stored === undefined ? 'absent' : stored
+}
+
 export function ledgerChooserConstraint(input: {
   readonly family: LedgerChainFamily
   readonly multiChain: boolean
@@ -194,6 +244,26 @@ export function readSharedLedgerIndex(input: {
     onNetwork(account, input.logicalAccountIndex, input.network)
   )
   if (accounts.length === 0) return { status: 'none' }
+  const stored = storedAlignedIndex(accounts)
+  if (stored === 'unreadable') return { status: 'unreadable' }
+  if (stored !== 'absent') {
+    const source = accounts.find(account => account.alignedIndex === stored)
+    if (!source) return { status: 'unreadable' }
+    const otherPaths: LedgerSharedPath[] = []
+    for (const account of accounts) {
+      if (account.alignedIndex === stored) continue
+      const inferred = sharedIndexOf(account, input.network)
+      if (inferred === null || inferred === stored) continue
+      otherPaths.push({ family: account.family, derivationPath: account.derivationPath })
+    }
+    return {
+      status: 'aligned',
+      sharedIndex: stored,
+      sourceFamily: source.family,
+      sourcePath: source.derivationPath,
+      otherPaths
+    }
+  }
   let source: {
     readonly sharedIndex: LedgerDerivationIndex
     readonly sourceFamily: LedgerChainFamily
