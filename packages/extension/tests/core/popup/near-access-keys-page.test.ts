@@ -192,10 +192,14 @@ test('the unsupported-key hint links to access keys', () => {
   )
   assert.match(html, /Set an Ed25519 key as primary to use Shield/)
   assert.match(html, /Add key/)
-  assert.equal(html.includes('data-near-access-keys-path='), true)
-  assert.equal(html.includes('/near-access-keys/add?'), true)
-  assert.equal(html.includes('wallet-1'), true)
-  assert.equal(html.includes('account-1'), true)
+  assert.equal(
+    html.includes(
+      'data-near-access-keys-path="/near-access-keys?walletId=wallet-1&amp;accountId=account-1"'
+    ),
+    true
+  )
+  assert.equal(html.includes('/near-access-keys/add'), false)
+  assert.equal(html.includes('sheet=add'), false)
   assert.equal(html.indexOf('Shield') < html.indexOf('Add key'), true)
 
   const missing = markup(createElement(MemoryRouter, null, createElement(NearKeyUnsupportedHint)))

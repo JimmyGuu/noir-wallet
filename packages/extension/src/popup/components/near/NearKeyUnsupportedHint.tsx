@@ -20,7 +20,7 @@ export function NearKeyUnsupportedHint({
   const text = t('onboarding.nearKeyUnsupported')
   const scope = readNearAccessKeyScope(walletId ?? null, accountId ?? null)
   if (!scope) return <InlineError tone="warning" message={text} className={className} />
-  const path = nearAccessKeysPath(scope, 'add')
+  const path = nearAccessKeysPath(scope)
   return (
     <InlineError
       tone="warning"
