@@ -159,6 +159,10 @@ export interface RPCSchema {
     }
     response: 'locked' | 'unlocked'
   }
+  'credential.getBonsaiReceiveAddresses': {
+    request: WalletRouted & { network: Network; globalUnlockEpoch: string }
+    response: { walletId: string; accountIndex: number; bonsai: string }[]
+  }
   'credential.getBonsaiAccountPage': {
     request: WalletRouted & {
       accountId: number

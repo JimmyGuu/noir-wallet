@@ -1,30 +1,22 @@
+import { readBoundedBody } from './read-bounded-body'
+import { retryAfterMs, UpstreamError } from './upstream'
+
 const REQUEST_TIMEOUT_MS = 15_000
 const MAXIMUM_RESPONSE_BYTES = 8 * 1024 * 1024
 const MAX_KEYS = 8
-const RATE_LIMIT_COOLDOWN_MS = 60_000
 const AUTH_COOLDOWN_MS = 5 * 60_000
 const RATE_LIMIT_CODES = new Set([-32090, -32077, -32070, -32069, -32068, -32067])
 const KEY_ACCESS_CODES = new Set([
   -32049, -32050, -32051, -32060, -32052, -32053, -32054, -32079, -32080
 ])
 
-export class UpstreamError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly retryAfterSeconds?: number
-  ) {
-    super(message)
-    this.name = 'UpstreamError'
-  }
-}
-
-class KeyUnavailableError extends UpstreamError {
+class KeyUnavailableError extends Error {
   constructor(
     readonly cooldownMs: number,
-    readonly rateLimited: boolean
+    readonly rateLimited: boolean,
+    reason: `httpStatus=${number}` | `rpcCode=${number}`
   ) {
-    super(rateLimited ? 429 : 503, 'Ankr API key unavailable')
+    super(reason)
   }
 }
 
@@ -34,35 +26,16 @@ interface KeyState {
   rateLimited: boolean
 }
 
-function parseKeys(secret: unknown): readonly string[] {
-  if (typeof secret !== 'string' || secret.length > MAX_KEYS * 1_024) {
-    throw new UpstreamError(503, 'Invalid Ankr API key configuration')
-  }
+function parseKeys(secret: unknown): readonly string[] | undefined {
+  if (typeof secret !== 'string' || secret.length > MAX_KEYS * 1_024) return undefined
   const value = secret.split(',')
-  if (value.length > MAX_KEYS) {
-    throw new UpstreamError(503, 'Invalid Ankr API key configuration')
-  }
+  if (value.length > MAX_KEYS) return undefined
   const keys: string[] = []
   for (const key of value) {
-    if (!/^[A-Za-z0-9_-]{1,512}$/.test(key.trim())) {
-      throw new UpstreamError(503, 'Invalid Ankr API key configuration')
-    }
+    if (!/^[A-Za-z0-9_-]{1,512}$/.test(key.trim())) return undefined
     keys.push(key.trim())
   }
   return Object.freeze([...new Set(keys)])
-}
-
-function retryAfterMs(value: string | null): number {
-  if (!value || value.length > 128) return RATE_LIMIT_COOLDOWN_MS
-  const trimmed = value.trim()
-  const milliseconds = /^\d+$/.test(trimmed)
-    ? Number(trimmed) * 1_000
-    : Date.parse(trimmed) - Date.now()
-  return Number.isSafeInteger(milliseconds) &&
-    milliseconds >= 0 &&
-    Number.isSafeInteger(Date.now() + milliseconds)
-    ? Math.max(RATE_LIMIT_COOLDOWN_MS, milliseconds)
-    : RATE_LIMIT_COOLDOWN_MS
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,10 +68,14 @@ async function readResult(response: Response): Promise<unknown> {
     }
     const code = data.error.code
     if (RATE_LIMIT_CODES.has(code)) {
-      throw new KeyUnavailableError(retryAfterMs(response.headers.get('retry-after')), true)
+      throw new KeyUnavailableError(
+        retryAfterMs(response.headers.get('retry-after')),
+        true,
+        `rpcCode=${code}`
+      )
     }
     if (KEY_ACCESS_CODES.has(code)) {
-      throw new KeyUnavailableError(AUTH_COOLDOWN_MS, false)
+      throw new KeyUnavailableError(AUTH_COOLDOWN_MS, false, `rpcCode=${code}`)
     }
     throw new UpstreamError(502, `Ankr RPC request failed (code=${code})`)
   }
@@ -108,10 +85,11 @@ async function readResult(response: Response): Promise<unknown> {
 
 export class AnkrClient {
   private readonly keys: KeyState[]
-  private preferredIndex = 0
+  private nextIndex = 0
 
   constructor(keys: readonly string[]) {
     this.keys = keys.map(value => ({ value, cooldownUntil: 0, rateLimited: false }))
+    console.info(`[evm-history-proxy] Ankr pool loaded keyCount=${this.keys.length}`)
   }
 
   matches(keys: readonly string[]): boolean {
@@ -135,7 +113,7 @@ export class AnkrClient {
     try {
       while (attempted.size < this.keys.length) {
         this.assertActive(controller.signal, signal, deadline)
-        const index = this.selectKey(attempted)
+        const index = this.takeNextKey(attempted)
         if (index === null) break
         const key = this.keys[index]
         attempted.add(index)
@@ -152,17 +130,23 @@ export class AnkrClient {
           if (!response.ok) {
             await response.body?.cancel().catch(() => {})
             if (response.status === 429) {
-              throw new KeyUnavailableError(retryAfterMs(response.headers.get('retry-after')), true)
+              throw new KeyUnavailableError(
+                retryAfterMs(response.headers.get('retry-after')),
+                true,
+                `httpStatus=${response.status}`
+              )
             }
             if (response.status === 401 || response.status === 403) {
-              throw new KeyUnavailableError(AUTH_COOLDOWN_MS, false)
+              throw new KeyUnavailableError(
+                AUTH_COOLDOWN_MS,
+                false,
+                `httpStatus=${response.status}`
+              )
             }
             throw new UpstreamError(502, `Ankr HTTP request failed (status=${response.status})`)
           }
           const result = await readResult(response)
           this.assertActive(controller.signal, signal, deadline)
-          // A late success must not undo a newer concurrent request's cooldown.
-          if (key.cooldownUntil <= Date.now()) this.preferredIndex = index
           return result
         } catch (error) {
           this.assertActive(controller.signal, signal, deadline)
@@ -173,7 +157,9 @@ export class AnkrClient {
           }
           key.cooldownUntil = Math.max(key.cooldownUntil, Date.now() + error.cooldownMs)
           key.rateLimited = error.rateLimited
-          if (this.preferredIndex === index) this.preferredIndex = (index + 1) % this.keys.length
+          console.warn(
+            `[evm-history-proxy] Ankr cooldown keyCount=${this.keys.length} keyIndex=${index + 1} ${error.message}`
+          )
         }
       }
       const now = Date.now()
@@ -192,11 +178,13 @@ export class AnkrClient {
     }
   }
 
-  private selectKey(attempted: ReadonlySet<number>): number | null {
+  private takeNextKey(attempted: ReadonlySet<number>): number | null {
     const now = Date.now()
     for (let offset = 0; offset < this.keys.length; offset += 1) {
-      const index = (this.preferredIndex + offset) % this.keys.length
-      if (!attempted.has(index) && this.keys[index].cooldownUntil <= now) return index
+      const index = (this.nextIndex + offset) % this.keys.length
+      if (attempted.has(index) || this.keys[index].cooldownUntil > now) continue
+      this.nextIndex = (index + 1) % this.keys.length
+      return index
     }
     return null
   }
@@ -216,9 +204,9 @@ export class AnkrClient {
 // Cloudflare isolates do not share cooldowns; this is not an account-wide quota coordinator.
 let currentClient: AnkrClient | undefined
 
-export function getAnkrClient(secret: unknown): AnkrClient {
+export function getAnkrClient(secret: unknown): AnkrClient | undefined {
   const keys = parseKeys(secret)
+  if (!keys) return undefined
   if (!currentClient?.matches(keys)) currentClient = new AnkrClient(keys)
   return currentClient
 }
-import { readBoundedBody } from './read-bounded-body'

@@ -10,20 +10,17 @@ export interface NetworkConfig {
   /** Self-hosted zcashd-style JSON-RPC node (address index + tx queries); empty = unavailable */
   nodeRpcUrl: string
   compactBlockCdn: { baseUrl: string } | null
-  explorerUrl: string
   description: string
 }
 
-export function getZcashTestnetExplorerUrl(rpcUrl: string): string {
+export function isBonsaiTestnetRpc(rpcUrl: string): boolean {
   const origin = new URL(rpcUrl).origin
-  if (
-    origin === RPC_DEFAULT_ENDPOINTS.zcash.testnet.url ||
-    origin === 'https://nu8.valargroup.dev'
-  ) {
-    return 'https://bonsai-testnet.zecblock.com'
-  }
-  return 'https://testnet.zecblock.com'
+  return (
+    origin === RPC_DEFAULT_ENDPOINTS.zcash.testnet.url || origin === 'https://nu8.valargroup.dev'
+  )
 }
+
+export const ZECBLOCK_PRIVATE_URL = 'https://private.zecblock.com'
 
 export const NETWORKS: Record<Network, NetworkConfig> = {
   mainnet: {
@@ -33,7 +30,6 @@ export const NETWORKS: Record<Network, NetworkConfig> = {
     rpcUrl: RPC_DEFAULT_ENDPOINTS.zcash.mainnet.url,
     nodeRpcUrl: 'https://zcash-wallet-history.deltarpc.com',
     compactBlockCdn: { baseUrl: 'https://zcashblocks.deltarpc.com/compact-blocks/v3' },
-    explorerUrl: 'https://blockchair.com/zcash',
     description: 'Production network for real transactions'
   },
   testnet: {
@@ -43,7 +39,6 @@ export const NETWORKS: Record<Network, NetworkConfig> = {
     rpcUrl: RPC_DEFAULT_ENDPOINTS.zcash.testnet.url,
     nodeRpcUrl: '',
     compactBlockCdn: null,
-    explorerUrl: getZcashTestnetExplorerUrl(RPC_DEFAULT_ENDPOINTS.zcash.testnet.url),
     description: 'Test network for development'
   }
 }

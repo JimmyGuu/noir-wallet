@@ -86,7 +86,6 @@ import {
 } from '@/infrastructure/chains/rpc-endpoints'
 import { safeBig } from '@/lib/big'
 import { normalizeTxHash } from '@/lib/tx-history-dedup'
-import { observeZcashReceipts } from './analytics/observations'
 import { notifyBalanceChanged } from '@/store/balance/updates'
 import {
   isMnemonicWordCount,
@@ -322,6 +321,14 @@ const JOURNAL_CHECKPOINT_BATCHES = 10
 type AccountMappingEntry = {
   wasmAccountId: number
   hdIndex: number
+}
+
+type BonsaiSession = {
+  walletId: string
+  network: Network
+  account: AccountData
+  core: ZcashWalletCore
+  canApply: () => boolean
 }
 
 type PaymentEstimateRequest = (
@@ -1469,18 +1476,19 @@ export class BackgroundZcashWalletRuntime {
     this.broadcastBalanceUpdate(walletId, accountId, balance)
   }
 
-  async refreshBonsaiAccount(walletId: string, signal: AbortSignal): Promise<void> {
+  private async prepareBonsaiSession(
+    walletId: string,
+    accountId: string,
+    cancelled: () => boolean
+  ) {
     const network = this.network
-    if (signal.aborted) return
-    if (!(await ensureBonsaiEnabled(network)) || signal.aborted) return
     const wallet = this.store.getWallet(walletId)
-    const accountId = this.store.currentAccountId
     const account = wallet?.accounts.find(candidate => candidate.id === accountId)
     const core = this.walletCores.get(walletId)
     if (
       !wallet ||
       (wallet.keySource ?? 'software') !== 'software' ||
-      !accountId ||
+      wallet.privateKeyScope ||
       !account ||
       !isAccountNetworkEnabled(account, network, 'zcash') ||
       !core
@@ -1490,7 +1498,7 @@ export class BackgroundZcashWalletRuntime {
     const generation = this.walletRuntimeGeneration.get(walletId)
     const session = this.passwordGeneration
     const canApply = () =>
-      !signal.aborted &&
+      !cancelled() &&
       isBonsaiEnabled(network) &&
       !this.isLocked() &&
       this.network === network &&
@@ -1501,13 +1509,8 @@ export class BackgroundZcashWalletRuntime {
       this.walletCores.get(walletId) === core &&
       this.walletRuntimeGeneration.get(walletId) === generation &&
       this.passwordGeneration === session
-    if (!canApply() || (await this.hasPendingJournal(walletId))) return
-    const wasmId = this.getAccountMapping(walletId, accountId)?.wasmAccountId ?? core.accountId
-    if (wasmId == null || (await core.getAccountHdIndex(wasmId)) !== account.derivationIndex) return
-    const previous = this.accountDataStore.balances.get(
-      buildAccountKey(network, walletId, accountId)
-    )?.bonsaiAccount
-    if (!previous && ((await core.getBonsaiStatus()) !== 'ready' || !canApply())) return
+    if (cancelled() || !(await ensureBonsaiEnabled(network)) || !canApply()) return
+    if (await this.hasPendingJournal(walletId)) return
     const binding = await credentialSession.getCredentialBinding(walletId)
     const credentialState = await forwardKeyringRpcToOffscreen<'locked' | 'unlocked'>(
       'credential.getState',
@@ -1518,6 +1521,71 @@ export class BackgroundZcashWalletRuntime {
       (credentialState !== 'unlocked' && !(await credentialSession.bindZcashCredential(walletId)))
     )
       return
+    if (canApply())
+      return {
+        walletId,
+        network,
+        core,
+        account,
+        canApply,
+        globalUnlockEpoch: binding.globalUnlockEpoch
+      }
+  }
+
+  private async initializeBonsaiAddresses(
+    walletId: string,
+    accountId: string,
+    cancelled: () => boolean
+  ): Promise<void> {
+    const network = this.network
+    const eligible = (wallet: WalletItem) =>
+      (wallet.keySource ?? 'software') === 'software' &&
+      !wallet.privateKeyScope &&
+      !this.purgingWalletIds.has(wallet.id)
+    const missing = (account: AccountData) =>
+      !account.networkAddresses?.[network]?.bonsai &&
+      isAccountNetworkEnabled(account, network, 'zcash')
+    if (!this.store.wallets.some(wallet => eligible(wallet) && wallet.accounts.some(missing)))
+      return
+    const session = await this.prepareBonsaiSession(walletId, accountId, cancelled)
+    if (!session) return
+    const receivers = await session.core.getBonsaiReceiveAddresses(session.globalUnlockEpoch)
+    if (!receivers.length || !session.canApply()) return
+    if (
+      (await credentialSession.getUnlockEpoch()) !== session.globalUnlockEpoch ||
+      !session.canApply()
+    )
+      return
+    for (const receiver of receivers) {
+      const wallet = this.store.getWallet(receiver.walletId)
+      if (!wallet || !eligible(wallet)) continue
+      const account = wallet.accounts.find(item => item.derivationIndex === receiver.accountIndex)
+      if (!account || !missing(account)) continue
+      this.store.updateAccountInWallets(wallet.id, account.id, {
+        addresses: { ...account.addresses, bonsai: receiver.bonsai }
+      })
+    }
+  }
+
+  async refreshBonsaiAccount(walletId: string, signal: AbortSignal): Promise<void> {
+    const accountId = this.store.currentAccountId
+    if (!accountId || signal.aborted) return
+    const session = await this.prepareBonsaiSession(walletId, accountId, () => signal.aborted)
+    if (!session) return
+    await this.refreshCurrentBonsaiAccount(session, signal)
+  }
+
+  private async refreshCurrentBonsaiAccount(
+    { walletId, network, core, account, canApply }: BonsaiSession,
+    signal: AbortSignal
+  ) {
+    const accountId = account.id
+    const wasmId = this.getAccountMapping(walletId, accountId)?.wasmAccountId ?? core.accountId
+    if (wasmId == null || (await core.getAccountHdIndex(wasmId)) !== account.derivationIndex) return
+    const previous = this.accountDataStore.balances.get(
+      buildAccountKey(network, walletId, accountId)
+    )?.bonsaiAccount
+    if (!previous && ((await core.getBonsaiStatus()) !== 'ready' || !canApply())) return
     const history: Awaited<ReturnType<typeof core.getBonsaiAccountPage>>['receivers'] = []
     let indexedHeight = 0
     const projection = await discoverBonsaiAccount(
@@ -3154,8 +3222,7 @@ export class BackgroundZcashWalletRuntime {
     const { currentWalletId: walletId, currentAccountId: accountId, currentNetwork } = this.store
     const network = this.network
     const session = this.passwordGeneration
-    const config = getNetworkConfig(network)
-    const pool = getZcashRpcPoolKey(config)
+    const pool = getZcashRpcPoolKey(getNetworkConfig(network))
     const height = walletId ? this.getWalletScannedHeight(walletId) : 0
     const isCurrent = () => {
       const state = this.store
@@ -3178,8 +3245,6 @@ export class BackgroundZcashWalletRuntime {
         !accountId ||
         currentNetwork !== network ||
         height <= 0 ||
-        (network !== 'testnet' &&
-          !config.lightwalletdFallbackUrls.some(url => url !== config.rpcUrl)) ||
         !isCurrent()
       ) {
         throw error
@@ -3609,46 +3674,22 @@ export class BackgroundZcashWalletRuntime {
       }
 
       if (!canApplyStatus()) return
-      const { transactions: persistedTransactions, newWasmTransactionCount } =
-        await writeLocalActivity(
-          'legacy-zcash',
-          accountKey,
-          {
-            kind: 'history',
-            wasm: wasmTransactions,
-            receipts: transparentReceiveTransactions,
-            addresses: account.addresses
-          },
-          { isActive: canApplyStatus }
-        )
+      const { newWasmTransactionCount } = await writeLocalActivity(
+        'legacy-zcash',
+        accountKey,
+        {
+          kind: 'history',
+          wasm: wasmTransactions,
+          receipts: transparentReceiveTransactions,
+          addresses: account.addresses
+        },
+        { isActive: canApplyStatus }
+      )
       if (!canApplyStatus()) return
       if (!options?.localOnly) {
         if (transparentHistoryFailed) this.historyRefreshFailures.add(historyScope)
         else this.historyRefreshFailures.delete(historyScope)
       }
-      const walletCreatedTxids = new Set(
-        entries
-          .filter(entry => entry.kind === 'send' || entry.kind === 'shield')
-          .map(entry => normalizeTxHash(wasmTxidToHex(entry.txid)))
-      )
-      for (const transaction of persistedTransactions) {
-        if (
-          !transaction.id.startsWith('wasm_') &&
-          (transaction.type === 'send' ||
-            transaction.type === 'shield' ||
-            transaction.type === 'unshield' ||
-            transaction.type === 'swap' ||
-            transaction.type === 'supply')
-        ) {
-          const txHash = normalizeTxHash(transaction.txHash)
-          if (txHash) walletCreatedTxids.add(txHash)
-        }
-      }
-      void observeZcashReceipts(
-        { keyDomainId: walletId, accountId },
-        persistedTransactions,
-        walletCreatedTxids
-      ).catch(() => {})
       chrome.runtime
         .sendMessage({
           type: 'TRANSACTION_UPDATED',
@@ -5477,6 +5518,15 @@ export class BackgroundZcashWalletRuntime {
           )
           throw error
         }
+      }
+
+      if (!hasPendingJournal) {
+        try {
+          await this.initializeBonsaiAddresses(syncWalletId, syncAccountId, isCancelled)
+        } catch {
+          logger.warn('Bonsai address initialization deferred', syncWalletId)
+        }
+        if (isCancelled()) return finishAborted(canPauseBeforeScan)
       }
 
       const pendingZcashTxPre =
