@@ -1,6 +1,8 @@
 import { withTimeout } from '@/lib/async-utils'
 import { ZEC_DECIMALS, type MnemonicWordCount } from '@/config/wallet'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
+import { isSoftwareAccountIndex } from '@/core/wallet/account-index'
+import type { SoftwareAccountPathFamily } from '@/core/wallet/software-account-path'
 import type { NearMnemonicCreateRouteName } from '@/core/chains/near/mnemonic-create'
 import type { SoftwareWalletAddressPreview } from '@/background/software-wallet-provisioning'
 import { getResponseErrorMessage } from '@/lib/errors'
@@ -87,6 +89,16 @@ export type NextZcashAccountHistoryInspection = {
   readonly birthdayHeight?: number
 }
 
+export type SoftwareAccountDraft = {
+  readonly derivationIndex: number
+  readonly occupiedIndexes: readonly number[]
+}
+
+export type SoftwareAccountAddressPreview = {
+  readonly index: number
+  readonly address: string
+}
+
 function responseRecord(value: unknown): RuntimeResponse | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as RuntimeResponse)
@@ -164,6 +176,13 @@ function requireString(response: RuntimeResponse, key: string, fallback: string)
 function requireFiniteNumber(response: RuntimeResponse, key: string, fallback: string): number {
   const value = response[key]
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(fallback)
+  return value
+}
+
+function requireSelectableAccountIndex(value: unknown): number {
+  if (!isSoftwareAccountIndex(value)) {
+    throw new Error('Wallet Background returned an invalid account index')
+  }
   return value
 }
 
@@ -719,17 +738,60 @@ export const zcashWalletRuntimeClient = Object.freeze({
     void chrome.runtime.sendMessage({ type: 'BACKGROUND_SYNC' }).catch(() => {})
   },
 
-  async inspectNextAccountHistory(walletId: string): Promise<NextZcashAccountHistoryInspection> {
+  async getSoftwareAccountDraft(walletId: string): Promise<SoftwareAccountDraft> {
     const response = await expectSuccess(
-      { type: 'INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY', walletId },
+      { type: 'GET_SOFTWARE_ACCOUNT_DRAFT', walletId },
+      'Unable to prepare a new account'
+    )
+    const derivationIndex = requireSelectableAccountIndex(response.derivationIndex)
+    const occupiedIndexes = response.occupiedIndexes
+    if (
+      !Array.isArray(occupiedIndexes) ||
+      !occupiedIndexes.every(index => isSoftwareAccountIndex(index))
+    ) {
+      throw new Error('Wallet Background returned an invalid account index')
+    }
+    return { derivationIndex, occupiedIndexes }
+  },
+
+  async previewSoftwareAccountAddresses(
+    walletId: string,
+    family: SoftwareAccountPathFamily,
+    indexes: readonly number[]
+  ): Promise<readonly SoftwareAccountAddressPreview[]> {
+    const response = await expectSuccess(
+      { type: 'PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES', walletId, family, indexes },
+      'Unable to preview account addresses'
+    )
+    const addresses = response.addresses
+    if (!Array.isArray(addresses) || addresses.length !== indexes.length) {
+      throw new Error('Wallet Background returned invalid address previews')
+    }
+    return addresses.map((item, position) => {
+      const row = responseRecord(item)
+      const index = requireSelectableAccountIndex(row?.index)
+      const address = row?.address
+      if (index !== indexes[position] || typeof address !== 'string' || address.length === 0) {
+        throw new Error('Wallet Background returned invalid address previews')
+      }
+      return { index, address }
+    })
+  },
+
+  async inspectNextAccountHistory(
+    walletId: string,
+    derivationIndex?: number
+  ): Promise<NextZcashAccountHistoryInspection> {
+    const response = await expectSuccess(
+      {
+        type: 'INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY',
+        walletId,
+        ...(derivationIndex === undefined ? {} : { derivationIndex })
+      },
       'Unable to inspect Zcash account history'
     )
-    const derivationIndex = requireFiniteNumber(
-      response,
-      'derivationIndex',
-      'Wallet Background returned an invalid account index'
-    )
-    if (!Number.isSafeInteger(derivationIndex) || derivationIndex < 0) {
+    const inspectedIndex = requireSelectableAccountIndex(response.derivationIndex)
+    if (derivationIndex !== undefined && inspectedIndex !== derivationIndex) {
       throw new Error('Wallet Background returned an invalid account index')
     }
     if (response.status !== 'used' && response.status !== 'unknown') {
@@ -745,7 +807,7 @@ export const zcashWalletRuntimeClient = Object.freeze({
       throw new Error('Wallet Background returned an invalid birthday height')
     }
     return {
-      derivationIndex,
+      derivationIndex: inspectedIndex,
       status: response.status,
       ...(birthdayHeight === undefined ? {} : { birthdayHeight })
     }

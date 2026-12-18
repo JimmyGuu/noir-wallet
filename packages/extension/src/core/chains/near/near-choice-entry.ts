@@ -1,3 +1,4 @@
+import { normalizeAccountName } from '@/core/wallet/account-name'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import {
   accountNetworkFamiliesIncludingNear,
@@ -32,6 +33,7 @@ export interface NearAddAccountEntry {
   readonly derivationIndex: number
   readonly birthdayHeight?: number
   readonly createdAccountId?: string
+  readonly accountName?: string
 }
 
 export type NearAccountChoiceSelection = 'implicit' | 'named' | 'bound-implicit' | 'create-named'
@@ -59,6 +61,7 @@ export interface NearAccountChoiceEffects {
     readonly walletId: string
     readonly derivationIndex: number
     readonly birthdayHeight?: number
+    readonly accountName?: string
   }): Promise<{ readonly accountId: string; readonly derivationIndex: number }>
   rememberCreatedAccount(entry: NearAddAccountEntry): Promise<void>
   saveNearIdentity(input: {
@@ -141,7 +144,14 @@ export function parseNearAddAccountChoice(value: unknown): NearAddAccountEntry |
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   const keys = Object.keys(record)
-  const allowed = ['kind', 'walletId', 'derivationIndex', 'birthdayHeight', 'createdAccountId']
+  const allowed = [
+    'kind',
+    'walletId',
+    'derivationIndex',
+    'birthdayHeight',
+    'createdAccountId',
+    'accountName'
+  ]
   if (
     keys.length < 3 ||
     keys.length > allowed.length ||
@@ -154,10 +164,18 @@ export function parseNearAddAccountChoice(value: unknown): NearAddAccountEntry |
   }
   if (record.kind !== 'add-account' || !isScopeId(record.walletId)) return null
   if (!isDerivationIndex(record.derivationIndex)) return null
-  const entry: NearAddAccountEntry = {
+  let entry: NearAddAccountEntry = {
     kind: 'add-account',
     walletId: record.walletId,
     derivationIndex: record.derivationIndex
+  }
+  if (keys.includes('accountName')) {
+    if (typeof record.accountName !== 'string') return null
+    try {
+      entry = { ...entry, accountName: normalizeAccountName(record.accountName) }
+    } catch {
+      return null
+    }
   }
   if (Object.prototype.hasOwnProperty.call(record, 'birthdayHeight')) {
     if (!isBirthdayHeight(record.birthdayHeight)) return null
@@ -379,7 +397,8 @@ export async function executeNearAccountChoiceCommit(
       derivationIndex: input.plan.accountIndex,
       ...(input.entry.birthdayHeight === undefined
         ? {}
-        : { birthdayHeight: input.entry.birthdayHeight })
+        : { birthdayHeight: input.entry.birthdayHeight }),
+      ...(input.entry.accountName === undefined ? {} : { accountName: input.entry.accountName })
     })
     if (created.derivationIndex !== input.plan.accountIndex) return { status: 'unavailable' }
     accountId = created.accountId

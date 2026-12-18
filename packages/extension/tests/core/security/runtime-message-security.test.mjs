@@ -1334,6 +1334,69 @@ test.describe('Runtime message security', () => {
     ).toThrow(/schema/i)
     expect(
       parseTrustedExtensionRuntimeMessage({
+        type: 'ADD_ACCOUNT',
+        walletId: 'wallet-1',
+        expectedDerivationIndex: 2147483646
+      })
+    ).toMatchObject({ expectedDerivationIndex: 2147483646 })
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({
+        type: 'ADD_ACCOUNT',
+        walletId: 'wallet-1',
+        expectedDerivationIndex: 2147483647
+      })
+    ).toThrow(/schema/i)
+    expect(
+      parseTrustedExtensionRuntimeMessage({
+        type: 'INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY',
+        walletId: 'wallet-1',
+        derivationIndex: 2147483646
+      })
+    ).toMatchObject({ derivationIndex: 2147483646 })
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({
+        type: 'INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY',
+        walletId: 'wallet-1',
+        derivationIndex: 2147483647
+      })
+    ).toThrow(/schema/i)
+    expect(
+      parseTrustedExtensionRuntimeMessage({
+        type: 'GET_SOFTWARE_ACCOUNT_DRAFT',
+        walletId: 'wallet-1'
+      })
+    ).toMatchObject({ type: 'GET_SOFTWARE_ACCOUNT_DRAFT', walletId: 'wallet-1' })
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({ type: 'GET_SOFTWARE_ACCOUNT_DRAFT' })
+    ).toThrow(/schema/i)
+    expect(
+      parseTrustedExtensionRuntimeMessage({
+        type: 'PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES',
+        walletId: 'wallet-1',
+        family: 'zcash',
+        indexes: [0, 1, 2, 3, 4]
+      })
+    ).toMatchObject({ family: 'zcash', indexes: [0, 1, 2, 3, 4] })
+    for (const indexes of [[], [0, 1, 2, 3, 4, 5], [2147483647], [-1], [1.5]]) {
+      expect(() =>
+        parseTrustedExtensionRuntimeMessage({
+          type: 'PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES',
+          walletId: 'wallet-1',
+          family: 'evm',
+          indexes
+        })
+      ).toThrow(/schema/i)
+    }
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({
+        type: 'PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES',
+        walletId: 'wallet-1',
+        family: 'tron',
+        indexes: [0]
+      })
+    ).toThrow(/schema/i)
+    expect(
+      parseTrustedExtensionRuntimeMessage({
         type: 'SWITCH_ACCOUNT',
         walletId: 'wallet-1',
         accountId: 'account-2'

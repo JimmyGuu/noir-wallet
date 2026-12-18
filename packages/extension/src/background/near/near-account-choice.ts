@@ -33,6 +33,7 @@ export interface NearAccountChoiceRuntime {
     readonly walletId: string
     readonly derivationIndex: number
     readonly birthdayHeight?: number
+    readonly accountName?: string
   }): Promise<{ readonly accountId: string; readonly derivationIndex: number }>
   writeChainAccount(input: {
     readonly walletId: string

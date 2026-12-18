@@ -53,6 +53,12 @@ import {
   isRuntimeNetworkInitialized
 } from '@/lib/runtime-network'
 import { inspectZcashTransparentAccountHistory } from '@/core/wallet/zcash-account-history'
+import { softwareAccountPreviewIndexes } from '@/core/wallet/account-index'
+import { isSoftwareAccountPathFamily } from '@/core/wallet/software-account-path'
+import {
+  previewSoftwareAccountFamilyAddresses,
+  releasedSoftwareAccountFamilies
+} from './software-account-address-preview'
 import { prepareTransparentSpend } from '@/core/wallet/transparent-spend-preflight'
 import { closeAllPopupWindows } from './window-manager'
 import {
@@ -4026,7 +4032,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     void handleNearAccountChoiceMessage(message, {
       readWordCount: readUnlockedMnemonicWordCount,
       createAccount: async input => {
-        const created = await handleAddWalletAccount(input.walletId, undefined, {
+        const created = await handleAddWalletAccount(input.walletId, input.accountName, {
           expectedDerivationIndex: input.derivationIndex,
           ...(input.birthdayHeight === undefined ? {} : { birthdayHeight: input.birthdayHeight })
         })
@@ -6355,11 +6361,33 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   }
 
   if (message.type === 'INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY') {
-    handleInspectNextZcashAccountHistory(message.walletId)
+    handleInspectNextZcashAccountHistory(message.walletId, message.derivationIndex)
       .then(result => sendResponse({ success: true, ...result }))
       .catch(error =>
         sendResponse({
           error: error instanceof Error ? error.message : 'Unable to inspect Zcash account history'
+        })
+      )
+    return true
+  }
+
+  if (message.type === 'GET_SOFTWARE_ACCOUNT_DRAFT') {
+    handleGetSoftwareAccountDraft(message.walletId)
+      .then(result => sendResponse({ success: true, ...result }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Unable to prepare a new account'
+        })
+      )
+    return true
+  }
+
+  if (message.type === 'PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES') {
+    handlePreviewSoftwareAccountAddresses(message.walletId, message.family, message.indexes)
+      .then(addresses => sendResponse({ success: true, addresses }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Unable to preview account addresses'
         })
       )
     return true
@@ -8086,31 +8114,72 @@ async function ensureZcashAccountProvisioningSession(): Promise<void> {
   }
 }
 
-async function prepareNextZcashSoftwareAccount(walletId: string): Promise<{
-  derivationIndex: number
-  transparentAddress: string
-}> {
+async function withSoftwareAccountInspection<T>(
+  walletId: string,
+  operation: () => Promise<T>
+): Promise<T> {
   syncScheduler.pauseForTx()
   try {
     const idle = await syncScheduler.quiesceWalletForMutation(walletId)
     if (!idle) {
       throw new Error('Wallet sync did not stop before account inspection')
     }
-
     await ensureZcashAccountProvisioningSession()
-
-    return backgroundZcashWalletRuntime.previewNextSoftwareAccount(walletId)
+    return await operation()
   } finally {
     syncScheduler.resumeAfterTx()
   }
 }
 
-async function handleInspectNextZcashAccountHistory(walletId: string): Promise<{
+async function prepareNextZcashSoftwareAccount(
+  walletId: string,
+  derivationIndex?: number
+): Promise<{
+  derivationIndex: number
+  transparentAddress: string
+}> {
+  return withSoftwareAccountInspection(walletId, () =>
+    derivationIndex === undefined
+      ? backgroundZcashWalletRuntime.previewNextSoftwareAccount(walletId)
+      : backgroundZcashWalletRuntime.previewSoftwareAccountAtIndex(walletId, derivationIndex)
+  )
+}
+
+async function handleGetSoftwareAccountDraft(walletId: string): Promise<{
+  derivationIndex: number
+  occupiedIndexes: readonly number[]
+}> {
+  return withSoftwareAccountInspection(walletId, () =>
+    backgroundZcashWalletRuntime.readSoftwareAccountDraft(walletId)
+  )
+}
+
+async function handlePreviewSoftwareAccountAddresses(
+  walletId: string,
+  family: unknown,
+  indexes: unknown
+): Promise<readonly { readonly index: number; readonly address: string }[]> {
+  if (!isSoftwareAccountPathFamily(family) || !releasedSoftwareAccountFamilies().has(family)) {
+    throw new Error('Selected network is unavailable')
+  }
+  if (!Array.isArray(indexes)) throw new Error('Invalid Zcash account derivation index')
+  const requested = softwareAccountPreviewIndexes(indexes)
+  return withSoftwareAccountInspection(walletId, () =>
+    family === 'zcash'
+      ? backgroundZcashWalletRuntime.previewZcashUnifiedAddresses(walletId, requested)
+      : previewSoftwareAccountFamilyAddresses({ walletId, family, indexes: requested })
+  )
+}
+
+async function handleInspectNextZcashAccountHistory(
+  walletId: string,
+  derivationIndex?: number
+): Promise<{
   derivationIndex: number
   status: 'used' | 'unknown'
   birthdayHeight?: number
 }> {
-  const preview = await prepareNextZcashSoftwareAccount(walletId)
+  const preview = await prepareNextZcashSoftwareAccount(walletId, derivationIndex)
   const inspection = await inspectZcashTransparentAccountHistory({
     nodeRpcUrl: getNetworkConfig(DEFAULT_NETWORK).nodeRpcUrl,
     transparentAddress: preview.transparentAddress,

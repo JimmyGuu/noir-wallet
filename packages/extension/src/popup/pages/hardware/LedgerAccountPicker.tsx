@@ -1,9 +1,11 @@
 import { InlineError } from '@/popup/components/common/InlineError'
-import { useEffect, useState } from 'react'
-import { Icon } from '@iconify/react'
 import { ChainIcon } from '../../components/common/ChainIcon'
-import { Button } from '../../components/ui/button'
-import { Input } from '../../components/ui/input'
+import { DerivationAddressRow } from '../../components/derivation/DerivationAddressRow'
+import { DerivationIndexPager } from '../../components/derivation/DerivationIndexPager'
+import {
+  DerivationPathEditor,
+  type DerivationEditResult
+} from '../../components/derivation/DerivationPathEditor'
 import { Skeleton } from '../../components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import type { Network } from '@/types'
@@ -22,7 +24,6 @@ import {
 import type { LedgerPickerConstraint } from '@/core/wallet/ledger-aligned-account'
 import {
   isLedgerDerivationIndex,
-  isLedgerPageNumber,
   LEDGER_PAGE_COUNT,
   LEDGER_PAGED_INDEX_LIMIT,
   parseLedgerDerivationIndex,
@@ -163,14 +164,6 @@ export function LedgerAccountPicker(props: {
   readonly onToggleNearAccount: (accountId: string) => void
   readonly onRetryNearBound: () => void
 }) {
-  const [pageText, setPageText] = useState(String(props.page))
-  const [indexText, setIndexText] = useState(String(props.pagedIndex))
-  const [indexError, setIndexError] = useState('')
-  const [editingPath, setEditingPath] = useState(false)
-  const [pathText, setPathText] = useState('')
-  const [pathError, setPathError] = useState('')
-  const parsedPage = parseLedgerPageNumber(pageText)
-  const parsedIndex = parseLedgerDerivationIndex(indexText)
   const modes = LEDGER_PATH_MODES[props.family]
   const indexLocked = props.constraint.kind === 'index-locked'
   const showMode =
@@ -196,25 +189,10 @@ export function LedgerAccountPicker(props: {
   const pathSuffix = evmEditor ? '' : (editor?.suffix ?? '')
   // The stepper is always the address index. Ledger Live pages the account in the text.
   const stepperIndex = evmEditor ? evmEditor.addressIndex : props.pagedIndex
-  const previousPage = props.page - 1
-  const nextPage = props.page + 1
   const rows = boundRows(props.nearBound)
   const showBound = props.family === 'near' && props.selectedPath !== undefined
-
-  useEffect(() => {
-    setPageText(String(props.page))
-  }, [props.page])
-
-  useEffect(() => {
-    setIndexText(String(stepperIndex))
-    setIndexError('')
-  }, [stepperIndex, props.family, props.mode])
-
-  useEffect(() => {
-    setEditingPath(false)
-    setPathError('')
-    setPathText(pathEditorText)
-  }, [pathEditorText])
+  const accepted = (): DerivationEditResult => ({ ok: true })
+  const rejected = (message: string): DerivationEditResult => ({ ok: false, message })
 
   const commit = (result: {
     readonly ok: true
@@ -245,104 +223,74 @@ export function LedgerAccountPicker(props: {
     })
   }
 
-  const accountText = () => (editingPath ? pathText : pathEditorText)
-
-  const confirmPath = () => {
-    if (lockedField === 'account') return
+  const confirmPrefix = (prefixDraft: string, indexDraft: string): DerivationEditResult => {
+    if (lockedField === 'account') return rejected('Only the index can be changed.')
     if (evmSelection) {
       const result = evmConfirmControl({
         selection: evmSelection,
         paging: props.evmPaging,
         confirmed: 'account',
-        accountText: pathText,
-        indexText
+        accountText: prefixDraft,
+        indexText: indexDraft
       })
-      if (!result.ok) {
-        setPathError(result.message)
-        return
-      }
-      setPathError('')
-      setEditingPath(false)
+      if (!result.ok) return rejected(result.message)
       commitEvm(result)
-      return
+      return accepted()
     }
-    if (!draft) return
-    const result = confirmLedgerPathText(draft, props.page, pathText)
-    if (!result.ok) {
-      setPathError(result.message)
-      return
-    }
-    setPathError('')
-    setEditingPath(false)
+    if (!draft) return accepted()
+    const result = confirmLedgerPathText(draft, props.page, prefixDraft)
+    if (!result.ok) return rejected(result.message)
     commit(result)
+    return accepted()
   }
 
-  const stepIndex = (direction: -1 | 1) => {
-    if (lockedField === 'address-index') return
+  const stepIndex = (
+    direction: -1 | 1,
+    indexText: string,
+    prefixDraft: string
+  ): DerivationEditResult => {
+    if (lockedField === 'address-index') return accepted()
+    const current = Number(indexText)
+    const next = current + direction
+    if (!isLedgerDerivationIndex(current) || !isLedgerDerivationIndex(next)) return accepted()
     if (evmSelection) {
-      const next = evmSelection.addressIndex + direction
-      if (!isLedgerDerivationIndex(next)) return
       const result = evmConfirmControl({
         selection: evmSelection,
         paging: props.evmPaging,
         confirmed: 'address-index',
-        accountText: accountText(),
+        accountText: prefixDraft,
         indexText: String(next)
       })
-      if (!result.ok) {
-        setPathError(result.message)
-        return
-      }
-      setPathError('')
+      if (!result.ok) return rejected(result.message)
       commitEvm(result)
-      return
+      return accepted()
     }
-    if (!draft) return
-    const next = props.pagedIndex + direction
-    if (!isLedgerDerivationIndex(next)) return
+    if (!draft) return accepted()
     const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(String(next)))
-    if (!result.ok) {
-      setPathError(result.message)
-      return
-    }
-    setPathError('')
+    if (!result.ok) return rejected(result.message)
     commit(result)
+    return accepted()
   }
 
-  const commitIndex = () => {
-    if (props.busy || lockedField === 'address-index') return
+  const commitIndex = (indexDraft: string, prefixDraft: string): DerivationEditResult => {
+    if (props.busy || lockedField === 'address-index') return accepted()
     if (evmSelection) {
       const result = evmConfirmControl({
         selection: evmSelection,
         paging: props.evmPaging,
         confirmed: 'address-index',
-        accountText: accountText(),
-        indexText
+        accountText: prefixDraft,
+        indexText: indexDraft
       })
-      if (!result.ok) {
-        setIndexError(result.message)
-        return
-      }
-      if (!result.reread) {
-        setIndexError('')
-        return
-      }
-      setIndexError('')
-      commitEvm(result)
-      return
+      if (!result.ok) return rejected(result.message)
+      if (result.reread) commitEvm(result)
+      return accepted()
     }
-    if (!draft) return
-    const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(indexText))
-    if (!result.ok) {
-      setIndexError(result.message)
-      return
-    }
-    if (result.draft.paged === props.pagedIndex && result.page === props.page) {
-      setIndexError('')
-      return
-    }
-    setIndexError('')
-    commit(result)
+    if (!draft) return accepted()
+    const result = stepLedgerPagedIndex(draft, props.page, parseLedgerDerivationIndex(indexDraft))
+    if (!result.ok) return rejected(result.message)
+    if (result.draft.paged !== props.pagedIndex || result.page !== props.page) commit(result)
+    return accepted()
   }
 
   return (
@@ -411,34 +359,21 @@ export function LedgerAccountPicker(props: {
               const selected = props.selectedPath === path
               const lockedOut = indexLocked && !selected
               return (
-                <button
+                <DerivationAddressRow
                   key={path}
-                  type="button"
+                  pathText={pathLabel(path)}
+                  address={address}
+                  trailingText={
+                    candidate.kind === 'public'
+                      ? added
+                        ? 'Added'
+                        : ledgerAccountPreviewLabel(props.previews[path])
+                      : undefined
+                  }
+                  selected={selected}
                   disabled={props.busy || added || lockedOut}
-                  aria-pressed={selected}
-                  className={cn(
-                    'w-full rounded-xl border px-3 py-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-50',
-                    selected && indexLocked && 'disabled:opacity-100',
-                    selected
-                      ? 'border-primary bg-primary/5'
-                      : cn('border-border bg-card', !lockedOut && 'hover:border-muted')
-                  )}
-                  onClick={() => props.onSelect(candidate)}
-                >
-                  <span className="flex items-center justify-between gap-2 text-xs">
-                    <span className="min-w-0 truncate font-mono" title={path}>
-                      {pathLabel(path)}
-                    </span>
-                    {candidate.kind === 'public' && (
-                      <span className="shrink-0 text-muted">
-                        {added ? 'Added' : ledgerAccountPreviewLabel(props.previews[path])}
-                      </span>
-                    )}
-                  </span>
-                  <span className="mt-0.5 block font-mono text-xs text-muted" title={address}>
-                    {shortenAddress(address)}
-                  </span>
-                </button>
+                  onSelect={() => props.onSelect(candidate)}
+                />
               )
             })}
       </div>
@@ -450,157 +385,32 @@ export function LedgerAccountPicker(props: {
         <p className="text-xs text-danger">{props.duplicateMessage}</p>
       )}
       {props.mode !== 'root' && !indexLocked && (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1 justify-between">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-2 text-xs"
-              disabled={props.busy || !isLedgerPageNumber(previousPage)}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                if (isLedgerPageNumber(previousPage)) props.onPage(previousPage)
-              }}
-            >
-              Previous
-            </Button>
-            <div className="flex items-center gap-1 justify-center">
-              <Input
-                aria-label="Page"
-                inputMode="numeric"
-                autoComplete="off"
-                className="h-8 w-20 px-2 text-xs"
-                value={pageText}
-                disabled={props.busy}
-                aria-invalid={!parsedPage.ok}
-                onChange={event => setPageText(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && parsedPage.ok) props.onPage(parsedPage.page)
-                }}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 px-2 text-xs"
-                disabled={props.busy || !parsedPage.ok}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => {
-                  if (parsedPage.ok) props.onPage(parsedPage.page)
-                }}
-              >
-                Go
-              </Button>
-              <span className="shrink-0 text-xs text-muted">/ {LEDGER_PAGE_COUNT}</span>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-2 text-xs"
-              disabled={props.busy || !isLedgerPageNumber(nextPage)}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                if (isLedgerPageNumber(nextPage)) props.onPage(nextPage)
-              }}
-            >
-              Next
-            </Button>
-          </div>
-          {!parsedPage.ok && <p className="text-xs text-danger">{parsedPage.message}</p>}
-        </div>
+        <DerivationIndexPager
+          page={props.page}
+          pageCount={LEDGER_PAGE_COUNT}
+          disabled={props.busy}
+          parsePage={parseLedgerPageNumber}
+          onPage={page => {
+            const parsed = parseLedgerPageNumber(String(page))
+            if (parsed.ok) props.onPage(parsed.page)
+          }}
+        />
       )}
       {(evmEditor || (editor && draft)) && !indexLocked && (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1">
-            <Input
-              aria-label="Derivation path"
-              autoComplete="off"
-              className="h-8 min-w-0 flex-1 px-2 font-mono text-xs"
-              value={editingPath ? pathText : pathEditorText}
-              readOnly={lockedField === 'account' || !editingPath}
-              disabled={props.busy}
-              aria-invalid={pathError !== ''}
-              onChange={event => setPathText(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && editingPath) confirmPath()
-              }}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 w-8 shrink-0 px-0"
-              disabled={props.busy || lockedField === 'account'}
-              aria-label={editingPath ? 'Confirm derivation path' : 'Edit derivation path'}
-              onClick={() => {
-                if (lockedField === 'account') return
-                if (!editingPath) {
-                  setPathText(pathEditorText)
-                  setPathError('')
-                  setEditingPath(true)
-                  return
-                }
-                confirmPath()
-              }}
-            >
-              <Icon icon={editingPath ? 'lucide:check' : 'lucide:pencil'} width={16} />
-            </Button>
-            <span className="shrink-0 text-xs text-muted">/</span>
-            <div
-              className={cn(
-                'flex h-8 shrink-0 items-stretch overflow-hidden rounded-md border bg-card',
-                parsedIndex.ok ? 'border-input focus-within:border-ring' : 'border-destructive'
-              )}
-            >
-              <Input
-                aria-label="Index"
-                inputMode="numeric"
-                autoComplete="off"
-                className="h-8 w-28 shrink-0 border-0 bg-transparent px-2 font-mono text-xs shadow-none focus-visible:ring-0 md:text-xs"
-                value={indexText}
-                disabled={props.busy || lockedField === 'address-index'}
-                aria-invalid={!parsedIndex.ok}
-                onChange={event => setIndexText(event.target.value)}
-                onBlur={event => {
-                  if (event.relatedTarget instanceof HTMLSelectElement) return
-                  commitIndex()
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') commitIndex()
-                }}
-              />
-              <span className="flex w-6 flex-col border-l border-input">
-                <button
-                  type="button"
-                  className="flex min-h-0 flex-1 items-center justify-center text-muted hover:text-foreground disabled:opacity-40"
-                  aria-label="Increase index"
-                  disabled={
-                    props.busy ||
-                    lockedField === 'address-index' ||
-                    stepperIndex === LEDGER_PAGED_INDEX_LIMIT
-                  }
-                  onMouseDown={event => event.preventDefault()}
-                  onClick={() => stepIndex(1)}
-                >
-                  <Icon icon="lucide:chevron-up" width={12} />
-                </button>
-                <button
-                  type="button"
-                  className="flex min-h-0 flex-1 items-center justify-center border-t border-input text-muted hover:text-foreground disabled:opacity-40"
-                  aria-label="Decrease index"
-                  disabled={props.busy || lockedField === 'address-index' || stepperIndex === 0}
-                  onMouseDown={event => event.preventDefault()}
-                  onClick={() => stepIndex(-1)}
-                >
-                  <Icon icon="lucide:chevron-down" width={12} />
-                </button>
-              </span>
-            </div>
-            {pathSuffix !== '' && (
-              <span className="shrink-0 font-mono text-xs text-muted">{pathSuffix}</span>
-            )}
-          </div>
-          {pathError !== '' && <p className="text-xs text-danger">{pathError}</p>}
-          {indexError !== '' && <p className="text-xs text-danger">{indexError}</p>}
-        </div>
+        <DerivationPathEditor
+          key={`${props.family}-${props.mode}`}
+          prefix={pathEditorText}
+          suffix={pathSuffix}
+          indexText={String(stepperIndex)}
+          prefixLocked={lockedField === 'account'}
+          indexLocked={lockedField === 'address-index'}
+          stepMin={0}
+          stepMax={LEDGER_PAGED_INDEX_LIMIT}
+          disabled={props.busy}
+          confirmPrefix={confirmPrefix}
+          commitIndex={commitIndex}
+          stepIndex={stepIndex}
+        />
       )}
       {showBound && props.nearBound.status === 'open' && (
         <div className="space-y-1.5">

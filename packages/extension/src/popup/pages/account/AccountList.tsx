@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button'
 import { InlineError } from '../../components/common/InlineError'
 import { InlineEditableName } from '../../components/account/InlineEditableName'
 import { AddWalletContent, type AddWalletAction } from '../../components/account/AddWalletContent'
+import { openSoftwareAccountForm } from '../../components/account/AddSoftwareAccountForm'
 import { openModal } from '../../provider/ModalManager'
 import { nearAddedAccountPath } from '@/core/chains/near/mnemonic-create'
 import {
@@ -262,11 +263,34 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
     let accountCreated = false
     try {
       setAddingWalletId(walletId)
-      const inspection = await zcashWalletRuntimeClient.inspectNextAccountHistory(walletId)
+      const draft = await zcashWalletRuntimeClient.getSoftwareAccountDraft(walletId)
+      const wallet = wallets.find(item => item.id === walletId)
+      const nearFlow =
+        decideSoftwareAddAccount(
+          softwareMnemonicNearIsOn({
+            nearChainEnabled: availableSoftwareAccountFamilies().includes('near'),
+            keySource: wallet?.keySource,
+            accounts: wallet?.accounts ?? [],
+            network: currentNetwork === 'testnet' ? 'testnet' : 'mainnet'
+          })
+        ) === 'choose-near-account'
+      const selection = await openSoftwareAccountForm({
+        walletId,
+        network: currentNetwork === 'testnet' ? 'testnet' : 'mainnet',
+        nearFlow,
+        derivationIndex: draft.derivationIndex,
+        occupiedIndexes: draft.occupiedIndexes
+      })
+      if (!selection) return
+
+      const inspection = await zcashWalletRuntimeClient.inspectNextAccountHistory(
+        walletId,
+        selection.derivationIndex
+      )
       let birthdayHeight = inspection.birthdayHeight
 
       if (inspection.status === 'unknown' || birthdayHeight === undefined) {
-        const selection = await openModal<AddAccountZcashHistorySelection | undefined>({
+        const history = await openModal<AddAccountZcashHistorySelection | undefined>({
           className: 'max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0',
           body: resolve => (
             <AddAccountZcashHistoryContent
@@ -275,36 +299,31 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
             />
           )
         })
-        if (!selection) return
-        birthdayHeight = selection.mode === 'restore' ? selection.birthdayHeight : undefined
+        if (!history) return
+        birthdayHeight = history.mode === 'restore' ? history.birthdayHeight : undefined
       }
 
-      const wallet = wallets.find(item => item.id === walletId)
-      const nearOn = softwareMnemonicNearIsOn({
-        nearChainEnabled: availableSoftwareAccountFamilies().includes('near'),
-        keySource: wallet?.keySource,
-        accounts: wallet?.accounts ?? [],
-        network: currentNetwork === 'testnet' ? 'testnet' : 'mainnet'
-      })
-      if (decideSoftwareAddAccount(nearOn) === 'choose-near-account') {
+      if (nearFlow) {
         await stageNearAddAccountChoice({
           kind: 'add-account',
           walletId,
-          derivationIndex: inspection.derivationIndex,
+          derivationIndex: selection.derivationIndex,
+          accountName: selection.accountName,
           ...(birthdayHeight === undefined ? {} : { birthdayHeight })
         })
         navigate(
           nearAccountChoicePath({
             kind: 'add-account',
             walletId,
-            derivationIndex: inspection.derivationIndex
+            derivationIndex: selection.derivationIndex
           })
         )
         return
       }
 
       const added = await zcashWalletRuntimeClient.addAccount(walletId, {
-        expectedDerivationIndex: inspection.derivationIndex,
+        accountName: selection.accountName,
+        expectedDerivationIndex: selection.derivationIndex,
         ...(birthdayHeight === undefined ? {} : { birthdayHeight })
       })
       accountCreated = true

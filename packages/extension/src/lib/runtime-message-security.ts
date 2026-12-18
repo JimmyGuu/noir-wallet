@@ -31,6 +31,8 @@ import { isDiagnosticContextId } from './logger'
 import type { ZcashTransactionContext } from '@/core/worker/types'
 import { isBonsaiNativeZecIntentsSwap } from '@/core/services/native-zec-intents-swap'
 import { parseSelectedNetworkFamilies } from '@/core/wallet/account-network-selection'
+import { isSoftwareAccountIndex, SOFTWARE_ACCOUNT_PREVIEW_LIMIT } from '@/core/wallet/account-index'
+import { isSoftwareAccountPathFamily } from '@/core/wallet/software-account-path'
 import { parseEvmFeeSelection } from '@/infrastructure/chains/evm/evm-fee-tier'
 import { isBalanceChannel } from '@/store/balance/updates'
 import {
@@ -416,6 +418,13 @@ const isNearChoiceSelection: RuntimeFieldValidator = value =>
   value === 'create-named'
 const isDerivationIndex: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < 2 ** 31
+const isSelectableAccountIndex: RuntimeFieldValidator = value => isSoftwareAccountIndex(value)
+const isSoftwareAccountIndexList: RuntimeFieldValidator = value =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.length <= SOFTWARE_ACCOUNT_PREVIEW_LIMIT &&
+  value.every(isSoftwareAccountIndex)
+const isSoftwareAccountFamily: RuntimeFieldValidator = value => isSoftwareAccountPathFamily(value)
 const isSoftwareWalletProvisioningMode: RuntimeFieldValidator = value =>
   value === 'create' || value === 'import'
 const isMnemonicPhrase: RuntimeFieldValidator = value =>
@@ -1309,14 +1318,25 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
   REJECT_BITCOIN_TRANSFER: { required: { transactionId: isShortString } },
   RESUME_BITCOIN_TRANSFER: { required: { transactionId: isShortString } },
   INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY: {
+    required: { walletId: isShortString },
+    optional: { derivationIndex: isSelectableAccountIndex }
+  },
+  GET_SOFTWARE_ACCOUNT_DRAFT: {
     required: { walletId: isShortString }
+  },
+  PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES: {
+    required: {
+      walletId: isShortString,
+      family: isSoftwareAccountFamily,
+      indexes: isSoftwareAccountIndexList
+    }
   },
   ADD_ACCOUNT: {
     required: { walletId: isShortString },
     optional: {
       accountName: isShortString,
       birthdayHeight: isPositiveBirthdayHeight,
-      expectedDerivationIndex: isBirthdayHeight
+      expectedDerivationIndex: isSelectableAccountIndex
     }
   },
   SET_ACCOUNT_NETWORK_SELECTION: {
@@ -1681,6 +1701,8 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     REJECT_BITCOIN_TRANSFER: ['extension-page'],
     RESUME_BITCOIN_TRANSFER: ['extension-page'],
     INSPECT_NEXT_ZCASH_ACCOUNT_HISTORY: ['extension-page'],
+    GET_SOFTWARE_ACCOUNT_DRAFT: ['extension-page'],
+    PREVIEW_SOFTWARE_ACCOUNT_ADDRESSES: ['extension-page'],
     ADD_ACCOUNT: ['extension-page'],
     SET_ACCOUNT_NETWORK_SELECTION: ['extension-page'],
     SWITCH_ACCOUNT: ['extension-page'],
