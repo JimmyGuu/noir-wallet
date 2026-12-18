@@ -318,7 +318,6 @@ function rpc(state) {
       state.calls.push(`registered:${contractId}:${accountId}`)
       return state.registered.get(accountId) === true
     },
-    // The deposit address is asked about only in the way the Nym policy routes.
     isTransferRecipientRegistered: async (contractId, accountId) => {
       state.calls.push(`recipient-registered:${contractId}:${accountId}`)
       return state.registered.get(accountId) === true

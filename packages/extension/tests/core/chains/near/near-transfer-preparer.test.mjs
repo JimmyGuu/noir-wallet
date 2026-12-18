@@ -160,7 +160,6 @@ test.describe('NEAR native transfer preparation', () => {
     })
     expect(state.calls[0]).toBe('attest')
     expect(state.calls).toContain(`key:${signerId}:${publicKey}`)
-    // The recipient is asked about only in the way the Nym policy routes.
     expect(state.calls).toContain(`recipient:${receiverId}`)
     expect(state.calls).not.toContain(`account:${receiverId}`)
     expect(state.calls).not.toContain(`recipient:${signerId}`)
