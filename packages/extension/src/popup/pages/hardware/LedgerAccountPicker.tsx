@@ -29,7 +29,10 @@ import {
   evmSelectionFromPager,
   type EvmLedgerPaging
 } from '@/core/wallet/evm-ledger-selection'
-import type { LedgerPickerConstraint } from '@/core/wallet/ledger-aligned-account'
+import {
+  ledgerFollowerNotice,
+  type LedgerPickerConstraint
+} from '@/core/wallet/ledger-aligned-account'
 import {
   isLedgerDerivationIndex,
   LEDGER_PAGE_COUNT,
@@ -123,6 +126,24 @@ function nearBoundBalance(balanceYocto: string): string {
   return `${formatDecimalAmount(exact, { maximumFractionDigits: 6 })} NEAR`
 }
 
+function pickerNotice(
+  constraint: LedgerPickerConstraint,
+  family: LedgerSelectableFamily,
+  evmPath: string | undefined
+): string | null {
+  if (constraint.kind !== 'index-locked' && constraint.kind !== 'evm-field-locked') return null
+  const derivationPath = constraint.kind === 'index-locked' ? constraint.derivationPath : evmPath
+  if (!derivationPath) return null
+  return ledgerFollowerNotice({
+    sourceOrigin: constraint.sourceOrigin,
+    sourceFamily: constraint.sourceFamily,
+    sourcePath: constraint.sourcePath,
+    followerFamily: family,
+    derivationPath,
+    otherPaths: constraint.otherPaths
+  })
+}
+
 function LedgerConstraintNotice(props: { readonly notice: string }) {
   const parts = props.notice.split(/(m\/[0-9']+(?:\/[0-9']+)*)/g)
   return (
@@ -190,6 +211,7 @@ export function LedgerAccountPicker(props: {
       })
     : null
   const evmEditor = evmSelection ? evmLedgerEditor(evmSelection) : null
+  const notice = pickerNotice(props.constraint, props.family, evmEditor?.fullPath)
   const lockedField =
     props.constraint.kind === 'evm-field-locked' && evmMode ? evmFollowerLockedField(evmMode) : null
   const draft = evmSelection
@@ -430,10 +452,7 @@ export function LedgerAccountPicker(props: {
               )
             })}
       </div>
-      {(props.constraint.kind === 'index-locked' ||
-        props.constraint.kind === 'evm-field-locked') && (
-        <LedgerConstraintNotice notice={props.constraint.notice} />
-      )}
+      {notice && <LedgerConstraintNotice notice={notice} />}
       {props.duplicateMessage !== '' && (
         <p className="text-xs text-danger">{props.duplicateMessage}</p>
       )}

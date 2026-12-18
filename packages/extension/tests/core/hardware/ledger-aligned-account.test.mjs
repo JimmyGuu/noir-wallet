@@ -15,6 +15,7 @@ import {
 import {
   ledgerChooserConstraint,
   ledgerFollowerConstraint,
+  ledgerFollowerNotice,
   readSharedLedgerIndex
 } from '../../../src/core/wallet/ledger-aligned-account.ts'
 import {
@@ -169,37 +170,43 @@ it('reads an EVM legacy account index', () => {
   assert.equal(follow(result, 'zcash').derivationPath, "m/32'/133'/4'")
 })
 
-it('opens an EVM follower on the shared account and address index 0', () => {
-  const result = aligned(read([zcash("m/32'/133'/7'", 7)]))
-  assert.equal(result.sharedIndex, 7)
+it('opens an EVM follower on the shared field and leaves the other field at 0', () => {
+  const result = aligned(read([zcash("m/32'/133'/10'", 10)]))
+  assert.equal(result.sharedIndex, 10)
   const follower = follow(result, 'evm')
   assert.equal(follower.kind, 'evm-field-locked')
   if (follower.kind !== 'evm-field-locked') return
-  assert.equal(follower.sharedIndex, 7)
-  assert.equal(evmFollowerLockedField('ledger-live'), 'account')
+  assert.equal(follower.sharedIndex, 10)
+  assert.equal(evmFollowerLockedField('ledger-live'), 'address-index')
   const opened = evmFollowerSelection('ledger-live', follower.sharedIndex)
-  assert.equal(evmSelectionPath(opened), "m/44'/60'/7'/0/0")
+  assert.equal(evmSelectionPath(opened), "m/44'/60'/0'/0/10")
   assert.deepEqual(evmPathsForSelection(opened, 'follower'), [
-    "m/44'/60'/7'/0/0",
-    "m/44'/60'/7'/0/1",
-    "m/44'/60'/7'/0/2",
-    "m/44'/60'/7'/0/3",
-    "m/44'/60'/7'/0/4"
+    "m/44'/60'/0'/0/10",
+    "m/44'/60'/1'/0/10",
+    "m/44'/60'/2'/0/10",
+    "m/44'/60'/3'/0/10",
+    "m/44'/60'/4'/0/10"
   ])
   const standard = evmFollowerSelection('standard', follower.sharedIndex)
-  assert.equal(evmFollowerLockedField('standard'), 'address-index')
-  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/0'/0/7")
-  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/4'/0/7")
+  assert.equal(evmFollowerLockedField('standard'), 'account')
+  assert.equal(evmSelectionPath(standard), "m/44'/60'/10'/0/0")
+  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/10'/0/0")
+  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/10'/0/4")
   const legacy = evmFollowerSelection('legacy', follower.sharedIndex)
-  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/0'/7")
-  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/4'/7")
+  assert.equal(evmSelectionPath(legacy), "m/44'/60'/10'/0")
+  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/10'/0")
+  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/10'/4")
   assert.equal(
     evmSharedIndexForContinue({
       paging: 'follower',
-      selection: standard,
+      selection: {
+        mode: 'standard',
+        account: follower.sharedIndex,
+        addressIndex: derivationIndex(4)
+      },
       previousSharedIndex: follower.sharedIndex
     }),
-    7
+    10
   )
 })
 
@@ -211,7 +218,7 @@ it('reads a NEAR account-slot path and keeps the follower on account slot 0', ()
   if (evmFollower.kind !== 'evm-field-locked') return
   assert.equal(
     evmSelectionPath(evmFollowerSelection('ledger-live', evmFollower.sharedIndex)),
-    "m/44'/60'/4'/0/0"
+    "m/44'/60'/0'/0/4"
   )
   const nearFollower = follow(result, 'near')
   assert.equal(nearFollower.mode, 'standard')
@@ -240,7 +247,14 @@ it('treats a Solana root account as shared index 0', () => {
     "m/44'/60'/0'/0/0"
   )
   assert.equal(
-    follower.notice,
+    ledgerFollowerNotice({
+      sourceOrigin: 'existing',
+      sourceFamily: follower.sourceFamily,
+      sourcePath: follower.sourcePath,
+      followerFamily: 'evm',
+      derivationPath: "m/44'/60'/0'/0/0",
+      otherPaths: follower.otherPaths
+    }),
     "This Solana account has no account index. New networks use account 0. Path: m/44'/60'/0'/0/0. To import a different path, import a single-chain EVM wallet."
   )
 })
@@ -256,7 +270,14 @@ it('keeps the first readable index and records a later chain with a different in
   const follower = follow(result, 'bitcoin')
   assert.equal(follower.derivationPath, "m/84'/0'/7'")
   assert.equal(
-    follower.notice,
+    ledgerFollowerNotice({
+      sourceOrigin: 'existing',
+      sourceFamily: follower.sourceFamily,
+      sourcePath: follower.sourcePath,
+      followerFamily: 'bitcoin',
+      derivationPath: follower.derivationPath,
+      otherPaths: result.otherPaths
+    }),
     "Use the same Ledger and the same account path as the current Zcash address m/32'/133'/7'. Path: m/84'/0'/7'. To import a different path, import a single-chain Bitcoin wallet. Other chains on this account use a different index: EVM m/44'/60'/3'/0/0. New networks follow m/32'/133'/7'."
   )
 })
@@ -339,10 +360,25 @@ it('names the picked Zcash path, the follower path, and a single-chain EVM impor
   if (follower.kind !== 'evm-field-locked') return
   assert.equal(
     evmSelectionPath(evmFollowerSelection('ledger-live', follower.sharedIndex)),
-    "m/44'/60'/7'/0/0"
+    "m/44'/60'/0'/0/7"
+  )
+  const source = {
+    sourceOrigin: follower.sourceOrigin,
+    sourceFamily: follower.sourceFamily,
+    sourcePath: follower.sourcePath,
+    followerFamily: 'evm',
+    otherPaths: follower.otherPaths
+  }
+  assert.equal(
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/0'/0/7" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/0'/0/7. To import a different path, import a single-chain EVM wallet."
   )
   assert.equal(
-    follower.notice,
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/4'/0/7" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/4'/0/7. To import a different path, import a single-chain EVM wallet."
+  )
+  assert.equal(
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/7'/0/0" }),
     "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/0. To import a different path, import a single-chain EVM wallet."
   )
 })

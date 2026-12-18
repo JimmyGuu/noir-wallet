@@ -9,11 +9,17 @@ import {
   type LedgerDerivationIndex,
   type LedgerPageNumber
 } from './ledger-account-page'
-import { evmFollowerSelection, evmSelectionPath } from './evm-ledger-selection'
 import { ledgerSolanaDerivationPath, type LedgerDerivationMode } from './ledger-derivation-path'
 import { ledgerTemplatePath, type LedgerPathFixed } from './ledger-path-template'
 import { getZcashAccountIndexFromPath, getZip32AccountPath } from '@/lib/zcash-derivation'
 import type { Network } from '@/types'
+
+type LedgerFollowerSource = {
+  readonly sourceOrigin: 'picked' | 'existing'
+  readonly sourceFamily: LedgerChainFamily
+  readonly sourcePath: string
+  readonly otherPaths: readonly LedgerSharedPath[]
+}
 
 export type LedgerPickerConstraint =
   | { readonly kind: 'free' }
@@ -22,20 +28,18 @@ export type LedgerPickerConstraint =
       readonly mode: LedgerDerivationMode
       readonly fixed?: LedgerPathFixed
     }
-  | {
+  | (LedgerFollowerSource & {
       readonly kind: 'index-locked'
       readonly mode: LedgerDerivationMode
       readonly page: LedgerPageNumber
       readonly pagedIndex: LedgerDerivationIndex
       readonly fixed?: LedgerPathFixed
       readonly derivationPath: string
-      readonly notice: string
-    }
-  | {
+    })
+  | (LedgerFollowerSource & {
       readonly kind: 'evm-field-locked'
       readonly sharedIndex: LedgerDerivationIndex
-      readonly notice: string
-    }
+    })
 
 export type LedgerSharedPath = {
   readonly family: LedgerChainFamily
@@ -232,7 +236,7 @@ function followerPath(
   }
 }
 
-function followerNotice(input: {
+export function ledgerFollowerNotice(input: {
   readonly sourceOrigin: 'picked' | 'existing'
   readonly sourceFamily: LedgerChainFamily
   readonly sourcePath: string
@@ -263,19 +267,17 @@ export function ledgerFollowerConstraint(input: {
   readonly sourceOrigin: 'picked' | 'existing'
   readonly otherPaths: readonly LedgerSharedPath[]
 }): Exclude<LedgerPickerConstraint, { readonly kind: 'free' } | { readonly kind: 'mode-locked' }> {
+  const source = {
+    sourceOrigin: input.sourceOrigin,
+    sourceFamily: input.sourceFamily,
+    sourcePath: input.sourcePath,
+    otherPaths: input.otherPaths
+  }
   if (input.family === 'evm') {
-    const path = evmSelectionPath(evmFollowerSelection('ledger-live', input.sharedIndex))
     return {
       kind: 'evm-field-locked',
       sharedIndex: input.sharedIndex,
-      notice: followerNotice({
-        sourceOrigin: input.sourceOrigin,
-        sourceFamily: input.sourceFamily,
-        sourcePath: input.sourcePath,
-        followerFamily: input.family,
-        derivationPath: path,
-        otherPaths: input.otherPaths
-      })
+      ...source
     }
   }
   const follower = followerPath(input.family, input.network, input.sharedIndex)
@@ -286,13 +288,6 @@ export function ledgerFollowerConstraint(input: {
     pagedIndex: input.sharedIndex,
     ...(follower.fixed === undefined ? {} : { fixed: follower.fixed }),
     derivationPath: follower.path,
-    notice: followerNotice({
-      sourceOrigin: input.sourceOrigin,
-      sourceFamily: input.sourceFamily,
-      sourcePath: input.sourcePath,
-      followerFamily: input.family,
-      derivationPath: follower.path,
-      otherPaths: input.otherPaths
-    })
+    ...source
   }
 }
