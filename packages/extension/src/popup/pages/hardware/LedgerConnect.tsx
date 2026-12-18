@@ -74,6 +74,7 @@ import {
 } from '../../services/ledger-account-discovery'
 import {
   readLedgerAccountPreview,
+  resolveLedgerEvmPreviewConfig,
   type LedgerAccountPreview
 } from '../../services/ledger-account-preview'
 import { chainEndpointSettingsClient } from '../../services/chain-endpoint-settings-client'
@@ -244,6 +245,12 @@ const CHAIN_NAMES: Record<LedgerChainFamily, string> = {
   solana: 'Solana',
   near: 'NEAR'
 }
+
+function ledgerEvmPreviewChainId(network: Network): string {
+  return resolveLedgerEvmPreviewConfig(network, useSettingsStore.getState().chainEndpointSettings)
+    .chainId
+}
+
 export function LedgerConnect() {
   const { replace } = useNavigate()
   const [searchParams] = useSearchParams()
@@ -252,6 +259,15 @@ export function LedgerConnect() {
   const scoped = requestedWalletId !== null || requestedAccountId !== null
   const network = useWalletStore(state => state.currentNetwork)
   const retainedWalletCount = useWalletStore(state => state.wallets.length)
+  const [evmPreviewChainId, setEvmPreviewChainId] = useState(() => ledgerEvmPreviewChainId(network))
+  const evmPreviewChainIdRef = useRef(evmPreviewChainId)
+  const [evmPreviewNetwork, setEvmPreviewNetwork] = useState(network)
+  if (network !== evmPreviewNetwork) {
+    const nextChainId = ledgerEvmPreviewChainId(network)
+    evmPreviewChainIdRef.current = nextChainId
+    setEvmPreviewNetwork(network)
+    setEvmPreviewChainId(nextChainId)
+  }
   const [catalog, setCatalog] = useState<AccountNetworksCatalogView | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(true)
   const [credentialLoading, setCredentialLoading] = useState(false)
@@ -524,6 +540,13 @@ export function LedgerConnect() {
     previewAbort.current = controller
     setPreviews({})
     const publicRows = page.flatMap(candidate => (candidate.kind === 'public' ? [candidate] : []))
+    // Resolve the chain when the request starts. readPage may still close over an older selection.
+    const previewNetwork = useWalletStore.getState().currentNetwork
+    const previewChainId = resolveLedgerEvmPreviewConfig(
+      previewNetwork,
+      useSettingsStore.getState().chainEndpointSettings,
+      evmPreviewChainIdRef.current
+    ).chainId
     const inspect = async () => {
       // Read two addresses at a time; device enumeration stays responsive.
       for (let index = 0; index < publicRows.length; index += 2) {
@@ -531,8 +554,9 @@ export function LedgerConnect() {
           publicRows.slice(index, index + 2).map(async candidate => {
             const preview = await readLedgerAccountPreview(
               candidate.account,
-              network,
-              controller.signal
+              previewNetwork,
+              controller.signal,
+              candidate.account.family === 'evm' ? previewChainId : undefined
             )
             if (!controller.signal.aborted)
               setPreviews(current => ({
@@ -545,6 +569,13 @@ export function LedgerConnect() {
       }
     }
     void inspect().catch(() => {})
+  }
+
+  const selectEvmPreviewChain = (chainId: string) => {
+    if (chainId === evmPreviewChainIdRef.current) return
+    evmPreviewChainIdRef.current = chainId
+    setEvmPreviewChainId(chainId)
+    refreshPreviews(candidates)
   }
 
   const readPage = async (
@@ -1179,6 +1210,8 @@ export function LedgerConnect() {
             error={error}
             duplicateMessage={duplicateMessage}
             nearBound={nearBound}
+            evmChainId={evmPreviewChainId}
+            onEvmChain={selectEvmPreviewChain}
             onSelect={candidate => {
               if (pickerConstraintRef.current.kind === 'index-locked') return
               setPicked(candidate)
