@@ -125,6 +125,7 @@ function AddSoftwareAccountForm(props: {
     const picked = await openModal<number | undefined>({
       position: 'bottom',
       className: SHEET_CLASS,
+      onOpenAutoFocus: event => event.preventDefault(),
       body: resolve => (
         <SoftwareAccountPathSheet
           walletId={props.walletId}

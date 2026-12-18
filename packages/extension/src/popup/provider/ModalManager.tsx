@@ -17,6 +17,7 @@ export interface OpenModalOptions<T = any> {
   className?: string
   scroll?: React.ComponentProps<typeof DialogContent>['scroll']
   fixedHeight?: boolean
+  onOpenAutoFocus?: React.ComponentProps<typeof DialogContent>['onOpenAutoFocus']
 }
 
 interface ModalConfig extends Omit<OpenModalOptions, 'body'> {
@@ -59,6 +60,7 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
           className: options.className,
           scroll: options.scroll,
           fixedHeight: options.fixedHeight,
+          onOpenAutoFocus: options.onOpenAutoFocus,
           body: options.body(handleResolve, close),
           resolve: handleResolve
         }
@@ -110,6 +112,7 @@ export function ModalProvider({ children }: { children: React.ReactNode }) {
             className={modal.className}
             scroll={modal.scroll}
             fixedHeight={modal.fixedHeight}
+            onOpenAutoFocus={modal.onOpenAutoFocus}
           >
             {modal.title && (
               <DialogHeader>
