@@ -7,11 +7,13 @@ import {
   NOIR_CHAINS,
   NOIR_EVM_CHAINS,
   NU8_HEIGHT,
+  OWN_CHAINS,
   PQTRACKER_CHAINS,
   PQTRACKER_URL,
   PQ_OVERRIDES,
   RPC_REGISTRY_URL,
   accountStages,
+  addOwnChains,
   applyOverrides,
   evmAccounts,
   furthestStage,
@@ -374,6 +376,42 @@ test('every correction names a chain, a stage, a primary source and the day it w
     assert.ok(new URL(override.source).protocol === 'https:', override.source)
     assert.ok(isDay(override.checked), override.checked)
   }
+})
+
+test('our own entries show only while PQ Tracker does not list the chain', () => {
+  const data = parsePqTracker(tracker(), AT)
+  const { data: completed, added } = addOwnChains(data)
+  assert.deepEqual(
+    added.map(chain => chain.id),
+    ['bittensor']
+  )
+  assert.equal(completed.chains.length, data.chains.length + 1)
+  // It joins the other chains, not Noir's or those coming soon
+  const { noir, soon, other } = groupChains(completed)
+  assert.ok(other.includes(added[0]))
+  assert.equal([...noir, ...soon].includes(added[0]), false)
+
+  // Once PQ Tracker lists it, whatever stages it gives, its entry is the one shown
+  const theirs = { ...added[0], parts: { ...added[0].parts, consensus: 'mainnet' } }
+  const listed = { ...data, chains: [...data.chains, theirs] }
+  const later = addOwnChains(listed)
+  assert.equal(later.data, listed)
+  assert.deepEqual(later.added, [])
+})
+
+test('our own entries are complete, cite https sources and say they are ours', () => {
+  // The same reader the Worker's copy goes through: eight known stages, sources, a checked day
+  const stored = { ...PQ_SNAPSHOT, chains: OWN_CHAINS }
+  assert.deepEqual(readPq(JSON.parse(JSON.stringify(stored))), stored)
+  const tracked = [...NOIR_CHAINS, ...COMING_SOON]
+  assert.equal(new Set(OWN_CHAINS.map(chain => chain.id)).size, OWN_CHAINS.length)
+  for (const chain of OWN_CHAINS) {
+    assert.equal(tracked.includes(chain.id), false, chain.id)
+    assert.ok(chain.usable && chain.direction && chain.sources.length > 0, chain.id)
+  }
+  const page = readFileSync(new URL('../src/home/PqReadiness.tsx', import.meta.url), 'utf8')
+  assert.ok(page.includes("Checked by {own ? 'Noir' : 'PQ Tracker'}"))
+  assert.ok(page.includes('Added by Noir from primary sources'))
 })
 
 test('the saved snapshot is valid and covers every chain the table lists', () => {

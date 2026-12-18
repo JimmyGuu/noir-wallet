@@ -6,7 +6,8 @@
  * sources. Its terms let anyone republish them with credit and a link
  * (https://pqtracker.xyz/legal/terms/#reuse), so the page credits it beside the table and links
  * each chain to its page there. A stage checked against a primary source and found out of date
- * there goes in PQ_OVERRIDES, with that source, and is reported to its maintainers.
+ * there goes in PQ_OVERRIDES, with that source, and is reported to its maintainers. A chain it
+ * does not list yet can go in OWN_CHAINS, graded by us with its method and shown as ours.
  *
  * Noir's own status is worked out, not written down: Quantum-Safe ZEC (Bonsai signatures) is live
  * once the Zcash chain passes NU8's activation height and the RPC registry turns it on for an
@@ -136,6 +137,84 @@ export const PQ_OVERRIDES: readonly PqOverride[] = [
     stage: 'mainnet',
     source: 'https://zips.z.cash/zip-0280',
     checked: '2026-12-17'
+  }
+]
+
+/**
+ * Chains PQ Tracker does not list yet, graded by us with its method (https://pqtracker.xyz/method/)
+ * from each chain's own documents, code and mainnet. The page says these are Noir's, never PQ
+ * Tracker's. An entry shows only while PQ Tracker has no chain with its id (`addOwnChains`), and
+ * nothing updates it: pq-checks.ts asks for it to be checked again after two weeks, and for it to
+ * be removed once PQ Tracker lists the chain.
+ */
+export const OWN_CHAINS: readonly PqChain[] = [
+  // Read on Bittensor's mainnet at finalized block 9,747,853 (runtime 508), 18 Dec 2026:
+  // - accounts: rotating ML-DSA and Falcon accounts have signed transactions, and since runtime 501
+  //   (10 Dec) an existing account can attach an ML-DSA key, after which its old key cannot sign.
+  // - consensus: all 20 GRANDPA authorities are ML-DSA-44 keys and all 20 Aura seats seal blocks
+  //   with one, since 17 Dec. With every authority post-quantum the runtime refuses a classical
+  //   one (pallets/admin-utils), so the old path is switched off, not only optional.
+  // - legacy: the brake that stops classical keys (PqKeys.EcFrozen) is in the mainnet runtime but
+  //   off; its developers have run it on a local network (RaoFoundation/subtensor#3505).
+  // - apps: the EVM's native signature checks are ECDSA, Ed25519, Sr25519, BN128 and BLS12-381.
+  // - data: blocks commit to transactions and state with Blake2b.
+  // - proofs: MEV Shield encrypts transactions to an ML-KEM-768 key, while the timelock on weight
+  //   commits is drand's, over BLS12-381.
+  // - bridges and network: no post-quantum plan found. Node links are libp2p's, over X25519.
+  {
+    id: 'bittensor',
+    name: 'Bittensor',
+    symbol: 'TAO',
+    layer: 'L1',
+    parts: {
+      accounts: 'mainnet',
+      consensus: 'default',
+      legacy: 'devnet',
+      apps: 'research',
+      data: 'not-applicable',
+      proofs: 'mainnet',
+      bridges: 'research',
+      network: 'research'
+    },
+    schemes: ['ML-DSA-44', 'ML-DSA-65', 'Falcon-512', 'Falcon-1024', 'SLH-DSA-SHAKE-128s'],
+    next: {
+      label: 'Post-quantum governance key',
+      date: null,
+      deliverable:
+        'Governance’s own key moves to post-quantum signing, which the emergency brake needs before it can be switched on.'
+    },
+    usable:
+      'In Bittensor’s command-line wallet, an existing account can attach an ML-DSA key and keep its address (since 10 Dec 2026), and a new one can start with ML-DSA-65 or Falcon. Browser extensions and Ledger cannot sign for these accounts yet. Bittensor says most holders do not need to act now.',
+    direction:
+      'All 20 validators have signed blocks and finality votes with ML-DSA-44 since 17 Dec 2026. An emergency brake, in the mainnet runtime but off, would stop classical keys from moving funds while their owners migrate in place. Transactions can be encrypted with ML-KEM-768, but weight commits still use a BLS12-381 timelock.',
+    sources: [
+      {
+        label: 'Post-quantum Bittensor, the official guide',
+        url: 'https://www.bittensor.com/docs/guides/post-quantum',
+        date: '2026-12-18'
+      },
+      {
+        label: 'The V500 upgrade',
+        url: 'https://www.bittensor.com/releases/v500-upgrade',
+        date: '2026-12-09'
+      },
+      {
+        label: 'Runtime 501',
+        url: 'https://github.com/RaoFoundation/subtensor/releases/tag/v501',
+        date: '2026-12-10'
+      },
+      {
+        label: 'Wallet crypto types',
+        url: 'https://www.bittensor.com/docs/guides/wallet-crypto-types',
+        date: null
+      },
+      {
+        label: 'Key migration design',
+        url: 'https://github.com/RaoFoundation/subtensor/blob/main/docs/pq-migration/design.md',
+        date: null
+      }
+    ],
+    checked: '2026-12-18'
   }
 ]
 
@@ -401,6 +480,22 @@ export function applyOverrides(
   return { data: applied.length > 0 ? { ...data, chains } : data, applied }
 }
 
+export interface Completed {
+  readonly data: PqData
+  /** Our own entries that show, for chains PQ Tracker does not list */
+  readonly added: readonly PqChain[]
+}
+
+/** PQ Tracker's chains, then ours for those it does not list: its own entry always wins */
+export function addOwnChains(data: PqData, own: readonly PqChain[] = OWN_CHAINS): Completed {
+  const listed = new Set(data.chains.map(chain => chain.id))
+  const added = own.filter(chain => !listed.has(chain.id))
+  return {
+    data: added.length > 0 ? { ...data, chains: [...data.chains, ...added] } : data,
+    added
+  }
+}
+
 /**
  * How far a part has got, from 0 (follows Ethereum, or nothing to show) to 6 (on by default). A
  * consensus with nothing to replace is already post-quantum, so it counts as done.
@@ -420,7 +515,7 @@ export function partLabel(part: PqPart, metric: PqMetric): string {
 export interface PqGroups {
   readonly noir: readonly PqChain[]
   readonly soon: readonly PqChain[]
-  /** Every other chain PQ Tracker follows, furthest along first */
+  /** Every other chain, furthest along first */
   readonly other: readonly PqChain[]
 }
 

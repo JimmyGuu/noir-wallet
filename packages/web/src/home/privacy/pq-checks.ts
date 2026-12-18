@@ -5,7 +5,8 @@
  * done and still graded Zcash's accounts as Public testnet), so a done milestone with a stage
  * that has not caught up is the main thing to look for. A milestone long past its date, a chain
  * or a file PQ Tracker has not checked for a while, and a correction in PQ_OVERRIDES that PQ
- * Tracker has since changed are flagged too.
+ * Tracker has since changed are flagged too. So is an entry of ours in OWN_CHAINS, which nothing
+ * updates, once it is two weeks old or PQ Tracker lists the chain itself.
  *
  * Nothing here changes a stage: the privacy-data Worker runs these checks every hour and posts
  * new ones to Slack, and a person checks the primary source, then adds or removes a correction
@@ -17,6 +18,7 @@ import {
   COMING_SOON,
   METRIC_LABELS,
   NOIR_CHAINS,
+  OWN_CHAINS,
   PQ_OVERRIDES,
   furthestStage,
   isDay,
@@ -24,7 +26,7 @@ import {
   stageStep,
   type PqOverride
 } from './pq'
-import { PQ_STAGES, type PqData, type PqStage } from './types'
+import { PQ_STAGES, type PqChain, type PqData, type PqStage } from './types'
 
 export const PQTRACKER_MILESTONES_URL = 'https://pqtracker.xyz/api/milestones.json'
 
@@ -33,8 +35,8 @@ const DAY = 24 * 60 * 60_000
 const GRACE_EXACT = 2 * DAY
 /** The same for a month, a quarter or a rough date */
 const GRACE_ROUGH = 14 * DAY
-/** A chain of ours that PQ Tracker has not checked for this long */
-const CHAIN_CHECKED_WITHIN = 14 * DAY
+/** A chain of ours that PQ Tracker has not checked for this long, or an entry we have not */
+export const CHAIN_CHECKED_WITHIN = 14 * DAY
 /** PQ Tracker's file not regenerated for this long */
 const FILE_WITHIN = 3 * DAY
 
@@ -122,6 +124,8 @@ export type CheckKind =
   | 'file-stale'
   | 'correction-outdated'
   | 'correction-active'
+  | 'own-unchecked'
+  | 'own-listed'
 
 export interface Finding {
   /** Stable across runs, so a problem is posted once */
@@ -157,7 +161,8 @@ export function checkPq(
   data: PqData,
   milestones: readonly Milestone[],
   now: number,
-  overrides: readonly PqOverride[] = PQ_OVERRIDES
+  overrides: readonly PqOverride[] = PQ_OVERRIDES,
+  own: readonly PqChain[] = OWN_CHAINS
 ): Finding[] {
   const watched = new Set([...NOIR_CHAINS, ...COMING_SOON])
   const chains = new Map(data.chains.map(chain => [chain.id, chain]))
@@ -253,6 +258,28 @@ export function checkPq(
             source: `https://pqtracker.xyz/chains/${override.chain}/`
           }
     )
+  }
+
+  for (const chain of own) {
+    if (chains.has(chain.id)) {
+      findings.push({
+        key: `own-listed:${chain.id}`,
+        kind: 'own-listed',
+        alert: true,
+        chain: chain.id,
+        message: `${chain.name}: PQ Tracker lists it now, so the page shows its entry. Remove ours from OWN_CHAINS.`,
+        source: `https://pqtracker.xyz/chains/${chain.id}/`
+      })
+    } else if (now - Date.parse(`${chain.checked}T00:00:00Z`) > CHAIN_CHECKED_WITHIN) {
+      findings.push({
+        key: `own-unchecked:${chain.id}`,
+        kind: 'own-unchecked',
+        alert: true,
+        chain: chain.id,
+        message: `${chain.name}: we last checked our own entry on ${chain.checked}. Check it again and update OWN_CHAINS.`,
+        source: chain.sources[0]?.url ?? null
+      })
+    }
   }
 
   return findings.sort((a, b) => Number(b.alert) - Number(a.alert))

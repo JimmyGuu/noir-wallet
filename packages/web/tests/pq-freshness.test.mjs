@@ -8,7 +8,7 @@ import {
   relevantPulls,
   sourceLate
 } from '../scripts/pq-freshness.mjs'
-import { COMING_SOON, NOIR_CHAINS } from '../src/home/privacy/pq.ts'
+import { COMING_SOON, NOIR_CHAINS, OWN_CHAINS } from '../src/home/privacy/pq.ts'
 
 const NOW = Date.parse('2026-12-17T12:30:00Z')
 const MINUTE = 60_000
@@ -57,5 +57,6 @@ test('ages read in minutes, hours or days, and every chain we list has its DefiL
   assert.equal(ago(new Date(NOW - 5 * MINUTE).toISOString(), NOW), '5 min ago')
   assert.equal(ago(new Date(NOW - 4 * 60 * MINUTE).toISOString(), NOW), '4 h ago')
   assert.equal(ago(new Date(NOW - 3 * 24 * 60 * MINUTE).toISOString(), NOW), '3 days ago')
-  for (const id of [...NOIR_CHAINS, ...COMING_SOON]) assert.ok(DEFILLAMA_NAMES[id], id)
+  const ours = OWN_CHAINS.map(chain => chain.id)
+  for (const id of [...NOIR_CHAINS, ...COMING_SOON, ...ours]) assert.ok(DEFILLAMA_NAMES[id], id)
 })

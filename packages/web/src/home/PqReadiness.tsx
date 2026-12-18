@@ -2,10 +2,11 @@
  * /BN254Monitor's post-quantum tab (?view=pq): where Noir already signs with
  * post-quantum keys, then how far each chain has got in replacing its elliptic-curve signatures,
  * on PQ Tracker's eight parts. Every chain PQ Tracker follows is listed, Noir's first, then those
- * coming soon; a filter and a search narrow the list, and a chain opens to what works today, where
- * it is heading, its next milestone and its sources. The stages, the corrections and the rules for Noir's own
- * status are in privacy/pq.ts; the figures come with the rest of the market document, and the
- * snapshot saved with the site stands in until the privacy-data Worker answers.
+ * coming soon, with the few we grade ourselves among the rest and marked as checked by Noir; a
+ * filter and a search narrow the list, and a chain opens to what works today, where it is heading,
+ * its next milestone and its sources. The stages, the corrections, our own entries and the rules
+ * for Noir's own status are in privacy/pq.ts; the figures come with the rest of the market
+ * document, and the snapshot saved with the site stands in until the privacy-data Worker answers.
  */
 import { useMemo, useState } from 'react'
 import { formatAgo, formatDay } from './privacy/format'
@@ -16,6 +17,7 @@ import {
   PQTRACKER_CHAINS,
   STAGE_LABELS,
   ZIP_2005_URL,
+  addOwnChains,
   applyOverrides,
   evmAccounts,
   furthestStage,
@@ -151,7 +153,7 @@ function Schemes({ chain }: { chain: PqChain }) {
 }
 
 /** What a chain opens to: what works today, where it is heading, the milestone and the sources */
-function ChainDetails({ chain, id }: { chain: PqChain; id: string }) {
+function ChainDetails({ chain, own, id }: { chain: PqChain; own: boolean; id: string }) {
   return (
     <div className="pd-pq-detail" id={id}>
       <div>
@@ -181,13 +183,18 @@ function ChainDetails({ chain, id }: { chain: PqChain; id: string }) {
               {source.date ? <span className="pd-pq-none"> · {formatDay(source.date)}</span> : null}
             </li>
           ))}
-          <li>
-            <a href={`${PQTRACKER_CHAINS}${chain.id}/`} target="_blank" rel="noopener noreferrer">
-              Every source on PQ Tracker
-            </a>
-          </li>
+          {own ? null : (
+            <li>
+              <a href={`${PQTRACKER_CHAINS}${chain.id}/`} target="_blank" rel="noopener noreferrer">
+                Every source on PQ Tracker
+              </a>
+            </li>
+          )}
         </ul>
-        <p className="pd-verified">Checked by PQ Tracker {formatDay(chain.checked)}</p>
+        <p className="pd-verified">
+          Checked by {own ? 'Noir' : 'PQ Tracker'} {formatDay(chain.checked)}
+          {own ? `. PQ Tracker does not list ${chain.name} yet.` : null}
+        </p>
       </div>
     </div>
   )
@@ -195,10 +202,13 @@ function ChainDetails({ chain, id }: { chain: PqChain; id: string }) {
 
 function ChainRow({
   chain,
+  own,
   open,
   onToggle
 }: {
   chain: PqChain
+  /** Whether the entry is ours, not PQ Tracker's */
+  own: boolean
   open: boolean
   onToggle: () => void
 }) {
@@ -216,6 +226,7 @@ function ChainRow({
           <b>{chain.name}</b>
           <small>
             {chain.symbol} · {chain.layer} · Furthest: {STAGE_LABELS[furthestStage(chain)]}
+            {own ? ' · Checked by Noir' : null}
           </small>
           <small className="pd-pq-scheme">
             <Schemes chain={chain} />
@@ -239,7 +250,7 @@ function ChainRow({
         </span>
         <span className="pd-chev" aria-hidden="true" />
       </button>
-      {open ? <ChainDetails chain={chain} id={detailId} /> : null}
+      {open ? <ChainDetails chain={chain} own={own} id={detailId} /> : null}
     </li>
   )
 }
@@ -248,7 +259,8 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
   const [scope, setScope] = useState<PqScope>('all')
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const { data, applied } = applyOverrides(market.pq ?? PQ_SNAPSHOT)
+  const { data: corrected, applied } = applyOverrides(market.pq ?? PQ_SNAPSHOT)
+  const { data, added } = addOwnChains(corrected)
   const bonsai = market.bonsai ?? BONSAI_SNAPSHOT
   const zcash = quantumSafeZec(market.zecstats?.height ?? null, bonsai)
   const { noir, soon, other } = groupChains(data)
@@ -367,6 +379,7 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
                 <ChainRow
                   key={chain.id}
                   chain={chain}
+                  own={added.includes(chain)}
                   open={open === chain.id}
                   onToggle={() => setOpen(current => (current === chain.id ? null : chain.id))}
                 />
@@ -407,6 +420,21 @@ export function PqReadiness({ market, now }: { market: MarketDocument; now: numb
                   {data.chains.find(chain => chain.id === override.chain)?.name ?? override.chain}{' '}
                   {METRIC_LABELS[override.part].toLowerCase()}
                 </a>
+              </span>
+            ))}
+            .{' '}
+          </>
+        ) : null}
+        {added.length > 0 ? (
+          <>
+            Added by Noir from primary sources:{' '}
+            {added.map((chain, index) => (
+              <span key={chain.id}>
+                {index > 0 ? ', ' : null}
+                <a href={chain.sources[0]?.url} target="_blank" rel="noopener noreferrer">
+                  {chain.name}
+                </a>
+                , checked {formatDay(chain.checked)}
               </span>
             ))}
             .{' '}

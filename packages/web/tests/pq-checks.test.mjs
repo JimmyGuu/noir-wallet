@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PQ_OVERRIDES } from '../src/home/privacy/pq.ts'
+import { OWN_CHAINS, PQ_OVERRIDES } from '../src/home/privacy/pq.ts'
 import { checkPq, parseMilestones } from '../src/home/privacy/pq-checks.ts'
 
 const NOW = Date.parse('2026-12-17T12:00:00Z')
@@ -222,6 +222,30 @@ test('a chain unchecked for two weeks, or a file not regenerated for three days,
   assert.ok(keys.includes('chain-unchecked:zcash'))
   assert.equal(keys.filter(key => key.startsWith('chain-unchecked:')).length, IDS.length)
   assert.ok(findings.every(finding => finding.alert))
+})
+
+test('an entry of ours is flagged once two weeks old, or once PQ Tracker lists the chain', () => {
+  const own = [{ ...OWN_CHAINS[0], checked: '2026-12-10' }]
+  const at = day => Date.parse(`${day}T12:00:00Z`)
+  const run = (data, now) => checkPq(data, [], now, [], own)
+  const fresh = { generatedAt: '2026-12-25T00:00:00Z', checked: '2026-12-25' }
+  assert.deepEqual(run(stages({}, fresh), at('2026-12-23')), [])
+
+  const [old, ...rest] = run(stages({}, fresh), at('2026-12-25'))
+  assert.deepEqual(rest, [])
+  assert.equal(old.key, 'own-unchecked:bittensor')
+  assert.equal(old.alert, true)
+  assert.match(old.message, /^Bittensor: we last checked our own entry on 2026-12-10\./)
+  assert.equal(old.source, OWN_CHAINS[0].sources[0].url)
+
+  const data = stages({}, fresh)
+  const listed = { ...data, chains: [...data.chains, { ...data.chains[0], id: 'bittensor' }] }
+  const findings = run(listed, at('2026-12-25'))
+  assert.deepEqual(
+    findings.map(finding => finding.key),
+    ['own-listed:bittensor']
+  )
+  assert.match(findings[0].message, /Remove ours from OWN_CHAINS\.$/)
 })
 
 test('alerts come first, and a clean run has none', () => {

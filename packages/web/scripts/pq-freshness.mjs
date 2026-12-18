@@ -13,13 +13,16 @@ import { parseMarket } from '../src/home/privacy/market.ts'
 import {
   COMING_SOON,
   NOIR_CHAINS,
+  OWN_CHAINS,
   PQTRACKER_URL,
   PQ_OVERRIDES,
+  addOwnChains,
   applyOverrides,
   parsePqTracker,
   partLabel
 } from '../src/home/privacy/pq.ts'
 import {
+  CHAIN_CHECKED_WITHIN,
   PQTRACKER_MILESTONES_URL,
   checkPq,
   parseMilestones
@@ -57,7 +60,8 @@ export const DEFILLAMA_NAMES = {
   polygon: 'Polygon',
   bitcoin: 'Bitcoin',
   solana: 'Solana',
-  near: 'Near'
+  near: 'Near',
+  bittensor: 'Bittensor'
 }
 
 /** Busy repositories whose pull requests are mostly not about post-quantum work */
@@ -237,6 +241,13 @@ async function main() {
   line('\n4. Our chains on the post-quantum tab')
   if (tracker) {
     const { data, applied } = applyOverrides(tracker, PQ_OVERRIDES)
+    const { added } = addOwnChains(data)
+    const row = (chain, mark = '') => {
+      const next = [chain.next.label, chain.next.date].filter(Boolean).join(' · ')
+      line(
+        `   ${pad(chain.name, 18)}${pad(partLabel(chain.parts.accounts, 'accounts') + mark, 18)}${pad(partLabel(chain.parts.consensus, 'consensus'), 16)}${pad(day(`${chain.checked}T00:00:00Z`), 9)}${next}`
+      )
+    }
     line(
       `   ${pad('Chain', 18)}${pad('Accounts', 18)}${pad('Consensus', 16)}${pad('Checked', 9)}Next milestone`
     )
@@ -246,14 +257,18 @@ async function main() {
       const corrected = applied.some(
         override => override.chain === id && override.part === 'accounts'
       )
-      const next = [chain.next.label, chain.next.date].filter(Boolean).join(' · ')
-      line(
-        `   ${pad(chain.name, 18)}${pad(partLabel(chain.parts.accounts, 'accounts') + (corrected ? ' *' : ''), 18)}${pad(partLabel(chain.parts.consensus, 'consensus'), 16)}${pad(day(`${chain.checked}T00:00:00Z`), 9)}${next}`
-      )
+      row(chain, corrected ? ' *' : '')
     }
+    for (const chain of added) row(chain, ' +')
     for (const override of applied) {
       line(
         `   * corrected from a primary source (PQ Tracker says ${partLabel(override.was, override.part)}): ${override.source}`
+      )
+    }
+    for (const chain of added) {
+      const due = Date.parse(`${chain.checked}T00:00:00Z`) + CHAIN_CHECKED_WITHIN
+      line(
+        `   + our own entry, as PQ Tracker does not list it yet; check it again by ${day(due)}: ${chain.sources[0]?.url}`
       )
     }
   }
@@ -334,7 +349,8 @@ async function main() {
   // 7. DefiLlama, by hand
   line('\n7. Compare by hand on DefiLlama (not fetched: its terms forbid automated access)')
   line(`   ${DEFILLAMA_PAGE}`)
-  line(`   Rows: ${watched.map(id => DEFILLAMA_NAMES[id]).join(', ')}`)
+  const rows = [...watched, ...OWN_CHAINS.map(chain => chain.id)]
+  line(`   Rows: ${rows.map(id => DEFILLAMA_NAMES[id]).join(', ')}`)
   line(
     '   Its "Post-Quantum Stage" is about transaction signatures: compare it with Accounts in part 4.'
   )
