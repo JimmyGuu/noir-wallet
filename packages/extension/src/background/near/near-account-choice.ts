@@ -63,7 +63,9 @@ export async function handleNearAccountChoiceMessage(
     const wordCount = await runtime.readWordCount(parsed.entry.walletId)
     if (wordCount === null) return { status: 'unavailable' }
     const discovered = await discoverChoice(parsed.entry, wordCount)
-    if (parsed.type === 'discover') return discovered
+    if (parsed.type === 'discover') {
+      return discovered.status === 'ready' ? { ...discovered, wordCount } : discovered
+    }
     if (discovered.status !== 'ready') return { status: 'unavailable' }
     const entry = await resolveCommitEntry(parsed.entry)
     if (!entry) return { status: 'unavailable' }

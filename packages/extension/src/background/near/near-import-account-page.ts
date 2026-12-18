@@ -81,6 +81,7 @@ export type NearImportAccountDiscovery =
       readonly matchingWallet: MatchingSoftwareWallet | null
       readonly matchingNearAccountId: string | null
       readonly indexZeroKeyHeldByPrivateKey: boolean
+      readonly wordCount?: 12 | 24
     }
   | { readonly status: 'unavailable' }
 

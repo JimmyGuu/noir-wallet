@@ -305,6 +305,9 @@ export function NearImportAccountPage({
           setReady(true)
           return
         }
+        if (discovered.wordCount === 12 || discovered.wordCount === 24) {
+          wordCount.current = discovered.wordCount
+        }
         await applyDiscovery(discovered, true)
         return
       }

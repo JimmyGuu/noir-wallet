@@ -30,6 +30,7 @@ export interface NearImportAccountPageData {
   readonly matchingWallet: MatchingSoftwareWallet | null
   readonly matchingNearAccountId: string | null
   readonly indexZeroKeyHeldByPrivateKey: boolean
+  readonly wordCount?: 12 | 24
 }
 
 export async function requestNearImportAccountDiscover(input: {
@@ -175,6 +176,8 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
   const namedAccounts = readImportAccounts(result.namedAccounts)
   const boundImplicitAccounts = readImportAccounts(result.boundImplicitAccounts)
   if (!namedAccounts || !boundImplicitAccounts) return null
+  const wordCount = readChoiceWordCount(result.wordCount)
+  if (wordCount === undefined) return null
   return {
     network: result.network,
     implicitAddress: result.implicitAddress,
@@ -190,8 +193,15 @@ function readDiscovery(value: unknown): NearImportAccountPageData | null {
     existingAccount,
     matchingWallet,
     matchingNearAccountId,
-    indexZeroKeyHeldByPrivateKey: result.indexZeroKeyHeldByPrivateKey === true
+    indexZeroKeyHeldByPrivateKey: result.indexZeroKeyHeldByPrivateKey === true,
+    ...(wordCount === null ? {} : { wordCount })
   }
+}
+
+function readChoiceWordCount(value: unknown): 12 | 24 | null | undefined {
+  if (value === undefined) return null
+  if (value === 12 || value === 24) return value
+  return undefined
 }
 
 function readMatchingNearAccountId(value: unknown): string | null | undefined {
