@@ -149,7 +149,7 @@ export function DerivationPathEditor(props: {
           <span className="flex w-6 flex-col border-l border-input">
             <button
               type="button"
-              className="flex min-h-0 flex-1 items-center justify-center text-muted hover:text-foreground disabled:opacity-40"
+              className="flex min-h-0 flex-1 items-center justify-center text-muted enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Increase index"
               disabled={props.disabled || props.indexLocked || atMax}
               onMouseDown={event => event.preventDefault()}
@@ -159,7 +159,7 @@ export function DerivationPathEditor(props: {
             </button>
             <button
               type="button"
-              className="flex min-h-0 flex-1 items-center justify-center border-t border-input text-muted hover:text-foreground disabled:opacity-40"
+              className="flex min-h-0 flex-1 items-center justify-center border-t border-input text-muted enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
               aria-label="Decrease index"
               disabled={props.disabled || props.indexLocked || atMin}
               onMouseDown={event => event.preventDefault()}

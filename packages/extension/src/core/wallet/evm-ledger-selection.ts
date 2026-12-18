@@ -19,7 +19,7 @@ import {
 
 export type EvmPathField = 'account' | 'address-index'
 
-/** Free selection pages one field. An EVM follower locks that same field and pages the other. */
+/** Free selection and an EVM follower page the same field. The follower locks the other one. */
 export type EvmLedgerPaging = 'free' | 'follower'
 
 export interface EvmLedgerSelection {
@@ -87,21 +87,23 @@ function withField(
   return { ...selection, addressIndex: value }
 }
 
-/** Ledger Live pages and locks account. Standard and Legacy page and lock the address index. */
+/** Ledger Live pages the account. Standard and Legacy page the address index. */
 export function evmModeField(mode: LedgerEvmDerivationMode): EvmPathField {
   return mode === 'ledger-live' ? 'account' : 'address-index'
 }
 
+/** Ledger Live shares the address index. Standard and Legacy share the account. */
 export function evmFollowerLockedField(mode: LedgerEvmDerivationMode): EvmPathField {
-  return evmModeField(mode)
+  return otherField(evmModeField(mode))
 }
 
 export function evmPagingField(
   mode: LedgerEvmDerivationMode,
   paging: EvmLedgerPaging
 ): EvmPathField {
-  const modeField = evmModeField(mode)
-  return paging === 'free' ? modeField : otherField(modeField)
+  if (paging === 'free') return evmModeField(mode)
+  // The locked field is the opposite of the free paging field. Page the unlocked one.
+  return otherField(evmFollowerLockedField(mode))
 }
 
 export function evmDefaultSelection(mode: LedgerEvmDerivationMode): EvmLedgerSelection {
@@ -329,9 +331,7 @@ export function evmApplyRow(
 }
 
 export function evmFirstChainSharedIndex(selection: EvmLedgerSelection): LedgerDerivationIndex {
-  if (selection.account !== 0 && selection.addressIndex !== 0) return selection.addressIndex
-  if (selection.mode === 'ledger-live') return selection.account
-  return selection.addressIndex
+  return fieldValue(selection, evmFollowerLockedField(selection.mode))
 }
 
 export function evmSharedIndexForContinue(input: {

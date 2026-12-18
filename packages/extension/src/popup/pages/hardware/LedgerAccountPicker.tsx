@@ -29,11 +29,15 @@ import {
   evmSelectionFromPager,
   type EvmLedgerPaging
 } from '@/core/wallet/evm-ledger-selection'
-import type { LedgerPickerConstraint } from '@/core/wallet/ledger-aligned-account'
+import {
+  ledgerFollowerNotice,
+  type LedgerPickerConstraint
+} from '@/core/wallet/ledger-aligned-account'
 import {
   isLedgerDerivationIndex,
   LEDGER_PAGE_COUNT,
   LEDGER_PAGED_INDEX_LIMIT,
+  ledgerPageForIndex,
   parseLedgerDerivationIndex,
   parseLedgerPageNumber,
   type LedgerDerivationIndex,
@@ -123,6 +127,31 @@ function nearBoundBalance(balanceYocto: string): string {
   return `${formatDecimalAmount(exact, { maximumFractionDigits: 6 })} NEAR`
 }
 
+function pickerNotice(
+  constraint: LedgerPickerConstraint,
+  family: LedgerSelectableFamily,
+  currentPath: string | undefined
+): string | null {
+  if (
+    constraint.kind !== 'index-locked' &&
+    constraint.kind !== 'evm-field-locked' &&
+    constraint.kind !== 'near-field-locked'
+  ) {
+    return null
+  }
+  const derivationPath =
+    constraint.kind === 'index-locked' ? constraint.derivationPath : currentPath
+  if (!derivationPath) return null
+  return ledgerFollowerNotice({
+    sourceOrigin: constraint.sourceOrigin,
+    sourceFamily: constraint.sourceFamily,
+    sourcePath: constraint.sourcePath,
+    followerFamily: family,
+    derivationPath,
+    otherPaths: constraint.otherPaths
+  })
+}
+
 function LedgerConstraintNotice(props: { readonly notice: string }) {
   const parts = props.notice.split(/(m\/[0-9']+(?:\/[0-9']+)*)/g)
   return (
@@ -176,7 +205,8 @@ export function LedgerAccountPicker(props: {
   readonly onRetryNearBound: () => void
 }) {
   const modes = LEDGER_PATH_MODES[props.family]
-  const indexLocked = props.constraint.kind === 'index-locked'
+  const pageLocked = props.constraint.kind === 'index-locked'
+  const nearLocked = props.constraint.kind === 'near-field-locked'
   const showMode =
     (props.constraint.kind === 'free' || props.constraint.kind === 'evm-field-locked') &&
     modes.length > 1
@@ -196,6 +226,11 @@ export function LedgerAccountPicker(props: {
     ? null
     : draftFor(props.family, props.mode, props.network, props.fixed, props.pagedIndex)
   const editor = draft ? ledgerPathEditorModel(draft) : null
+  const notice = pickerNotice(
+    props.constraint,
+    props.family,
+    evmEditor?.fullPath ?? editor?.fullPath
+  )
   const pathEditorText = evmEditor?.text ?? editor?.text ?? ''
   const pathSuffix = evmEditor ? '' : (editor?.suffix ?? '')
   // The stepper is always the address index. Ledger Live pages the account in the text.
@@ -254,6 +289,16 @@ export function LedgerAccountPicker(props: {
     if (!draft) return accepted()
     const result = confirmLedgerPathText(draft, props.page, prefixDraft)
     if (!result.ok) return rejected(result.message)
+    if (nearLocked && result.draft.templateId === 'near') {
+      const page = ledgerPageForIndex(result.draft.account)
+      props.onPathCommit({
+        fixed: ledgerPathFixed(result.draft),
+        page,
+        paged: props.pagedIndex,
+        reread: result.reread || page !== props.page
+      })
+      return accepted()
+    }
     commit(result)
     return accepted()
   }
@@ -410,7 +455,7 @@ export function LedgerAccountPicker(props: {
                 candidate.account.family !== 'near' &&
                 candidate.registered
               const selected = props.selectedPath === path
-              const lockedOut = indexLocked && !selected
+              const lockedOut = pageLocked && !selected
               return (
                 <DerivationAddressRow
                   key={path}
@@ -430,14 +475,11 @@ export function LedgerAccountPicker(props: {
               )
             })}
       </div>
-      {(props.constraint.kind === 'index-locked' ||
-        props.constraint.kind === 'evm-field-locked') && (
-        <LedgerConstraintNotice notice={props.constraint.notice} />
-      )}
+      {notice && <LedgerConstraintNotice notice={notice} />}
       {props.duplicateMessage !== '' && (
         <p className="text-xs text-danger">{props.duplicateMessage}</p>
       )}
-      {props.mode !== 'root' && !indexLocked && (
+      {props.mode !== 'root' && !pageLocked && (
         <DerivationIndexPager
           page={props.page}
           pageCount={LEDGER_PAGE_COUNT}
@@ -449,14 +491,14 @@ export function LedgerAccountPicker(props: {
           }}
         />
       )}
-      {(evmEditor || (editor && draft)) && !indexLocked && (
+      {(evmEditor || (editor && draft)) && !pageLocked && (
         <DerivationPathEditor
           key={`${props.family}-${props.mode}`}
           prefix={pathEditorText}
           suffix={pathSuffix}
           indexText={String(stepperIndex)}
           prefixLocked={lockedField === 'account'}
-          indexLocked={lockedField === 'address-index'}
+          indexLocked={lockedField === 'address-index' || nearLocked}
           stepMin={0}
           stepMax={LEDGER_PAGED_INDEX_LIMIT}
           disabled={props.busy}
