@@ -186,6 +186,7 @@ import { encodeWorkerRpcError } from '@/core/worker/rpc-errors'
 import { CredentialAuthenticationError } from '@/infrastructure/keyring/credential-envelope-authentication'
 import {
   SETTINGS_STORAGE_KEY,
+  removeLegacyNymPreferences,
   resolvePersistedAutoLockMs,
   updatePersistedWalletSettings,
   withWalletSettingsLock
@@ -2598,14 +2599,21 @@ const trustedStorageAccessReady = Promise.all([
 
 void Promise.allSettled([
   chrome.alarms.clear('analytics-collector-outbox'),
+  removeLegacyNymPreferences(),
   chrome.storage.local.remove([
     'analytics_collector_outbox_v1',
     'pmf_observations_v1',
     'ga_client_id',
     'anonymous_analytics_enabled',
-    'rhea_analytics_consent'
+    'rhea_analytics_consent',
+    'nym_intro_notice_shown'
   ]),
-  chrome.storage.session.remove(['ga_session_state', 'ga_session_id', 'ga_country_cache'])
+  chrome.storage.session.remove([
+    'ga_session_state',
+    'ga_session_id',
+    'ga_country_cache',
+    'nymTunnelStatus'
+  ])
 ])
 
 const LEGACY_EXTENSION_PERMISSIONS = [

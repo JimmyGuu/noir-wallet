@@ -47,6 +47,22 @@ export function decodePersistedWalletSettings(raw: unknown): PersistedWalletSett
   return isRecord(parsed.state) ? parsed.state : null
 }
 
+export async function removeLegacyNymPreferences(): Promise<void> {
+  await withWalletSettingsLock(async () => {
+    const stored = await chrome.storage.local.get(SETTINGS_STORAGE_KEY)
+    const raw = stored[SETTINGS_STORAGE_KEY]
+    const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!isRecord(parsed)) return
+    const state = decodePersistedWalletSettings(parsed)
+    if (!state || !('nymPrivateBroadcastEnabled' in state || 'nymRoutedGroups' in state)) return
+    delete state.nymPrivateBroadcastEnabled
+    delete state.nymRoutedGroups
+    await chrome.storage.local.set({
+      [SETTINGS_STORAGE_KEY]: typeof raw === 'string' ? JSON.stringify(parsed) : parsed
+    })
+  })
+}
+
 export function resolvePersistedAutoLockMs(
   raw: unknown,
   defaultMs: number,
