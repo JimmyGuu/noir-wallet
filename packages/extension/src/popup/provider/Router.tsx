@@ -28,7 +28,7 @@ import { isShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 
 export { useLocation }
 
-const PreviousPathContext = createContext<(() => string | undefined) | null>(null)
+const PreviousPathContext = createContext<((stepsBack?: number) => string | undefined) | null>(null)
 
 /**
  * Check if a path is a system redirect (not user activity)
@@ -100,7 +100,7 @@ export function useNavigate() {
       goBackIfPrevious,
       goBackSteps,
       replace,
-      getPreviousPath: getPreviousPath ?? (() => undefined)
+      getPreviousPath: (stepsBack?: number) => getPreviousPath?.(stepsBack)
     }),
     [getPreviousPath, goBack, goBackIfPrevious, goBackSteps, navigateTo, replace]
   )
@@ -126,9 +126,10 @@ function RouteHistory({ children }: { children: ReactNode }) {
     }
   }, [action, location])
 
-  const getPreviousPath = useCallback(() => {
+  const getPreviousPath = useCallback((stepsBack = 1) => {
+    if (!Number.isInteger(stepsBack) || stepsBack < 1) return undefined
     const { entries, index } = history.current
-    const previous = entries[index - 1]
+    const previous = entries[index - stepsBack]
     return previous && `${previous.pathname}${previous.search}${previous.hash}`
   }, [])
 

@@ -42,6 +42,7 @@ import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { useWalletStore } from '@/store/wallet-store'
 
+import { nearEnableFinishHistorySteps } from './near-enable-return'
 import {
   requestNearAccountChoiceCommit,
   requestNearAccountChoiceDiscover,
@@ -84,7 +85,7 @@ export function NearImportAccountPage({
   readonly choice?: NearEnableEntry | NearAddAccountEntry | 'invalid' | null
 }) {
   const { t } = useTranslation()
-  const { replace, goBack } = useNavigate()
+  const { replace, goBack, goBackSteps, getPreviousPath } = useNavigate()
   const [form, dispatch] = useReducer(reduceNearNamedAccountForm, INITIAL_NEAR_NAMED_ACCOUNT_FORM)
   const [data, setData] = useState<NearImportAccountPageData | null>(null)
   const [selection, setSelection] = useState<NearImportPageSelection | null>(null)
@@ -587,7 +588,14 @@ export function NearImportAccountPage({
     if (left.current) return
     left.current = true
     if (choice.kind === 'add-account') replace('/')
-    else goBack()
+    else if (
+      nearEnableFinishHistorySteps({
+        previousPath: getPreviousPath(),
+        earlierPath: getPreviousPath(2)
+      }) === 2
+    ) {
+      goBackSteps(2)
+    } else goBack()
   }
 
   const choiceCommit = (chosen: NearImportPageSelection, page: NearImportAccountPageData) => {
