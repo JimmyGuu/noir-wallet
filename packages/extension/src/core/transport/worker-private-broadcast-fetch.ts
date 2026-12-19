@@ -9,6 +9,7 @@ import {
   TRANSPORT_UNAVAILABLE_ERROR,
   isTransportRouting,
   type TransportRouteCategory,
+  type TransportRouting,
   type TransportWorkerReply,
   type TransportWorkerRequest
 } from './protocol'
@@ -25,6 +26,8 @@ interface PrivateBroadcastFetchScope {
 
 interface PrivateBroadcastFetchController {
   resolve: TransportResolver
+  /** The user's saved routing choice, or `null` when it cannot be learned. */
+  routing(): Promise<TransportRouting | null>
   duringWalletSync<T>(operation: () => Promise<T>): Promise<T>
   beginSend(): () => void
 }
@@ -140,6 +143,18 @@ export function createTransportPrivateBroadcastFetch(
   }
 
   return {
+    async routing() {
+      const activePort = port
+      if (!activePort) return null
+      try {
+        const mode = await exchange(activePort, { kind: 'mode' }, undefined, modeTimeoutMs)
+        return activePort === port && mode.kind === 'mode' && isTransportRouting(mode.routing)
+          ? mode.routing
+          : null
+      } catch {
+        return null
+      }
+    },
     async resolve(input, _init, purpose, signal) {
       const url = requestUrl(input, options.base)
       const category = url && lightwalletdKind(url, purpose, walletSyncDirect())

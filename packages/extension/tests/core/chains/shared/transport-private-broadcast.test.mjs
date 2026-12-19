@@ -291,3 +291,21 @@ test('tunnel failures preserve unsent versus unknown through WASM wrapping, with
   assert.equal(await message(), TRANSPORT_BROADCAST_INCOMPLETE_MESSAGE)
   assert.deepEqual(direct, [])
 })
+
+test('the Worker learns the saved routing choice, or that it cannot be learned', async t => {
+  const unconnected = worker(t)
+  assert.equal(await unconnected.adapter.routing(), null)
+
+  const connected = worker(t)
+  connected.connect(async () => response())
+  assert.deepEqual(await connected.adapter.routing(), enabled)
+
+  const unreadable = worker(t)
+  unreadable.connect(
+    async () => response(),
+    async () => {
+      throw new Error('Private broadcast preference is unavailable')
+    }
+  )
+  assert.equal(await unreadable.adapter.routing(), null)
+})
