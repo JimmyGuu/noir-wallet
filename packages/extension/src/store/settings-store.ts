@@ -125,6 +125,7 @@ interface SettingsStore {
   zeroIndexerEnabled: boolean
   feeTier: FeeTier
   balancesHidden: boolean
+  gasStationPriorityUse: boolean
   portfolioViewMode: 'assets' | 'chains'
   portfolioChainSelectionByAccount: Readonly<Record<string, readonly string[]>>
   expandedPortfolioChainLists: Readonly<Record<string, true>>
@@ -143,6 +144,7 @@ interface SettingsStore {
   setChainEndpointSettings: (settings: ChainEndpointSettings) => void
   setFeeTier: (tier: FeeTier) => void
   setBalancesHidden: (hidden: boolean) => void
+  setGasStationPriorityUse: (enabled: boolean) => void
   setPortfolioViewMode: (mode: 'assets' | 'chains') => void
   setPortfolioChainSelection: (scopeKey: string, chainIds: readonly string[] | null) => void
   setPortfolioChainListExpanded: (scopeKey: string, expanded: boolean) => void
@@ -166,6 +168,7 @@ export const useSettingsStore = create<SettingsStore>()(
       zeroIndexerEnabled: true,
       feeTier: DEFAULT_FEE_TIER,
       balancesHidden: false,
+      gasStationPriorityUse: false,
       portfolioViewMode: 'assets',
       portfolioChainSelectionByAccount: {},
       expandedPortfolioChainLists: {},
@@ -212,6 +215,10 @@ export const useSettingsStore = create<SettingsStore>()(
 
       setBalancesHidden: hidden => {
         set({ balancesHidden: hidden })
+      },
+
+      setGasStationPriorityUse: enabled => {
+        set({ gasStationPriorityUse: enabled })
       },
 
       setPortfolioViewMode: mode => {
@@ -369,6 +376,7 @@ export const useSettingsStore = create<SettingsStore>()(
             typeof value.balancesHidden === 'boolean'
               ? value.balancesHidden
               : current.balancesHidden,
+          gasStationPriorityUse: value.gasStationPriorityUse === true,
           portfolioViewMode:
             value.portfolioViewMode === 'assets' || value.portfolioViewMode === 'chains'
               ? value.portfolioViewMode
@@ -403,6 +411,7 @@ export const useSettingsStore = create<SettingsStore>()(
         zeroIndexerEnabled: state.zeroIndexerEnabled,
         feeTier: state.feeTier,
         balancesHidden: state.balancesHidden,
+        gasStationPriorityUse: state.gasStationPriorityUse,
         portfolioViewMode: state.portfolioViewMode,
         portfolioChainSelectionByAccount: state.portfolioChainSelectionByAccount,
         expandedPortfolioChainLists: state.expandedPortfolioChainLists,

@@ -119,10 +119,19 @@ import {
   listPrivateTransferDestinationAssets
 } from '@/popup/services/balance-transfer-asset-picker'
 import {
+  clusterNetworkFeeDetails,
   confidentialFundingClient,
   previewClusterNetworkFeeTiers,
   previewReviewedConfidentialDepositFeeTiers
 } from '@/popup/services/confidential-funding-client'
+import {
+  createGasStationPreview,
+  GasStationFeeControl,
+  GasStationFeeDisplay,
+  gasStationSubmissionCopy,
+  supportsGasStation,
+  useGasStationPayment
+} from '@/popup/pages/gas-station/gas-panel'
 import type {
   ConfidentialFundingPlan,
   ConfidentialFundingReview
@@ -846,6 +855,25 @@ function DepositWithdrawForm({
     review: ConfidentialFundingReview
     sourcePriceUsd: string | null
   } | null>(null)
+  const [stationShieldDraft, setStationShieldDraft] = useState<{
+    key: string
+    sourceAmountRaw: string
+    expectedOutputRaw: string
+    minimumOutputRaw: string
+    sourceNetworkFee: {
+      raw: string
+      symbol: string
+      decimals: number
+      gasLimit?: string
+      maxFeePerGasWei?: string | null
+      maxPriorityFeePerGasWei?: string | null
+      gasPriceWei?: string | null
+      transactionType?: 'legacy' | 'eip1559'
+    }
+    expiresAt: number
+    quoteTimeEstimateSeconds?: number
+    quoteAppFeeBps?: number
+  } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -957,7 +985,6 @@ function DepositWithdrawForm({
     setShieldError(null)
     setConfirmUncertain(false)
     reviewAttempt.current = null
-    updateFeeRefresh(null)
     setAssetPickerOpen(startsWithPicker)
     setNetworkPickerOpen(false)
     setDomainPicker(null)
@@ -1909,7 +1936,7 @@ function DepositWithdrawForm({
   )
   const directEstimate = useBalanceTransferEstimate({
     enabled: canEstimateMethods && methodAvailable,
-    requestKey: `${methodEstimateKey}:${quoteMode}`,
+    requestKey: `${methodEstimateKey}:${quoteMode}:${JSON.stringify(evmMoveFee)}`,
     estimate: signal =>
       estimateDirectTransfer({
         asset: selected!.asset,
@@ -1924,6 +1951,7 @@ function DepositWithdrawForm({
         executionMode: source!.executionMode,
         slippageBps,
         quoteMode,
+        feeSelection: evmMoveFee,
         signal
       })
   })
@@ -1940,8 +1968,53 @@ function DepositWithdrawForm({
     }
   })
   const clusterQuoted = clusterEstimate.value !== null
+  const gasStationSupported = supportsGasStation({
+    chainId: selected?.chain.chain.id,
+    family: selected?.chain.chain.family,
+    sourceDomain: from
+  })
+  const depositSelected = Boolean(shieldPair && from !== 'shield' && !clusterSelected)
+  const depositEstimateKey = `${methodEstimateKey}:${managedAsset?.protocolAssetId ?? ''}:deposit`
+  const buildDepositPreviewRequest = (amountRaw: string) =>
+    buildFixedShieldFundsRequest({
+      network: currentNetwork,
+      keyDomainId: effective!.walletId,
+      accountId: effective!.accountId,
+      amountRaw,
+      asset: selected!.asset,
+      chain: selected!.chain,
+      managed: managedAsset!,
+      slippageBps,
+      direction: 'shield',
+      accountDomain: from === 'private' ? 'private' : 'public'
+    })
+  const depositEstimate = useBalanceTransferEstimate({
+    enabled: Boolean(
+      depositSelected &&
+      draftScope === scopeKey &&
+      eligible &&
+      source &&
+      estimateAmountRaw &&
+      managedAsset &&
+      effective &&
+      !preparedShield
+    ),
+    requestKey: depositEstimateKey,
+    estimate: async signal => {
+      const preview = await confidentialFundingClient.preview(
+        buildDepositPreviewRequest(estimateAmountRaw!)
+      )
+      signal.throwIfAborted()
+      return clusterTransferEstimate(estimateAmountRaw!, preview)
+    }
+  })
+  const depositQuoted = depositEstimate.value !== null
   const clusterNetworkFee = useBalanceTransferEstimate({
-    enabled: clusterQuoted && Boolean(estimateAmountRaw) && !preparingShield,
+    enabled:
+      clusterQuoted &&
+      Boolean(estimateAmountRaw) &&
+      !preparingShield &&
+      (gasStationSupported || clusterSelected),
     requestKey: `${clusterEstimateKey}:${JSON.stringify(evmMoveFee)}`,
     estimate: () =>
       confidentialFundingClient.previewClusterNetworkFee({
@@ -1949,6 +2022,25 @@ function DepositWithdrawForm({
         feeSelection: evmMoveFee
       })
   }).value
+  const depositNetworkFee = useBalanceTransferEstimate({
+    enabled: depositQuoted && Boolean(estimateAmountRaw) && !preparingShield,
+    requestKey: `${depositEstimateKey}:${JSON.stringify(evmMoveFee)}`,
+    estimate: () =>
+      confidentialFundingClient.previewSourceNetworkFee({
+        ...buildDepositPreviewRequest(estimateAmountRaw!),
+        feeSelection: evmMoveFee
+      })
+  }).value
+  const formNetworkFee = clusterSelected
+    ? clusterNetworkFee
+    : depositSelected
+      ? depositNetworkFee
+      : (directEstimate.value?.sourceNetworkFee ?? null)
+  const formNetworkFeeDetails = clusterSelected
+    ? clusterNetworkFeeDetails(clusterNetworkFee)
+    : depositSelected
+      ? clusterNetworkFeeDetails(depositNetworkFee)
+      : (directEstimate.value?.sourceEvmFee ?? null)
   const clusterEstimateWithFee =
     clusterEstimate.value && clusterNetworkFee
       ? { ...clusterEstimate.value, sourceNetworkFee: clusterNetworkFee }
@@ -2030,6 +2122,13 @@ function DepositWithdrawForm({
   const latestShieldReviewKey = useRef(shieldReviewKey)
   latestShieldReviewKey.current = shieldReviewKey
   const activeShieldReview = preparedShield?.key === shieldReviewKey ? preparedShield.review : null
+  const activeStationShieldDraft =
+    stationShieldDraft?.key === shieldReviewKey ? stationShieldDraft : null
+  const gas = useGasStationPayment({
+    active: Boolean(activeShieldReview || activeStationShieldDraft),
+    intentKey: shieldReviewKey,
+    chainId: selected?.chain.chain.id ?? ''
+  })
   const discardPreparedOnExit = useRef<string | null>(null)
   discardPreparedOnExit.current = preparedShield?.review.planId ?? null
   useEffect(() => {
@@ -2042,7 +2141,9 @@ function DepositWithdrawForm({
   }, [fixedDirection, scopeKey])
   const stateChange = useRef(fixedShield?.onStateChange)
   stateChange.current = fixedShield?.onStateChange
-  const reviewing = Boolean(activeShieldReview || shieldActivity || nativeReceiveState.reviewing)
+  const reviewing = Boolean(
+    activeShieldReview || activeStationShieldDraft || shieldActivity || nativeReceiveState.reviewing
+  )
   const busy = preparingShield || confirmingShield || cancellingShield || nativeReceiveState.busy
   const submittingShield =
     confirmingShield && confirmAttemptedPlanId.current === activeShieldReview?.planId
@@ -2060,7 +2161,6 @@ function DepositWithdrawForm({
       void confidentialFundingClient.cancel(preparedShield.review.planId).catch(() => {})
     setPreparedShield(null)
     reviewAttempt.current = null
-    updateFeeRefresh(null)
   }, [shieldReviewKey, preparedShield])
   const canReview = Boolean(
     draftScope === scopeKey &&
@@ -2075,6 +2175,7 @@ function DepositWithdrawForm({
     draftScope === scopeKey &&
     fundingRoute &&
     (!clusterSelected || clusterQuoted) &&
+    (!depositSelected || depositQuoted) &&
     selected &&
     eligible &&
     managedAsset &&
@@ -2082,7 +2183,7 @@ function DepositWithdrawForm({
     effective &&
     fundingReady &&
     shieldSourceRaw !== null &&
-    !tokenFeeBalanceError &&
+    (!tokenFeeBalanceError || (gasStationSupported && gas.payer === 'station')) &&
     shieldAmountState?.amountRaw
   )
   const canPickAccountSide = (side: 'from' | 'to') =>
@@ -2301,7 +2402,7 @@ function DepositWithdrawForm({
   const prepareShield = async (
     feeSelection: EvmFeeSelection = evmMoveFee,
     replacingReview = false
-  ): Promise<boolean> => {
+  ): Promise<ConfidentialFundingReview | false> => {
     if (
       preparingShieldRef.current ||
       (!replacingReview && !canReviewShield) ||
@@ -2394,7 +2495,8 @@ function DepositWithdrawForm({
         review: result,
         sourcePriceUsd: findAssetPrice(assetPrices, selected.asset.asset.id)?.priceUsd ?? null
       })
-      return true
+      setStationShieldDraft(null)
+      return result
     } catch (error) {
       if (scopeStillCurrent() && latestShieldReviewKey.current === expectedKey) {
         const userMessage = getSwapQuoteFailureMessage(error, {
@@ -2423,7 +2525,6 @@ function DepositWithdrawForm({
       setShieldError(null)
       setConfirmUncertain(false)
       reviewAttempt.current = null
-      updateFeeRefresh(null)
       const domain = fixedDirection ? 'shield' : (plan.sourceDomain ?? from)
       const display: ConfidentialActivityDisplay | undefined = selected
         ? {
@@ -2484,7 +2585,126 @@ function DepositWithdrawForm({
       return null
     }
   }
+  const openStationShieldReview = async (feeSelection: EvmFeeSelection = evmMoveFee) => {
+    if (
+      !gasStationSupported ||
+      !canReviewShield ||
+      !selected ||
+      !managedAsset ||
+      !effective ||
+      !shieldAmountState?.amountRaw ||
+      !source ||
+      !nativeFeeAsset ||
+      nativeFeeRaw === null
+    )
+      return
+    const key = shieldReviewKeyForFee(feeSelection)
+    setPreparingShield(true)
+    setShieldError(null)
+    try {
+      const commonRequest = {
+        network: currentNetwork,
+        keyDomainId: effective.walletId,
+        accountId: effective.accountId,
+        amountRaw: shieldAmountState.amountRaw,
+        asset: selected.asset,
+        chain: selected.chain,
+        managed: managedAsset,
+        slippageBps,
+        feeSelection
+      }
+      const request = fixedDirection
+        ? buildFixedShieldFundsRequest({
+            ...commonRequest,
+            direction: fixedDirection,
+            accountDomain:
+              (fixedDirection === 'shield' ? from : to) === 'private' ? 'private' : 'public',
+            ownTransparentAddress: fixedNearZecWithdraw ? zcashPublicAddress : undefined,
+            ownSolanaAddress: fixedSolanaWithdraw ? targetAddress : undefined
+          })
+        : buildShieldTransferRequest({
+            ...commonRequest,
+            from,
+            to,
+            method: clusterSelected ? 'cluster' : 'directly'
+          })
+      const fee =
+        clusterSelected && clusterNetworkFee && areEvmFeeSelectionsEqual(feeSelection, evmMoveFee)
+          ? clusterNetworkFee
+          : depositSelected &&
+              depositNetworkFee &&
+              areEvmFeeSelectionsEqual(feeSelection, evmMoveFee)
+            ? depositNetworkFee
+            : await confidentialFundingClient.previewSourceNetworkFee(request)
+      const estimate = clusterSelected
+        ? clusterEstimate.value
+        : depositSelected
+          ? depositEstimate.value
+          : directEstimate.value
+      if (!fee || !estimate) {
+        setShieldError('Network fee unavailable.')
+        return
+      }
+      let expectedOutputRaw = shieldAmountState.amountRaw
+      let minimumOutputRaw = shieldAmountState.amountRaw
+      let expiresAt = estimate.expiresAt
+      let quoteTimeEstimateSeconds: number | undefined
+      let quoteAppFeeBps: number | undefined
+      if (request.operation !== 'deposit') {
+        const preview = await confidentialFundingClient.preview(request)
+        expectedOutputRaw = preview.amountOutRaw
+        minimumOutputRaw = preview.minimumOutputRaw
+        expiresAt = preview.expiresAt
+        quoteTimeEstimateSeconds = preview.timeEstimateSeconds
+        quoteAppFeeBps = preview.appFeeBps
+      } else if (depositEstimate.value) {
+        expectedOutputRaw = shieldAmountState.amountRaw
+        minimumOutputRaw = shieldAmountState.amountRaw
+        expiresAt = depositEstimate.value.expiresAt
+      }
+      const opened = gas.openReview({
+        intentKey: key,
+        sourceAddress: source.sender,
+        nativeBalance: nativeFeeRaw,
+        nativePrincipal: selected.asset.asset.kind === 'native' ? shieldAmountState.amountRaw : '0',
+        maximumNetworkFee: fee.raw,
+        scope: JSON.stringify([
+          currentNetwork,
+          effective.walletId,
+          effective.accountId,
+          selected.chain.chain.id,
+          source.sender
+        ]),
+        chainId: selected.chain.chain.id,
+        feeKey: `${key}:${fee.raw}`
+      })
+      if (!opened.ok) {
+        setShieldError(opened.error)
+        return
+      }
+      if (!areEvmFeeSelectionsEqual(feeSelection, evmMoveFee)) setEvmMoveFee(feeSelection)
+      setStationShieldDraft({
+        key,
+        sourceAmountRaw: shieldAmountState.amountRaw,
+        expectedOutputRaw,
+        minimumOutputRaw,
+        sourceNetworkFee: fee,
+        expiresAt,
+        ...(quoteTimeEstimateSeconds === undefined ? {} : { quoteTimeEstimateSeconds }),
+        ...(quoteAppFeeBps === undefined ? {} : { quoteAppFeeBps })
+      })
+    } catch (error) {
+      setShieldError(getSwapQuoteFailureMessage(error))
+    } finally {
+      setPreparingShield(false)
+    }
+  }
   const cancelShieldReview = async () => {
+    if (activeStationShieldDraft && !activeShieldReview) {
+      gas.dismiss()
+      setStationShieldDraft(null)
+      return
+    }
     const pending = activeShieldReview
     if (!pending || cancellingShield) return
     setCancellingShield(true)
@@ -2506,6 +2726,57 @@ function DepositWithdrawForm({
     }
   }
   const confirmShield = async () => {
+    if (activeStationShieldDraft && !activeShieldReview) {
+      if (confirmingShieldRef.current || !nativeFeeAsset || nativeFeeRaw === null || !source) return
+      confirmingShieldRef.current = true
+      setConfirmingShield(true)
+      setShieldError(null)
+      const feeKey = `${activeStationShieldDraft.key}:${activeStationShieldDraft.sourceNetworkFee.raw}`
+      try {
+        const funded = await gas.confirm({
+          feeKey,
+          draft: {
+            intentKey: activeStationShieldDraft.key,
+            sourceAddress: source.sender,
+            nativeBalance: nativeFeeRaw,
+            nativePrincipal:
+              selected?.asset.asset.kind === 'native'
+                ? activeStationShieldDraft.sourceAmountRaw
+                : '0',
+            maximumNetworkFee: activeStationShieldDraft.sourceNetworkFee.raw,
+            scope: JSON.stringify([
+              currentNetwork,
+              effective?.walletId,
+              effective?.accountId,
+              selected?.chain.chain.id,
+              source.sender
+            ]),
+            chainId: selected?.chain.chain.id ?? '',
+            feeKey
+          },
+          describeError: cause => getSwapQuoteFailureMessage(cause),
+          continue: async () => {
+            let prepared = await prepareShield()
+            if (!prepared) prepared = await prepareShield()
+            if (!prepared) {
+              throw new Error('Transfer review could not be prepared. Try again.')
+            }
+            confirmAttemptedPlanId.current = prepared.planId
+            const plan = await confidentialFundingClient.confirm(
+              prepared.planId,
+              prepared.payloadFingerprint
+            )
+            if (canOpenShieldActivity(plan)) openShieldActivity(plan)
+            else await checkShieldPlan(plan.planId)
+          }
+        })
+        if (funded.error) setShieldError(funded.error)
+      } finally {
+        confirmingShieldRef.current = false
+        if (scopeStillCurrent()) setConfirmingShield(false)
+      }
+      return
+    }
     const pending = activeShieldReview
     if (
       !pending ||
@@ -2600,6 +2871,10 @@ function DepositWithdrawForm({
 
   const exitForm = fixedShield?.onBack ?? goBack
   const openShieldReview = () => {
+    if (gasStationSupported && gas.payer === 'station') {
+      void openStationShieldReview()
+      return
+    }
     void prepareShield()
   }
   if (shieldActivity && draftScope === scopeKey) {
@@ -2621,35 +2896,73 @@ function DepositWithdrawForm({
 
   const shieldNotice = getSwapQuoteNotice(shieldError, t)
   const transferNotice = getSwapQuoteNotice(transferError, t)
-  if (activeShieldReview && selected && draftScope === scopeKey) {
+  if ((activeShieldReview || activeStationShieldDraft) && selected && draftScope === scopeKey) {
+    const shieldReviewView: ConfidentialFundingReview = activeShieldReview ?? {
+      planId: 'station-preview',
+      transactionId: 'station-preview',
+      phase: 'prepared',
+      payloadFingerprint: 'station-preview',
+      expiresAt: activeStationShieldDraft!.expiresAt,
+      requiresDeposit: true,
+      sourceAmountRaw: activeStationShieldDraft!.sourceAmountRaw,
+      expectedOutputRaw: activeStationShieldDraft!.expectedOutputRaw,
+      minimumOutputRaw: activeStationShieldDraft!.minimumOutputRaw,
+      sourceAddress: source?.sender ?? '',
+      destinationAddress: to === 'shield' ? '' : (targetAddress ?? ''),
+      withdrawCount: clusterSelected ? 2 : 1,
+      ...(clusterSelected ? { operation: 'cluster' as const } : {}),
+      sourceNetworkFee: activeStationShieldDraft!.sourceNetworkFee,
+      ...(clusterNetworkFeeDetails(activeStationShieldDraft!.sourceNetworkFee)
+        ? {
+            sourceEvmFee: {
+              transactionType:
+                activeStationShieldDraft!.sourceNetworkFee.transactionType ?? 'eip1559',
+              gasLimit: activeStationShieldDraft!.sourceNetworkFee.gasLimit!,
+              ...(activeStationShieldDraft!.sourceNetworkFee.maxFeePerGasWei
+                ? { maxFeePerGasWei: activeStationShieldDraft!.sourceNetworkFee.maxFeePerGasWei }
+                : {}),
+              ...(activeStationShieldDraft!.sourceNetworkFee.maxPriorityFeePerGasWei
+                ? {
+                    maxPriorityFeePerGasWei:
+                      activeStationShieldDraft!.sourceNetworkFee.maxPriorityFeePerGasWei
+                  }
+                : {}),
+              ...(activeStationShieldDraft!.sourceNetworkFee.gasPriceWei
+                ? { gasPriceWei: activeStationShieldDraft!.sourceNetworkFee.gasPriceWei }
+                : {})
+            }
+          }
+        : {})
+    }
     const output = formatBaseUnitAmount(
-      activeShieldReview.expectedOutputRaw,
+      shieldReviewView.expectedOutputRaw,
       targetAsset?.asset.metadata.decimals ?? selected.asset.metadata.decimals
     )
     const minimum = formatBaseUnitAmount(
-      activeShieldReview.minimumOutputRaw,
+      shieldReviewView.minimumOutputRaw,
       targetAsset?.asset.metadata.decimals ?? selected.asset.metadata.decimals
     )
     const quoteFeeRaw =
       targetAsset && targetAsset.asset.metadata.decimals !== selected.asset.metadata.decimals
         ? null
-        : shieldQuoteFeeRaw(activeShieldReview)
+        : shieldQuoteFeeRaw(shieldReviewView)
     const routeFee =
       quoteFeeRaw !== null && BigInt(quoteFeeRaw) > 0n
         ? formatBaseUnitDecimalAmount(quoteFeeRaw, selected.asset.metadata.decimals)
         : null
-    const appFeeBps = activeShieldReview.quoteAppFeeBps ?? 0
+    const appFeeBps = shieldReviewView.quoteAppFeeBps ?? 0
     const quoteFee =
       routeFee !== null || appFeeBps > 0 ? (
         <QuoteFeeAmount
-          sourceAmountRaw={activeShieldReview.sourceAmountRaw}
+          sourceAmountRaw={shieldReviewView.sourceAmountRaw}
           decimals={selected.asset.metadata.decimals}
           symbol={symbol}
           bps={appFeeBps}
           fallbackAmount={routeFee}
         />
       ) : null
-    const networkFee = activeShieldReview.sourceNetworkFee
+    const networkFee = shieldReviewView.sourceNetworkFee
+    const stationSubmission = gasStationSubmissionCopy(gas.fundingPhase, gas.fundingStatus)
     return (
       <div className="page-container">
         <TransactionReviewView
@@ -2666,7 +2979,7 @@ function DepositWithdrawForm({
             )
           }}
           amount={formatBaseUnitDecimalAmount(
-            activeShieldReview.sourceAmountRaw,
+            shieldReviewView.sourceAmountRaw,
             selected.asset.metadata.decimals
           )}
           fiatValue={moveReviewFiatValue}
@@ -2692,7 +3005,7 @@ function DepositWithdrawForm({
                   accountName={accountName}
                   domain={from}
                   confidential={from === 'shield'}
-                  address={from === 'shield' ? undefined : activeShieldReview.sourceAddress}
+                  address={from === 'shield' ? undefined : shieldReviewView.sourceAddress}
                   chain={selected.chain.chain}
                 />
               )
@@ -2705,7 +3018,7 @@ function DepositWithdrawForm({
                   accountName={accountName}
                   domain={to}
                   confidential={to === 'shield'}
-                  address={to === 'shield' ? undefined : activeShieldReview.destinationAddress}
+                  address={to === 'shield' ? undefined : shieldReviewView.destinationAddress}
                   chain={targetAsset?.chain.chain ?? selected.chain.chain}
                 />
               )
@@ -2729,20 +3042,20 @@ function DepositWithdrawForm({
                 />
               )
             },
-            ...(Number.isSafeInteger(activeShieldReview.quoteTimeEstimateSeconds) &&
-            (activeShieldReview.quoteTimeEstimateSeconds ?? 0) > 0
+            ...(Number.isSafeInteger(shieldReviewView.quoteTimeEstimateSeconds) &&
+            (shieldReviewView.quoteTimeEstimateSeconds ?? 0) > 0
               ? [
                   {
                     label: t('swap.estimatedTime'),
-                    content: formatShieldQuoteTime(activeShieldReview.quoteTimeEstimateSeconds!, t)
+                    content: formatShieldQuoteTime(shieldReviewView.quoteTimeEstimateSeconds!, t)
                   }
                 ]
               : []),
-            ...(activeShieldReview.operation === 'cluster'
+            ...(shieldReviewView.operation === 'cluster'
               ? [
                   {
                     label: t('swap.splitTransfers'),
-                    content: `${activeShieldReview.withdrawCount}`
+                    content: `${shieldReviewView.withdrawCount}`
                   }
                 ]
               : []),
@@ -2751,7 +3064,7 @@ function DepositWithdrawForm({
               ? [
                   {
                     label: t('send.networkFee'),
-                    content: activeShieldReview.sourceEvmFee ? (
+                    content: activeShieldReview?.sourceEvmFee ? (
                       <NetworkFeeTierPicker
                         chainFamily="evm"
                         tier={evmMoveFee.kind === 'tier' ? evmMoveFee.tier : 'standard'}
@@ -2816,14 +3129,16 @@ function DepositWithdrawForm({
           }
           confirmLabel={confirmUncertain ? t('activity.check') : actionLabel}
           confirming={confirmingShield}
-          submitting={submittingShield}
-          cancelDisabled={cancellingShield}
+          submitting={submittingShield || gas.fundingPhase === 'funding'}
+          submissionTitle={stationSubmission?.submissionTitle}
+          submissionDescription={stationSubmission?.submissionDescription}
+          cancelDisabled={cancellingShield || gas.fundingPhase === 'funding'}
           confirmDisabled={
             !scopeStillCurrent() ||
             cancellingShield ||
             preparingShield ||
             feeRefresh !== null ||
-            (!confirmUncertain && activeShieldReview.expiresAt <= Date.now())
+            (!confirmUncertain && shieldReviewView.expiresAt <= Date.now())
           }
           onCancel={() => void cancelShieldReview()}
           onConfirm={() => void confirmShield()}
@@ -3253,25 +3568,119 @@ function DepositWithdrawForm({
                 />
               </div>
             )}
-            {clusterSelected &&
-              clusterNetworkFee &&
-              clusterQuoted &&
-              evmMoveFee.kind !== 'tier' && (
+            {gasStationSupported && selected && nativeFeeAsset && (
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs">
+                <span className="text-muted">Network fee</span>
+                <GasStationFeeControl
+                  preview={createGasStationPreview({
+                    walletId: effective?.walletId ?? null,
+                    accountId: effective?.accountId ?? null,
+                    networkMode: currentNetwork,
+                    chainId: selected.chain.chain.id,
+                    feeSelection: evmMoveFee,
+                    feePreview: {
+                      amountRaw:
+                        (clusterSelected
+                          ? clusterNetworkFee?.raw
+                          : depositSelected
+                            ? depositNetworkFee?.raw
+                            : directEstimate.value?.sourceNetworkFee?.raw) ?? null,
+                      loading: clusterSelected
+                        ? clusterEstimate.loading || !clusterNetworkFee
+                        : depositSelected
+                          ? depositEstimate.loading || !depositNetworkFee
+                          : directEstimate.loading,
+                      details: clusterSelected
+                        ? clusterNetworkFeeDetails(clusterNetworkFee)
+                        : depositSelected
+                          ? clusterNetworkFeeDetails(depositNetworkFee)
+                          : (directEstimate.value?.sourceEvmFee ?? null)
+                    },
+                    nativeDecimals: nativeFeeAsset.metadata.decimals,
+                    nativeSymbol: formatSymbol(nativeFeeAsset.metadata.symbol),
+                    payer: gas.payer,
+                    onPayerChange: gas.setPayer,
+                    onSelectSpeed: tier => setEvmMoveFee({ kind: 'tier', tier }),
+                    onFeeSelectionChange: setEvmMoveFee
+                  })}
+                >
+                  <GasStationFeeDisplay
+                    amount={
+                      clusterSelected && clusterNetworkFee
+                        ? formatBaseUnitAmount(clusterNetworkFee.raw, clusterNetworkFee.decimals)
+                        : depositSelected && depositNetworkFee
+                          ? formatBaseUnitAmount(depositNetworkFee.raw, depositNetworkFee.decimals)
+                          : !clusterSelected && directEstimate.value?.sourceNetworkFee
+                            ? formatBaseUnitAmount(
+                                directEstimate.value.sourceNetworkFee.raw,
+                                directEstimate.value.sourceNetworkFee.decimals
+                              )
+                            : '—'
+                    }
+                    symbol={formatSymbol(nativeFeeAsset.metadata.symbol)}
+                    feeSelection={evmMoveFee}
+                    details={
+                      clusterSelected
+                        ? clusterNetworkFeeDetails(clusterNetworkFee)
+                        : depositSelected
+                          ? clusterNetworkFeeDetails(depositNetworkFee)
+                          : (directEstimate.value?.sourceEvmFee ?? null)
+                    }
+                    loading={
+                      clusterSelected
+                        ? clusterEstimate.loading || !clusterNetworkFee
+                        : depositSelected
+                          ? depositEstimate.loading || !depositNetworkFee
+                          : directEstimate.loading
+                    }
+                    onTierChange={tier => setEvmMoveFee({ kind: 'tier', tier })}
+                    onSelectionChange={setEvmMoveFee}
+                    loadTierPreviews={() =>
+                      clusterSelected && estimateAmountRaw && scopeStillCurrent()
+                        ? previewClusterNetworkFeeTiers(
+                            buildClusterPreviewRequest(estimateAmountRaw),
+                            evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined
+                          )
+                        : depositSelected && estimateAmountRaw && scopeStillCurrent()
+                          ? previewClusterNetworkFeeTiers(
+                              buildDepositPreviewRequest(estimateAmountRaw),
+                              evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined
+                            )
+                          : Promise.resolve({})
+                    }
+                  />
+                </GasStationFeeControl>
+              </div>
+            )}
+            {!gasStationSupported &&
+              selected?.chain.chain.family === 'evm' &&
+              nativeFeeAsset &&
+              from !== 'shield' &&
+              formNetworkFee && (
                 <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs">
                   <span className="text-muted">{t('send.networkFee')}</span>
                   <NetworkFeeTierPicker
                     chainFamily="evm"
-                    tier="standard"
+                    tier={evmMoveFee.kind === 'tier' ? evmMoveFee.tier : 'standard'}
                     selection={evmMoveFee}
-                    feeModel={evmMoveFee.kind === 'legacy' ? 'legacy' : 'eip1559'}
-                    amount={formatBaseUnitAmount(clusterNetworkFee.raw, clusterNetworkFee.decimals)}
-                    symbol={formatSymbol(clusterNetworkFee.symbol)}
+                    feeModel={
+                      formNetworkFeeDetails?.transactionType === 'legacy' ? 'legacy' : 'eip1559'
+                    }
+                    customDefaults={formNetworkFeeDetails}
+                    amount={formatBaseUnitAmount(formNetworkFee.raw, formNetworkFee.decimals)}
+                    symbol={formatSymbol(formNetworkFee.symbol)}
                     loadTierPreviews={() =>
-                      scopeStillCurrent()
+                      clusterSelected && estimateAmountRaw && scopeStillCurrent()
                         ? previewClusterNetworkFeeTiers(
-                            buildClusterPreviewRequest(estimateAmountRaw!)
+                            buildClusterPreviewRequest(estimateAmountRaw),
+                            evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined
                           )
-                        : Promise.resolve({})
+                        : depositSelected && estimateAmountRaw && scopeStillCurrent()
+                          ? previewClusterNetworkFeeTiers(
+                              buildDepositPreviewRequest(estimateAmountRaw),
+                              evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined
+                            )
+                          : Promise.resolve({})
                     }
                     onTierChange={tier => {
                       setEvmMoveFee({ kind: 'tier', tier })

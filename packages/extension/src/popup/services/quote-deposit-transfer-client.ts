@@ -577,6 +577,7 @@ export function createNearIntentsSwapBinding(input: {
   readonly amountInRaw: string
   readonly recipient: string
   readonly quote: NearIntentsQuote
+  readonly userAction?: 'transfer' | 'gas-station-deposit'
   readonly now?: number
 }): NearIntentsTransactionBinding {
   if (
@@ -623,6 +624,7 @@ export function createNearIntentsSwapBinding(input: {
     schemaVersion: 1,
     provider: 'near-intents',
     kind: 'swap',
+    ...(input.userAction ? { userAction: input.userAction } : {}),
     depositAddress: input.quote.depositAddress,
     refundAddress: input.source.refundAddress,
     expiresAt,

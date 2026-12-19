@@ -902,10 +902,7 @@ async function estimatePreparedCallFee(
   ])
   const nativeBalance = parseRpcUint256(nativeBalanceRaw, 'EVM native balance')
   const transactionValue = BigInt(transactionCall.transactionValue)
-  if (
-    nativeBalance < transactionValue ||
-    (nativeBalance === 0n && transactionCall.kind !== 'native-transfer')
-  ) {
+  if (nativeBalance < transactionValue) {
     insufficientFunds(minimumFundingDetails(nativeBalance, transactionValue))
   }
   const simulation = input.rpc.simulateCall(transactionCall.call, input.signal).catch(error => {

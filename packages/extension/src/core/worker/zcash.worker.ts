@@ -1,4 +1,5 @@
 import { findWasmAccountIdByHdIndex, mapWasmAccountIdsByHdIndex } from './account-resolution'
+import { signNoirIdentityMessage, noirIdentityMessage } from './noir-identity-signing'
 /**
  * Zcash Web Worker
  *
@@ -2198,6 +2199,33 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
             addressIndex
           )
         )
+        break
+      }
+
+      case 'noir-identity.sign': {
+        const { walletId, network, globalUnlockEpoch, intent } =
+          payload as RPCSchema['noir-identity.sign']['request']
+        const session = sessionPublicKeys.get(walletId)
+        const credential = sessionCredentials.get(walletId)
+        const expected = session?.accounts.get(0)?.legacy.pubkey
+        if (
+          !session ||
+          !credential ||
+          !expected ||
+          credential.globalUnlockEpoch !== globalUnlockEpoch ||
+          credential.keyDomainId !== walletId ||
+          session.network !== network ||
+          session.globalUnlockEpoch !== globalUnlockEpoch
+        ) {
+          throw new Error('Noir identity credential is unavailable')
+        }
+        const message = noirIdentityMessage(intent)
+        const seed = mnemonic_to_seed(resolveWalletMnemonic(walletId), '')
+        try {
+          result = signNoirIdentityMessage(seed, expected, message)
+        } finally {
+          seed.fill(0)
+        }
         break
       }
 

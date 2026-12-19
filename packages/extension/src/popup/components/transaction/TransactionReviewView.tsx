@@ -101,6 +101,8 @@ interface TransactionReviewViewProps {
   readonly confirmTone?: 'default' | 'warning'
   readonly confirming?: boolean
   readonly submitting?: boolean
+  readonly submissionTitle?: string
+  readonly submissionDescription?: string
   readonly preparing?: boolean
   readonly confirmDisabled?: boolean
   readonly cancelDisabled?: boolean
@@ -183,6 +185,8 @@ export function TransactionReviewView({
   confirmTone = 'default',
   confirming = false,
   submitting = false,
+  submissionTitle,
+  submissionDescription,
   preparing = false,
   confirmDisabled = false,
   cancelDisabled = false,
@@ -195,7 +199,8 @@ export function TransactionReviewView({
     return (
       <TransactionResult
         status="loading"
-        title={t('send.submitting')}
+        title={submissionTitle ?? t('send.submitting')}
+        description={submissionDescription}
         titleId={titleId}
         layout={figma ? 'single-asset' : 'default'}
         onClose={figma && showTitle ? onCancel : undefined}

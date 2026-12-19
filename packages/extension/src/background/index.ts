@@ -198,6 +198,8 @@ import {
 import { AutoLockCoordinator, WALLET_AUTO_LOCK_ALARM } from './auto-lock'
 import { credentialLifecycle } from './credential-lifecycle'
 import { credentialSession } from './credential-session'
+import { handleNoirAccountTokenMessage, clearNoirAccountToken } from './noir-account-token'
+import { handleGasStationBinding, handleGasStationWithdrawal } from './gas-station'
 import { registerZcashMempool } from './zcash-mempool'
 import {
   selectProjectedAccountForNetworkSwitch,
@@ -3081,6 +3083,49 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
+  if (runtimeMessage.type === 'GET_NOIR_ACCOUNT_TOKEN') {
+    handleNoirAccountTokenMessage(runtimeMessage, sender, sendResponse, {
+      network: DEFAULT_NETWORK,
+      repository: walletStorageRepository,
+      readActiveScope: readActiveWalletScope,
+      isUnavailable: () => networkRestartRequired || walletLockCleanupPending
+    })
+    return true
+  }
+
+  if (runtimeMessage.type === 'GAS_STATION_BIND_ADDRESS') {
+    handleGasStationBinding(runtimeMessage, sender, sendResponse, {
+      network: DEFAULT_NETWORK,
+      readActiveScope: readActiveWalletScope,
+      isUnavailable: () => networkRestartRequired || walletLockCleanupPending
+    })
+    return true
+  }
+
+  if (runtimeMessage.type === 'GAS_STATION_WITHDRAWAL') {
+    handleGasStationWithdrawal(runtimeMessage, sender, sendResponse, {
+      network: DEFAULT_NETWORK,
+      repository: walletStorageRepository,
+      readActiveScope: readActiveWalletScope,
+      readLocalAddresses: async (accountId, family) => {
+        const catalog = await accountNetworksCoordinator.readCatalog()
+        const account = catalog?.accounts.find(item => item.active && item.accountId === accountId)
+        const prefix = family === 'evm' ? 'eip155:' : family === 'solana' ? 'solana:' : 'near:'
+        return (
+          account?.networks
+            .filter(item => item.chainId.startsWith(prefix))
+            .flatMap(item =>
+              item.addresses
+                .filter(address => address.privacy === 'transparent')
+                .map(address => address.value)
+            ) ?? []
+        )
+      },
+      isUnavailable: () => networkRestartRequired || walletLockCleanupPending
+    })
+    return true
+  }
+
   if (runtimeMessage.type === 'DAPP_REQUEST') {
     const candidateRequestId = runtimeMessage.requestId
     const requestId =
@@ -3712,6 +3757,11 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             error: error instanceof Error ? error.message : 'EVM signing conformance failed'
           })
         })
+      return true
+    }
+
+    if (rpcMessage.method === 'noir-identity.sign') {
+      sendResponse({ error: 'Account signing is Background-only' })
       return true
     }
 
@@ -7516,6 +7566,7 @@ async function beginWalletLockQuiesce(): Promise<
 > {
   zcashRecoveryScopeVersion++
   walletLockCleanupPending = true
+  void clearNoirAccountToken().catch(() => {})
   mempool.stop()
   cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
   backgroundZcashWalletRuntime.beginLock()
@@ -7566,6 +7617,7 @@ async function performWalletLockState(): Promise<void> {
   mempool.stop()
   syncScheduler.pauseForTx()
   try {
+    await clearNoirAccountToken()
     cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
     await cancelAllLedgerSigning('Wallet was locked. Review this action again.')
     pendingRequestsManager.cancelAll()
@@ -7612,6 +7664,7 @@ async function performKeyringRuntimesResetAfterCredentialChange(): Promise<void>
   const [zcashResult, ...results] = await Promise.allSettled([
     backgroundZcashWalletRuntime.lock(),
     credentialSession.lock(),
+    clearNoirAccountToken(),
     forwardKeyringRpcToOffscreen<boolean>('worker.recreate', {
       walletId: '__password_change__'
     })

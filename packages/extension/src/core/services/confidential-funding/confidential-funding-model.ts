@@ -328,6 +328,8 @@ export interface ConfidentialFundingPreview {
   readonly expiresAt: number
   readonly appFeeBps?: number
   readonly timeEstimateSeconds?: number
+  /** Origin-chain deposit address from the same live quote used for this preview. */
+  readonly depositAddress?: string
 }
 
 export interface ConfidentialFundingProgress {

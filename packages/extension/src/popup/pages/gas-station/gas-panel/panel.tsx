@@ -1,0 +1,212 @@
+import { useRef } from 'react'
+import { GasStationPanelRates } from './components/rates'
+import { GasStationPanelEmpty } from './components/empty'
+import { gasStationApi } from '../api/endpoints'
+import { useBalance } from '../hooks/use-balance'
+import { GasStationPanelTabs } from './components/tabs'
+import type { GasStationQuoteTarget } from './operation'
+import { useGasFundingPreview } from './use-funding-preview'
+import { exceedsGasStationBalance, gasTokenUsd, indicativeFreezeUsd } from './fee-display'
+
+export interface GasStationFeeView {
+  readonly selectedSpeed: 'low' | 'standard' | 'fast' | 'custom'
+  readonly onSelectSpeed: (speed: 'low' | 'standard' | 'fast') => void | Promise<void>
+  readonly onEditCustom: () => void
+  readonly canEditCustom: boolean
+  readonly tierAmounts: Partial<Record<'low' | 'standard' | 'fast', string>>
+  readonly gasLimit: string | null
+  readonly selectedFeePerGasWei: string | null
+  readonly nativeDecimals: number
+  readonly customFee: boolean
+}
+
+const tiers = ['low', 'standard', 'fast'] as const
+
+export function GasStationPanel({
+  operation,
+  balanceScope,
+  fee,
+  payer,
+  onPayerChange,
+  onDeposit
+}: {
+  operation: GasStationQuoteTarget
+  balanceScope: string | null
+  fee: GasStationFeeView
+  payer: 'token' | 'station'
+  onPayerChange: (payer: 'token' | 'station') => void
+  onDeposit: () => void
+}) {
+  const {
+    selectedSpeed,
+    onSelectSpeed,
+    onEditCustom,
+    canEditCustom,
+    tierAmounts,
+    gasLimit,
+    selectedFeePerGasWei,
+    nativeDecimals,
+    customFee
+  } = fee
+  const feeSnapshot = useRef({
+    amount: operation.amount,
+    tierAmounts,
+    gasLimit,
+    selectedFeePerGasWei
+  })
+  if (!operation.feeLoading && operation.amount) {
+    feeSnapshot.current = { amount: operation.amount, tierAmounts, gasLimit, selectedFeePerGasWei }
+  }
+  const stableAmount =
+    operation.amount ?? (operation.feeLoading ? feeSnapshot.current.amount : null)
+  const stableTiers = Object.keys(tierAmounts).length
+    ? tierAmounts
+    : operation.feeLoading
+      ? feeSnapshot.current.tierAmounts
+      : tierAmounts
+  const stableGasLimit = gasLimit ?? (operation.feeLoading ? feeSnapshot.current.gasLimit : null)
+  const stableFeePerGas =
+    selectedFeePerGasWei ?? (operation.feeLoading ? feeSnapshot.current.selectedFeePerGasWei : null)
+  const {
+    balance,
+    loading: balanceLoading,
+    error: balanceError
+  } = useBalance(gasStationApi, balanceScope)
+  const { quote, error, loading } = useGasFundingPreview({
+    ...operation,
+    amount: stableAmount,
+    feeLoading: operation.feeLoading && !stableAmount
+  })
+  const tierRates = Object.fromEntries(
+    tiers.flatMap(tier => {
+      const amount = stableTiers[tier]
+      if (tier === selectedSpeed && selectedFeePerGasWei)
+        return [[tier, { feeWei: selectedFeePerGasWei, gasLimit: '1' }]]
+      return amount && stableGasLimit ? [[tier, { feeWei: amount, gasLimit: stableGasLimit }]] : []
+    })
+  )
+  const rateByTier = {
+    ...tierRates,
+    ...(selectedSpeed === 'custom' && selectedFeePerGasWei
+      ? { custom: { feeWei: selectedFeePerGasWei, gasLimit: '1' } }
+      : selectedSpeed === 'custom' && operation.feeLoading && stableFeePerGas
+        ? { custom: { feeWei: stableFeePerGas, gasLimit: '1' } }
+        : {})
+  }
+  const tierCosts = Object.fromEntries(
+    tiers.flatMap(tier => {
+      const amount = stableTiers[tier]
+      if (!amount) return []
+      const cost =
+        quote && stableAmount
+          ? tier === selectedSpeed && !operation.feeLoading
+            ? quote.estimated_freeze_usd
+            : indicativeFreezeUsd(amount, stableAmount, quote, nativeDecimals)
+          : null
+      return cost ? [[tier, cost]] : []
+    })
+  )
+  const tokenCosts = Object.fromEntries(
+    tiers.flatMap(tier => {
+      const amount = stableTiers[tier]
+      const cost = amount && quote ? gasTokenUsd(amount, nativeDecimals, quote.price) : null
+      return cost ? [[tier, cost]] : []
+    })
+  )
+  const customCost =
+    selectedSpeed === 'custom' && stableAmount
+      ? payer === 'station' && quote
+        ? quote.estimated_freeze_usd
+        : payer === 'token' && quote
+          ? gasTokenUsd(stableAmount, nativeDecimals, quote.price)
+          : null
+      : null
+  const available = !balanceLoading && !balanceError ? (balance?.available ?? null) : null
+  const insufficient = Object.fromEntries(
+    [...tiers, 'custom' as const].flatMap(speed => {
+      const cost = speed === 'custom' ? customCost : tierCosts[speed]
+      return available != null && cost && exceedsGasStationBalance(cost, available)
+        ? [[speed, true]]
+        : []
+    })
+  )
+  const tiersReady = tiers.every(tier => tierCosts[tier])
+  const noneAffordable =
+    payer === 'station' &&
+    available != null &&
+    tiersReady &&
+    tiers.every(tier => insufficient[tier])
+
+  return (
+    <div
+      className="flex h-[260px] w-[254px] flex-col rounded-lg bg-[#313141] p-1 text-white shadow-xl"
+      aria-label="Gas options"
+    >
+      <GasStationPanelTabs
+        selected={payer}
+        onSelect={next => {
+          if (next === 'station' && !operation.supported) return
+          onPayerChange(next)
+        }}
+      />
+      {payer === 'station' ? (
+        <div className="flex flex-1 flex-col">
+          {noneAffordable ? (
+            <>
+              <GasStationPanelEmpty
+                onDeposit={onDeposit}
+                message={
+                  available === '0'
+                    ? 'No balance in the Gas Station'
+                    : 'Insufficient Gas Station balance'
+                }
+              />
+              <GasStationPanelRates
+                selected={selectedSpeed}
+                loading={loading}
+                onSelect={onSelectSpeed}
+                onEditCustom={onEditCustom}
+                canEditCustom={canEditCustom}
+                source="station"
+                stationCosts={{ ...tierCosts, ...(customCost ? { custom: customCost } : {}) }}
+                tierRates={rateByTier}
+                customFee={customFee}
+                insufficient={insufficient}
+                speeds={['custom']}
+              />
+            </>
+          ) : (
+            <GasStationPanelRates
+              selected={selectedSpeed}
+              loading={loading}
+              onSelect={onSelectSpeed}
+              onEditCustom={onEditCustom}
+              canEditCustom={canEditCustom}
+              source="station"
+              stationCosts={{ ...tierCosts, ...(customCost ? { custom: customCost } : {}) }}
+              tierRates={rateByTier}
+              customFee={customFee}
+              insufficient={insufficient}
+            />
+          )}
+          {error && <p className="px-2 text-xs text-[#BCBCC8]">{error}</p>}
+          {!operation.supported && (
+            <p className="px-2 text-xs text-[#BCBCC8]">Gas Station is unavailable on this chain</p>
+          )}
+        </div>
+      ) : (
+        <GasStationPanelRates
+          selected={selectedSpeed}
+          loading={loading}
+          onSelect={onSelectSpeed}
+          onEditCustom={onEditCustom}
+          canEditCustom={canEditCustom}
+          source="token"
+          tierRates={rateByTier}
+          stationCosts={{ ...tokenCosts, ...(customCost ? { custom: customCost } : {}) }}
+          customFee={customFee}
+        />
+      )}
+    </div>
+  )
+}
