@@ -195,7 +195,7 @@ export async function handleShieldDappChainRequest(input: {
       readScope: readShieldScope,
       walletConnected: async (origin, scope) => {
         const revision =
-          input.method === 'shield_receive'
+          input.method === 'shield_receive' || input.method === 'shield_transfer'
             ? await dappManager.getAuthorizationRevision(origin)
             : undefined
         if (authorizationRevision !== undefined && authorizationRevision !== revision) return false

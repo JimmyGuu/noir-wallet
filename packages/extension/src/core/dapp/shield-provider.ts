@@ -7,7 +7,10 @@ export const SHIELD_DAPP_RUNTIME_METHODS = Object.freeze([
   'shield_getTransactionStatus',
   'shield_receive',
   'shield_transfer',
-  'shield_refreshBalances'
+  'shield_refreshBalances',
+  'shield_getReceivingAddress',
+  'shield_getBalance',
+  'shield_getShieldStatus'
 ] as const)
 
 export type ShieldDAppRuntimeMethod = (typeof SHIELD_DAPP_RUNTIME_METHODS)[number]

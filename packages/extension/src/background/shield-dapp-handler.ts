@@ -10,6 +10,15 @@ import { isAddress } from 'viem'
 import type { ConfidentialFundingCoordinator } from './confidential-funding-coordinator'
 import { ShieldProviderError } from '@/core/dapp/shield-provider'
 import type { ShieldDappOperationReport } from '@/core/services/confidential-funding/shield-dapp-projection'
+import { hasFourMemeExecutionScope, isFourMemeQueryMethod } from './four-meme/params'
+import {
+  executeFourMemeShield,
+  getFourMemeBalance,
+  getFourMemeReceivingAddress,
+  getFourMemeShieldStatus,
+  readFourMemeExecution,
+  readFourMemeQuery
+} from './four-meme/shield'
 
 const NEAR_CONFIDENTIAL_LAYER = 'near-confidential'
 const CATALOG_KEYS = new Set([
@@ -352,27 +361,7 @@ export async function handleShieldDAppRequest(input: {
   readonly readScope?: () => Promise<ShieldScope | null>
   readonly walletConnected?: (origin: string, scope: ShieldScope) => Promise<boolean>
   readonly requestApproval?: ShieldOperationRequest['requestApproval']
-}): Promise<
-  Readonly<
-    | { layer: typeof NEAR_CONFIDENTIAL_LAYER; balances: readonly unknown[] }
-    | { layer: typeof NEAR_CONFIDENTIAL_LAYER; chains: readonly unknown[] }
-    | { layer: typeof NEAR_CONFIDENTIAL_LAYER; tokens: readonly unknown[] }
-    | {
-        layer: typeof NEAR_CONFIDENTIAL_LAYER
-        action: 'receive' | 'transfer'
-        amount: string
-        fee: string
-        expectedReceive: string
-        expiresAt: number
-        source: Readonly<{ chainId: string; assetId: string; symbol: string }>
-        destination: Readonly<{ chainId: string; assetId: string; symbol: string }>
-      }
-    | ShieldDappOperationReport
-  >
-> {
-  if (!input.coordinator) {
-    throw new ShieldProviderError(4200, 'Shield is unavailable in this wallet build.')
-  }
+}): Promise<unknown> {
   if (!input.scope) {
     throw new ShieldProviderError(4100, 'Select an active account before using Shield.')
   }
@@ -381,6 +370,47 @@ export async function handleShieldDAppRequest(input: {
     scope: input.scope,
     readScope: input.readScope,
     walletConnected: input.walletConnected
+  }
+  const fourMemeRequest =
+    isFourMemeQueryMethod(input.method) || hasFourMemeExecutionScope(input.method, input.params)
+  if (fourMemeRequest) {
+    const { origin, scope } = await requireConnectedShieldSite(site)
+    if (isFourMemeQueryMethod(input.method)) {
+      const query = readFourMemeQuery(input.method, input.params)
+      if (input.method === 'shield_getReceivingAddress') {
+        return getFourMemeReceivingAddress({ origin, scope, fourMeme: query.params })
+      }
+      if (input.method === 'shield_getBalance') {
+        return getFourMemeBalance({ origin, scope, fourMeme: query.params })
+      }
+      return getFourMemeShieldStatus({
+        origin,
+        scope,
+        direction: query.direction,
+        params: query.params
+      })
+    }
+    const execution = readFourMemeExecution(
+      input.params,
+      input.method === 'shield_transfer' ? 'unshield' : 'shield'
+    )
+    return executeFourMemeShield({
+      origin,
+      scope,
+      direction: input.method === 'shield_transfer' ? 'unshield' : 'shield',
+      amount: execution.amount,
+      params: execution.params,
+      quoteId: execution.quoteId,
+      build: execution.build,
+      review: execution.review,
+      requestApproval: input.requestApproval,
+      verifySite: async () => {
+        await requireConnectedShieldSite(site)
+      }
+    })
+  }
+  if (!input.coordinator) {
+    throw new ShieldProviderError(4200, 'Shield is unavailable in this wallet build.')
   }
   if (input.method === 'shield_getQuote') {
     const { scope } = await requireConnectedShieldSite(site)

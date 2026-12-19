@@ -1,13 +1,30 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  handleShieldDAppRequest,
-  resolveShieldDappScope
-} from '../../../src/background/shield-dapp-handler.ts'
 import { ShieldProviderError } from '../../../src/core/dapp/shield-provider.ts'
 import { marginalFeeForTier } from '../../../src/core/zcash/fee-policy.ts'
 import { ConfidentialFundingCoordinator } from '../../../src/background/confidential-funding-coordinator.ts'
 import { TransactionSubmissionUnknownError, ZcashFeeQuoteExpiredError } from '../../../src/core/zcash/transfer-result.ts'
+
+const storage = {
+  async get() {
+    return {}
+  },
+  async set() {},
+  async remove() {}
+}
+globalThis.location = { href: 'chrome-extension://test/index.html', pathname: '/index.html' }
+globalThis.chrome = {
+  storage: { local: storage, session: storage, onChanged: { addListener() {} } },
+  runtime: {
+    id: 'test',
+    getURL: path => `chrome-extension://test${path}`,
+    async sendMessage() {}
+  }
+}
+
+const { handleShieldDAppRequest, resolveShieldDappScope } = await import(
+  '../../../src/background/shield-dapp-handler.ts'
+)
 
 const scope = {
   network: 'mainnet',

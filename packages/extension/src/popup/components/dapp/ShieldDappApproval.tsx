@@ -49,14 +49,29 @@ export function ShieldDappApproval(props: ShieldDappApprovalProps) {
   const destinationAddress = readText(record, 'destinationAddress')
   const chainName = readText(record, 'chainName')
   const isTransfer = props.action === 'shieldTransfer'
-  const ready =
-    amount.length > 0 &&
-    symbol.length > 0 &&
-    sourceAddress.length > 0 &&
-    expectedReceive.length > 0 &&
-    (isTransfer
-      ? destinationChainName.length > 0 && destinationAddress.length > 0
-      : chainName.length > 0)
+  const isFourMeme = readText(record, 'layer') === 'four-meme'
+  const totalFee = readText(record, 'totalFee')
+  const estimatedTime = readText(record, 'estimatedTime')
+  const privacyMode = readText(record, 'privacyMode')
+  const gasSource = readText(record, 'gasSource')
+  const requestedBy = readText(record, 'requestedBy')
+  const ready = isFourMeme
+    ? amount.length > 0 &&
+      symbol.length > 0 &&
+      sourceAddress.length > 0 &&
+      destinationAddress.length > 0 &&
+      expectedReceive.length > 0 &&
+      totalFee.length > 0 &&
+      estimatedTime.length > 0 &&
+      privacyMode.length > 0 &&
+      gasSource.length > 0
+    : amount.length > 0 &&
+      symbol.length > 0 &&
+      sourceAddress.length > 0 &&
+      expectedReceive.length > 0 &&
+      (isTransfer
+        ? destinationChainName.length > 0 && destinationAddress.length > 0
+        : chainName.length > 0)
 
   return (
     <ApprovalWindowLayout
@@ -107,32 +122,52 @@ export function ShieldDappApproval(props: ShieldDappApprovalProps) {
               <div className="flex justify-between gap-3">
                 <span className="text-muted">{t('dapp.privacyLayer')}</span>
                 <span className="text-right">
-                  <span className="block">NEAR Confidential</span>
-                  <span className="block text-muted">near-confidential</span>
+                  {isFourMeme ? (
+                    <>
+                      <span className="block">{privacyMode}</span>
+                      <span className="block text-muted">
+                        {t('dapp.requestedBy')} {requestedBy}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="block">NEAR Confidential</span>
+                      <span className="block text-muted">near-confidential</span>
+                    </>
+                  )}
                 </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted">{t('send.from')}</span>
                 <span className="flex min-w-0 flex-col items-end gap-1" title={sourceAddress}>
                   <span>
-                    {props.accountDisplayName} ·{' '}
-                    {isTransfer ? 'Shield · NEAR Confidential' : chainName}
+                    {isFourMeme
+                      ? isTransfer
+                        ? 'Shield'
+                        : chainName
+                      : `${props.accountDisplayName} · ${
+                          isTransfer ? 'Shield · NEAR Confidential' : chainName
+                        }`}
                   </span>
                   <span className="font-mono">{formatSortAddress(sourceAddress)}</span>
                 </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted">{t('send.to')}</span>
-                {isTransfer ? (
+                {isFourMeme || isTransfer ? (
                   <span
                     className="flex min-w-0 flex-col items-end gap-1"
                     title={destinationAddress}
                   >
                     <span>
-                      {t('dapp.tokenNetwork', {
-                        symbol: destinationSymbol,
-                        network: destinationChainName
-                      })}
+                      {isFourMeme
+                        ? isTransfer
+                          ? chainName
+                          : 'Shield'
+                        : t('dapp.tokenNetwork', {
+                            symbol: destinationSymbol,
+                            network: destinationChainName
+                          })}
                     </span>
                     <span className="font-mono">{formatSortAddress(destinationAddress)}</span>
                   </span>
@@ -167,6 +202,24 @@ export function ShieldDappApproval(props: ShieldDappApprovalProps) {
                     />
                   </span>
                 </div>
+              ) : null}
+              {isFourMeme ? (
+                <>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted">{t('send.fee')}</span>
+                    <span className="text-right font-sans font-medium tabular-nums">
+                      {totalFee}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted">{t('dapp.estimatedTime')}</span>
+                    <span className="text-right">{estimatedTime}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted">{t('dapp.gasSource')}</span>
+                    <span className="text-right">{gasSource}</span>
+                  </div>
+                </>
               ) : null}
               {networkFee.length > 0 && networkFeeSymbol.length > 0 ? (
                 <div className="flex justify-between gap-3">

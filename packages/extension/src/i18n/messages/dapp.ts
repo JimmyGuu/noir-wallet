@@ -359,6 +359,10 @@ export const dappMessages = {
   reviewTransfer: ['Review this transfer.', '전송 내역을 검토하세요.', '請檢閱這筆轉帳。'],
   reviewReceive: ['Review this receive.', '수령 내역을 검토하세요.', '請檢閱這筆收款。'],
   privacyLayer: ['Privacy layer', '프라이버시 계층', '隱私層'],
+  privacyMode: ['Privacy Mode', '프라이버시 모드', '隱私模式'],
+  gasSource: ['Gas source', '가스 출처', 'Gas 來源'],
+  requestedBy: ['Requested by', '요청자', '請求來源'],
+  estimatedTime: ['Est. time', '예상 시간', '預估時間'],
   invalidShieldTransfer: [
     'The Shield transfer request is invalid or expired.',
     'Shield 전송 요청이 유효하지 않거나 만료되었습니다.',
