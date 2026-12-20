@@ -16,6 +16,13 @@ import {
 } from '../src/home/privacy/pq-notes.ts'
 import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
+import {
+  MARKET_GROUPS,
+  PQ_MARKET,
+  SAFE_BY_DEFAULT,
+  countOf,
+  isNoirChain
+} from '../src/home/privacy/pq-market.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
   PQ_STEPS,
@@ -156,4 +163,18 @@ test('another chain’s text with a date ahead has a day to look again', () => {
     if (recheck !== undefined) assert.ok(isDay(recheck), id)
     if (/\b20(2[7-9]|[3-9]\d)\b/.test(text)) assert.ok(recheck, id)
   }
+})
+
+test('the market holds every chain once, with Noir’s first at each step', () => {
+  assert.equal(PQ_MARKET.length, PQ_CHAINS.length + OTHER_PQ.length)
+  assert.deepEqual(PQ_MARKET.filter(isNoirChain), PQ_CHAINS)
+  const listed = MARKET_GROUPS.flatMap(group => group.chains.map(chain => chain.id))
+  assert.deepEqual(listed.sort(), PQ_MARKET.map(chain => chain.id).sort())
+  for (const { status, chains } of MARKET_GROUPS) {
+    assert.equal(chains.length, countOf(status))
+    const noir = chains.filter(isNoirChain)
+    assert.deepEqual(chains.slice(0, noir.length), noir, status)
+  }
+  // A chain cannot protect every account before it protects any
+  for (const chain of SAFE_BY_DEFAULT) assert.equal(chain.status, 'available', chain.id)
 })

@@ -1,7 +1,7 @@
 /**
  * The quantum tracker's side panel for one chain: the four steps, what the status means, what Noir
  * does and how to use it, the history, what comes next and the project's own sources. The words are
- * in privacy/pq-notes.ts.
+ * in privacy/pq-notes.ts. A chain outside Noir has a shorter panel, from privacy/pq-others.ts.
  */
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
@@ -9,6 +9,7 @@ import { SOCIAL } from './content'
 import { ChainName, Pill, ZecSplit, Checked } from './PqMarks'
 import type { QuantumSafeZec } from './privacy/pq'
 import { chainGuide } from './privacy/pq-guide'
+import { isNoirChain, type MarketChain } from './privacy/pq-market'
 import { isAhead, type PqChain } from './privacy/pq-notes'
 import { PQ_STEPS, STATUS_LABELS, chainGroup, statusStep, type PqStatus } from './privacy/pq-status'
 import { docsUrlFor } from './walletStore'
@@ -16,7 +17,7 @@ import { docsUrlFor } from './walletStore'
 const X_URL = SOCIAL.find(link => link.name === 'x')?.href
 const EXTERNAL = { target: '_blank', rel: 'noopener noreferrer' } as const
 
-function Ladder({ status }: { status: PqStatus }) {
+function Ladder({ status, note }: { status: PqStatus; note?: string }) {
   const at = statusStep(status)
   return (
     <div className={`pq-ladder is-${status}`}>
@@ -39,9 +40,7 @@ function Ladder({ status }: { status: PqStatus }) {
           </li>
         ))}
       </ol>
-      <p className="pq-fine">
-        None of the chains in Noir or coming to it turns quantum-safe accounts on by default yet.
-      </p>
+      {note ? <p className="pq-fine">{note}</p> : null}
     </div>
   )
 }
@@ -163,7 +162,7 @@ function ComingNext({ chain, now }: { chain: PqChain; now: number }) {
   )
 }
 
-function Sources({ chain }: { chain: PqChain }) {
+function Sources({ chain }: { chain: MarketChain }) {
   return (
     <>
       <h3>Sources</h3>
@@ -209,10 +208,37 @@ function CopyLink({ name }: { name: string }) {
   )
 }
 
+/** Everything but the sources for a chain in Noir or coming to it */
+function NoirChainBody({ chain, zec, now }: { chain: PqChain; zec: QuantumSafeZec; now: number }) {
+  return (
+    <>
+      <Ladder
+        status={chain.status}
+        note="None of the chains in Noir or coming to it turns quantum-safe accounts on by default yet."
+      />
+      {chain.id === 'zcash' ? <ZecSplit chain={chain} /> : null}
+      <h3>What this means for you</h3>
+      <p>{chain.meaning}</p>
+      <NoirBox chain={chain} zec={zec} />
+      <Guide chain={chain} />
+      <dl className="pq-facts">
+        {chain.facts.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <Progress chain={chain} />
+      <ComingNext chain={chain} now={now} />
+    </>
+  )
+}
+
 export interface PanelChain {
-  readonly chain: PqChain
-  readonly previous: PqChain
-  readonly next: PqChain
+  readonly chain: MarketChain
+  readonly previous: MarketChain
+  readonly next: MarketChain
 }
 
 export function PqChainPanel({
@@ -282,22 +308,22 @@ export function PqChainPanel({
               <Pill status={shown.chain.status} />
               <Checked id={shown.chain.id} now={now} />
             </p>
-            <Ladder status={shown.chain.status} />
-            {shown.chain.id === 'zcash' ? <ZecSplit chain={shown.chain} /> : null}
-            <h3>What this means for you</h3>
-            <p>{shown.chain.meaning}</p>
-            <NoirBox chain={shown.chain} zec={zec} />
-            <Guide chain={shown.chain} />
-            <dl className="pq-facts">
-              {shown.chain.facts.map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
+            {isNoirChain(shown.chain) ? (
+              <NoirChainBody chain={shown.chain} zec={zec} now={now} />
+            ) : (
+              <>
+                <Ladder status={shown.chain.status} />
+                <h3>Where it stands</h3>
+                <p>{shown.chain.text}</p>
+                <div className="pq-noirbox">
+                  <b>Not in Noir</b>
+                  <p>
+                    Noir doesn’t support {shown.chain.name}. We check it the same way as Noir’s own
+                    chains, against the project’s own sources.
+                  </p>
                 </div>
-              ))}
-            </dl>
-            <Progress chain={shown.chain} />
-            <ComingNext chain={shown.chain} now={now} />
+              </>
+            )}
             <Sources chain={shown.chain} />
             <div className="pq-panel-nav">
               <button type="button" onClick={() => onOpen(shown.previous.id)}>

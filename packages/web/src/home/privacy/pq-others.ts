@@ -4,13 +4,15 @@
 import type { PqSource } from './pq-notes'
 import type { PqStatus } from './pq-status'
 
-/** A chain Noir offers neither as a network nor in Swap: its status, where it stands and the sources, without a panel */
+/** A chain Noir offers neither as a network nor in Swap: its status, where it stands and the sources */
 export interface OtherChain {
   readonly id: string
   readonly name: string
   readonly symbol: string
   readonly status: PqStatus
   readonly text: string
+  /** Every account is quantum-safe already, with nothing to switch on */
+  readonly byDefault?: true
   /** The day a date in `text` falls due, YYYY-MM-DD: pq-check.mjs asks for a fresh look from then on */
   readonly recheck?: string
   readonly sources: readonly PqSource[]
@@ -1142,6 +1144,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'QRL',
     symbol: 'QRL',
     status: 'available',
+    byDefault: true,
     text: 'Quantum-safe since launch in 2018. Every address already uses quantum-safe keys, so there is nothing to switch on. QRL 2.0, which adds smart contracts, is still in testing. No date.',
     sources: [
       {

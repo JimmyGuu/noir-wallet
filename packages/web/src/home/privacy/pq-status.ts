@@ -26,7 +26,7 @@ export const STATUS_HINTS: Readonly<Record<PqStatus, string>> = {
   research: 'no technical spec yet',
   planned: 'specs in draft',
   testing: 'on test networks',
-  available: 'opt in on the live network'
+  available: 'usable on the live network'
 }
 
 /** How many steps are filled, 1 to 4; 0 without a public plan */
