@@ -9,18 +9,6 @@ import { PQ_CHAINS } from '../src/home/privacy/pq-notes.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
 
 const COINGECKO = {
-  qrl: 'quantum-resistant-ledger',
-  nervos: 'nervos-network',
-  katana: 'katana-network-token',
-  xdc: 'xdce-crowd-sale',
-  vaulta: 'vaulta',
-  multiversx: 'elrond-erd-2',
-  flow: 'flow',
-  megaeth: 'megaeth',
-  immutable: 'immutable-x',
-  dydx: 'dydx-chain',
-  iota: 'iota',
-  chia: 'chia',
   zcash: 'zcash',
   ethereum: 'ethereum',
   'bnb-chain': 'binancecoin',
@@ -96,7 +84,6 @@ const COINGECKO = {
   fraxtal: 'frax-share'
 }
 const DEFILLAMA = {
-  soneium: 'Soneium',
   base: 'Base',
   'robinhood-chain': 'Robinhood Chain',
   arc: 'Arc',

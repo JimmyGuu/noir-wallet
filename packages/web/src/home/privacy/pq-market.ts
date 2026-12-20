@@ -36,6 +36,3 @@ export const MARKET_GROUPS: readonly MarketGroup[] = [...PQ_STEPS]
 export function countOf(...statuses: readonly PqStatus[]): number {
   return PQ_MARKET.filter(chain => statuses.includes(chain.status)).length
 }
-
-/** Chains whose every account is quantum-safe, with nothing to switch on */
-export const SAFE_BY_DEFAULT = OTHER_PQ.filter(chain => chain.byDefault)

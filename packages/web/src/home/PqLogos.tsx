@@ -23,8 +23,6 @@ const ICON_FILES: Readonly<Record<string, string>> = {
   ton: 'ton.svg',
   hedera: 'hedera.svg',
   cronos: 'cronos.svg',
-  flow: 'flow.svg',
-  iota: 'iota.svg',
   algorand: 'algorand.svg',
   celestia: 'celestia.svg',
   celo: 'celo.svg',

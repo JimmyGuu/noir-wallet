@@ -16,13 +16,7 @@ import {
 } from '../src/home/privacy/pq-notes.ts'
 import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
-import {
-  MARKET_GROUPS,
-  PQ_MARKET,
-  SAFE_BY_DEFAULT,
-  countOf,
-  isNoirChain
-} from '../src/home/privacy/pq-market.ts'
+import { MARKET_GROUPS, PQ_MARKET, countOf, isNoirChain } from '../src/home/privacy/pq-market.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
   PQ_STEPS,
@@ -175,6 +169,4 @@ test('the market holds every chain once, with Noir’s first at each step', () =
     const noir = chains.filter(isNoirChain)
     assert.deepEqual(chains.slice(0, noir.length), noir, status)
   }
-  // A chain cannot protect every account before it protects any
-  for (const chain of SAFE_BY_DEFAULT) assert.equal(chain.status, 'available', chain.id)
 })

@@ -18,7 +18,6 @@ import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
 import {
   MARKET_GROUPS,
   PQ_MARKET,
-  SAFE_BY_DEFAULT,
   countOf,
   isNoirChain,
   type MarketChain
@@ -752,13 +751,10 @@ export function PqReadiness({
             </a>
           </li>
           <li className="pq-card">
-            <b>
-              {SAFE_BY_DEFAULT.length} of {PQ_MARKET.length}
-            </b>
+            <b>0 of {PQ_MARKET.length}</b>
             <span>
-              protects every account by default:{' '}
-              {SAFE_BY_DEFAULT.map(({ name }) => name).join(', ')}. Everywhere else it’s available,
-              you have to switch yourself.
+              chains protect every account by default. Where a quantum-safe key is available, you
+              have to switch yourself.
             </span>
             <a className="pq-link" href="#pq-chains">
               What Noir does about it →
