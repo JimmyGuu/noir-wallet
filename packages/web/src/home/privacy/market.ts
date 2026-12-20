@@ -2,20 +2,12 @@
  * The figures the dashboard reads from public data sources: protocol TVL from DefiLlama, coin
  * prices and market caps from CoinGecko, and Zcash shielded pool balances from ZecStats (CC BY
  * 4.0), and the BN254 protocols' token balances from DefiLlama's history, for their net flows
- * since the EF advisory. For the post-quantum section, each chain's stages from PQ Tracker and
- * whether Noir has Quantum-Safe ZEC on, from its RPC registry (pq.ts). The privacy-data Worker
- * refreshes them on a schedule; the snapshot scripts save a copy that the page shows until the
+ * since the EF advisory. For the post-quantum section, whether Noir has Quantum-Safe ZEC on, from
+ * its RPC registry (pq.ts). The privacy-data Worker refreshes them on a schedule; the snapshot scripts save a copy that the page shows until the
  * Worker answers. A source that fails keeps its last figures and the time they were read, so the
  * page can tell how old each one is.
  */
-import {
-  PQTRACKER_URL,
-  RPC_REGISTRY_URL,
-  parseBonsai,
-  parsePqTracker,
-  readBonsai,
-  readPq
-} from './pq'
+import { RPC_REGISTRY_URL, parseBonsai, readBonsai } from './pq'
 import {
   ZCASH_POOLS,
   type CoinFigures,
@@ -314,7 +306,6 @@ export function parseMarket(value: unknown): MarketDocument | null {
     coingecko: readCoinGecko(value.coingecko),
     zecstats: readZecStats(value.zecstats),
     flows: readFlows(value.flows),
-    pq: readPq(value.pq),
     bonsai: readBonsai(value.bonsai)
   }
 }
@@ -371,7 +362,7 @@ export async function fetchMarket(
     return response.json()
   }
   const failed = () => null
-  const [defillama, coingecko, zecstats, pq, bonsai] = await Promise.all([
+  const [defillama, coingecko, zecstats, bonsai] = await Promise.all([
     all && needs.defillama.length > 0
       ? readJson(DEFILLAMA_URL).then(
           value => parseDefiLlama(value, needs.defillama, now().toISOString()),
@@ -388,9 +379,6 @@ export async function fetchMarket(
       ? readJson(ZECSTATS_URL).then(value => parseZecStats(value, now().toISOString()), failed)
       : null,
     all
-      ? readJson(PQTRACKER_URL).then(value => parsePqTracker(value, now().toISOString()), failed)
-      : null,
-    all
       ? readJson(RPC_REGISTRY_URL).then(value => parseBonsai(value, now().toISOString()), failed)
       : null
   ])
@@ -402,7 +390,6 @@ export async function fetchMarket(
     coingecko: coingecko ?? previous?.coingecko ?? null,
     zecstats: zecstats ?? previous?.zecstats ?? null,
     flows: flows ?? previous?.flows ?? null,
-    pq: pq ?? previous?.pq ?? null,
     bonsai: bonsai ?? previous?.bonsai ?? null
   }
 

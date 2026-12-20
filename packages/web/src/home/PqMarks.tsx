@@ -1,7 +1,7 @@
 /** Small marks the quantum tracker and its chain panel share */
-import { PQ_STEPS, STATUS_LABELS, chainName, statusStep, type PqStatus } from './privacy/pq-status'
 import { Coin } from './PqLogos'
-import type { PqChain } from './privacy/types'
+import { SHIELDED_ZEC_STATUS, type PqChain } from './privacy/pq-notes'
+import { PQ_STEPS, STATUS_LABELS, statusStep, type PqStatus } from './privacy/pq-status'
 
 /** Four steps, filled up to the status; the words beside it say the same */
 export function Bars({ status }: { status: PqStatus }) {
@@ -18,13 +18,32 @@ export function Pill({ status }: { status: PqStatus }) {
   return <span className={`pq-pill is-${status}`}>{STATUS_LABELS[status]}</span>
 }
 
+/** Zcash signs its two kinds of ZEC differently, so each gets its own status */
+export function ZecSplit({ chain }: { chain: PqChain }) {
+  const rows = [
+    ['Transparent ZEC', chain.status],
+    ['Shielded ZEC', SHIELDED_ZEC_STATUS]
+  ] as const
+  return (
+    <ul className="pq-split">
+      {rows.map(([name, status]) => (
+        <li key={name} className={`is-${status}`}>
+          <span>{name}</span>
+          <em>{STATUS_LABELS[status]}</em>
+          <Bars status={status} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** The chain's mark, name and ticker */
-export function ChainName({ chain }: { chain: PqChain }) {
+export function ChainName({ chain }: { chain: Pick<PqChain, 'id' | 'name' | 'symbol'> }) {
   return (
     <span className="pq-name">
-      <Coin chain={chain} />
+      <Coin id={chain.id} />
       <span>
-        {chainName(chain)} <small>{chain.symbol}</small>
+        {chain.name} <small>{chain.symbol}</small>
       </span>
     </span>
   )

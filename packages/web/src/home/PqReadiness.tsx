@@ -1,72 +1,66 @@
 /**
- * The quantum tracker, /BN254Monitor's post-quantum tab (?view=pq): whether the chains in Noir can
- * protect coins from a quantum computer today, what to do about it, and where every chain PQ
- * Tracker follows stands. A chain opens in a side panel (PqChainPanel.tsx) with its own address,
- * ?view=pq#chain-zcash.
+ * The quantum tracker, /BN254Monitor's post-quantum tab (?view=pq): whether the chains in Noir and
+ * coming to it can protect coins from a quantum computer today, and what to do about it. A chain
+ * opens in a side panel (PqChainPanel.tsx) with its own address, ?view=pq#chain-zcash.
  *
- * Stages, counts and milestones are live: PQ Tracker's, with the corrections and entries in
- * privacy/pq.ts, folded into four plain steps by privacy/pq-status.ts. They come with the rest of
- * the market document; the snapshot saved with the site stands in until the privacy-data Worker
- * answers. Our own words on Noir's chains are in privacy/pq-notes.ts.
+ * Where each chain stands is ours, checked by hand against its own sources
+ * (privacy/pq-notes.ts). Whether Quantum-Safe ZEC is on in Noir is live, with the rest of the
+ * market document.
  */
 import './pq-readiness.css'
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { prefersReducedMotion } from './motion'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { PqChainPanel, type PanelChain } from './PqChainPanel'
-import { Bars, ChainName, Chevron, Pill } from './PqMarks'
-import { formatAgo, formatDayFirst } from './privacy/format'
+import { Coin } from './PqLogos'
+import { Bars, ChainName, Chevron, Pill, ZecSplit } from './PqMarks'
+import { formatDayFirst } from './privacy/format'
+import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
 import {
-  COMING_SOON,
-  NOIR_CHAINS,
-  PQTRACKER_CHAINS,
-  addOwnChains,
-  applyOverrides,
-  isPqStale,
-  matchesPqSearch,
-  pqUpdatedAt,
-  quantumSafeZec,
-  type QuantumSafeZec
-} from './privacy/pq'
-import { PQ_UPCOMING, currentNotes, isAhead } from './privacy/pq-notes'
-import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from './privacy/pq-snapshot'
+  NOIR_PQ,
+  PQ_CHAINS,
+  PQ_CHECKED,
+  PQ_UPCOMING,
+  SOON_PQ,
+  SWAP_PQ,
+  isAhead,
+  type PqChain
+} from './privacy/pq-notes'
+import { OTHER_PQ } from './privacy/pq-others'
 import {
-  PART_NOTES,
   PQ_STEPS,
   STATUS_HINTS,
   STATUS_LABELS,
-  byStatus,
+  byValue,
   chainFromHash,
   chainGroup,
   chainHash,
-  chainName,
-  chainStatus,
-  statusGroups,
-  usesAppsStage,
-  type PqStatus,
-  type StatusGroup
+  type PqStatus
 } from './privacy/pq-status'
-import type { MarketDocument, PqChain } from './privacy/types'
+import type { MarketDocument } from './privacy/types'
 import { docsUrlFor, walletLinkProps } from './walletStore'
 
 const EXTERNAL = { target: '_blank', rel: 'noopener noreferrer' } as const
 const GOOGLE_ESTIMATE =
   'https://research.google/blog/safeguarding-cryptocurrency-by-disclosing-quantum-vulnerabilities-responsibly/'
 const DOCS_FAQ = `${docsUrlFor(typeof window === 'undefined' ? '' : window.location.hostname)}faq/`
-/** Chains the Researching column lists before "+N more" */
-const RESEARCH_SHOWN = 10
+/** Chains that let users move to a quantum-safe key today */
+const AVAILABLE = PQ_CHAINS.filter(chain => chain.status === 'available')
+
+/** The networks the wallet lists from the start; the card at the top links to the rest */
+const BUILT_IN = NOIR_PQ.filter(chain => !SWAP_PQ.includes(chain))
 
 type OpenChain = (id: string) => void
 
 function heroStatus(chain: PqChain, zec: QuantumSafeZec, now: number): string {
-  if (chain.id === 'zcash') return zec === 'live' ? 'Quantum-safe in Noir' : 'Rolling out in Noir'
-  const label = STATUS_LABELS[chainStatus(chain)]
-  const hint = currentNotes(chain)?.hint
+  if (chain.id === 'zcash')
+    return zec === 'live' ? 'Transparent ZEC only' : 'Rolling out · transparent only'
+  const label = STATUS_LABELS[chain.status]
+  const { hint } = chain
   if (!hint || !isAhead(hint, now)) return label
   return hint.text.startsWith('on ') ? `${label} ${hint.text}` : `${label} · ${hint.text}`
 }
 
 function HeroRow({ chain, text, onOpen }: { chain: PqChain; text: string; onOpen: OpenChain }) {
-  const status = chainStatus(chain)
+  const { status } = chain
   return (
     <li>
       <button type="button" className="pq-hrow" onClick={() => onOpen(chain.id)}>
@@ -89,48 +83,41 @@ function ChainCard({
   zec: QuantumSafeZec
   onOpen: OpenChain
 }) {
-  const status = chainStatus(chain)
-  const notes = currentNotes(chain)
-  const soon = chainGroup(chain) === 'soon'
+  const { status } = chain
+  const soon = chainGroup(chain.id) === 'soon'
   const live = chain.id === 'zcash' && zec === 'live'
-  const milestone = [chain.next.label, chain.next.date].filter(Boolean).join(' · ')
   return (
     <article className={`pq-card pq-ccard${live ? ' is-live' : ''}${soon ? ' is-soon' : ''}`}>
       <h3>
         <ChainName chain={chain} />
         <Pill status={status} />
       </h3>
-      <Bars status={status} />
+      {chain.id === 'zcash' ? <ZecSplit chain={chain} /> : <Bars status={status} />}
       <p>
-        <b>Today:</b> {notes?.today ?? chain.usable ?? 'no note on this yet.'}
+        <b>Today:</b> {chain.today}
       </p>
       <p>
-        <b>Next:</b> {notes?.next ?? (milestone || 'no date announced.')}
+        <b>Next:</b> {chain.next}
       </p>
       <p className="pq-ccard-noir">
         <b>
           {soon
             ? 'Coming in Noir.'
             : live
-              ? 'Live in Noir 2.2.1 and later.'
+              ? 'In Noir 2.2.1 and later.'
               : chain.id === 'zcash'
                 ? 'Rolling out in Noir.'
                 : 'In Noir.'}
         </b>{' '}
-        {notes?.noir}
+        {chain.noir}
       </p>
-      {chain.id === 'zcash' && notes ? (
+      {chain.id === 'zcash' ? (
         <p className="pq-fine">Bonsai’s outside security audit is still in progress.</p>
       ) : null}
       <div className="pq-ccard-foot">
         <button type="button" className="pq-link" onClick={() => onOpen(chain.id)}>
-          See full progress →
+          {chain.id === 'zcash' ? 'Steps and full progress →' : 'See full progress →'}
         </button>
-        {live ? (
-          <a className="pq-btn is-primary" {...walletLinkProps}>
-            Get Noir
-          </a>
-        ) : null}
       </div>
     </article>
   )
@@ -139,21 +126,20 @@ function ChainCard({
 type CardScope = 'all' | 'noir' | 'soon'
 
 function ChainCards({
-  noir,
-  soon,
   zec,
+  scope,
+  onScope,
   onOpen
 }: {
-  noir: readonly PqChain[]
-  soon: readonly PqChain[]
   zec: QuantumSafeZec
+  scope: CardScope
+  onScope: (scope: CardScope) => void
   onOpen: OpenChain
 }) {
-  const [scope, setScope] = useState<CardScope>('all')
   const scopes: readonly (readonly [CardScope, string, readonly PqChain[]])[] = [
-    ['all', `All ${noir.length + soon.length}`, [...noir, ...soon]],
-    ['noir', `In Noir now · ${noir.length}`, noir],
-    ['soon', `Coming in Noir · ${soon.length}`, soon]
+    ['all', `All ${PQ_CHAINS.length}`, PQ_CHAINS],
+    ['noir', `In Noir now · ${NOIR_PQ.length}`, NOIR_PQ],
+    ['soon', `Coming in Noir · ${SOON_PQ.length}`, SOON_PQ]
   ]
   const shown = scopes.find(([key]) => key === scope)?.[2] ?? []
   return (
@@ -161,7 +147,10 @@ function ChainCards({
       <div className="pq-sec-head">
         <div>
           <h2 id="pq-chains">Noir’s chains, one by one</h2>
-          <p className="pq-sub">What works today, what comes next, and what Noir does about it.</p>
+          <p className="pq-sub">
+            What works today, what comes next, and what Noir does about it. Not in Noir?{' '}
+            <a href="#pq-others">See {OTHER_PQ.length} other chains</a>.
+          </p>
         </div>
         <div className="pq-pills" role="group" aria-label="Show chains">
           {scopes.map(([key, label]) => (
@@ -169,7 +158,7 @@ function ChainCards({
               key={key}
               type="button"
               aria-pressed={scope === key}
-              onClick={() => setScope(key)}
+              onClick={() => onScope(key)}
             >
               {label}
             </button>
@@ -185,6 +174,80 @@ function ChainCards({
   )
 }
 
+/** Cards the Other chains section shows before "Show all" */
+const OTHERS_FIRST = 12
+const OTHERS = [...OTHER_PQ].sort(byValue)
+/** The steps the other chains are at, furthest along first */
+const OTHERS_STEPS = ([...PQ_STEPS].reverse() as PqStatus[])
+  .concat('none')
+  .map(status => [status, OTHERS.filter(chain => chain.status === status).length] as const)
+  .filter(([, count]) => count > 0)
+
+function OtherChains() {
+  const [step, setStep] = useState<PqStatus | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const chains = OTHERS.filter(({ status }) => step === null || status === step)
+  const shown = showAll ? chains : chains.slice(0, OTHERS_FIRST)
+  return (
+    <section className="pq-sec" aria-labelledby="pq-others">
+      <div className="pq-sec-head">
+        <div>
+          <h2 id="pq-others">Other chains</h2>
+          <p className="pq-sub">
+            Not in Noir’s network list or Swap. We check them the same way, against each project’s
+            own sources.
+          </p>
+        </div>
+        <div className="pq-pills" role="group" aria-label="Show other chains by status">
+          <button type="button" aria-pressed={step === null} onClick={() => setStep(null)}>
+            All {OTHER_PQ.length}
+          </button>
+          {OTHERS_STEPS.map(([status, count]) => (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={step === status}
+              onClick={() => setStep(status)}
+            >
+              {STATUS_LABELS[status]} · {count}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="pq-cards">
+        {shown.map(chain => (
+          <article key={chain.id} className="pq-card pq-ccard">
+            <h3>
+              <ChainName chain={chain} />
+              <Pill status={chain.status} />
+            </h3>
+            <Bars status={chain.status} />
+            <p>{chain.text}</p>
+            <ul className="pq-srcs pq-others-srcs" aria-label={`Sources for ${chain.name}`}>
+              {chain.sources.map(source => (
+                <li key={source.url}>
+                  <a href={source.url} {...EXTERNAL}>
+                    {source.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+      {shown.length < chains.length && (
+        <button
+          type="button"
+          className="pq-btn is-ghost pq-showall"
+          onClick={() => setShowAll(true)}
+        >
+          Show all {chains.length}
+        </button>
+      )}
+    </section>
+  )
+}
+
 function Tips({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
   return (
     <section className="pq-sec" aria-labelledby="pq-todo">
@@ -192,14 +255,14 @@ function Tips({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
       <ol className="pq-tips">
         <li className="pq-card">
           <span className="pq-tip-num">01</span>
-          <h3>Hold ZEC? Make it quantum-safe.</h3>
+          <h3>Hold transparent ZEC? Move it.</h3>
           <p>
-            In Noir 2.2.1 or later, move your ZEC to a Quantum-Safe public address
-            {zec === 'live' ? '' : ' once it is switched on for your install'}. Only a quantum-safe
-            signature can spend it. Amounts at that address are public.
+            In Noir 2.2.1 or later, move it to a Quantum-Safe address
+            {zec === 'live' ? '' : ' once it is switched on for your install'}. Shielded ZEC can
+            move too, but it stops being private. If privacy matters more to you, leave it shielded.
           </p>
           <button type="button" className="pq-link" onClick={() => onOpen('zcash')}>
-            See how it works →
+            See the steps →
           </button>
         </li>
         <li className="pq-card">
@@ -240,182 +303,29 @@ function Tips({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
   )
 }
 
-function Board({
-  groups,
-  onFilter,
-  onOpen
-}: {
-  groups: readonly StatusGroup[]
-  onFilter: (status: PqStatus) => void
-  onOpen: OpenChain
-}) {
-  const [expanded, setExpanded] = useState(false)
+function Upcoming({ now, onOpen }: { now: number; onOpen: OpenChain }) {
+  const items = PQ_UPCOMING.filter(item => isAhead(item, now))
+  if (items.length === 0) return null
   return (
-    <>
-      <div className="pq-stack">
-        {groups
-          .filter(({ chains }) => chains.length > 0)
-          .map(({ status, chains }) => (
-            <button
-              key={status}
-              type="button"
-              className={`is-${status}`}
-              style={{ flexGrow: chains.length }}
-              aria-label={`List the ${chains.length} chains at ${STATUS_LABELS[status]}`}
-              onClick={() => onFilter(status)}
-            />
-          ))}
-      </div>
-      <div className="pq-board">
-        {groups.map(({ status, chains }) => {
-          const cap = status === 'research' && !expanded ? RESEARCH_SHOWN : chains.length
-          return (
-            <div key={status} className={`pq-card pq-col is-${status}`}>
-              <h3>
-                {STATUS_LABELS[status]} <span>{chains.length}</span>
-              </h3>
-              <div className="pq-chips">
-                {chains.slice(0, cap).map(chain => (
-                  <button
-                    key={chain.id}
-                    type="button"
-                    className={chainGroup(chain) === 'market' ? 'pq-chip' : 'pq-chip is-noir'}
-                    onClick={() => onOpen(chain.id)}
-                  >
-                    {chainName(chain)}
-                  </button>
-                ))}
-                {chains.length > cap ? (
-                  <button type="button" className="pq-more" onClick={() => setExpanded(true)}>
-                    +{chains.length - cap} more
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </>
-  )
-}
-
-type ListFilter = PqStatus | 'all'
-
-const IN_NOIR = { noir: 'In Noir', soon: 'Coming', market: 'Not in Noir' } as const
-
-function FullList({
-  chains,
-  groups,
-  filter,
-  onFilter,
-  onOpen
-}: {
-  chains: readonly PqChain[]
-  groups: readonly StatusGroup[]
-  filter: ListFilter
-  onFilter: (filter: ListFilter) => void
-  onOpen: OpenChain
-}) {
-  const [query, setQuery] = useState('')
-  const shown = byStatus(chains).filter(
-    chain => (filter === 'all' || chainStatus(chain) === filter) && matchesPqSearch(chain, query)
-  )
-  const filters: readonly (readonly [ListFilter, string])[] = [
-    ['all', `All ${chains.length}`],
-    ...groups.map(
-      group => [group.status, `${STATUS_LABELS[group.status]} · ${group.chains.length}`] as const
-    )
-  ]
-  return (
-    <div className="pq-card pq-all">
-      <div className="pq-all-tools">
-        <input
-          type="search"
-          value={query}
-          aria-label="Search all chains"
-          placeholder="Search chain, ticker or scheme"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={event => setQuery(event.target.value)}
-        />
-        <div className="pq-pills" role="group" aria-label="Filter by status">
-          {filters.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={filter === key}
-              onClick={() => onFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <ul className="pq-rows">
-        {shown.map(chain => {
-          const group = chainGroup(chain)
-          return (
-            <li key={chain.id}>
-              <button type="button" className="pq-arow" onClick={() => onOpen(chain.id)}>
-                <ChainName chain={chain} />
+    <section className="pq-sec" aria-labelledby="pq-upcoming">
+      <h2 id="pq-upcoming">Coming up</h2>
+      <p className="pq-sub">Dates are each team’s own targets and can slip.</p>
+      <div className="pq-card pq-upcoming">
+        <ul>
+          {items.map((item, index) => (
+            <li key={item.chain + item.when}>
+              <button type="button" className="pq-urow" onClick={() => onOpen(item.chain)}>
+                <time className={index === 0 ? 'is-first' : undefined}>{item.when}</time>
                 <span>
-                  <Pill status={chainStatus(chain)} />
-                </span>
-                <span className="pq-arow-next">
-                  {chain.next.label ?? 'Next milestone'}
-                  <small>{chain.next.date ?? 'No date announced'}</small>
-                </span>
-                <span className={group === 'noir' ? 'pq-arow-in is-noir' : 'pq-arow-in'}>
-                  {IN_NOIR[group]}
+                  <b>{PQ_CHAINS.find(chain => chain.id === item.chain)?.name}</b> · {item.text}
                 </span>
                 <Chevron />
               </button>
             </li>
-          )
-        })}
-      </ul>
-      <p className="pq-fine" role="status">
-        {shown.length === 0 ? 'No chains match. Try a name, ticker or scheme. ' : null}
-        {shown.length} of {chains.length} chains shown
-      </p>
-    </div>
-  )
-}
-
-function Upcoming({
-  chains,
-  now,
-  onOpen
-}: {
-  chains: readonly PqChain[]
-  now: number
-  onOpen: OpenChain
-}) {
-  const items = PQ_UPCOMING.filter(item => isAhead(item, now)).flatMap(item => {
-    const chain = chains.find(candidate => candidate.id === item.chain)
-    // A chain whose status has moved on since the note was written may have met its milestone
-    return chain && currentNotes(chain) ? [{ ...item, name: chainName(chain) }] : []
-  })
-  if (items.length === 0) return null
-  return (
-    <div className="pq-card pq-upcoming">
-      <h3>
-        Coming up <span>Dates are each team’s own targets and can slip</span>
-      </h3>
-      <ul>
-        {items.map((item, index) => (
-          <li key={item.chain + item.when}>
-            <button type="button" className="pq-urow" onClick={() => onOpen(item.chain)}>
-              <time className={index === 0 ? 'is-first' : undefined}>{item.when}</time>
-              <span>
-                <b>{item.name}</b> · {item.text}
-              </span>
-              <Chevron />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+          ))}
+        </ul>
+      </div>
+    </section>
   )
 }
 
@@ -439,7 +349,7 @@ function Why({ onShowBn254 }: { onShowBn254: () => void }) {
   return (
     <section className="pq-sec pq-why">
       <div className="pq-card">
-        <h2>Why every chain moved in December</h2>
+        <h2>Why so many chains moved in December</h2>
         <p className="pq-sub">Three weeks that changed the timeline.</p>
         <ol className="pq-dates">
           <li>
@@ -469,8 +379,8 @@ function Why({ onShowBn254 }: { onShowBn254: () => void }) {
           <li>
             <time className="is-first">17 Dec</time>
             <span>
-              Zcash turns on quantum-safe addresses on mainnet. Solana pulls its target forward to
-              February.
+              Zcash turns on quantum-safe addresses for transparent ZEC. Solana pulls its target
+              forward to February.
             </span>
           </li>
         </ol>
@@ -492,7 +402,7 @@ function Why({ onShowBn254 }: { onShowBn254: () => void }) {
   )
 }
 
-function Questions({ viaApps, onShowBn254 }: { viaApps: string; onShowBn254: () => void }) {
+function Questions({ onShowBn254 }: { onShowBn254: () => void }) {
   return (
     <section className="pq-sec" aria-labelledby="pq-faq">
       <h2 id="pq-faq">Questions</h2>
@@ -508,16 +418,23 @@ function Questions({ viaApps, onShowBn254 }: { viaApps: string; onShowBn254: () 
         <details>
           <summary>Do I need to do anything right now?</summary>
           <p>
-            For most coins, no: the upgrades aren’t live yet. If you hold ZEC, you can already move
-            it to a quantum-safe address in Noir.
+            For most coins, no: the upgrades aren’t live yet. If you hold ZEC at a transparent
+            address, you can already move it to a quantum-safe one in Noir.
           </p>
         </details>
         <details>
-          <summary>Is quantum-safe ZEC private?</summary>
+          <summary>Is all my ZEC quantum-safe now?</summary>
           <p>
-            No. Amounts and transfers at a Quantum-Safe public address are visible on-chain.
-            Shielded ZEC stays private but still uses today’s signatures; ZEC in the Ironwood pool
-            is built so a future upgrade could recover it.
+            No. Only ZEC you move to a Quantum-Safe address is, and that address is transparent, so
+            its balance and transfers are public. Shielded ZEC stays private but still uses today’s
+            signatures. ZEC in the Ironwood pool is built so a future upgrade could recover it.
+          </p>
+        </details>
+        <details>
+          <summary>Can I use Ledger or Keystone for quantum-safe ZEC?</summary>
+          <p>
+            Not yet. In Noir it works with accounts made from a recovery phrase. Hardware wallets
+            and imported private keys keep today’s signatures.
           </p>
         </details>
         <details>
@@ -537,14 +454,13 @@ function Questions({ viaApps, onShowBn254 }: { viaApps: string; onShowBn254: () 
           </p>
         </details>
         <details>
-          <summary>Where does this data come from?</summary>
+          <summary>Where does this information come from?</summary>
           <p>
-            Chain stages come from AltLayer’s{' '}
-            <a href={PQTRACKER_CHAINS} {...EXTERNAL}>
-              PQ Tracker
-            </a>
-            , read every 15 minutes, and each chain’s own announcements. {viaApps}Noir’s own status
-            follows its RPC registry and <a href="/changelog">release notes</a>.
+            From each project’s own announcements, specs, code and releases. Noir reads them and
+            sets each status by the steps at the top of this page, last on{' '}
+            {formatDayFirst(PQ_CHECKED)}. Each chain lists its sources. What Noir supports comes
+            from its <a href="/changelog">release notes</a> and the live switch for Quantum-Safe
+            ZEC.
           </p>
         </details>
       </div>
@@ -564,36 +480,8 @@ export function PqReadiness({
   active: boolean
   onShowBn254: () => void
 }) {
-  const { data, applied, added } = useMemo(() => {
-    const corrected = applyOverrides(market.pq ?? PQ_SNAPSHOT)
-    return { applied: corrected.applied, ...addOwnChains(corrected.data) }
-  }, [market.pq])
-  const bonsai = market.bonsai ?? BONSAI_SNAPSHOT
-  const zec = quantumSafeZec(bonsai)
-  const chains = data.chains
-  const groups = useMemo(() => statusGroups(chains), [chains])
-  const pick = (ids: readonly string[]) =>
-    ids.flatMap(id => chains.find(chain => chain.id === id) ?? [])
-  const noir = pick(NOIR_CHAINS)
-  const soon = pick(COMING_SOON)
-
-  const [listed, setListed] = useState(false)
-  const [filter, setFilter] = useState<ListFilter>('all')
-  const listRef = useRef<HTMLDivElement>(null)
-  const [scrollToList, setScrollToList] = useState(false)
-  useEffect(() => {
-    if (!scrollToList) return
-    listRef.current?.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'instant' : 'smooth',
-      block: 'start'
-    })
-    setScrollToList(false)
-  }, [scrollToList])
-  const showList = (next: ListFilter) => {
-    setFilter(next)
-    setListed(true)
-    setScrollToList(true)
-  }
+  const zec = quantumSafeZec(market.bonsai ?? null)
+  const [scope, setScope] = useState<CardScope>('all')
 
   // A link to a chain (#chain-zcash) opens its panel, and the panel keeps the address in step
   const [open, setOpen] = useState<string | null>(() => chainFromHash(window.location.hash))
@@ -615,36 +503,21 @@ export function PqReadiness({
     if (chainFromHash(window.location.hash)) writeHash('')
   }
   const shown = useMemo<PanelChain | null>(() => {
-    const chain = active ? chains.find(candidate => candidate.id === open) : undefined
-    if (!chain) return null
-    // Previous and next stay among Noir's nine chains, or run through the whole market
-    const order = chainGroup(chain) === 'market' ? byStatus(chains) : [...noir, ...soon]
-    const at = order.indexOf(chain)
+    const at = active ? PQ_CHAINS.findIndex(chain => chain.id === open) : -1
+    if (at < 0) return null
+    const count = PQ_CHAINS.length
     return {
-      chain,
-      own: added.includes(chain),
-      corrections: applied.filter(override => override.chain === chain.id),
-      previous: order[(at - 1 + order.length) % order.length],
-      next: order[(at + 1) % order.length]
+      chain: PQ_CHAINS[at],
+      previous: PQ_CHAINS[(at - 1 + count) % count],
+      next: PQ_CHAINS[(at + 1) % count]
     }
-  }, [active, open, chains, added, applied])
-
-  const available = groups.find(group => group.status === 'available')?.chains.length ?? 0
-  const byDefault = chains.filter(chain => chain.parts.accounts === 'default').length
-  const viaApps = chains.filter(usesAppsStage).map(chainName)
-  const updatedAt = pqUpdatedAt(data, bonsai)
-  const stale = isPqStale(updatedAt, now)
-  const seeAll = `See all ${chains.length} chains`
+  }, [active, open])
 
   return (
     <div className="wrap-n pq" id="post-quantum">
       <section className="pq-hero" aria-labelledby="pq-title">
         <div className="pq-hero-copy">
-          <p className="pq-eyebrow">
-            Post-quantum tracker ·{' '}
-            {stale ? <span className="pq-stale">stale data, read </span> : 'updated '}
-            {formatAgo(updatedAt, now).replace(/^Just now$/, 'just now')}
-          </p>
+          <p className="pq-eyebrow">Quantum tracker · checked {formatDayFirst(PQ_CHECKED)}</p>
           <h1 id="pq-title">Is your crypto quantum-safe?</h1>
           <p className="pq-lead">
             A large quantum computer could one day forge the signatures that guard your coins.
@@ -657,15 +530,11 @@ export function PqReadiness({
               className="pq-btn is-primary is-big"
               onClick={() => openChain('zcash')}
             >
-              Make my ZEC quantum-safe
+              Protect my transparent ZEC
             </button>
-            <button
-              type="button"
-              className="pq-btn is-ghost is-big"
-              onClick={() => showList('all')}
-            >
-              {seeAll}
-            </button>
+            <a className="pq-btn is-ghost is-big" href="#pq-chains" onClick={() => setScope('all')}>
+              See Noir’s {PQ_CHAINS.length} chains
+            </a>
           </div>
           <p className="pq-calm">
             No quantum computer can do this yet. But upgrades take years, so the chains are starting
@@ -676,9 +545,9 @@ export function PqReadiness({
           <h2>
             Your chains in Noir <span>Can you protect coins today?</span>
           </h2>
-          <h3 className="pq-lbl">In Noir now · {noir.length}</h3>
+          <h3 className="pq-lbl">In Noir now · {NOIR_PQ.length}</h3>
           <ul>
-            {noir.map(chain => (
+            {BUILT_IN.map(chain => (
               <HeroRow
                 key={chain.id}
                 chain={chain}
@@ -687,9 +556,17 @@ export function PqReadiness({
               />
             ))}
           </ul>
-          <h3 className="pq-lbl">Coming in Noir · {soon.length}</h3>
+          <a className="pq-more" href="#pq-chains" onClick={() => setScope('noir')}>
+            <span className="pq-coins">
+              {SWAP_PQ.map(chain => (
+                <Coin key={chain.id} id={chain.id} />
+              ))}
+            </span>
+            <span>{SWAP_PQ.length} more in Noir →</span>
+          </a>
+          <h3 className="pq-lbl">Coming in Noir · {SOON_PQ.length}</h3>
           <ul>
-            {soon.map(chain => (
+            {SOON_PQ.map(chain => (
               <HeroRow
                 key={chain.id}
                 chain={chain}
@@ -706,12 +583,12 @@ export function PqReadiness({
         <ul className="pq-stats">
           <li className="pq-card">
             <b className="is-first">
-              {zec === 'live' ? 1 : 0} of {noir.length}
+              {zec === 'live' ? 1 : 0} of {NOIR_PQ.length}
             </b>
             <span>
               {zec === 'live'
-                ? 'chains in Noir today let you go quantum-safe in the app: Zcash'
-                : 'chains in Noir are quantum-safe for every install; Zcash is rolling out'}
+                ? 'chains in Noir has quantum-safe signing today: Zcash, for transparent ZEC only'
+                : 'chains in Noir have quantum-safe signing for every install. Zcash is rolling out, for transparent ZEC only'}
             </span>
             <button type="button" className="pq-link" onClick={() => openChain('zcash')}>
               Open Zcash →
@@ -719,25 +596,27 @@ export function PqReadiness({
           </li>
           <li className="pq-card">
             <b>
-              {available} of {chains.length}
+              {AVAILABLE.length} of {PQ_CHAINS.length}
             </b>
-            <span>chains across the market let you opt in to quantum-safe accounts</span>
-            <button type="button" className="pq-link" onClick={() => showList('available')}>
-              See which chains →
-            </button>
+            <span>
+              chains in Noir or coming to it let you opt in to a quantum-safe key on the live
+              network: {AVAILABLE.map(chain => chain.name).join(' and ')}
+            </span>
+            <a className="pq-link" href="#pq-chains">
+              See where each chain stands →
+            </a>
           </li>
           <li className="pq-card">
-            <b>{byDefault}</b>
+            <b>0 of {PQ_CHAINS.length}</b>
             <span>
-              {byDefault === 0
-                ? 'chains protect your account by default. Every upgrade so far is opt-in.'
-                : `${byDefault === 1 ? 'chain protects' : 'chains protect'} your account by default. Every other upgrade so far is opt-in.`}
+              chains in Noir or coming to it protect your account by default. Every upgrade so far
+              is opt-in.
             </span>
           </li>
         </ul>
         <div className="pq-legend">
           <span className="pq-lbl">How to read the status</span>
-          {PQ_STEPS.map(status => (
+          {([...PQ_STEPS, 'none'] as const).map(status => (
             <span key={status}>
               <Bars status={status} />
               <b>{STATUS_LABELS[status]}</b> {STATUS_HINTS[status]}
@@ -746,55 +625,13 @@ export function PqReadiness({
         </div>
       </section>
 
-      <ChainCards noir={noir} soon={soon} zec={zec} onOpen={openChain} />
+      <ChainCards zec={zec} scope={scope} onScope={setScope} onOpen={openChain} />
+      <OtherChains />
       <Tips zec={zec} onOpen={openChain} />
 
-      <section className="pq-sec" aria-labelledby="pq-market">
-        <div className="pq-sec-head">
-          <div>
-            <h2 id="pq-market">The whole market at a glance</h2>
-            <p className="pq-sub">
-              {chains.length} chains, sorted by one question: can you move your coins to a
-              quantum-safe key on the live network? Highlighted chains are in Noir or coming to it.
-              Select any chain.
-            </p>
-          </div>
-        </div>
-        <Board groups={groups} onFilter={showList} onOpen={openChain} />
-        <div ref={listRef} id="pq-list" className="pq-list" hidden={!listed}>
-          {listed ? (
-            <FullList
-              chains={chains}
-              groups={groups}
-              filter={filter}
-              onFilter={setFilter}
-              onOpen={openChain}
-            />
-          ) : null}
-        </div>
-        <p className="pq-center">
-          <button
-            type="button"
-            className="pq-btn is-ghost"
-            aria-expanded={listed}
-            aria-controls="pq-list"
-            onClick={() => (listed ? setListed(false) : showList('all'))}
-          >
-            {listed ? 'Hide the full list' : seeAll}
-          </button>
-        </p>
-        <Upcoming chains={chains} now={now} onOpen={openChain} />
-      </section>
-
+      <Upcoming now={now} onOpen={openChain} />
       <Why onShowBn254={onShowBn254} />
-      <Questions
-        viaApps={
-          viaApps.length > 0
-            ? `One change: ${viaApps.join(' and ')} shows as Testing, because its quantum-safe signature checks run on a test network, as BNB Chain’s do. `
-            : ''
-        }
-        onShowBn254={onShowBn254}
-      />
+      <Questions onShowBn254={onShowBn254} />
 
       <section className="pq-sec" aria-labelledby="pq-cta">
         <div className="pq-cta">
@@ -803,8 +640,8 @@ export function PqReadiness({
             <p>
               Noir is a privacy-first multichain wallet.{' '}
               {zec === 'live'
-                ? 'Quantum-safe ZEC is live today, and each chain follows as it ships.'
-                : 'Quantum-safe ZEC is rolling out, and each chain follows as it ships.'}
+                ? 'Quantum-safe signing for transparent ZEC is live today, and each chain follows as it ships.'
+                : 'Quantum-safe signing for transparent ZEC is rolling out, and each chain follows as it ships.'}
             </p>
           </div>
           <a className="pq-btn is-primary is-big" {...walletLinkProps}>
@@ -814,53 +651,13 @@ export function PqReadiness({
       </section>
 
       <p id="pq-sources" className="pq-source">
-        Stages and milestones:{' '}
-        <a href={PQTRACKER_CHAINS} {...EXTERNAL}>
-          PQ Tracker (pqtracker.xyz)
-        </a>
-        , {formatDayFirst(data.generatedAt)}.{' '}
-        {applied.length > 0 ? (
-          <>
-            Corrected from primary sources:{' '}
-            {applied.map((override, index) => (
-              <span key={`${override.chain}-${override.part}`}>
-                {index > 0 ? ', ' : null}
-                <a href={override.source} {...EXTERNAL}>
-                  {chains.find(chain => chain.id === override.chain)?.name ?? override.chain}{' '}
-                  {PART_NOTES[override.part][0].toLowerCase()}
-                </a>
-              </span>
-            ))}
-            .{' '}
-          </>
-        ) : null}
-        {added.length > 0 ? (
-          <>
-            Added by Noir from primary sources:{' '}
-            {added.map((chain, index) => (
-              <span key={chain.id}>
-                {index > 0 ? ', ' : null}
-                <a href={chain.sources[0]?.url} {...EXTERNAL}>
-                  {chain.name}
-                </a>
-                , checked {formatDayFirst(chain.checked)}
-              </span>
-            ))}
-            .{' '}
-          </>
-        ) : null}
-        Information only, not investment or security advice. Dates are each project’s own targets.
-        This tracker never asks for a wallet connection or recovery phrase.
+        Each chain’s status is set by Noir from the project’s own sources, checked{' '}
+        {formatDayFirst(PQ_CHECKED)}. Information only, not investment or security advice. Dates are
+        each project’s own targets. This tracker never asks for a wallet connection or recovery
+        phrase.
       </p>
 
-      <PqChainPanel
-        shown={shown}
-        zec={zec}
-        anyDefault={byDefault > 0}
-        now={now}
-        onOpen={openChain}
-        onClose={closeChain}
-      />
+      <PqChainPanel shown={shown} zec={zec} now={now} onOpen={openChain} onClose={closeChain} />
     </div>
   )
 }

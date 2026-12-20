@@ -65,7 +65,7 @@ export function formatDay(value: string): string {
   return Number.isNaN(time) ? value : DAY.format(time)
 }
 
-/** '7 Dec 2026', as PQ Tracker writes days, for the post-quantum tab */
+/** '7 Dec 2026', for the post-quantum tab */
 export function formatDayFirst(value: string): string {
   const time = Date.parse(value.length === 10 ? `${value}T00:00:00Z` : value)
   return Number.isNaN(time) ? value : DAY_FIRST.format(time)

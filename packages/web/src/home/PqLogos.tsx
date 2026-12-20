@@ -1,7 +1,53 @@
 import type { ReactNode } from 'react'
-import type { PqChain } from './privacy/types'
 
-/** Simplified marks for the chains people know best, on a 40 by 40 disc; the rest show initials */
+/** The wallet's own icons (packages/extension, config/icons.ts) for chains that are not built-in networks */
+const ICON_FILES: Readonly<Record<string, string>> = {
+  avalanche: 'avalanche.svg',
+  'x-layer': 'xlayer.svg',
+  monad: 'monad.svg',
+  optimism: 'optimism.svg',
+  hyperevm: 'hyperliquid.svg',
+  gnosis: 'gnosis.svg',
+  plasma: 'plasma.svg',
+  berachain: 'berachain.svg',
+  sui: 'sui.svg',
+  aptos: 'aptos.svg',
+  tron: 'tron.svg',
+  sonic: 'sonic.svg',
+  'xrp-ledger': 'xrp.svg',
+  dogecoin: 'doge.svg',
+  cardano: 'cardano.svg',
+  stellar: 'stellar.svg',
+  'bitcoin-cash': 'bitcoin-cash.svg',
+  litecoin: 'litecoin.svg',
+  ton: 'ton.svg',
+  hedera: 'hedera.svg',
+  cronos: 'cronos.svg',
+  flow: 'flow.svg',
+  iota: 'iota.svg',
+  algorand: 'algorand.svg',
+  celestia: 'celestia.svg',
+  celo: 'celo.svg',
+  cosmos: 'cosmos.svg',
+  dash: 'dash.svg',
+  filecoin: 'filecoin.svg',
+  injective: 'injective.svg',
+  ink: 'ink.svg',
+  kaia: 'kaia.svg',
+  linea: 'linea.svg',
+  mantle: 'mantle.svg',
+  polkadot: 'polkadot.svg',
+  rootstock: 'rootstock.svg',
+  sei: 'sei.svg',
+  stacks: 'stacks.svg',
+  starknet: 'starknet.svg',
+  tezos: 'tezos.svg',
+  unichain: 'unichain.svg',
+  'world-chain': 'world-chain.svg',
+  zksync: 'zksync.svg'
+}
+
+/** Simplified marks for the other chains, on a 40 by 40 disc */
 const LOGOS: Readonly<Record<string, { readonly fill: string; readonly mark: ReactNode }>> = {
   zcash: {
     fill: '#f7b432',
@@ -107,139 +153,60 @@ const LOGOS: Readonly<Record<string, { readonly fill: string; readonly mark: Rea
       </>
     )
   },
+  monero: {
+    fill: '#ff6600',
+    mark: <path d="M6 27V22h6v-9l8 8 8-8v9h6v5h-9v-7l-5 5-5-5v7Z" />
+  },
+  canton: {
+    fill: '#f3ff97',
+    mark: <circle cx="20" cy="20" r="8.5" fill="none" stroke="#111215" strokeWidth="4.5" />
+  },
   bittensor: {
-    fill: 'white',
+    fill: '#f5f5f5',
     mark: (
-      <>
-        <text fill="black" x="20" y="29" textAnchor="middle" fontSize="31">
-          τ
-        </text>
-      </>
+      <path
+        d="M11 11h18v3.8h-7v9.4c0 1.4.9 2 2.6 1.7v3.3c-4.2.8-6.6-.9-6.6-4.6v-9.8h-7Z"
+        fill="#0b0b0b"
+      />
     )
   },
-  sui: {
-    fill: '#50aaf3',
+  tempo: {
+    fill: '#f9fafb',
+    mark: <path d="M11 11h19l-1.6 4.6h-6.9L17.4 29h-5l4.1-13.4H9.4Z" fill="#0b0b0b" />
+  },
+  'robinhood-chain': {
+    fill: '#ccff00',
     mark: (
       <>
         <path
-          d="M20 5Q1 29 20 32Q39 29 20 5ZM13 16C11 22 26 21 23 31"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="2.5"
+          d="M12 33c1-10 5-18 12-24 3-1 6-1 7 0 1 5 0 9-2 12l-5 1 3 2c-3 4-7 5-11 5l-2 5Z"
+          fill="#110e08"
         />
-      </>
-    )
-  },
-  algorand: {
-    fill: '#202327',
-    mark: (
-      <>
-        <path d="M5 31 18 8h4l2 8h4v3h-3l3 12h-4l-2-9-6 9h-5l10-15-.8-3-10 18Z" />
-      </>
-    )
-  },
-  starknet: {
-    fill: '#242072',
-    mark: (
-      <>
-        <path d="M5 24C20 25 13 11 33 12C19 15 29 33 5 24" fill="#fc707a" />
-        <path d="M5 24C15 34 30 10 35 18C27 20 25 36 5 24" />
-        <path d="m12 8 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" />
-      </>
-    )
-  },
-  tron: {
-    fill: '#df2032',
-    mark: (
-      <>
-        <path
-          d="M8 8 28 12 33 17 20 33 8 8 21 20 28 12M21 20 33 17M21 20 20 33"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="1.8"
-        />
-      </>
-    )
-  },
-  'xrp-ledger': {
-    fill: '#2c3440',
-    mark: (
-      <>
-        <path
-          d="M7 10h3l7 7q3 3 6 0l7-7h3M7 30h3l7-7q3-3 6 0l7 7h3"
-          fill="none"
-          stroke="white"
-          strokeWidth="2.5"
-        />
-      </>
-    )
-  },
-  litecoin: {
-    fill: '#416ec5',
-    mark: (
-      <>
-        <path d="m17 7-3 12-4 2-1 4 4-2-2 8h18l1-5H18l1.5-6L25 17l1-4-5 2.7L23 7Z" />
-      </>
-    )
-  },
-  avalanche: {
-    fill: '#e74349',
-    mark: (
-      <>
-        <path d="M7 28 18 8q2-3 4 0l2 5-8 15ZM19 28l7-12 7 12Z" />
-      </>
-    )
-  },
-  optimism: {
-    fill: '#ea142d',
-    mark: (
-      <>
-        <text textAnchor="middle" fontSize="17" fontWeight="800" fontStyle="italic" x="20" y="26">
-          OP
-        </text>
-      </>
-    )
-  },
-  ton: {
-    fill: '#109edc',
-    mark: (
-      <>
-        <path
-          d="M8 12H32L20 32ZM20 12V32"
-          fill="none"
-          stroke="white"
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-        />
-      </>
-    )
-  },
-  linea: {
-    fill: '#fff',
-    mark: (
-      <>
-        <path d="M10 9h5v16h15v5H10Z" fill="black" />
-        <circle cx="27" cy="12" r="3" fill="black" />
+        <path d="M14 31c2-8 6-13 12-18" fill="none" stroke="#ccff00" strokeWidth="1.6" />
       </>
     )
   }
 }
 
-/** A steady hue for a chain without a mark, so its initials keep the same colour */
-function hue(name: string): number {
-  return (name.charCodeAt(0) * 32 + name.length * 9) % 360
-}
-
-export function Coin({ chain }: { chain: PqChain }) {
-  const logo = LOGOS[chain.id]
+export function Coin({ id }: { id: string }) {
+  const file = ICON_FILES[id]
+  if (file) {
+    return (
+      <img
+        className="pq-coin"
+        src={`https://assets.zknoir.com/chain/${file}`}
+        alt=""
+        width={30}
+        height={30}
+        loading="lazy"
+      />
+    )
+  }
+  const logo = LOGOS[id]
   if (!logo) {
     return (
-      <span
-        className="pq-coin is-mono"
-        aria-hidden="true"
-        style={{ background: `hsl(${hue(chain.name)} 35% 32%)` }}
-      >
-        {chain.symbol.slice(0, 2)}
+      <span className="pq-coin is-letter" aria-hidden="true">
+        {id.charAt(0).toUpperCase()}
       </span>
     )
   }
