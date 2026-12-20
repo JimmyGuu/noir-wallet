@@ -6,11 +6,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { SOCIAL } from './content'
-import { ChainName, Pill, ZecSplit } from './PqMarks'
-import { formatDayFirst } from './privacy/format'
+import { ChainName, Pill, ZecSplit, Checked } from './PqMarks'
 import type { QuantumSafeZec } from './privacy/pq'
 import { chainGuide } from './privacy/pq-guide'
-import { PQ_CHECKED, isAhead, type PqChain } from './privacy/pq-notes'
+import { isAhead, type PqChain } from './privacy/pq-notes'
 import { PQ_STEPS, STATUS_LABELS, chainGroup, statusStep, type PqStatus } from './privacy/pq-status'
 import { docsUrlFor, walletLinkProps } from './walletStore'
 
@@ -41,7 +40,7 @@ function Ladder({ status }: { status: PqStatus }) {
         ))}
       </ol>
       <p className="pq-fine">
-        None of the chains on this page turns quantum-safe accounts on by default yet.
+        None of the chains in Noir or coming to it turns quantum-safe accounts on by default yet.
       </p>
     </div>
   )
@@ -182,7 +181,6 @@ function Sources({ chain }: { chain: PqChain }) {
           </li>
         ))}
       </ul>
-      <p className="pq-fine">Checked by Noir on {formatDayFirst(PQ_CHECKED)}.</p>
     </>
   )
 }
@@ -287,7 +285,7 @@ export function PqChainPanel({
           <div className="pq-panel-body" key={shown.chain.id}>
             <p className="pq-panel-meta">
               <Pill status={shown.chain.status} />
-              <span>Checked {formatDayFirst(PQ_CHECKED)}</span>
+              <Checked id={shown.chain.id} now={now} />
             </p>
             <Ladder status={shown.chain.status} />
             {shown.chain.id === 'zcash' ? <ZecSplit chain={shown.chain} /> : null}

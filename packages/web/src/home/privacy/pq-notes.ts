@@ -2,16 +2,29 @@
  * The chains in Noir or coming to it, for the post-quantum tab: where each stands, what works
  * today, what comes next and a dated history. We grade and write these ourselves, from each
  * project's own documents, code and releases (`sources`), never from another tracker. Nothing
- * updates them: check the sources again before a release and set PQ_CHECKED to that day.
+ * updates them: scripts/pq-check.mjs says which to read again, and pq-checked.ts keeps the days.
  *
  * `status` follows STATUS_HINTS in pq-status.ts. An entry with `until` disappears after that day
  * (UTC).
  */
+import { CHECKED_ON } from './pq-checked'
 import { COMING_SOON, NOIR_CHAINS, SWAP_CHAINS, isDay } from './pq'
 import { byValue, type PqStatus } from './pq-status'
 
-/** When every chain was last checked against its sources */
-export const PQ_CHECKED = '2026-12-20'
+const DAY = 24 * 60 * 60_000
+/** A chain not checked for this many days says so on the page */
+export const CHECKED_WITHIN = 14
+
+/** The newest check of any chain; each chain also shows its own */
+export const PQ_CHECKED = Object.values(CHECKED_ON).sort().at(-1) ?? ''
+
+export function checkedOn(
+  id: string,
+  now: number
+): { readonly day: string; readonly late: boolean } {
+  const day = CHECKED_ON[id] ?? ''
+  return { day, late: !(now < Date.parse(`${day}T00:00:00Z`) + (CHECKED_WITHIN + 1) * DAY) }
+}
 
 export interface PastStep {
   readonly date: string
@@ -1210,7 +1223,7 @@ export const PQ_UPCOMING: readonly Milestone[] = [
 
 /** Whether something dated is still ahead: it stays up through its last day, UTC */
 export function isAhead(item: { readonly until?: string }, now: number): boolean {
-  return !isDay(item.until) || now < Date.parse(`${item.until}T00:00:00Z`) + 24 * 60 * 60_000
+  return !isDay(item.until) || now < Date.parse(`${item.until}T00:00:00Z`) + DAY
 }
 
 const withNotes = (id: string): PqChain => ({ id, ...NOTES[id] })

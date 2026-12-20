@@ -11,7 +11,7 @@ import './pq-readiness.css'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { PqChainPanel, type PanelChain } from './PqChainPanel'
 import { Coin } from './PqLogos'
-import { Bars, ChainName, Chevron, Pill, ZecSplit } from './PqMarks'
+import { Bars, ChainName, Chevron, Pill, ZecSplit, Checked } from './PqMarks'
 import { formatDayFirst } from './privacy/format'
 import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
 import {
@@ -77,10 +77,12 @@ function HeroRow({ chain, text, onOpen }: { chain: PqChain; text: string; onOpen
 function ChainCard({
   chain,
   zec,
+  now,
   onOpen
 }: {
   chain: PqChain
   zec: QuantumSafeZec
+  now: number
   onOpen: OpenChain
 }) {
   const { status } = chain
@@ -118,6 +120,7 @@ function ChainCard({
         <button type="button" className="pq-link" onClick={() => onOpen(chain.id)}>
           {chain.id === 'zcash' ? 'Steps and full progress →' : 'See full progress →'}
         </button>
+        <Checked id={chain.id} now={now} />
       </div>
     </article>
   )
@@ -127,11 +130,13 @@ type CardScope = 'all' | 'noir' | 'soon'
 
 function ChainCards({
   zec,
+  now,
   scope,
   onScope,
   onOpen
 }: {
   zec: QuantumSafeZec
+  now: number
   scope: CardScope
   onScope: (scope: CardScope) => void
   onOpen: OpenChain
@@ -167,7 +172,7 @@ function ChainCards({
       </div>
       <div className="pq-cards">
         {shown.map(chain => (
-          <ChainCard key={chain.id} chain={chain} zec={zec} onOpen={onOpen} />
+          <ChainCard key={chain.id} chain={chain} zec={zec} now={now} onOpen={onOpen} />
         ))}
       </div>
     </section>
@@ -183,7 +188,7 @@ const OTHERS_STEPS = ([...PQ_STEPS].reverse() as PqStatus[])
   .map(status => [status, OTHERS.filter(chain => chain.status === status).length] as const)
   .filter(([, count]) => count > 0)
 
-function OtherChains() {
+function OtherChains({ now }: { now: number }) {
   const [step, setStep] = useState<PqStatus | null>(null)
   const [showAll, setShowAll] = useState(false)
   const chains = OTHERS.filter(({ status }) => step === null || status === step)
@@ -232,6 +237,7 @@ function OtherChains() {
                 </li>
               ))}
             </ul>
+            <Checked id={chain.id} now={now} />
           </article>
         ))}
       </div>
@@ -458,9 +464,9 @@ function Questions({ onShowBn254 }: { onShowBn254: () => void }) {
           <p>
             From each project’s own announcements, specs, code and releases. Noir reads them and
             sets each status by the steps at the top of this page, last on{' '}
-            {formatDayFirst(PQ_CHECKED)}. Each chain lists its sources. What Noir supports comes
-            from its <a href="/changelog">release notes</a> and the live switch for Quantum-Safe
-            ZEC.
+            {formatDayFirst(PQ_CHECKED)}. Each chain lists its sources and the day it was checked.
+            What Noir supports comes from its <a href="/changelog">release notes</a> and the live
+            switch for Quantum-Safe ZEC.
           </p>
         </details>
       </div>
@@ -517,7 +523,7 @@ export function PqReadiness({
     <div className="wrap-n pq" id="post-quantum">
       <section className="pq-hero" aria-labelledby="pq-title">
         <div className="pq-hero-copy">
-          <p className="pq-eyebrow">Quantum tracker · checked {formatDayFirst(PQ_CHECKED)}</p>
+          <p className="pq-eyebrow">Quantum tracker · last checked {formatDayFirst(PQ_CHECKED)}</p>
           <h1 id="pq-title">Is your crypto quantum-safe?</h1>
           <p className="pq-lead">
             A large quantum computer could one day forge the signatures that guard your coins.
@@ -625,8 +631,8 @@ export function PqReadiness({
         </div>
       </section>
 
-      <ChainCards zec={zec} scope={scope} onScope={setScope} onOpen={openChain} />
-      <OtherChains />
+      <ChainCards now={now} zec={zec} scope={scope} onScope={setScope} onOpen={openChain} />
+      <OtherChains now={now} />
       <Tips zec={zec} onOpen={openChain} />
 
       <Upcoming now={now} onOpen={openChain} />
@@ -651,7 +657,7 @@ export function PqReadiness({
       </section>
 
       <p id="pq-sources" className="pq-source">
-        Each chain’s status is set by Noir from the project’s own sources, checked{' '}
+        Each chain’s status is set by Noir from the project’s own sources, last checked{' '}
         {formatDayFirst(PQ_CHECKED)}. Information only, not investment or security advice. Dates are
         each project’s own targets. This tracker never asks for a wallet connection or recovery
         phrase.

@@ -1,6 +1,7 @@
 /** Small marks the quantum tracker and its chain panel share */
 import { Coin } from './PqLogos'
-import { SHIELDED_ZEC_STATUS, type PqChain } from './privacy/pq-notes'
+import { formatDayFirst } from './privacy/format'
+import { SHIELDED_ZEC_STATUS, checkedOn, type PqChain } from './privacy/pq-notes'
 import { PQ_STEPS, STATUS_LABELS, statusStep, type PqStatus } from './privacy/pq-status'
 
 /** Four steps, filled up to the status; the words beside it say the same */
@@ -34,6 +35,16 @@ export function ZecSplit({ chain }: { chain: PqChain }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** When a chain was last checked, or that it has been too long */
+export function Checked({ id, now }: { id: string; now: number }) {
+  const { day, late } = checkedOn(id, now)
+  return (
+    <span className={`pq-checked${late ? ' is-late' : ''}`}>
+      {late ? 'May be out of date. Last checked' : 'Checked'} {formatDayFirst(day)}
+    </span>
   )
 }
 

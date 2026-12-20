@@ -10,8 +10,11 @@ import {
   PQ_CHAINS,
   PQ_CHECKED,
   PQ_UPCOMING,
-  isAhead
+  isAhead,
+  CHECKED_WITHIN,
+  checkedOn
 } from '../src/home/privacy/pq-notes.ts'
+import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
@@ -48,7 +51,7 @@ test('every chain in Noir or coming to it has dated notes and https sources', ()
     }
     const days = chain.done.map(item => Date.parse(`${item.date} UTC`))
     assert.ok(
-      days.every(day => day <= Date.parse(PQ_CHECKED)),
+      days.every(day => day <= Date.parse(CHECKED_ON[chain.id])),
       chain.id
     )
     assert.deepEqual(
@@ -135,4 +138,22 @@ test('chains run from the most valuable down, after Zcash', () => {
 test('the first screen can tell built-in chains from those in Swap', () => {
   const builtIn = NOIR_PQ.filter(chain => !SWAP_PQ.includes(chain)).map(chain => chain.id)
   assert.deepEqual(builtIn.sort(), [...NOIR_CHAINS].sort())
+})
+
+test('every chain has the day it was checked, and says when that is too long ago', () => {
+  const ids = [...PQ_CHAINS, ...OTHER_PQ].map(chain => chain.id)
+  assert.deepEqual(Object.keys(CHECKED_ON).sort(), ids.sort())
+  for (const [id, day] of Object.entries(CHECKED_ON)) assert.ok(isDay(day), id)
+  const checked = Date.parse(`${CHECKED_ON.zcash}T00:00:00Z`)
+  const day = 24 * 60 * 60_000
+  assert.equal(checkedOn('zcash', checked + CHECKED_WITHIN * day).late, false)
+  assert.equal(checkedOn('zcash', checked + (CHECKED_WITHIN + 1) * day).late, true)
+  assert.equal(checkedOn('unknown', checked).late, true)
+})
+
+test('another chain’s text with a date ahead has a day to look again', () => {
+  for (const { id, text, recheck } of OTHER_PQ) {
+    if (recheck !== undefined) assert.ok(isDay(recheck), id)
+    if (/\b20(2[7-9]|[3-9]\d)\b/.test(text)) assert.ok(recheck, id)
+  }
 })

@@ -261,12 +261,23 @@ Then check that `/api/privacy` answers JSON with recent `fetchedAt` times for `c
 
 ### Post-Quantum Tab
 
-The post-quantum tab (`?view=pq`) covers the chains in Noir, those coming to it and the other chains users can choose in Swap. `packages/web/tests/pq.test.mjs` fails when the extension adds a chain the page does not list. Their statuses, dates and sources are written by hand in `packages/web/src/home/privacy/pq-notes.ts`, and nothing updates them. Before a release, and when one of the chains ships or moves a date:
+The post-quantum tab (`?view=pq`) covers the chains in Noir, those coming to it, the other chains users can choose in Swap (`pq-notes.ts`) and chains Noir does not offer (`pq-others.ts`), all in `packages/web/src/home/privacy`. `packages/web/tests/pq.test.mjs` fails when the extension adds a chain the page does not list. Statuses, texts and dates are written by hand. Nothing publishes a change to them without a review.
 
-1. Open each chain's `sources`, including those in `pq-others.ts` (chains Noir offers neither as a network nor in Swap), and compare them with its `status`, `today`, `next`, `done` and `ahead`, and with `PQ_UPCOMING`. `STATUS_HINTS` in `pq-status.ts` says what each status means.
+`pnpm --filter @noir-wallet/web privacy:pq-check` lists the dates that have come due and the chains not checked for over 14 days. With `--sources` it also opens every source and lists those whose words on quantum safety changed, and those a script cannot read, such as posts on X. Set `GITHUB_TOKEN` for GitHub's higher rate limit.
+
+| When                             | What to do                                                                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every day                        | Run `privacy:pq-check` and update the chains whose dates have come due.                                                                                |
+| Every week, and before a release | Run it with `--sources`. Read the changed sources and those it cannot read. Run `privacy:pq-values`, which refreshes the values that order the chains. |
+| Every month                      | Search for news on every chain, most of all those with no public plan. A new announcement is often on a page that is not among the sources yet.        |
+
+For each chain read:
+
+1. Compare its sources with its `status`, texts and dates, and with `PQ_UPCOMING`. `STATUS_HINTS` in `pq-status.ts` says what each status means. A card in `pq-others.ts` whose text has a date ahead needs a `recheck` day.
 2. Use only the project's own announcements, specs, code and releases. Do not copy another tracker's ratings.
-3. Run `pnpm --filter @noir-wallet/web privacy:pq-values`. It refreshes the values that order the chains, largest first after Zcash. A new chain needs an entry in `scripts/pq-values.mjs`.
-4. Set `PQ_CHECKED` to the day of the check. The page shows it as the date the chains were checked.
+3. Run `privacy:pq-check --checked <ids>`, or `--checked unchanged` for every chain whose sources were read and did not change. It sets the day the page shows for each chain (`pq-checked.ts`) and saves the new reading (`scripts/pq-sources.json`). Do this only for chains that were really checked: after 14 days without one, the page says that a chain may be out of date.
+
+A new chain also needs an entry in `pq-checked.ts` and `scripts/pq-values.mjs`.
 
 ## History Proxy Deployment
 

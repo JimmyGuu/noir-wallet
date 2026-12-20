@@ -430,6 +430,13 @@
   color: var(--muted);
   font-size: 13px;
 }
+.pq .pq-checked {
+  color: var(--muted);
+  font-size: 13px;
+}
+.pq .pq-checked.is-late {
+  color: #f5b94a;
+}
 .pq-ccard.is-live {
   border-color: #0f5c42;
 }
