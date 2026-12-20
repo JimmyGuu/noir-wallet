@@ -6,6 +6,7 @@
  */
 import { CURVE_LABELS } from './labels'
 import { ZCASH_COIN } from './market'
+import { chainFromHash } from './pq-status'
 import {
   CATEGORIES,
   CURVES,
@@ -350,11 +351,13 @@ export function chainsOf(rows: readonly Row[]): string[] {
 export type View = 'bn254' | 'pq'
 
 /**
- * The tab a page address opens: ?view=pq or #post-quantum opens post-quantum readiness, anything
- * else the BN254 monitor
+ * The tab a page address opens: ?view=pq, #post-quantum or a chain's panel (#chain-zcash) opens
+ * the quantum tracker, anything else the BN254 monitor
  */
 export function viewFromAddress(search: string, hash: string): View {
-  return new URLSearchParams(search).get('view') === 'pq' || hash === '#post-quantum'
+  return new URLSearchParams(search).get('view') === 'pq' ||
+    hash === '#post-quantum' ||
+    chainFromHash(hash) !== null
     ? 'pq'
     : 'bn254'
 }

@@ -46,6 +46,12 @@ const DAY = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
   timeZone: 'UTC'
 })
+const DAY_FIRST = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
 const TIME = new Intl.DateTimeFormat('en-US', {
   hour: '2-digit',
   minute: '2-digit',
@@ -57,6 +63,12 @@ const TIME = new Intl.DateTimeFormat('en-US', {
 export function formatDay(value: string): string {
   const time = Date.parse(value.length === 10 ? `${value}T00:00:00Z` : value)
   return Number.isNaN(time) ? value : DAY.format(time)
+}
+
+/** '7 Dec 2026', as PQ Tracker writes days, for the post-quantum tab */
+export function formatDayFirst(value: string): string {
+  const time = Date.parse(value.length === 10 ? `${value}T00:00:00Z` : value)
+  return Number.isNaN(time) ? value : DAY_FIRST.format(time)
 }
 
 /** 'Dec 7, 2026, 09:20 UTC' */

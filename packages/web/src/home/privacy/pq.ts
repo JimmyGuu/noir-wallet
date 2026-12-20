@@ -10,8 +10,8 @@
  * does not list yet can go in OWN_CHAINS, graded by us with its method and shown as ours.
  *
  * Noir's own status is worked out, not written down: Quantum-Safe ZEC (Bonsai signatures) is live
- * once the Zcash chain passes NU8's activation height and the RPC registry turns it on for an
- * install channel. Like the rest of privacy/, this module stays free of browser, React and Vite
+ * once the RPC registry turns it on for an install channel. NU8, which it needs, activated on
+ * Zcash Mainnet on 17 Dec 2026. Like the rest of privacy/, this module stays free of browser, React and Vite
  * globals.
  */
 import {
@@ -30,25 +30,19 @@ export const PQTRACKER_URL = 'https://pqtracker.xyz/api/chains.json'
 export const PQTRACKER_CHAINS = 'https://pqtracker.xyz/chains/'
 export const RPC_REGISTRY_URL = 'https://rpc.zknoir.com/v1/rpc-endpoints'
 
-/** PQ Tracker's ids for the chains in Noir's default build, in the table's order */
+/** PQ Tracker's ids for the chains in Noir's default build, in the page's order */
 export const NOIR_CHAINS: readonly string[] = [
+  'zcash',
   'ethereum',
   'bnb-chain',
+  'polygon',
   'base',
-  'zcash',
-  'arbitrum',
-  'polygon'
+  'arbitrum'
 ]
 /** Chains the wallet lists as Coming soon (docs/release-workflow.md) */
-export const COMING_SOON: readonly string[] = ['bitcoin', 'solana', 'near']
+export const COMING_SOON: readonly string[] = ['near', 'solana', 'bitcoin']
 /** The EVM chains among NOIR_CHAINS, which Noir signs for with secp256k1 ECDSA */
 export const NOIR_EVM_CHAINS: readonly string[] = NOIR_CHAINS.filter(id => id !== 'zcash')
-
-/** NU8 brings Bonsai signatures to Zcash Mainnet at this height (ZIP 280) */
-export const NU8_HEIGHT = 3_685_000
-/** When the height was expected to be reached, as the Zcash developers estimated it */
-export const NU8_EXPECTED = '2026-12-17'
-export const ZIP_2005_URL = 'https://zips.z.cash/zip-2005'
 
 /** PQ Tracker's own names for its stages */
 export const STAGE_LABELS: Readonly<Record<PqStage, string>> = {
@@ -512,53 +506,6 @@ export function partLabel(part: PqPart, metric: PqMetric): string {
   return STAGE_LABELS[part]
 }
 
-export interface PqGroups {
-  readonly noir: readonly PqChain[]
-  readonly soon: readonly PqChain[]
-  /** Every other chain, furthest along first */
-  readonly other: readonly PqChain[]
-}
-
-export function groupChains(data: PqData): PqGroups {
-  const byId = new Map(data.chains.map(chain => [chain.id, chain]))
-  const pick = (ids: readonly string[]) => ids.flatMap(id => byId.get(id) ?? [])
-  const listed = new Set([...NOIR_CHAINS, ...COMING_SOON])
-  const other = data.chains
-    .filter(chain => !listed.has(chain.id))
-    .sort(
-      (a, b) =>
-        stageStep(b.parts.accounts, 'accounts') - stageStep(a.parts.accounts, 'accounts') ||
-        stageStep(b.parts.consensus, 'consensus') - stageStep(a.parts.consensus, 'consensus') ||
-        a.name.localeCompare(b.name, 'en')
-    )
-  return { noir: pick(NOIR_CHAINS), soon: pick(COMING_SOON), other }
-}
-
-/** How many chains have their accounts at each stage, furthest along first */
-export function accountStages(chains: readonly PqChain[]): { part: PqPart; count: number }[] {
-  const counts = new Map<PqPart, number>()
-  for (const chain of chains) {
-    counts.set(chain.parts.accounts, (counts.get(chain.parts.accounts) ?? 0) + 1)
-  }
-  return [...counts]
-    .map(([part, count]) => ({ part, count }))
-    .sort((a, b) => stageStep(b.part, 'accounts') - stageStep(a.part, 'accounts'))
-}
-
-/** Noir's EVM chains grouped by where their accounts stand, furthest along first */
-export function evmAccounts(data: PqData): { part: PqPart; chains: PqChain[] }[] {
-  const groups = new Map<PqPart, PqChain[]>()
-  for (const id of NOIR_EVM_CHAINS) {
-    const chain = data.chains.find(candidate => candidate.id === id)
-    if (chain) {
-      groups.set(chain.parts.accounts, [...(groups.get(chain.parts.accounts) ?? []), chain])
-    }
-  }
-  return [...groups]
-    .map(([part, chains]) => ({ part, chains }))
-    .sort((a, b) => stageStep(b.part, 'accounts') - stageStep(a.part, 'accounts'))
-}
-
 /**
  * The furthest stage any part of a chain has reached, as PQ Tracker's "highest stage": a part
  * with nothing to replace or one that follows Ethereum does not count
@@ -574,9 +521,6 @@ export function furthestStage(chain: PqChain): PqStage {
   return PQ_STAGES[best]
 }
 
-/** Which chains the table shows */
-export type PqScope = 'all' | 'noir' | 'soon'
-
 /** Whether a chain matches a search: its name, symbol or a post-quantum scheme */
 export function matchesPqSearch(chain: PqChain, query: string): boolean {
   const needle = query.trim().toLowerCase()
@@ -586,25 +530,8 @@ export function matchesPqSearch(chain: PqChain, query: string): boolean {
   )
 }
 
-/**
- * Scheme families for the table: 'ML-DSA-44' and 'ML-DSA-65' are both ML-DSA, 'SLH-DSA-SHA2-128s'
- * is SLH-DSA, 'UOV (OV-Ip)' is UOV. PQ Tracker's chain pages keep the parameter sets.
- */
-export function schemeFamilies(schemes: readonly string[]): string[] {
-  const families = schemes.map(scheme =>
-    scheme
-      .replace(/\s*\(.*\)$/, '')
-      .replace(/-(SHA2|SHAKE)-\d+[sf]$/i, '')
-      .replace(/-\d+$/, '')
-  )
-  return [...new Set(families)]
-}
-
-/**
- * Quantum-Safe ZEC in Noir: waiting for NU8; NU8 is live but no install channel has it yet; some
- * channels have it; every channel has it
- */
-export type QuantumSafeZec = 'before-nu8' | 'switching-on' | 'rolling-out' | 'live'
+/** Quantum-Safe ZEC in Noir: no install channel has it yet; some have it; every channel has it */
+export type QuantumSafeZec = 'switching-on' | 'rolling-out' | 'live'
 
 /**
  * PQ Tracker and the RPC registry are read every fifteen minutes: copies older than this mean the
@@ -625,8 +552,7 @@ export function isPqStale(updatedAt: string, now: number): boolean {
   return Number.isNaN(time) || now - time > PQ_STALE_AFTER_MS
 }
 
-export function quantumSafeZec(height: number | null, bonsai: BonsaiFlags | null): QuantumSafeZec {
-  if (height === null || height < NU8_HEIGHT) return 'before-nu8'
+export function quantumSafeZec(bonsai: BonsaiFlags | null): QuantumSafeZec {
   if (!bonsai || (!bonsai.chromeStore && !bonsai.nonStore)) return 'switching-on'
   return bonsai.chromeStore && bonsai.nonStore ? 'live' : 'rolling-out'
 }

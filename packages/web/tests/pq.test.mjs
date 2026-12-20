@@ -6,18 +6,14 @@ import {
   COMING_SOON,
   NOIR_CHAINS,
   NOIR_EVM_CHAINS,
-  NU8_HEIGHT,
   OWN_CHAINS,
   PQTRACKER_CHAINS,
   PQTRACKER_URL,
   PQ_OVERRIDES,
   RPC_REGISTRY_URL,
-  accountStages,
   addOwnChains,
   applyOverrides,
-  evmAccounts,
   furthestStage,
-  groupChains,
   isDay,
   isPqStale,
   pqUpdatedAt,
@@ -28,10 +24,10 @@ import {
   quantumSafeZec,
   readBonsai,
   readPq,
-  schemeFamilies,
   stageStep
 } from '../src/home/privacy/pq.ts'
 import { BONSAI_SNAPSHOT, PQ_SNAPSHOT } from '../src/home/privacy/pq-snapshot.ts'
+import { chainGroup } from '../src/home/privacy/pq-status.ts'
 import { PQ_METRICS } from '../src/home/privacy/types.ts'
 
 const AT = '2026-12-14T10:00:00.000Z'
@@ -250,41 +246,17 @@ test('the RPC registry says where Quantum-Safe ZEC is on; no flags means off eve
   assert.equal(parseBonsai([], AT), null)
 })
 
-test('Noir’s Quantum-Safe ZEC waits for NU8, then follows the install channels', () => {
+test('Noir’s Quantum-Safe ZEC follows the install channels', () => {
   const flags = (chromeStore, nonStore) => ({
     fetchedAt: AT,
     url: RPC_REGISTRY_URL,
     chromeStore,
     nonStore
   })
-  assert.equal(quantumSafeZec(null, flags(true, true)), 'before-nu8')
-  assert.equal(quantumSafeZec(NU8_HEIGHT - 1, flags(true, true)), 'before-nu8')
-  assert.equal(quantumSafeZec(NU8_HEIGHT, flags(false, false)), 'switching-on')
-  assert.equal(quantumSafeZec(NU8_HEIGHT, null), 'switching-on')
-  assert.equal(quantumSafeZec(NU8_HEIGHT, flags(false, true)), 'rolling-out')
-  assert.equal(quantumSafeZec(NU8_HEIGHT + 10, flags(true, true)), 'live')
-})
-
-test('the table lists Noir’s chains, then those coming soon, then the rest furthest along first', () => {
-  const { noir, soon, other } = groupChains(parsePqTracker(tracker(), AT))
-  assert.deepEqual(
-    noir.map(chain => chain.id),
-    NOIR_CHAINS
-  )
-  assert.deepEqual(
-    soon.map(chain => chain.id),
-    COMING_SOON
-  )
-  // Pearl's proof-of-work consensus has nothing to replace, so it leads the chains live on mainnet
-  assert.deepEqual(
-    other.map(chain => chain.id),
-    ['pearl', 'sui', 'tron', 'kaia']
-  )
-  assert.deepEqual(accountStages(other), [
-    { part: 'mainnet', count: 2 },
-    { part: 'public-testnet', count: 1 },
-    { part: 'research', count: 1 }
-  ])
+  assert.equal(quantumSafeZec(flags(false, false)), 'switching-on')
+  assert.equal(quantumSafeZec(null), 'switching-on')
+  assert.equal(quantumSafeZec(flags(false, true)), 'rolling-out')
+  assert.equal(quantumSafeZec(flags(true, true)), 'live')
 })
 
 test('stages read as PQ Tracker names them, and a proof-of-work consensus is already post-quantum', () => {
@@ -297,28 +269,6 @@ test('stages read as PQ Tracker names them, and a proof-of-work consensus is alr
   assert.equal(stageStep('default', 'accounts'), 6)
   assert.equal(stageStep('not-applicable', 'consensus'), 6)
   assert.equal(stageStep('follows-l1', 'consensus'), 0)
-})
-
-test('schemes show as families, and the EVM sentence groups Noir’s EVM chains by stage', () => {
-  assert.deepEqual(
-    schemeFamilies([
-      'ML-DSA-44',
-      'ML-DSA-65',
-      'SLH-DSA-SHA2-128s',
-      'UOV (OV-Ip)',
-      'Falcon-512',
-      'Bonsai'
-    ]),
-    ['ML-DSA', 'SLH-DSA', 'UOV', 'Falcon', 'Bonsai']
-  )
-  const groups = evmAccounts(parsePqTracker(tracker(), AT))
-  assert.deepEqual(
-    groups.map(({ part, chains }) => [part, chains.map(chain => chain.id)]),
-    [
-      ['devnet', ['ethereum', 'bnb-chain']],
-      ['research', ['base', 'arbitrum', 'polygon']]
-    ]
-  )
 })
 
 test('a correction changes only the stage it names, and says so', () => {
@@ -386,10 +336,9 @@ test('our own entries show only while PQ Tracker does not list the chain', () =>
     ['bittensor']
   )
   assert.equal(completed.chains.length, data.chains.length + 1)
-  // It joins the other chains, not Noir's or those coming soon
-  const { noir, soon, other } = groupChains(completed)
-  assert.ok(other.includes(added[0]))
-  assert.equal([...noir, ...soon].includes(added[0]), false)
+  // It joins the rest of the market, not Noir's chains or those coming soon
+  assert.ok(completed.chains.includes(added[0]))
+  assert.equal(chainGroup(added[0]), 'market')
 
   // Once PQ Tracker lists it, whatever stages it gives, its entry is the one shown
   const theirs = { ...added[0], parts: { ...added[0].parts, consensus: 'mainnet' } }
@@ -409,8 +358,9 @@ test('our own entries are complete, cite https sources and say they are ours', (
     assert.equal(tracked.includes(chain.id), false, chain.id)
     assert.ok(chain.usable && chain.direction && chain.sources.length > 0, chain.id)
   }
-  const page = readFileSync(new URL('../src/home/PqReadiness.tsx', import.meta.url), 'utf8')
-  assert.ok(page.includes("Checked by {own ? 'Noir' : 'PQ Tracker'}"))
+  const read = name => readFileSync(new URL(`../src/home/${name}`, import.meta.url), 'utf8')
+  const page = read('PqReadiness.tsx')
+  assert.ok(read('PqChainPanel.tsx').includes("Checked by {own ? 'Noir' : 'PQ Tracker'}"))
   assert.ok(page.includes('Added by Noir from primary sources'))
 })
 
@@ -487,7 +437,7 @@ test('the chains in Noir and coming soon match the extension', () => {
   for (const flag of ['BITCOIN', 'SOLANA', 'NEAR']) {
     assert.match(flags, new RegExp(`${flag}_CHAIN_FEATURE_FLAG = 'chain\\.`))
   }
-  assert.deepEqual(COMING_SOON, ['bitcoin', 'solana', 'near'])
+  assert.deepEqual([...COMING_SOON].sort(), ['bitcoin', 'near', 'solana'])
   // The built-in EVM mainnets, by chain ID
   const networks = read('config/networks.ts')
   const mainnets = networks.slice(

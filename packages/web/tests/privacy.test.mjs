@@ -577,6 +577,7 @@ test('the address opens a tab, and each tab keeps its own address', () => {
   assert.equal(viewFromAddress('?view=pq', ''), 'pq')
   assert.equal(viewFromAddress('?risk=bn254&view=pq', ''), 'pq')
   assert.equal(viewFromAddress('', '#post-quantum'), 'pq')
+  assert.equal(viewFromAddress('', '#chain-zcash'), 'pq')
   assert.equal(viewFromAddress('?view=other', '#railgun'), 'bn254')
   assert.equal(addressQuery('bn254', NO_FILTERS), '')
   assert.equal(addressQuery('pq', NO_FILTERS), '?view=pq')

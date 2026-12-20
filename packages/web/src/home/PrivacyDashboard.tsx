@@ -882,10 +882,10 @@ function Methodology({
 }
 
 const VIEWS: readonly (readonly [View, string])[] = [
-  ['bn254', 'BN254 security'],
-  ['pq', 'Post-quantum readiness']
+  ['pq', 'Quantum tracker'],
+  ['bn254', 'BN254 alert']
 ]
-const PQ_TITLE = 'Post-Quantum Readiness · Noir Wallet'
+const PQ_TITLE = 'Is your crypto quantum-safe? · Noir Wallet'
 
 /** The two tabs at the top; each shows its own part of the page */
 function Tabs({ view, onPick }: { view: View; onPick: (view: View) => void }) {
@@ -1021,7 +1021,12 @@ export default function PrivacyDashboard() {
           <Methodology dataset={dataset} market={market} now={now} />
         </div>
         <div id="pd-view-pq" role="tabpanel" aria-labelledby="pd-tab-pq" hidden={view !== 'pq'}>
-          <PqReadiness market={market} now={now} />
+          <PqReadiness
+            market={market}
+            now={now}
+            active={view === 'pq'}
+            onShowBn254={() => pickView('bn254')}
+          />
         </div>
       </main>
       <SiteFooter statue={false} />
