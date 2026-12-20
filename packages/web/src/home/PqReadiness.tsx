@@ -110,7 +110,7 @@ function ChainCard({
       <p className="pq-ccard-noir">
         <b>
           {soon
-            ? 'Coming in Noir 3.'
+            ? 'Coming in Noir.'
             : live
               ? 'Live in Noir 2.2.1 and later.'
               : chain.id === 'zcash'
@@ -153,7 +153,7 @@ function ChainCards({
   const scopes: readonly (readonly [CardScope, string, readonly PqChain[]])[] = [
     ['all', `All ${noir.length + soon.length}`, [...noir, ...soon]],
     ['noir', `In Noir now · ${noir.length}`, noir],
-    ['soon', `Noir 3 · ${soon.length}`, soon]
+    ['soon', `Coming in Noir · ${soon.length}`, soon]
   ]
   const shown = scopes.find(([key]) => key === scope)?.[2] ?? []
   return (
@@ -301,7 +301,7 @@ function Board({
 
 type ListFilter = PqStatus | 'all'
 
-const IN_NOIR = { noir: 'In Noir', soon: 'Noir 3', market: 'Not in Noir' } as const
+const IN_NOIR = { noir: 'In Noir', soon: 'Coming', market: 'Not in Noir' } as const
 
 function FullList({
   chains,
@@ -676,7 +676,7 @@ export function PqReadiness({
           <h2>
             Your chains in Noir <span>Can you protect coins today?</span>
           </h2>
-          <h3 className="pq-lbl">In Noir now</h3>
+          <h3 className="pq-lbl">In Noir now · {noir.length}</h3>
           <ul>
             {noir.map(chain => (
               <HeroRow
@@ -687,7 +687,7 @@ export function PqReadiness({
               />
             ))}
           </ul>
-          <h3 className="pq-lbl">Coming in Noir 3</h3>
+          <h3 className="pq-lbl">Coming in Noir · {soon.length}</h3>
           <ul>
             {soon.map(chain => (
               <HeroRow
@@ -755,8 +755,8 @@ export function PqReadiness({
             <h2 id="pq-market">The whole market at a glance</h2>
             <p className="pq-sub">
               {chains.length} chains, sorted by one question: can you move your coins to a
-              quantum-safe key on the live network? Highlighted chains are in Noir or coming in Noir
-              3. Select any chain.
+              quantum-safe key on the live network? Highlighted chains are in Noir or coming to it.
+              Select any chain.
             </p>
           </div>
         </div>

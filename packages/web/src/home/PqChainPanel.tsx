@@ -116,7 +116,7 @@ function NoirBox({ chain, zec }: { chain: PqChain; zec: QuantumSafeZec }) {
   if (group === 'soon') {
     return (
       <div className="pq-noirbox">
-        <b>Coming in Noir 3</b>
+        <b>Coming in Noir</b>
         <p>
           Noir plans to add {name}. The release date and quantum-safe signing support are not set
           yet.
