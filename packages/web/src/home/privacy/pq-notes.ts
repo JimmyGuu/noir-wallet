@@ -95,6 +95,16 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     ],
     done: [
       {
+        date: '20 Dec 2026',
+        title: 'Emergency freeze drafted',
+        text: 'A reserve plan to freeze the shielded pools if an attack on them looks imminent. Nothing is scheduled.'
+      },
+      {
+        date: '18 Dec 2026',
+        title: 'Shared wallets drafted',
+        text: 'A draft adds quantum-safe addresses that need several people to sign.'
+      },
+      {
         date: '18 Dec 2026',
         title: 'Zodl adds support',
         text: 'Zodl 3.23 lets users move funds to a quantum-safe transparent address.'
@@ -161,6 +171,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
         url: 'https://github.com/ZcashFoundation/zebra/releases/tag/v8.0.0'
       },
       { label: 'Draft ZIPs for shielded ZEC', url: 'https://github.com/zcash/zips/pull/1499' },
+      { label: 'ZIP 48: quantum-safe shared wallets', url: 'https://zips.z.cash/zip-0048' },
+      {
+        label: 'Draft ZIP: emergency freeze of shielded pools',
+        url: 'https://github.com/zcash/zips/pull/1540'
+      },
       {
         label: 'Zodl: Navigating NU8',
         url: 'https://forum.zcashcommunity.com/t/navigating-nu8-with-zodl/60295'
@@ -222,7 +237,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       {
         when: 'Q1 2027 target',
         title: 'Hegotá on mainnet',
-        text: 'Opt-in quantum-safe accounts and a new transaction type. The Foundation favours Q1; Ethereum’s draft roadmap estimates mid 2027.'
+        text: 'Opt-in quantum-safe accounts and a new transaction type. The Foundation favours Q1; Ethereum’s draft roadmap puts this same upgrade in mid 2027.'
       },
       {
         when: 'After Hegotá',
@@ -533,9 +548,14 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
         text: 'Hashstone replaces Hashcover and, like the main design, adds P-521 keys beside SHRINCS.'
       },
       {
+        date: '18 Dec 2026',
+        title: 'Quantum-safe vault tested',
+        text: 'Anchorage Digital locks and spends BTC on mainnet with one-time hash signatures. It is a research test with unaudited code.'
+      },
+      {
         date: '17 Dec 2026',
         title: 'Main design renamed Waystone',
-        text: 'Its quantum-safe part becomes optional.'
+        text: 'It still adds quantum-safe SHRINCS signatures, but no longer requires them as a backup. The plan to switch off P-521 keys in an emergency is dropped.'
       },
       {
         date: '10 Dec 2026',
@@ -585,6 +605,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
         url: 'https://delvingbitcoin.org/t/hashstone-hashcover-p-521/3835'
       },
       { label: 'BIP 363: SHRINCS', url: 'https://github.com/bitcoin/bips/pull/2407' },
+      {
+        label: 'Anchorage Digital: quantum-safe vault test',
+        url: 'https://www.anchorage.com/press-room/moving-bitcoin-through-a-post-quantum-vault-with-the-keys-in-our-hsm'
+      },
       {
         label: 'Bitcoin with visible keys, counted weekly',
         url: 'https://bitcoin-risq-list.projecteleven.com'

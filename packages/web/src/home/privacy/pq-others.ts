@@ -23,7 +23,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Sui',
     symbol: 'SUI',
     status: 'available',
-    text: 'Accounts can switch to a quantum-safe key at the same address since 9 Dec. It is optional and still aimed at developers. Sui plans a public release in its Slush wallet for January 2027.',
+    text: 'Accounts can switch to a quantum-safe key at the same address since 9 Dec. It is optional and still aimed at developers: the Slush wallet offers it in developer mode, with a public release planned for January 2027.',
     recheck: '2027-01-31',
     sources: [
       { label: 'Sui: Progress and plan', url: 'https://www.sui.io/post-quantum' },
@@ -283,9 +283,13 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Algorand',
     symbol: 'ALGO',
     status: 'available',
-    text: 'Users can create a quantum-safe account on the live network today, for example in Pera Wallet. Existing accounts are not moved automatically. Algorand aims to protect the rest of the network by the end of 2027.',
-    recheck: '2027-12-31',
+    text: 'Users can create a quantum-safe account on the live network today, for example in Pera Wallet. Existing accounts are not moved automatically. A second type of quantum-safe account is due in early 2027. Algorand aims to protect the rest of the network by the end of 2027.',
+    recheck: '2027-03-31',
     sources: [
+      {
+        label: 'Algorand: ML-DSA accounts early next year',
+        url: 'https://x.com/Algorand/status/2134326392561299606'
+      },
       {
         label: 'Algorand: How it uses quantum-safe signatures',
         url: 'https://algorand.co/blog/how-algorand-uses-post-quantum-signatures'

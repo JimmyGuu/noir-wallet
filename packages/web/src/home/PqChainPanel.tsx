@@ -11,7 +11,7 @@ import type { QuantumSafeZec } from './privacy/pq'
 import { chainGuide } from './privacy/pq-guide'
 import { isAhead, type PqChain } from './privacy/pq-notes'
 import { PQ_STEPS, STATUS_LABELS, chainGroup, statusStep, type PqStatus } from './privacy/pq-status'
-import { docsUrlFor, walletLinkProps } from './walletStore'
+import { docsUrlFor } from './walletStore'
 
 const X_URL = SOCIAL.find(link => link.name === 'x')?.href
 const EXTERNAL = { target: '_blank', rel: 'noopener noreferrer' } as const
@@ -73,11 +73,6 @@ function NoirBox({ chain, zec }: { chain: PqChain; zec: QuantumSafeZec }) {
         <p>
           Your {name} account in Noir uses today’s signatures. {chain.noir}
         </p>
-        <div className="pq-btns">
-          <a className="pq-btn is-ghost" {...walletLinkProps}>
-            Get Noir Wallet
-          </a>
-        </div>
       </div>
     )
   }
