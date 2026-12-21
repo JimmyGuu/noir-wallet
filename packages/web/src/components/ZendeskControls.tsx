@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { createZendeskSession, installZendeskSnippet, type ZendeskApi } from '../lib/zendesk'
+import {
+  closeZendeskChat,
+  createZendeskSession,
+  installZendeskSnippet,
+  type ZendeskApi
+} from '../lib/zendesk'
 import './zendesk.css'
 
 function getZendeskApi(): ZendeskApi | undefined {
@@ -11,7 +16,7 @@ export function ZendeskControls() {
   const minimizeButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    installZendeskSnippet()
+    const snippet = installZendeskSnippet()
     const session = createZendeskSession({
       getApi: getZendeskApi,
       getHref: () => window.location.href,
@@ -20,17 +25,14 @@ export function ZendeskControls() {
         setIsOpen(open)
       }
     })
-    let timer: number | undefined
-    if (!session.connect()) {
-      timer = window.setInterval(() => {
-        if (session.connect()) window.clearInterval(timer)
-      }, 500)
-    }
+    // Connect as soon as the snippet has run, before the widget can load. Connecting later could
+    // close a chat the visitor has just opened.
+    if (!session.connect()) snippet.addEventListener('load', session.connect)
     const handlePopState = () => session.navigate()
     window.addEventListener('popstate', handlePopState)
     return () => {
       window.removeEventListener('popstate', handlePopState)
-      window.clearInterval(timer)
+      snippet.removeEventListener('load', session.connect)
       document.documentElement.removeAttribute('data-zendesk-open')
       session.dispose()
     }
@@ -43,11 +45,11 @@ export function ZendeskControls() {
       if (event.target instanceof Node && minimizeButtonRef.current?.contains(event.target)) return
       // Events inside Zendesk's iframe stay in that document. Host-page
       // interactions dismiss the panel without blocking the clicked control.
-      getZendeskApi()?.('messenger', 'close')
+      closeZendeskChat()
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') getZendeskApi()?.('messenger', 'close')
+      if (event.key === 'Escape') closeZendeskChat()
     }
 
     document.addEventListener('pointerdown', handleOutsidePointerDown, true)
@@ -58,7 +60,8 @@ export function ZendeskControls() {
     }
   }, [isOpen])
 
-  if (!isOpen) return null
+  // Classic's window fills this corner and has its own minimize button.
+  if (!isOpen || getZendeskApi()?.widget === 'classic') return null
 
   return (
     <button
@@ -66,7 +69,7 @@ export function ZendeskControls() {
       type="button"
       className="zendesk-minimize"
       aria-label="Minimize support chat"
-      onClick={() => getZendeskApi()?.('messenger', 'close')}
+      onClick={() => closeZendeskChat()}
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path

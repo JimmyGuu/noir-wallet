@@ -1,11 +1,19 @@
-// Same Zendesk Messaging account as the Noir dashboard.
+// Same Zendesk account as the Noir dashboard.
 export const ZENDESK_SNIPPET_SRC =
   'https://static.zdassets.com/ekr/snippet.js?key=5531fb3e-bf22-4e06-87fe-14fa6b318c3f'
 
 // Above the home page sticky header (z-index 50). The dashboard uses 45 so its own overlays stay on top.
 export const ZENDESK_Z_INDEX = 60
 
-export type ZendeskApi = (...args: unknown[]) => void | (() => void)
+/**
+ * The snippet's `zE` only queues calls. Once the widget has loaded, `zE` runs them and `widget` says
+ * which one the Zendesk account serves: Messaging, or the older Web Widget (Classic). Each has its
+ * own commands and throws on the other's.
+ */
+export interface ZendeskApi {
+  (...args: unknown[]): void | (() => void)
+  widget?: 'messenger' | 'classic'
+}
 
 declare global {
   interface Window {
@@ -29,12 +37,14 @@ interface ZendeskScript {
   id: string
   async: boolean
   src: string
+  addEventListener(type: 'load', listener: () => void): void
+  removeEventListener(type: 'load', listener: () => void): void
 }
 
 export interface ZendeskHost {
   zESettings?: ZendeskSettings
   document: {
-    getElementById(id: string): unknown
+    getElementById(id: string): ZendeskScript | null
     createElement(tag: 'script'): ZendeskScript
     body: { appendChild(node: ZendeskScript): void }
   }
@@ -64,16 +74,18 @@ export function zendeskWidgetSettings(): ZendeskSettings {
   }
 }
 
-// Messaging ignores these legacy widget settings, but the snippet still reads them if it falls back.
-export function installZendeskSnippet(host?: ZendeskHost): void {
+// Classic takes its layer and position from these settings. Messaging ignores them.
+export function installZendeskSnippet(host?: ZendeskHost): ZendeskScript {
   const target = host ?? (window as unknown as ZendeskHost)
   target.zESettings = zendeskWidgetSettings()
-  if (target.document.getElementById('ze-snippet')) return
+  const installed = target.document.getElementById('ze-snippet')
+  if (installed) return installed
   const script = target.document.createElement('script')
   script.id = 'ze-snippet'
   script.async = true
   script.src = ZENDESK_SNIPPET_SRC
   target.document.body.appendChild(script)
+  return script
 }
 
 // `?zendesk=1` opens the chat once per URL. Other visits clear that request.
@@ -98,6 +110,10 @@ export function zendeskLaunchCommand(
   return { command: 'open', state: { lastAutoOpenedHref: href } }
 }
 
+function commandNamespace(zE: ZendeskApi): 'messenger' | 'webWidget' {
+  return zE.widget === 'classic' ? 'webWidget' : 'messenger'
+}
+
 export interface ZendeskPage {
   zE?: ZendeskApi
   location: { href: string }
@@ -110,13 +126,17 @@ export interface ZendeskPage {
  */
 export function openZendeskChat(page?: ZendeskPage): void {
   const target = page ?? (window as unknown as ZendeskPage)
-  if (target.zE) {
-    target.zE('messenger', 'open')
+  if (target.zE?.widget) {
+    target.zE(commandNamespace(target.zE), 'open')
     return
   }
   const url = new URL(target.location.href)
   url.searchParams.set('zendesk', '1')
   target.history.replaceState(target.history.state, '', url.href)
+}
+
+export function closeZendeskChat(zE: ZendeskApi | undefined = window.zE): void {
+  zE?.(commandNamespace(zE), 'close')
 }
 
 export function createZendeskSession(options: {
@@ -125,37 +145,50 @@ export function createZendeskSession(options: {
   onOpenChange: (open: boolean) => void
 }): ZendeskSession {
   let state: LaunchState = { lastAutoOpenedHref: null }
-  let subscribed = false
+  let connected = false
+  let loaded = false
   let active = true
   const unsubscribe: Array<() => void> = []
 
-  function apply(initial: boolean) {
+  function apply(zE: ZendeskApi, initial: boolean) {
     const next = zendeskLaunchCommand(options.getHref(), state, initial)
     state = next.state
-    if (next.command) options.getApi()?.('messenger', next.command)
+    if (next.command) zE(commandNamespace(zE), next.command)
+  }
+
+  function start() {
+    // The loaded widget has replaced the snippet's zE
+    const zE = options.getApi()
+    if (!zE || !active) return
+    loaded = true
+    const namespace = commandNamespace(zE)
+    if (namespace === 'messenger') zE('messenger:set', 'zIndex', ZENDESK_Z_INDEX)
+    for (const [event, open] of [
+      ['open', true],
+      ['close', false]
+    ] as const) {
+      // Only Messaging returns a cleanup function
+      const cleanup = zE(`${namespace}:on`, event, () => {
+        if (!active) return
+        options.onOpenChange(open)
+      })
+      if (typeof cleanup === 'function') unsubscribe.push(cleanup)
+    }
+    apply(zE, true)
   }
 
   return {
     connect() {
       const zE = options.getApi()
-      if (!zE || subscribed) return subscribed
-      subscribed = true
-      zE('messenger:set', 'zIndex', ZENDESK_Z_INDEX)
-      for (const [event, open] of [
-        ['open', true],
-        ['close', false]
-      ] as const) {
-        const cleanup = zE('messenger:on', event, () => {
-          if (!active) return
-          options.onOpenChange(open)
-        })
-        if (typeof cleanup === 'function') unsubscribe.push(cleanup)
-      }
-      apply(true)
+      if (!zE || connected) return connected
+      connected = true
+      // Runs as soon as the widget has loaded, before it draws anything
+      zE(start)
       return true
     },
     navigate() {
-      if (subscribed) apply(false)
+      const zE = options.getApi()
+      if (zE && loaded) apply(zE, false)
     },
     dispose() {
       active = false
