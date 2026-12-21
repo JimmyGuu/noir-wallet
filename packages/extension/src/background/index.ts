@@ -29,6 +29,7 @@ import {
   clearAllSwapApprovalContinuations
 } from './swap-approval-continuation'
 import { resolveWalletUnlockPath } from '@/core/wallet/wallet-unlock-path'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { retainedWalletSwitchRoute } from '@/core/wallet/retained-wallet-switch-route'
 import { safeBig } from '@/lib/big'
 import { formatBaseUnitDecimalAmount, parseDisplayUnitAmount } from '@/lib/number-format'
@@ -8541,11 +8542,10 @@ async function handleHardwarePcztBuild(
       throw new Error('Select an active hardware account')
     }
     const vendor = wallet.keySource
+    const unavailable = fundingSource && getFundingSourceUnavailableReason(vendor, fundingSource)
+    if (unavailable) throw new Error(unavailable)
     const ledgerCredential =
       vendor === 'ledger' ? await readLedgerProvisioningCredential(walletId) : undefined
-    if (vendor === 'keystone' && fundingSource === 'transparent') {
-      throw new Error('Transparent funding is not supported by Keystone hardware wallets')
-    }
     const built = await withTxSyncPause(walletId, async () => {
       const walletCore = await prepareWalletCoreForTx(walletId, accountId, siteBound)
       if (kind === 'shield' || fundingSource === 'transparent') {

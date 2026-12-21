@@ -1,6 +1,7 @@
 import { createEvmWalletRuntimeError } from '@/core/chains/evm'
 import { getEvmExecutionCapabilities } from '@/core/chains/evm/execution-capability'
 import { classifyError, isUnmappedError } from '../lib/errors'
+import { isEvmMessageSigningRejected } from '@/lib/hardware-signing-error'
 import { ConfidentialFundingApiError } from '@/services/confidential/confidential-funding-api'
 import type { EvmNetworkConfig } from '@/config/networks'
 import type { SigningSummary } from '@/core/keyring/domain'
@@ -155,35 +156,7 @@ export function mapEvmTransactionPreparationError(error: unknown): unknown {
 
 export function mapEvmMessageSigningError(error: unknown): Eip1193ProviderError {
   if (error instanceof Eip1193ProviderError) return error
-  let rejected = false
-  let blindSigningStatus = false
-  const seen = new Set<object>()
-  const visit = (value: unknown): void => {
-    if (!value || (typeof value === 'object' && seen.has(value))) return
-    const record = typeof value === 'object' ? (value as Record<string, unknown>) : null
-    const message = typeof value === 'string' ? value : record?.message
-    const text = typeof message === 'string' ? message : ''
-    const codes = `${record?.errorCode ?? ''} ${text}`
-    if (/\b6985\b/.test(codes)) blindSigningStatus = true
-    if (
-      /\b(?:6982|5501)\b/.test(codes) ||
-      record?.name === 'AbortError' ||
-      record?._tag === 'ActionRefusedError' ||
-      record?._tag === 'ConditionOfUseNotSatisfiedError' ||
-      /\b(user rejected|cancelled by user|canceled by user|action refused on device|request was rejected|(?:request|operation|signing) was cancelled|signing tab was closed|action was cancelled on your Ledger)\b/i.test(
-        text
-      )
-    ) {
-      rejected = true
-    }
-    if (!record) return
-    seen.add(record)
-    visit(record.cause)
-    visit(record.originalError)
-    visit(record.err)
-  }
-  visit(error)
-  if (rejected && !blindSigningStatus) {
+  if (isEvmMessageSigningRejected(error)) {
     return new Eip1193ProviderError(4001, 'User rejected the signature request.')
   }
   return new Eip1193ProviderError(-32000, 'Unable to sign the reviewed message.')

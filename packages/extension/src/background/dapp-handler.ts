@@ -1,4 +1,5 @@
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import {
@@ -1282,9 +1283,8 @@ export class DAppHandler {
     // Hardware wallets sign in a dedicated tab; the tab
     // records the transaction and reports the result back
     const wallet = useWalletStore.getState().getWallet(walletId)
-    if (wallet?.keySource === 'keystone' && fundingSource === 'transparent') {
-      throw new Error('Transparent funding is not supported by Keystone hardware wallets.')
-    }
+    const unavailable = getFundingSourceUnavailableReason(wallet?.keySource, fundingSource)
+    if (unavailable) throw new Error(unavailable)
     if (isZcashHardwareKeySource(wallet?.keySource)) {
       await this.ensureApprovedAccountContext(origin, walletId, accountId, authorizationRevision)
       return this.sendTransactionViaHardware(
