@@ -139,15 +139,15 @@ function sourceUpdatedAt(source: ActiveBitcoinPortfolioSource): number {
 
 function failedSource(
   chainAccount: PortfolioSourceSnapshot['chainAccount'],
-  family: string,
   error: unknown
 ): PortfolioSourceSnapshot {
   const bitcoin = error instanceof BitcoinPortfolioCoordinatorError ? error : null
-  console.warn(
+  const discovery = bitcoin?.cause instanceof BitcoinDiscoveryReadError ? bitcoin.cause : null
+  console.error(
     '[Portfolio] Source unavailable:',
-    family,
-    bitcoin?.stage ?? 'unknown',
-    bitcoin?.cause instanceof BitcoinDiscoveryReadError ? bitcoin.cause.stage : 'unknown'
+    chainAccount.scope.chainId,
+    ...[bitcoin?.stage, discovery?.stage].filter(Boolean),
+    discovery?.cause ?? bitcoin?.cause ?? error
   )
   return Object.freeze({
     chainAccount,
@@ -244,7 +244,7 @@ export class UnifiedPortfolioCoordinator {
           })
         )
       } catch (error) {
-        sources.push(failedSource(zcashAccount.chainAccount, 'zcash', error))
+        sources.push(failedSource(zcashAccount.chainAccount, error))
       }
     }
 
@@ -297,7 +297,7 @@ export class UnifiedPortfolioCoordinator {
           }
         } catch (error) {
           if (refresh) options.onChainRefreshed?.(chain.id)
-          return failedSource(chainAccount, family, error)
+          return failedSource(chainAccount, error)
         }
         if (!source) {
           return action === 'read'

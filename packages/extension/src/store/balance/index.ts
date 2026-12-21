@@ -908,8 +908,9 @@ export function readPortfolioSnapshot(
       }
       return null
     })
-    .catch(() => {
+    .catch(error => {
       if (!isCurrent()) return null
+      console.error('[Portfolio] Cache read failed:', error)
       if (entry.queuedRead) return entry.snapshot.model
       if (!entry.snapshot.model && entry.refreshes.size === 0) {
         publish(entry, { model: null, status: 'error', settled: true })
@@ -932,7 +933,10 @@ export function refreshPortfolioSnapshot(
   force = false,
   options: PortfolioRefreshOptions = {}
 ): Promise<boolean> {
-  return refreshChainBalances(key, force, options).then(Boolean, () => false)
+  return refreshChainBalances(key, force, options).then(Boolean, error => {
+    console.error('[Portfolio] Refresh failed:', error)
+    return false
+  })
 }
 
 export function refreshPortfolioForActiveAccount(

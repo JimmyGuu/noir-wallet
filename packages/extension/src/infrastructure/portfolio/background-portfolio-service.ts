@@ -455,7 +455,8 @@ export class BackgroundPortfolioService {
           current
         )
       }
-    } catch {
+    } catch (error) {
+      console.error('[Portfolio] Chain refresh batch failed:', error)
       for (const chainId of scheduled.keys()) complete(chainId)
     }
   }

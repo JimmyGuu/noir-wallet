@@ -324,7 +324,8 @@ export class BalanceStore {
           this.hasVisibleConsumer() &&
           needsPortfolioBalanceRecovery(model, 'ready')
         )
-      } catch {
+      } catch (error) {
+        console.error('[Portfolio] Automatic refresh failed:', error)
         return coordinator === this.coordinator && this.hasVisibleConsumer()
       }
     })
@@ -482,10 +483,11 @@ export class BalanceStore {
     if (error instanceof Error && 'balanceErrorCode' in error) {
       return { error: error.message, balanceErrorCode: error.balanceErrorCode }
     }
-    console.warn(
-      '[Portfolio] Request failed at stage:',
-      error instanceof PortfolioCoordinatorError ? error.stage : 'unknown'
-    )
+    if (error instanceof PortfolioCoordinatorError) {
+      console.error('[Portfolio] Request failed at stage:', error.stage, error.cause)
+    } else {
+      console.error('[Portfolio] Request failed:', error)
+    }
     return { error: mapEvmWalletRuntimeError(error) }
   }
 }
