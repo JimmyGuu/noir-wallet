@@ -14,6 +14,9 @@ import { TokenSelectorDialog } from '@/popup/components/tokens/TokenSelectorDial
 import { PageHeader } from '@/popup/components/common/PageHeader'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
+import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
+import { needsHardwareWalletTab } from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning } from '@/popup/services/wallet-signing'
 import { ListSkeleton } from '@/popup/components/ui/skeleton'
 import {
   sendModeLabels,
@@ -1548,6 +1551,19 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     confidentialEnabled,
     nearPicker?.items
   ])
+
+  if (needsHardwareWalletTab(usesWalletSigning(storageV2Account?.walletSource))) {
+    const query = searchParams.toString()
+    return (
+      <>
+        <PageHeader title={t('common.send')} showBack onBack={returnToEntry} />
+        <ShieldHardwareTabNotice
+          path={query ? `/send?${query}` : '/send'}
+          surface="hardware-wallet"
+        />
+      </>
+    )
+  }
 
   if (submission && selection && submission.family === selection.chain.chain.family) {
     return (

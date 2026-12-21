@@ -23,6 +23,7 @@ import { useActivityEvmAssets } from '@/popup/hooks/useActivityEvmAssets'
 import { buildActivityPresentationCatalog } from '@/popup/services/activity-presentation-catalog'
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import {
   confidentialFundingClient,
   getConfidentialFundingPlanId
@@ -602,7 +603,10 @@ export function MultichainActivityDetail({
         await openShieldHardwareTab(homeActivityPath('shield', plan.transactionId))
         return
       }
-      const resumed = await confidentialFundingClient.confirm(plan.planId, plan.approvalFingerprint)
+      const resumed = await runWalletConfirm(
+        usesWalletSigning(activeSwapAccount?.walletSource),
+        () => confidentialFundingClient.confirm(plan.planId, plan.approvalFingerprint)
+      )
       setConfidentialPlan(resumed)
       setPrivateFundingNeedsAuth(resumed.phase === 'needs-auth')
       if (resumed.phase === 'needs-auth') return

@@ -29,6 +29,7 @@ import { buildAccountKey } from '@/core/wallet/account-scope'
 import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { isSidePanelSurface } from '@/lib/extension-display-mode'
+import { signWalletPczt, usesWalletSigning } from './wallet-signing'
 import {
   openHardwareSignAndWait,
   openHardwareSignTab,
@@ -185,6 +186,14 @@ export async function submitZcashQuoteDeposit(
     marginalFeeZats,
     feeQuoteId,
     feeTier
+  }
+  if (usesWalletSigning(account.walletSource)) {
+    const txHash = await signWalletPczt({
+      request,
+      title: 'Swap',
+      network: network === 'testnet' ? 'Zcash Testnet' : 'Zcash'
+    })
+    return { step: 'success', txHash, accountKey: expectedAccountKey, monitored: true }
   }
   if (!isSidePanelSurface(window.location.search)) {
     await openHardwareSignTab(request)

@@ -1,0 +1,718 @@
+import { trackHardwareBroadcast } from '@/popup/services/zcash-transaction-completion'
+import { zcashSubmissionFailure } from '@/core/zcash/wallet-rpc-errors'
+import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
+import { ZEC_DECIMALS } from '@/config/wallet'
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from '@/i18n'
+import { TimeoutError, withTimeout } from '@/lib/async-utils'
+import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
+import { LedgerDeviceSheets } from '@/popup/components/hardware/ledger-approval/LedgerDeviceSheets'
+import { LedgerSignDrawer } from '@/popup/components/hardware/ledger-approval/LedgerSignDrawer'
+import {
+  initialLedgerApprovalState,
+  ledgerApprovalAppName,
+  ledgerApprovalChooserRequested,
+  reduceLedgerApproval,
+  type LedgerApprovalRead,
+  type LedgerApprovalState
+} from '@/popup/services/ledger-approval-status'
+import {
+  ledgerSigningEvmPresentation,
+  ledgerSigningStepTitle
+} from '@/popup/services/ledger-signing-step-title'
+import {
+  applyLedgerWalletSession,
+  cancelLedgerWalletSession,
+  completeLedgerWalletWork,
+  enqueueCoordinatorLedgerWork,
+  failLedgerWalletWork,
+  getLedgerWalletSession,
+  ledgerInlineHostMatches,
+  listLedgerWalletWork,
+  readLedgerWalletWork,
+  rememberLedgerInlineRequest,
+  subscribeLedgerWalletSession,
+  takeLedgerInlineRequests,
+  type LedgerHostBinding,
+  type LedgerWalletWork
+} from '@/popup/services/ledger-wallet-session'
+import { loadLedgerSigningView } from '@/popup/services/ledger-signing-view'
+import { resolveLedgerSigningNetworkPresentation } from '@/popup/services/ledger-signing-network'
+import { useSettingsStore } from '@/store/settings-store'
+import { useWalletStore } from '@/store/wallet-store'
+
+type LedgerApprovalDevice = typeof import('@/popup/services/ledger-approval-device')
+
+const POLL_MS = 3000
+const DEVICE_READ_BOUND_MS = 4000
+const USB = 'usb' as const
+
+function originHash(submission: {
+  readonly graph?: {
+    readonly segments: readonly {
+      readonly role: string
+      readonly evidence?: { readonly transactionHash?: string }
+    }[]
+  }
+}): string | undefined {
+  return submission.graph?.segments.find(segment => segment.role === 'origin')?.evidence
+    ?.transactionHash
+}
+
+export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: string }) {
+  const { t } = useTranslation()
+  const networkMode = useWalletStore(state => state.currentNetwork)
+  const chainEndpointSettings = useSettingsStore(state => state.chainEndpointSettings)
+  const [session, setSession] = useState(getLedgerWalletSession)
+  const [approval, setApproval] = useState<LedgerApprovalState>(initialLedgerApprovalState)
+  const [sheetBusy, setSheetBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [host, setHost] = useState<LedgerHostBinding | null>(null)
+  const [expectedApp, setExpectedApp] = useState<string | null>(null)
+  const approvalRef = useRef(approval)
+  const deviceRef =
+    useRef<Awaited<ReturnType<LedgerApprovalDevice['probeLedgerApprovalDevice']>>['device']>(
+      undefined
+    )
+  const lifetime = useRef(new AbortController())
+  const signingFlight = useRef(false)
+  const expectedAppRef = useRef<string | null>(null)
+  const hostRef = useRef<LedgerHostBinding | null>(null)
+  const approvalWaiters = useRef<Array<() => void>>([])
+  approvalRef.current = approval
+  hostRef.current = host
+
+  function dispatch(event: Parameters<typeof reduceLedgerApproval>[1]): LedgerApprovalState {
+    const next = reduceLedgerApproval(approvalRef.current, event)
+    approvalRef.current = next
+    setApproval(next)
+    while (approvalWaiters.current.length > 0) approvalWaiters.current.pop()?.()
+    return next
+  }
+
+  function rememberExpectedApp(app: string): void {
+    expectedAppRef.current = app
+    setExpectedApp(app)
+  }
+
+  function resetApproval(): void {
+    const next = initialLedgerApprovalState()
+    approvalRef.current = next
+    setApproval(next)
+    expectedAppRef.current = null
+    setExpectedApp(null)
+    setError(null)
+    while (approvalWaiters.current.length > 0) approvalWaiters.current.pop()?.()
+  }
+
+  function waitForApprovalChange(): Promise<void> {
+    return new Promise(resolve => {
+      approvalWaiters.current.push(resolve)
+    })
+  }
+
+  useEffect(() => subscribeLedgerWalletSession(() => setSession(getLedgerWalletSession())), [])
+
+  useEffect(() => {
+    let cancelled = false
+    void chrome.runtime
+      .sendMessage({ type: 'REGISTER_LEDGER_WALLET_HOST' })
+      .then(response => {
+        if (cancelled || !response || typeof response !== 'object') return
+        const result = Reflect.get(response, 'result')
+        if (!result || typeof result !== 'object') return
+        const tabId = Reflect.get(result, 'hostTabId')
+        const documentId = Reflect.get(result, 'hostDocumentId')
+        if (typeof tabId === 'number') setHost({ kind: 'tab', tabId })
+        else if (typeof documentId === 'string') setHost({ kind: 'document', documentId })
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function deviceApi(): Promise<LedgerApprovalDevice> {
+    return import('@/popup/services/ledger-approval-device')
+  }
+
+  async function readDevice(
+    requestChooser: boolean,
+    options?: { readonly skipWhenBusy?: boolean }
+  ): Promise<{
+    readonly read: LedgerApprovalRead
+    readonly device?: NonNullable<typeof deviceRef.current>
+  } | null> {
+    const expected = expectedAppRef.current
+    if (!expected) return null
+    const signal = lifetime.current.signal
+    try {
+      const api = await deviceApi()
+      if (options?.skipWhenBusy && (await api.ledgerApprovalSessionBusy())) return null
+      const result = await api.probeLedgerApprovalDevice({
+        transport: USB,
+        expectedApp: expected,
+        signal,
+        requestChooser
+      })
+      if (signal.aborted || expectedAppRef.current !== expected) return null
+      if (result.device) deviceRef.current = result.device
+      return result
+    } catch {
+      if (signal.aborted || expectedAppRef.current !== expected) return null
+      return { read: { status: 'disconnected' } }
+    }
+  }
+
+  async function readDeviceBounded(requestChooser: boolean): Promise<{
+    readonly read: LedgerApprovalRead
+    readonly device?: NonNullable<typeof deviceRef.current>
+  } | null> {
+    try {
+      return await withTimeout(
+        readDevice(requestChooser),
+        DEVICE_READ_BOUND_MS,
+        'Ledger device read'
+      )
+    } catch (cause) {
+      if (cause instanceof TimeoutError) return { read: { status: 'busy' } }
+      throw cause
+    }
+  }
+
+  async function confirmLedgerDevice(): Promise<boolean> {
+    let phase = approvalRef.current.phase
+    if (phase === 'signing') return true
+    if (phase === 'idle') {
+      const probed = await readDeviceBounded(false)
+      if (!probed) return false
+      dispatch({ type: 'read', cause: 'poll', read: probed.read })
+    }
+    phase = approvalRef.current.phase
+    if (phase !== 'ready' && phase !== 'signing') {
+      return false
+    }
+    if (phase === 'ready') {
+      dispatch({ type: 'press' })
+      const probed = await readDeviceBounded(false)
+      if (!probed) return false
+      dispatch({ type: 'read', cause: 'confirm', read: probed.read })
+    }
+    return approvalRef.current.phase === 'signing'
+  }
+
+  async function signCoordinator(
+    work: Extract<LedgerWalletWork, { kind: 'coordinator' }>
+  ): Promise<void> {
+    const api = await deviceApi()
+    const expected = expectedAppRef.current
+    if (!expected) throw new Error('Ledger signing did not complete')
+    const result = await api.signLedgerApprovalPayload({
+      requestId: work.requestId,
+      transport: USB,
+      device: deviceRef.current,
+      expectedApp: expected,
+      signal: lifetime.current.signal
+    })
+    if ('outcome' in result) {
+      dispatch({ type: 'sign', outcome: result.outcome })
+      throw Object.assign(new Error('Ledger signing did not complete'), {
+        ledgerOutcome: true,
+        outcome: result.outcome
+      })
+    }
+    const client = await import('@/popup/services/ledger-signing-client')
+    const view = await client.loadLedgerSigningView({ requestId: work.requestId })
+    await client.submitLedgerSigningView(view, result.response)
+    useSettingsStore.getState().setLedgerSigningTransport(walletId, USB)
+  }
+
+  async function signDurable(
+    work: Extract<LedgerWalletWork, { kind: 'durable' }>
+  ): Promise<string | undefined> {
+    const client = await import('@/popup/services/ledger-signing-client')
+    const view = await client.loadLedgerSigningView({
+      transactionId: work.transactionId,
+      family: work.family
+    })
+    const expected = expectedAppRef.current
+    const device =
+      deviceRef.current ??
+      (
+        await (
+          await deviceApi()
+        ).probeLedgerApprovalDevice({
+          transport: USB,
+          expectedApp: expected ?? ledgerApprovalAppName(`${work.family}.`, networkMode),
+          requestChooser: false
+        })
+      ).device
+    if (!device) throw new Error('Ledger device disconnected')
+    const response = await client.signLedgerDeviceRequest(view.request, {
+      transport: USB,
+      device,
+      signal: lifetime.current.signal
+    })
+    const submission = await client.submitLedgerSigningView(view, response)
+    useSettingsStore.getState().setLedgerSigningTransport(walletId, USB)
+    return submission && originHash(submission)
+  }
+
+  function pendingCoordinatorWork():
+    | Extract<LedgerWalletWork, { kind: 'coordinator' }>
+    | undefined {
+    return listLedgerWalletWork().find(
+      (work): work is Extract<LedgerWalletWork, { kind: 'coordinator' }> => {
+        if (work.kind !== 'coordinator') return false
+        const step = getLedgerWalletSession().steps.find(item => item.id === work.id)
+        return step?.status === 'waiting' || step?.status === 'signing'
+      }
+    )
+  }
+
+  async function drainCoordinatorWorkDuringBuild(build: Promise<unknown>): Promise<void> {
+    let settled = false
+    void build.finally(() => {
+      settled = true
+    })
+    while (!settled) {
+      const pending = pendingCoordinatorWork()
+      if (pending) {
+        await processWork(pending, { nested: true })
+        const stillPending = pendingCoordinatorWork()
+        if (stillPending?.id === pending.id) {
+          await Promise.race([
+            waitForApprovalChange(),
+            new Promise<void>(resolve => {
+              const unsubscribe = subscribeLedgerWalletSession(() => {
+                unsubscribe()
+                resolve()
+              })
+            })
+          ])
+        }
+        continue
+      }
+      await Promise.race([
+        build.then(
+          () => undefined,
+          () => undefined
+        ),
+        new Promise<void>(resolve => {
+          const unsubscribe = subscribeLedgerWalletSession(() => {
+            unsubscribe()
+            resolve()
+          })
+        })
+      ])
+    }
+  }
+
+  async function signZcash(
+    work: Extract<LedgerWalletWork, { kind: 'zcash' }>
+  ): Promise<string | undefined> {
+    const { readHardwareSignRequest } = await import('@/lib/hardware-tab')
+    const request = await readHardwareSignRequest(work.requestId)
+    if (!request) throw new Error('Ledger signing was interrupted. Review this action again.')
+    const build = chrome.runtime.sendMessage({
+      type: 'HW_PCZT_BUILD',
+      requestId: work.requestId,
+      walletId: request.walletId,
+      accountId: request.accountId,
+      kind: request.kind,
+      amount: request.amount,
+      ...(request.maxTransfer === undefined ? {} : { maxTransfer: request.maxTransfer }),
+      ...(request.to === undefined ? {} : { to: request.to }),
+      ...(request.memo === undefined ? {} : { memo: request.memo }),
+      ...(request.fundingSource === undefined ? {} : { fundingSource: request.fundingSource }),
+      ...(request.marginalFeeZats === undefined
+        ? {}
+        : { marginalFeeZats: request.marginalFeeZats }),
+      ...(request.feeQuoteId === undefined ? {} : { feeQuoteId: request.feeQuoteId })
+    })
+    await drainCoordinatorWorkDuringBuild(build)
+    const built = await build
+    if (!built?.success) throw new Error(built?.error || 'Failed to build transaction')
+    if (built.vendor !== 'ledger') throw new Error('This request requires Ledger signing')
+    if (typeof built.feeZats !== 'string' || !/^[1-9]\d*$/.test(built.feeZats)) {
+      throw new Error('Could not prepare the transaction. Review it again.')
+    }
+    rememberExpectedApp('Zcash')
+    if (!(await confirmLedgerDevice())) {
+      throw Object.assign(new Error('Ledger device is not ready'), { ledgerOutcome: true })
+    }
+    const current = getLedgerWalletSession().steps.find(item => item.id === work.id)
+    if (current?.status === 'waiting') {
+      applyLedgerWalletSession({ type: 'signing', id: work.id })
+    }
+    const { parseLedgerSigningPayload, signLedgerPczt } = await import('@/lib/ledger/device')
+    const payload = parseLedgerSigningPayload(built.ledgerPayload)
+    const device = deviceRef.current
+    if (!device) throw new Error('Ledger device disconnected')
+    const signatures = await signLedgerPczt({
+      transport: USB,
+      payload,
+      device,
+      signal: lifetime.current.signal
+    })
+    const { buildAccountKey } = await import('@/store/account-data-store')
+    const network = useWalletStore.getState().currentNetwork
+    const accountKey = buildAccountKey(network, request.walletId, request.accountId)
+    const wallet = useWalletStore.getState().getWallet(request.walletId)
+    const account = wallet?.accounts.find(item => item.id === request.accountId)
+    const addResponse = await chrome.runtime.sendMessage({
+      type: 'ADD_TRANSACTION',
+      accountKey,
+      transaction: {
+        txHash: '',
+        status: 'pending',
+        type: request.kind,
+        amount: built.amount ?? request.amount,
+        to:
+          request.kind === 'shield'
+            ? account?.addresses.shielded || ''
+            : request.displayTo || request.to,
+        from:
+          request.kind === 'shield' || request.fundingSource === 'transparent'
+            ? account?.addresses.transparent || ''
+            : account?.addresses.shielded || '',
+        fromType:
+          request.kind === 'shield' || request.fundingSource === 'transparent'
+            ? 'transparent'
+            : 'shielded',
+        memo: request.kind === 'shield' ? 'Shielding transparent funds' : request.memo || '',
+        fee: formatBaseUnitDecimalAmount(built.feeZats, ZEC_DECIMALS),
+        timestamp: Date.now(),
+        network,
+        notified: false,
+        ...(request.quoteBinding ? { quoteBinding: request.quoteBinding } : {})
+      }
+    })
+    const transactionId = addResponse?.transaction?.id
+    if (typeof transactionId !== 'string') throw new Error('Failed to create transaction record')
+    const submission = await chrome.runtime.sendMessage({
+      type: 'SUBMIT_LEDGER_SIGNATURES',
+      requestId: work.requestId,
+      transactionId,
+      signatures
+    })
+    if (!submission?.success || typeof submission.txHash !== 'string') {
+      const error = new Error(submission?.error || 'Hardware transaction failed')
+      if (!submission?.completionPending) {
+        await chrome.runtime
+          .sendMessage({
+            type: 'UPDATE_TRANSACTION',
+            accountKey,
+            transactionId,
+            updates: zcashSubmissionFailure(error)
+          })
+          .catch(() => {})
+      }
+      throw error
+    }
+    await trackHardwareBroadcast(
+      request,
+      accountKey,
+      transactionId,
+      submission.txHash,
+      built.amount ?? request.amount
+    )
+    return submission.txHash as string
+  }
+
+  async function assignExpectedApp(work: LedgerWalletWork): Promise<void> {
+    if (work.kind === 'coordinator') {
+      const view = await loadLedgerSigningView({ requestId: work.requestId })
+      rememberExpectedApp(ledgerApprovalAppName(view.summary.schema, networkMode))
+      return
+    }
+    if (work.kind === 'durable') {
+      rememberExpectedApp(
+        work.family === 'bitcoin'
+          ? ledgerApprovalAppName('bitcoin.psbt.v1', networkMode)
+          : 'Ethereum'
+      )
+      return
+    }
+    rememberExpectedApp('Zcash')
+  }
+
+  async function processWork(work: LedgerWalletWork, options?: { readonly nested?: boolean }) {
+    if (!options?.nested && signingFlight.current) return
+    const step = getLedgerWalletSession().steps.find(item => item.id === work.id)
+    if (!step || (step.status !== 'waiting' && step.status !== 'signing')) return
+    if (!options?.nested) signingFlight.current = true
+    try {
+      await assignExpectedApp(work)
+      let hash: string | undefined
+      if (work.kind === 'zcash') {
+        hash = await signZcash(work)
+      } else {
+        if (!(await confirmLedgerDevice())) return
+        if (step.status === 'waiting') applyLedgerWalletSession({ type: 'signing', id: work.id })
+        if (work.kind === 'coordinator') await signCoordinator(work)
+        else hash = await signDurable(work)
+      }
+      applyLedgerWalletSession({
+        type: 'confirmed',
+        id: work.id,
+        ...(hash ? { hash } : {})
+      })
+      completeLedgerWalletWork(work.id, hash)
+      dispatch({ type: 'approve-cancelled' })
+    } catch (cause) {
+      if (cause && typeof cause === 'object' && Reflect.get(cause, 'ledgerOutcome') === true) {
+        const outcome = Reflect.get(cause, 'outcome')
+        if (
+          outcome &&
+          typeof outcome === 'object' &&
+          Reflect.get(outcome, 'kind') === 'rejected-on-device'
+        ) {
+          await cancelActive()
+        }
+        return
+      }
+      const api = await deviceApi()
+      const outcome = api.ledgerApprovalSignOutcome(cause, {
+        reviewedPayload: false,
+        expectedApp: expectedAppRef.current ?? ''
+      })
+      dispatch({ type: 'sign', outcome })
+      if (outcome.kind === 'rejected-on-device') {
+        await cancelActive()
+        return
+      }
+      if (approvalRef.current.sheet) return
+      const message = cause instanceof Error ? cause.message : 'Ledger signing failed'
+      setError(message)
+      try {
+        applyLedgerWalletSession({ type: 'failed', id: work.id })
+      } catch {}
+      failLedgerWalletWork(work.id, cause instanceof Error ? cause : new Error(message))
+    } finally {
+      if (!options?.nested) signingFlight.current = false
+    }
+  }
+
+  useEffect(() => {
+    const pending = listLedgerWalletWork().find(work => {
+      const step = getLedgerWalletSession().steps.find(item => item.id === work.id)
+      return step?.status === 'waiting' || step?.status === 'signing'
+    })
+    if (!pending) return
+    if (approval.phase === 'ready' || approval.phase === 'signing' || approval.phase === 'idle') {
+      void processWork(pending)
+    }
+  }, [approval.phase, session])
+
+  async function acceptCoordinatorRequest(requestId: string): Promise<void> {
+    if (readLedgerWalletWork(requestId)) return
+    try {
+      const view = await loadLedgerSigningView({ requestId })
+      rememberExpectedApp(ledgerApprovalAppName(view.summary.schema, networkMode))
+      const network = resolveLedgerSigningNetworkPresentation(view.scope.chainId, {
+        networkMode,
+        chainEndpointSettings
+      }).networkName
+      const title = ledgerSigningStepTitle(view.summary, {
+        purpose: view.purpose,
+        evmPresentation: ledgerSigningEvmPresentation(
+          view.summary.chainId,
+          networkMode,
+          view.displayTokenMetadata
+        ),
+        t
+      })
+      await enqueueCoordinatorLedgerWork({ requestId, title, network })
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === 'Ledger signing was cancelled') return
+      setError(cause instanceof Error ? cause.message : t('ledgerApproval.signingCouldNotStart'))
+    }
+  }
+
+  useEffect(() => {
+    if (!host) return
+    for (const pending of takeLedgerInlineRequests(host)) {
+      void acceptCoordinatorRequest(pending.requestId)
+    }
+  }, [chainEndpointSettings, host, networkMode, session, t])
+
+  useEffect(() => {
+    lifetime.current = new AbortController()
+    const listener = (message: unknown, sender: chrome.runtime.MessageSender) => {
+      if (getOwnExtensionSenderContext(sender, chrome.runtime.id) !== 'service-worker') return
+      if (!message || typeof message !== 'object') return
+      const type = Reflect.get(message, 'type')
+      if (type === 'LEDGER_INLINE_SIGNING') {
+        if (!ledgerInlineHostMatches(message, hostRef.current)) {
+          rememberLedgerInlineRequest(message)
+          return
+        }
+        const requestId = Reflect.get(message, 'requestId')
+        if (typeof requestId !== 'string' || requestId.length === 0) return
+        void acceptCoordinatorRequest(requestId)
+        return
+      }
+      if (type === 'INLINE_SIGNING_FAILED') {
+        const text = Reflect.get(message, 'message')
+        setError(
+          typeof text === 'string' && text.trim() ? text : t('ledgerApproval.signingCouldNotStart')
+        )
+        return
+      }
+      if (type === 'LEDGER_SIGNING_CANCELLED') {
+        cancelLedgerWalletSession()
+      }
+    }
+    chrome.runtime.onMessage.addListener(listener)
+    const followUsbRead = (cause: 'mount' | 'poll' | 'post-plug') => {
+      if (!expectedAppRef.current) return
+      if (approvalRef.current.phase === 'signing' || approvalRef.current.phase === 'rechecking') {
+        return
+      }
+      void readDevice(false, cause === 'poll' ? { skipWhenBusy: true } : undefined).then(result => {
+        if (!result || lifetime.current.signal.aborted) return
+        dispatch({ type: 'read', cause, read: result.read })
+      })
+    }
+    followUsbRead('mount')
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      followUsbRead('poll')
+    }, POLL_MS)
+    const hid = (navigator as Navigator & { hid?: EventTarget }).hid
+    const onConnect = () => followUsbRead('post-plug')
+    const onDisconnect = () => {
+      lifetime.current.abort()
+      lifetime.current = new AbortController()
+      if (approvalRef.current.phase === 'signing') {
+        dispatch({ type: 'hid-disconnect' })
+        return
+      }
+      followUsbRead('post-plug')
+    }
+    hid?.addEventListener('connect', onConnect)
+    hid?.addEventListener('disconnect', onDisconnect)
+    return () => {
+      window.clearInterval(poll)
+      chrome.runtime.onMessage.removeListener(listener)
+      hid?.removeEventListener('connect', onConnect)
+      hid?.removeEventListener('disconnect', onDisconnect)
+      lifetime.current.abort()
+    }
+  }, [chainEndpointSettings, networkMode, t])
+
+  async function cancelActive(): Promise<void> {
+    const active = getLedgerWalletSession().steps.find(
+      step => step.status === 'waiting' || step.status === 'signing'
+    )
+    const work = active ? readLedgerWalletWork(active.id) : undefined
+    lifetime.current.abort()
+    lifetime.current = new AbortController()
+    if (work?.kind === 'coordinator') {
+      await chrome.runtime
+        .sendMessage({ type: 'CANCEL_LEDGER_SIGNING_REQUEST', requestId: work.requestId })
+        .catch(() => {})
+    } else if (work?.kind === 'durable') {
+      const client = await import('@/popup/services/ledger-signing-client')
+      const view = await loadLedgerSigningView({
+        transactionId: work.transactionId,
+        family: work.family
+      }).catch(() => null)
+      if (view) await client.cancelLedgerSigningView(view).catch(() => {})
+    } else if (work?.kind === 'zcash') {
+      const { clearHardwareSignRequest } = await import('@/lib/hardware-tab')
+      await clearHardwareSignRequest(work.requestId).catch(() => {})
+    }
+    cancelLedgerWalletSession()
+    resetApproval()
+  }
+
+  async function handoff(): Promise<void> {
+    const active = getLedgerWalletSession().steps.find(
+      step => step.status === 'waiting' || step.status === 'signing'
+    )
+    const work = active ? readLedgerWalletWork(active.id) : listLedgerWalletWork()[0]
+    if (!work) return
+    if (work.kind === 'coordinator') {
+      await chrome.runtime.sendMessage({
+        type: 'OPEN_LEDGER_SIGNING_TAB',
+        requestId: work.requestId
+      })
+      return
+    }
+    if (work.kind === 'durable') {
+      const { openMultichainHardwareSignTab } = await import('@/lib/hardware-tab')
+      const { parseTransactionId } = await import('@/core/transactions/domain')
+      await openMultichainHardwareSignTab(parseTransactionId(work.transactionId), work.family)
+      return
+    }
+    await chrome.tabs.create({
+      url: chrome.runtime.getURL(
+        `index.html#/hardware/sign?req=${encodeURIComponent(work.requestId)}`
+      )
+    })
+  }
+
+  return (
+    <>
+      <LedgerSignDrawer
+        open={session.open && approval.sheet === null}
+        steps={session.steps}
+        error={approval.sheet === null ? error : null}
+        onClose={() => void cancelActive()}
+      />
+      <LedgerDeviceSheets
+        state={approval}
+        expectedApp={expectedApp ?? ''}
+        busy={sheetBusy}
+        onContinue={() => {
+          setSheetBusy(true)
+          void readDevice(
+            ledgerApprovalChooserRequested({
+              phase: approvalRef.current.phase,
+              needsPermission:
+                approvalRef.current.phase === 'connect' &&
+                approvalRef.current.read.status === 'needs-permission'
+            })
+          )
+            .then(result => {
+              if (result) dispatch({ type: 'read', cause: 'continue', read: result.read })
+            })
+            .finally(() => setSheetBusy(false))
+        }}
+        onRetry={() => {
+          setSheetBusy(true)
+          void readDevice(false)
+            .then(result => {
+              if (result) dispatch({ type: 'read', cause: 'retry', read: result.read })
+            })
+            .finally(() => setSheetBusy(false))
+        }}
+        onSignAgain={() => {
+          const pending = listLedgerWalletWork()[0]
+          if (pending) void processWork(pending)
+        }}
+        onOpenApp={() => {
+          const expected = expectedAppRef.current
+          if (!expected) return
+          setSheetBusy(true)
+          void deviceApi()
+            .then(api =>
+              api.openLedgerApprovalApp({
+                transport: USB,
+                device: deviceRef.current,
+                expectedApp: expected,
+                signal: lifetime.current.signal
+              })
+            )
+            .then(read => dispatch({ type: 'read', cause: 'retry', read }))
+            .finally(() => setSheetBusy(false))
+        }}
+        onHandoff={() => void handoff()}
+        onReject={() => void cancelActive()}
+        error={error}
+      />
+    </>
+  )
+}

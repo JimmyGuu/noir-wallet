@@ -23,10 +23,15 @@ import { quoteAcceptanceLabelFor } from '@/popup/components/swap/swap-copy'
 import { getSwapQuoteNotice, NO_SWAP_ROUTE_NOTICE } from '@/popup/services/swap-quote-error-message'
 import { openHardwareSignAndWait, openHardwareSignTab } from '@/lib/hardware-tab'
 import { isSidePanelSurface } from '@/lib/extension-display-mode'
+import {
+  handoffWalletConfirm,
+  signWalletPczt,
+  usesWalletSigning
+} from '@/popup/services/wallet-signing'
 import { toast } from '@/store/toast-store'
 import { classifyError } from '@/lib/errors'
 import { useWalletStore } from '@/store/wallet-store'
-import { useAccountDataStore } from '@/store/account-data-store'
+import { buildAccountKey, useAccountDataStore } from '@/store/account-data-store'
 import { useActiveZcashBalance, useZcashFundingOptions } from './usePortfolioSnapshot'
 import {
   useTransactionResultStore,
@@ -257,6 +262,7 @@ export function useZcashTransfer({
     accountDisplayNames
   )
   const isHardwareWallet = isZcashHardwareKeySource(currentWallet?.keySource)
+  const hostedSigning = usesWalletSigning(currentWallet?.keySource)
   const recipientInput = resolveZcashSendRecipientInput(toAddress, currentNetwork)
   const znsInput = recipientInput.recipient?.kind === 'zns' ? recipientInput.recipient.name : null
   const zns = useZnsResolve(active && !isSelfMove ? znsInput : null)
@@ -1091,8 +1097,6 @@ export function useZcashTransfer({
         }
       }
 
-      // Hardware wallets sign via QR codes in a dedicated tab (camera access
-      // and the multi-step flow don't survive in a popup)
       if (isHardwareWallet) {
         assertActiveAccountScope(activeScope)
         if (!currentWallet || !currentAccount) return
@@ -1112,6 +1116,43 @@ export function useZcashTransfer({
           feeQuoteId: payment.feeQuoteId,
           feeTier
         } satisfies Parameters<typeof openHardwareSignTab>[0]
+        if (hostedSigning) {
+          if (await handoffWalletConfirm(true)) return
+          setIsHardwareSigning(true)
+          try {
+            const txHash = await signWalletPczt({
+              request,
+              title: isSelfMove ? (actionLabel ?? 'Move') : 'Send',
+              network: currentNetwork === 'testnet' ? 'Zcash Testnet' : 'Zcash'
+            })
+            setResult(
+              {
+                type: 'zcash',
+                operation: isSelfMove ? 'move' : 'send',
+                step: 'submitted',
+                amount,
+                fromAddress,
+                toAddress: effectiveToAddress,
+                txHash,
+                accountKey: buildAccountKey(currentNetwork, currentWallet.id, currentAccount.id),
+                showFrom: true,
+                showTo: true
+              },
+              resultReturnPath,
+              retrySend
+            )
+            navigate('/transaction-result', {
+              replace: !isSelfMove && !resultNavigationState,
+              state: resultNavigationState
+            })
+          } catch (cause) {
+            toast.error(t('send.signingFailed'), classifyError(cause).userMessage)
+          } finally {
+            setIsHardwareSigning(false)
+          }
+          return
+        }
+
         if (!isSidePanelSurface(window.location.search)) {
           await openHardwareSignTab(request)
           handedOffMoveQuote = Boolean(confidentialMove)

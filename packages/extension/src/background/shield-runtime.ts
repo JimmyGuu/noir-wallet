@@ -25,6 +25,7 @@ import type {
   PrepareConfidentialFundingInput
 } from './confidential-funding-coordinator'
 import { getConfidentialFundingMessageHandler } from './confidential-funding-messages'
+import { runWithInternalLedgerHost } from './ledger-wallet-host'
 import type { ChromeConfidentialFundingStore } from './confidential-funding-store'
 import { credentialSession } from './credential-session'
 import {
@@ -263,7 +264,7 @@ export function routeConfidentialFundingMessage(
     sendResponse({ error: 'Unauthorized confidential funding request' })
     return true
   }
-  const operation = Promise.resolve().then(async () => {
+  const operation = runWithInternalLedgerHost(sender, async () => {
     if (
       message.type === 'CREATE_EXTERNAL_SHIELD_DEPOSIT' &&
       !coordinator.hasExternalDepositAsset(

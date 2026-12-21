@@ -511,11 +511,22 @@ interface HardwareSignSession {
   tab: chrome.tabs.Tab & { id: number }
 }
 
+export async function storeHardwareSignRequest(
+  request: Omit<HardwareSignRequest, 'createdAt'>
+): Promise<string> {
+  const id = crypto.randomUUID()
+  const storedRequest = parseHardwareSignRequest({ ...request, createdAt: Date.now() })
+  await chrome.storage.session.set({
+    [SIGN_REQUEST_PREFIX + id]: storedRequest
+  })
+  return id
+}
+
 async function openHardwareSignSession(
   request: Omit<HardwareSignRequest, 'createdAt'>
 ): Promise<HardwareSignSession> {
-  const id = crypto.randomUUID()
   const storedRequest = parseHardwareSignRequest({ ...request, createdAt: Date.now() })
+  const id = crypto.randomUUID()
   await chrome.storage.session.set({
     [SIGN_REQUEST_PREFIX + id]: storedRequest
   })

@@ -16,6 +16,8 @@ import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeT
 import { SendTransferView } from '@/popup/components/transaction/SendTransferView'
 import { useBitcoinSendTransfer } from '@/popup/hooks/useBitcoinSendTransfer'
 import { useSendTransfer, type SendTransferConfig } from '@/popup/hooks/useSendTransfer'
+import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import { approveWalletTransfer, usesWalletSigning } from '@/popup/services/wallet-signing'
 import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
 import type { AccountNetworksCatalogView } from '@/popup/services/account-networks-client'
 import type { BitcoinTransferSubmission } from '@/popup/services/bitcoin-wallet-client'
@@ -87,6 +89,8 @@ export function NetworkSendForm(
   props: NetworkSendFormProps | (EvmSendAdapterProps & { readonly family: 'evm' })
 ) {
   const { t } = useTranslation()
+  const { activeAccount } = useActiveAccountNetworks()
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   if (props.family === 'evm') return <EvmSendAdapter {...props} />
 
   const { family, selection, initialRecipient, initialAmount, onSubmitted } = props
@@ -118,7 +122,10 @@ export function NetworkSendForm(
             feeSymbol: 'SOL',
             totalLabel: t('portfolio.total'),
             prepare: solanaWalletClient.prepareTransfer,
-            approve: solanaWalletClient.approveTransfer,
+            approve: (transactionId, payloadFingerprint) =>
+              approveWalletTransfer(hostedSigning, () =>
+                solanaWalletClient.approveTransfer(transactionId, payloadFingerprint)
+              ),
             reject: solanaWalletClient.rejectTransfer,
             estimateFeeRaw: estimateSolanaFee,
             matchesReview: matchesSolanaReview,
@@ -171,6 +178,8 @@ function NearSendBranch({
   const [params] = useSearchParams()
   const { t } = useTranslation()
   const { navigate } = useNavigate()
+  const { activeAccount } = useActiveAccountNetworks()
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
   const [sendPrivately, setSendPrivately] = useState(source === 'incognito' || initialSendPrivately)
   const [draft, setDraft] = useState({
@@ -242,7 +251,10 @@ function NearSendBranch({
         feeSymbol: 'NEAR',
         totalLabel: t('portfolio.total'),
         prepare: nearWalletClient.prepareTransfer,
-        approve: nearWalletClient.approveTransfer,
+        approve: (transactionId, payloadFingerprint) =>
+          approveWalletTransfer(hostedSigning, () =>
+            nearWalletClient.approveTransfer(transactionId, payloadFingerprint)
+          ),
         reject: nearWalletClient.rejectTransfer,
         estimateFeeRaw: value => {
           const amountRaw =

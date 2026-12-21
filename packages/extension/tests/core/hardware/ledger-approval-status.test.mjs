@@ -5,14 +5,14 @@ import { createTranslator } from '../../../src/i18n/translator.ts'
 import {
   classifyLedgerSignFailure,
   initialLedgerApprovalState,
+  ledgerApprovalAppName,
   ledgerApprovalChooserRequested,
   ledgerApprovalHandoff,
+  ledgerApprovalSignOutcome,
   ledgerApprovalView,
   ledgerConnectSheetCopy,
   reduceLedgerApproval
 } from '../../../src/popup/services/ledger-approval-status.ts'
-
-const calldata = { schema: 'evm.transaction.v1', fields: { data: '0xa9059cbb000000000000' } }
 
 function view(state, label = 'Confirm') {
   return ledgerApprovalView(state, label)
@@ -168,10 +168,11 @@ it('keeps a sign-outcome sheet when a USB read arrives', () => {
     cause: 'mount',
     read: { status: 'ready' }
   })
-  const signing = reduceLedgerApproval(
-    reduceLedgerApproval(ready, { type: 'press' }),
-    { type: 'read', cause: 'confirm', read: { status: 'ready' } }
-  )
+  const signing = reduceLedgerApproval(reduceLedgerApproval(ready, { type: 'press' }), {
+    type: 'read',
+    cause: 'confirm',
+    read: { status: 'ready' }
+  })
   const blind = reduceLedgerApproval(signing, {
     type: 'sign',
     outcome: { kind: 'blind-signing-off' }
@@ -271,11 +272,10 @@ it('classifies blind signing, invalid data, and a reviewed device rejection', ()
     statusWord: 0x6a80,
     reviewedPayload: false,
     blindSigningBit: 0,
-    expectedApp: 'Ethereum',
-    summary: calldata
+    expectedApp: 'Ethereum'
   })
   assert.equal(blind.kind, 'blind-signing-off')
-  const blindState = reduceLedgerApproval(state, { type: 'sign', outcome: blind, summary: calldata })
+  const blindState = reduceLedgerApproval(state, { type: 'sign', outcome: blind })
   assert.equal(view(blindState).sheet, 'blind-signing')
   assert.equal(view(blindState).loading, false)
 
@@ -284,8 +284,7 @@ it('classifies blind signing, invalid data, and a reviewed device rejection', ()
       statusWord: 0x6a80,
       reviewedPayload: false,
       blindSigningBit,
-      expectedApp: 'Ethereum',
-      summary: calldata
+      expectedApp: 'Ethereum'
     })
     assert.equal(invalid.kind, 'invalid-data')
     const invalidState = reduceLedgerApproval(state, { type: 'sign', outcome: invalid })
@@ -297,23 +296,21 @@ it('classifies blind signing, invalid data, and a reviewed device rejection', ()
   const rejected = classifyLedgerSignFailure({
     statusWord: 0x6985,
     reviewedPayload: true,
-    expectedApp: 'Ethereum',
-    summary: calldata
+    expectedApp: 'Ethereum'
   })
   assert.equal(rejected.kind, 'rejected-on-device')
-  const restored = reduceLedgerApproval(state, { type: 'sign', outcome: rejected, summary: calldata })
+  const restored = reduceLedgerApproval(state, { type: 'sign', outcome: rejected })
   assert.equal(view(restored, 'Confirm').sheet, null)
   assert.equal(view(restored, 'Confirm').label, 'Confirm')
   assert.equal(view(restored, 'Confirm').loading, false)
   assert.equal(view(restored, 'Confirm').signing, false)
 })
 
-it('does not select a sheet from calldata on a signing summary', () => {
+it('keeps a ready mount read on Confirm', () => {
   const state = reduceLedgerApproval(initialLedgerApprovalState(), {
     type: 'read',
     cause: 'mount',
-    read: { status: 'ready' },
-    summary: calldata
+    read: { status: 'ready' }
   })
   assert.equal(view(state).sheet, null)
   assert.equal(view(state).label, 'Confirm')
@@ -378,6 +375,11 @@ it('keeps the English Ledger approval catalog and translates the other locales',
     reconnect: 'Reconnect and try again',
     reviewOnDevice: 'Review and confirm on your Ledger',
     signWithLedger: 'Sign with Ledger',
+    confirmUsingHardware: 'Confirm using your hardware wallet',
+    statusConfirmed: 'Confirmed',
+    statusFailed: 'Failed',
+    statusWaiting: 'Waiting for signature',
+    statusPending: 'Pending',
     openAppAction: 'Open the {app} app',
     signingCouldNotStart: 'Ledger signing could not start',
     signingCancelled: 'Ledger signing was cancelled. Review this action again.',
@@ -390,7 +392,7 @@ it('keeps the English Ledger approval catalog and translates the other locales',
     installTitle: 'Install the {app} app',
     installBody: 'The {app} app is not installed. Install it in Ledger Wallet.',
     busyTitle: 'Ledger is busy',
-    busyBody: 'Quit Ledger Wallet on this computer, then try again.',
+    busyBody: 'Your Ledger is busy with another screen. Close it on the device, then try again.',
     multipleTitle: 'One Ledger at a time',
     multipleBody: 'Leave one Ledger connected, then try again.',
     mismatchTitle: 'Wrong Ledger account',
@@ -419,11 +421,89 @@ it('keeps the English Ledger approval catalog and translates the other locales',
   assert.equal(tips.includes('USB'), true)
   assert.equal(/bluetooth/i.test(tips), false)
   for (const locale of [en, ko, zh]) {
-    for (const app of ['Ethereum', 'Solana', 'NEAR', 'Bitcoin', 'Bitcoin Test']) {
+    for (const app of ['Ethereum', 'Solana', 'NEAR', 'Bitcoin', 'Bitcoin Test', 'Zcash']) {
       const text = locale('ledgerApproval.openAppBody', { app })
       assert.equal(text.includes(app), true)
       assert.equal(text.includes('{app}'), false)
     }
     assert.equal(locale('ledgerApproval.invalidDataBody').includes('Ethereum'), true)
   }
+})
+
+it('names the Zcash Ledger app from a zcash signing schema', () => {
+  assert.equal(ledgerApprovalAppName('zcash.transaction.v1', 'mainnet'), 'Zcash')
+  assert.equal(ledgerApprovalAppName('zcash.message.v1', 'testnet'), 'Zcash')
+  assert.equal(ledgerApprovalAppName('near.transaction.v1', 'mainnet'), 'NEAR')
+})
+
+it('opens the busy sheet when a confirm read after press reports a busy device', () => {
+  const ready = reduceLedgerApproval(initialLedgerApprovalState(), {
+    type: 'read',
+    cause: 'mount',
+    read: { status: 'ready' }
+  })
+  const ignored = reduceLedgerApproval(ready, {
+    type: 'read',
+    cause: 'confirm',
+    read: { status: 'busy' }
+  })
+  assert.equal(ignored.phase, 'ready')
+  assert.equal(view(ignored).sheet, null)
+
+  const rechecking = reduceLedgerApproval(ready, { type: 'press' })
+  assert.equal(rechecking.phase, 'rechecking')
+  const busy = reduceLedgerApproval(rechecking, {
+    type: 'read',
+    cause: 'confirm',
+    read: { status: 'busy' }
+  })
+  assert.equal(busy.phase, 'blocked')
+  assert.equal(view(busy).sheet, 'blocked')
+  assert.equal(view(busy).block?.kind, 'busy')
+})
+
+it('classifies a NEAR message-only 6985 as a device rejection and 6901 as busy', () => {
+  const rejected = ledgerApprovalSignOutcome(
+    new Error('Ledger NEAR app rejected the request (0x6985)'),
+    { reviewedPayload: false, expectedApp: 'NEAR' }
+  )
+  assert.equal(rejected.kind, 'rejected-on-device')
+
+  const busy = ledgerApprovalSignOutcome(
+    new Error('Ledger NEAR app rejected the request (0x6901)'),
+    { reviewedPayload: false, expectedApp: 'NEAR' }
+  )
+  assert.equal(busy.kind, 'busy')
+
+  const pendingApdu = new Error('An APDU is already pending')
+  pendingApdu.name = 'AlreadySendingApduError'
+  assert.equal(
+    ledgerApprovalSignOutcome(pendingApdu, { reviewedPayload: false, expectedApp: 'NEAR' }).kind,
+    'busy'
+  )
+})
+
+it('keeps a sign-time busy sheet when a later ready poll arrives', () => {
+  const ready = reduceLedgerApproval(initialLedgerApprovalState(), {
+    type: 'read',
+    cause: 'mount',
+    read: { status: 'ready' }
+  })
+  const signing = reduceLedgerApproval(reduceLedgerApproval(ready, { type: 'press' }), {
+    type: 'read',
+    cause: 'confirm',
+    read: { status: 'ready' }
+  })
+  const blocked = reduceLedgerApproval(signing, {
+    type: 'sign',
+    outcome: { kind: 'busy' }
+  })
+  const polled = reduceLedgerApproval(blocked, {
+    type: 'read',
+    cause: 'poll',
+    read: { status: 'ready' }
+  })
+  assert.equal(polled.phase, 'blocked')
+  assert.equal(view(polled).sheet, 'blocked')
+  assert.equal(view(polled).block?.kind, 'busy')
 })

@@ -37,6 +37,7 @@ import { resolveSwapStatusPollingProvider } from '@/popup/services/swap-page-mod
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 import { requiresSigningInteraction } from '@/core/wallet/execution-capability'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import {
   confidentialFundingClient,
   getConfidentialFundingResult
@@ -757,9 +758,8 @@ export function TransactionOutcome() {
         await openShieldHardwareTab(homeActivityPath('shield', current.transactionId))
         return
       }
-      const plan = await confidentialFundingClient.confirm(
-        current.planId,
-        current.approvalFingerprint
+      const plan = await runWalletConfirm(usesWalletSigning(activeAccount?.walletSource), () =>
+        confidentialFundingClient.confirm(current.planId, current.approvalFingerprint)
       )
       setConfidentialPlan(plan)
       const result = getConfidentialFundingResult(plan)

@@ -25,6 +25,7 @@ import {
   reportExtensionPromptRoute
 } from './services/extension-prompt-surface'
 import { resolveLegacyShieldFundsPath } from './services/home-navigation'
+import { LedgerSigningHost } from './components/hardware/LedgerSigningHost'
 
 // Pages
 import { Home } from './pages/Home'
@@ -444,6 +445,7 @@ function App() {
             ) : (
               <>
                 <AppContent />
+                <LedgerSigningHost />
                 <ToastContainer />
               </>
             )}

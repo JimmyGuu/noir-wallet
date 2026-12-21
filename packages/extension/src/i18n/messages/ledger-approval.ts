@@ -33,6 +33,15 @@ export const ledgerApprovalMessages = {
     '請在您的 Ledger 上檢閱並確認'
   ],
   signWithLedger: ['Sign with Ledger', 'Ledger로 서명', '使用 Ledger 簽署'],
+  confirmUsingHardware: [
+    'Confirm using your hardware wallet',
+    '하드웨어 지갑에서 확인하세요',
+    '請使用您的硬體錢包確認'
+  ],
+  statusConfirmed: ['Confirmed', '확인 완료', '已確認'],
+  statusFailed: ['Failed', '실패', '失敗'],
+  statusWaiting: ['Waiting for signature', '서명 대기 중', '等待簽署'],
+  statusPending: ['Pending', '대기 중', '等待處理'],
   openAppAction: ['Open the {app} app', '{app} 앱 열기', '開啟 {app} 應用程式'],
   signingCouldNotStart: [
     'Ledger signing could not start',
@@ -70,9 +79,9 @@ export const ledgerApprovalMessages = {
   ],
   busyTitle: ['Ledger is busy', 'Ledger가 사용 중입니다', 'Ledger 忙碌中'],
   busyBody: [
-    'Quit Ledger Wallet on this computer, then try again.',
-    '이 컴퓨터에서 Ledger Wallet을 종료한 다음 다시 시도하세요.',
-    '請先結束這台電腦上的 Ledger Wallet，然後再試一次。'
+    'Your Ledger is busy with another screen. Close it on the device, then try again.',
+    'Ledger에서 다른 화면을 닫은 후 다시 시도하세요.',
+    '請先關閉 Ledger 上的其他畫面，再試一次。'
   ],
   multipleTitle: ['One Ledger at a time', '한 번에 Ledger 하나만', '一次連接一台 Ledger'],
   multipleBody: [

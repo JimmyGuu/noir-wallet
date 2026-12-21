@@ -29,8 +29,10 @@ import {
   getSwapQuoteNotice,
   isSwapRouteUnavailable,
   presentNearBalanceShortage,
-  readNearBalanceShortage
+  readNearBalanceShortage,
+  NO_SWAP_ROUTE_NOTICE
 } from '@/popup/services/swap-quote-error-message'
+import { getShieldConfirmFailureMessage } from '@/popup/services/ledger-confirm-error'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
 import { useSwapPreferences } from '@/store/swap-store'
@@ -57,7 +59,11 @@ import { PageHeader } from '@/popup/components/common/PageHeader'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
-import { needsShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import {
+  needsHardwareWalletTab,
+  needsShieldHardwareTab
+} from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import { resolveShieldLoginKind } from '@/core/accounts/confidential-identity'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
@@ -2555,6 +2561,20 @@ function DepositWithdrawForm({
     )
     return () => window.clearTimeout(timer)
   }, [maximumShield, activeShieldReview, confirmingShield, confirmUncertain])
+  useEffect(() => {
+    if (maximumShield || !activeShieldReview || confirmingShield || confirmUncertain) return
+    const showExpired = () => {
+      if (confirmingShieldRef.current) return
+      setShieldError(current => current ?? t('swap.shieldReviewExpired'))
+    }
+    const remaining = activeShieldReview.expiresAt - Date.now()
+    if (remaining <= 0) {
+      showExpired()
+      return
+    }
+    const timer = window.setTimeout(showExpired, remaining)
+    return () => window.clearTimeout(timer)
+  }, [maximumShield, activeShieldReview, confirmingShield, confirmUncertain, t])
   const connectShield = async () => {
     if (!scopeStillCurrent()) return
     setHardwareReviewNeedsAuthorization(true)
@@ -2768,6 +2788,39 @@ function DepositWithdrawForm({
       if (scopeStillCurrent()) setCancellingShield(false)
     }
   }
+  const retryExpiredShieldReview = async () => {
+    const pending = activeShieldReview
+    if (
+      !pending ||
+      preparingShieldRef.current ||
+      cancellingShield ||
+      confirmingShieldRef.current ||
+      !scopeStillCurrent()
+    )
+      return
+    setCancellingShield(true)
+    try {
+      await confidentialFundingClient.cancel(pending.planId)
+      if (!scopeStillCurrent()) return
+      confirmAttemptedPlanId.current = null
+      setPreparedShield(null)
+      setShieldError(null)
+    } catch (error) {
+      if (scopeStillCurrent())
+        setShieldError(
+          getSwapQuoteFailureMessage(error, {
+            source: selected?.asset.metadata.symbol,
+            fee: nativeFeeAsset?.metadata.symbol
+          })
+        )
+      return
+    } finally {
+      reviewAttempt.current = null
+      updateFeeRefresh(null)
+      if (scopeStillCurrent()) setCancellingShield(false)
+    }
+    if (scopeStillCurrent()) await prepareShield()
+  }
   const confirmShield = async () => {
     const pending = activeShieldReview
     if (
@@ -2793,16 +2846,20 @@ function DepositWithdrawForm({
         return
       }
       confirmAttemptedPlanId.current = pending.planId
-      const plan = await confidentialFundingClient.confirm(
-        pending.planId,
-        pending.payloadFingerprint
+      const plan = await runWalletConfirm(
+        hardwareShield && usesWalletSigning(activeAccount?.walletSource),
+        () => confidentialFundingClient.confirm(pending.planId, pending.payloadFingerprint)
       )
       if (hasShieldTransferStarted(plan)) openShieldActivity(plan)
       else await checkShieldPlan(plan.planId)
     } catch (error) {
       const status = await checkShieldPlan(pending.planId)
       if (status === 'prepared' && scopeStillCurrent())
-        setShieldError(getSwapQuoteFailureMessage(error))
+        setShieldError(
+          pending.expiresAt <= Date.now()
+            ? t('swap.shieldReviewExpired')
+            : getShieldConfirmFailureMessage(error)
+        )
     } finally {
       confirmingShieldRef.current = false
       if (scopeStillCurrent()) setConfirmingShield(false)
@@ -3099,11 +3156,16 @@ function DepositWithdrawForm({
                         ? 'warning'
                         : 'error'
                 }
-                retrying={cancellingShield || preparingShield}
+                retrying={cancellingShield || preparingShield || confirmingShield}
                 onRetry={
                   feeRefresh
                     ? () => void changeShieldFee(feeRefresh.selection).catch(() => {})
-                    : undefined
+                    : shieldError === t('swap.shieldReviewExpired') ||
+                        (!confirmUncertain && activeShieldReview.expiresAt <= Date.now())
+                      ? () => void retryExpiredShieldReview()
+                      : shieldError === NO_SWAP_ROUTE_NOTICE
+                        ? undefined
+                        : () => void confirmShield()
                 }
               />
             ) : undefined
@@ -3268,6 +3330,19 @@ function DepositWithdrawForm({
     </div>
   )
   const shieldHasQuote = fixedDirection === 'shield' && fixedProvider === 'near-confidential'
+
+  if (showNativeMove && needsHardwareWalletTab(usesWalletSigning(activeAccount?.walletSource))) {
+    const query = params.toString()
+    return (
+      <div className="page-container" data-wallet-mode="public">
+        <PageHeader title={actionLabel} showBack onBack={exitForm} />
+        <ShieldHardwareTabNotice
+          path={`${location.pathname}${query ? `?${query}` : ''}`}
+          surface="hardware-wallet"
+        />
+      </div>
+    )
+  }
 
   if (shieldPair && eligible && !showNativeMove && needsShieldHardwareTab(hardwareShield)) {
     const nextParams = new URLSearchParams(params)
