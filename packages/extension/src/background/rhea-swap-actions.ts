@@ -1,3 +1,4 @@
+import { createBackgroundBatchExecution } from './rhea-swap-batch'
 import type { AccountContextInvalidation } from './account-context-transition'
 import { readBoundSwapBuild } from './protocols/transfer-binding'
 import type { RheaSwapTransactionBinding } from '@/core/transactions/domain'
@@ -24,7 +25,8 @@ import { RHEA_SWAP_TRANSACTION_MONITOR_ALARM } from './rhea-swap-transaction-mon
 export function createRheaSwapActions(
   service: RheaSwapService,
   settings: ChainEndpointSettings | undefined,
-  enabled: { solana: boolean }
+  enabled: { solana: boolean; near: boolean },
+  refresh: Parameters<typeof createBackgroundBatchExecution>[2]
 ) {
   const storage = new IndexedDbStorageV2Repository()
   const repository = new IndexedDbTransactionRepository()
@@ -57,11 +59,18 @@ export function createRheaSwapActions(
       scheduleMonitoring: monitor(SOLANA_TRANSACTION_MONITOR_ALARM)
     })
   }
+  const batch = enabled.near ? createBackgroundBatchExecution(service, settings, refresh) : null
   const actions = {
+    'near-transaction-batch': batch && { kind: 'batch', execution: batch },
     'evm-signature': { kind: 'message', execution: order },
     'solana-transaction': enabled.solana && { kind: 'transaction', execution: transactionAction() }
   } as const
   const executions = Object.values(actions).flatMap(action => (action ? [action.execution] : []))
+  const all = batch?.direct ? [...executions, batch.direct] : executions
+  function requireBatch() {
+    if (!batch) throw new Error('NEAR exchange is unavailable')
+    return batch
+  }
   function resolve(kind: string) {
     const action =
       Object.prototype.hasOwnProperty.call(actions, kind) && actions[kind as keyof typeof actions]
@@ -70,15 +79,41 @@ export function createRheaSwapActions(
   }
   return {
     order,
+    async readEstimate(message: Readonly<Record<string, unknown>>) {
+      const execution = requireBatch()
+      const sender = message.sender as string
+      const handle = message.quoteHandle as string
+      switch (message.type) {
+        case 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD':
+          return { holdRaw: await execution.readNearDirectNativeHold(handle, sender) }
+        case 'READ_RHEA_SWAP_NEAR_NETWORK_FEE':
+          return { networkFeeRaw: await execution.readNearDirectNetworkFee(handle, sender) }
+        case 'READ_NEAR_WRAP_EXCHANGE_SPENDABLE':
+          return { spendableRaw: await execution.readDirectExchangeSpendable(sender, message.kind) }
+        default:
+          throw new Error('Unknown swap estimate')
+      }
+    },
+    async exchange(input: unknown) {
+      const { direct } = requireBatch()
+      if (!direct) throw new Error('Direct exchange is unavailable')
+      return {
+        kind: 'exchange',
+        review: await direct.prepare(
+          'near-wrap:' + crypto.randomUUID(),
+          input as Parameters<typeof direct.prepare>[1]
+        )
+      }
+    },
     async hasSignedPending(handle: string) {
       return (await Promise.all(executions.map(item => item.hasSignedPending(handle)))).some(
         Boolean
       )
     },
-    recoveries: executions.map(execution => execution.recoverSigned),
+    recoveries: all.map(execution => execution.recoverSigned),
     async invalidate(request?: AccountContextInvalidation) {
       await Promise.all(
-        executions.map(execution =>
+        all.map(execution =>
           execution.invalidate(scope => {
             if (!request) return true
             const matches =
@@ -95,10 +130,13 @@ export function createRheaSwapActions(
       return { kind: action.kind, review: await action.execution.prepare(handle, binding, mode) }
     },
     async confirm(handle: string, fingerprint: string, validate: () => Promise<void>) {
+      if (handle.startsWith('near-wrap:'))
+        return requireBatch().direct.confirm(handle, fingerprint, { validate })
       const { execution } = await service.readPreparedBuild(handle, true)
       return resolve(execution.kind).execution.confirm(handle, fingerprint, { validate })
     },
     async cancel(handle: string) {
+      if (handle.startsWith('near-wrap:')) return requireBatch().direct.cancel(handle)
       await Promise.all(executions.map(execution => execution.cancel(handle)))
     }
   }

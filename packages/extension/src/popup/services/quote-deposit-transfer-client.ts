@@ -25,13 +25,30 @@ import {
   type AssetProtocolSourceMapping
 } from '@/core/prices/asset-market-mappings'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
+import { buildAccountKey } from '@/core/wallet/account-scope'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
+import { isSidePanelSurface } from '@/lib/extension-display-mode'
+import {
+  openHardwareSignAndWait,
+  openHardwareSignTab,
+  openMultichainHardwareSignTab
+} from '@/lib/hardware-tab'
+import type { SendTransactionParams, TransactionResult } from '@/popup/hooks/useTransaction'
+import type { Network } from '@/types/wallet'
+import {
+  getNetworkExecutionCapabilities,
+  type AccountNetworksView
+} from './account-networks-client'
 import { InsufficientBalanceError } from '@/lib/errors'
 import { getEvmNetworkConfigs } from '@/config/networks'
 import {
   createAssetId,
   createAssetRegistry,
   createInitialProductChainRegistry,
+  getBitcoinChainId,
   getBundledInitialProductAssetDefinitions,
+  getZcashChainId,
   parseAssetDisplayMetadata,
   parseAssetId,
   parseChainId
@@ -57,7 +74,7 @@ import {
   resolveIntentsEvmAssets,
   resolveIntentsEvmChainId
 } from '@/core/services/intents-evm-assets'
-import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
+import { BITCOIN_ADDRESS_POLICY, type BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
 import { resolveIntentsWalletAsset } from '@/core/services/intents-wallet-assets'
 import {
   solanaWalletClient,
@@ -75,6 +92,133 @@ import { selectEvmQuoteAssetExecution } from './evm-quote-asset-execution'
 import { selectNearQuoteAssetExecution } from './near-quote-asset-execution'
 
 export type QuoteDepositExecutionMode = 'main' | 'private'
+
+export function getQuoteDepositCapabilities(
+  account: AccountNetworksView | null | undefined,
+  network: Network,
+  bitcoinAddressType?: BitcoinSupportedAddressType
+) {
+  const source = account?.active ? account.walletSource : undefined
+  const { interactionRequired, zcash } = getAccountExecutionCapabilities(source)
+  const bitcoin =
+    (source?.kind === 'software' ||
+      (source?.kind === 'private-key' && source.bitcoinNetwork === network) ||
+      (interactionRequired && bitcoinAddressType === 'p2wpkh')) &&
+    BITCOIN_ADDRESS_POLICY.importDiscovery.some(
+      target => target.addressType === bitcoinAddressType
+    ) &&
+    getNetworkExecutionCapabilities(account, getBitcoinChainId(network), 'main', network)
+      .transaction
+  const supported =
+    zcash.supported &&
+    getNetworkExecutionCapabilities(account, getZcashChainId(network), 'main', network).transaction
+  return { bitcoin, zcash: { ...zcash, supported }, interactionRequired }
+}
+
+type DepositOutcome =
+  | (TransactionResult & { monitored?: boolean })
+  | { step: 'sync-required' }
+  | { step: 'interaction-required' }
+  | { step: 'refresh-fee' }
+  | { step: 'cancelled' }
+  | { step: 'timeout' }
+
+export async function submitZcashQuoteDeposit(
+  scope: {
+    network: Network
+    walletId: string
+    accountId: string
+    account: AccountNetworksView | null | undefined
+  },
+  payment: SendTransactionParams,
+  send: (input: SendTransactionParams) => Promise<TransactionResult | { step: 'sync-required' }>
+): Promise<DepositOutcome> {
+  const { network, walletId, accountId, account } = scope
+  if (!account?.active || account.walletId !== walletId || account.accountId !== accountId) {
+    throw new Error('Swap account changed. Review again.')
+  }
+  const { interactionRequired, zcash } = getQuoteDepositCapabilities(account, network)
+  const {
+    to,
+    amount,
+    displayTo,
+    quoteBinding,
+    monitorParams,
+    fromType,
+    marginalFeeZats,
+    feeQuoteId,
+    feeTier
+  } = payment
+  if (
+    !zcash.supported ||
+    (fromType === 'bonsai' && !zcash.bonsai) ||
+    (interactionRequired &&
+      network === 'mainnet' &&
+      quoteBinding?.recipientType === 'CONFIDENTIAL_INTENTS' &&
+      !zcash.restrictedDestinations)
+  ) {
+    throw new Error('Zcash funding is unavailable for this account')
+  }
+  const unavailable = getFundingSourceUnavailableReason(zcash.keySource, fromType)
+  if (unavailable) throw new Error(unavailable)
+  if (
+    !quoteBinding ||
+    quoteBinding.depositAddress !== to ||
+    (quoteBinding.fundingSource !== undefined && quoteBinding.fundingSource !== fromType) ||
+    (monitorParams && monitorParams.depositAddress !== to)
+  ) {
+    throw new Error('Swap quote changed. Review again.')
+  }
+  const expectedAccountKey = buildAccountKey(network, walletId, accountId)
+  if (!interactionRequired) return send({ ...payment, txType: 'swap', expectedAccountKey })
+  if (!feeQuoteId || !marginalFeeZats) return { step: 'refresh-fee' }
+  const request = {
+    kind: 'swap' as const,
+    walletId,
+    accountId,
+    to,
+    amount,
+    displayTo,
+    quoteBinding,
+    monitorParams,
+    fundingSource: fromType,
+    marginalFeeZats,
+    feeQuoteId,
+    feeTier
+  }
+  if (!isSidePanelSurface(window.location.search)) {
+    await openHardwareSignTab(request)
+    return { step: 'interaction-required' }
+  }
+  const result = await openHardwareSignAndWait(request)
+  if (result.status !== 'success') return { step: result.status }
+  if (result.accountKey !== expectedAccountKey)
+    throw new Error('Swap account changed. Review again.')
+  return {
+    step: 'success',
+    txHash: result.txHash,
+    transactionId: result.transactionId,
+    accountKey: result.accountKey,
+    monitored: true
+  }
+}
+
+export async function openQuoteDepositInteraction(
+  submission: QuoteDepositTransferSubmission,
+  fromSidePanel = false
+) {
+  if (
+    (submission.family !== 'bitcoin' && submission.family !== 'evm') ||
+    submission.value.status !== 'external-signature-required'
+  ) {
+    throw new Error('Swap signing request is unavailable')
+  }
+  return openMultichainHardwareSignTab(
+    submission.value.transactionId,
+    submission.family,
+    fromSidePanel
+  )
+}
 
 interface WalletOwnedQuoteAssetBase {
   readonly sourceAssetId: string
@@ -635,6 +779,15 @@ function assertAmountRaw(value: string): string {
   return value
 }
 
+function assertQuoteDepositMode(
+  source: WalletOwnedQuoteAsset,
+  mode: QuoteDepositExecutionMode = 'main'
+) {
+  if (source.family === 'bitcoin' && !selectWalletOwnedQuoteAssetExecution(source, mode)) {
+    throw new Error('Bitcoin quote deposits require a public account')
+  }
+}
+
 export function createQuoteDepositTransferClient(options: {
   readonly evm: Pick<
     EvmWalletClient,
@@ -657,6 +810,7 @@ export function createQuoteDepositTransferClient(options: {
 }): QuoteDepositTransferClient {
   const client: QuoteDepositTransferClient = {
     estimateMaximum: async input => {
+      assertQuoteDepositMode(input.source, input.executionMode)
       const availableRaw = BigInt(input.source.asset.balance.availableRaw)
       if (availableRaw <= 0n) throw new Error('The source wallet has no available balance')
 
@@ -834,6 +988,7 @@ export function createQuoteDepositTransferClient(options: {
       }
     },
     prepare: async input => {
+      assertQuoteDepositMode(input.source, input.executionMode)
       const amountRaw = assertAmountRaw(input.amountRaw)
       const bindingCount = [input.nearIntentsBinding, input.rheaSwapBinding].filter(Boolean).length
       if (bindingCount !== 1) {

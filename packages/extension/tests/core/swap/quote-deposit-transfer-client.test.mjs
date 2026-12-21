@@ -4,12 +4,14 @@ import {
   createNearIntentsSwapBinding,
   createQuoteDepositTransferClient,
   createRheaSwapBinding,
+  getQuoteDepositCapabilities,
   listWalletSwapSourceTokens,
   resolveWalletOwnedQuoteAsset,
   resolveWalletQuoteReceiveTarget,
   resolveWalletSwapSourceToken,
   resolveRheaSwapDestinationIdentity,
-  selectWalletOwnedQuoteAssetExecution
+  selectWalletOwnedQuoteAssetExecution,
+  submitZcashQuoteDeposit
 } from '../../../src/popup/services/quote-deposit-transfer-client.ts'
 import { parseAssetId } from '../../../src/core/chains/registry/asset-id.ts'
 import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
@@ -33,7 +35,8 @@ import {
 } from '../../../src/popup/services/swap-page-model.ts'
 
 const EVM_CHAIN_ID = 'eip155:1'
-const ethereum = createInitialProductChainRegistry('mainnet').resolve(EVM_CHAIN_ID)
+const chains = createInitialProductChainRegistry('mainnet')
+const ethereum = chains.resolve(EVM_CHAIN_ID)
 const BITCOIN_CHAIN_ID = 'bip122:000000000019d6689c085ae165831e93'
 const EVM_ASSET_ID = `${EVM_CHAIN_ID}/slip44:60`
 const USER_TOKEN_CONTRACT = '0x3333333333333333333333333333333333333333'
@@ -50,6 +53,94 @@ const BSC_CHAIN_ID = 'eip155:56'
 const NEAR_CHAIN_ID = 'near:mainnet'
 const NEAR_ASSET_ID = `${NEAR_CHAIN_ID}/slip44:397`
 const WNEAR_ASSET_ID = `${NEAR_CHAIN_ID}/nep141:wrap.near`
+
+function depositAccount(walletSource) {
+  return {
+    active: true,
+    walletId: 'wallet',
+    accountId: 'account',
+    walletSource,
+    networks: [BITCOIN_CHAIN_ID, ZCASH_CHAIN_ID].map(id => ({
+      chain: chains.resolve(id),
+      addresses: []
+    }))
+  }
+}
+
+test('quote funding requires the active network, signing capability and Bitcoin address type', () => {
+  const account = depositAccount({
+    kind: 'hardware',
+    hardware: { vendor: 'ledger', capabilities: ['bitcoin'] }
+  })
+  expect(getQuoteDepositCapabilities(account, 'mainnet', 'p2wpkh')).toMatchObject({
+    bitcoin: true,
+    zcash: { supported: false }
+  })
+  expect(getQuoteDepositCapabilities(account, 'mainnet', 'p2tr').bitcoin).toBe(false)
+  expect(getQuoteDepositCapabilities(account, 'testnet', 'p2wpkh').bitcoin).toBe(false)
+  const imported = depositAccount({
+    kind: 'private-key',
+    chainFamily: 'bip122',
+    bitcoinNetwork: 'testnet'
+  })
+  expect(getQuoteDepositCapabilities(imported, 'mainnet', 'p2wpkh')).toMatchObject({
+    bitcoin: false,
+    zcash: { supported: false, messageSigning: false }
+  })
+  const software = depositAccount({ kind: 'software' })
+  expect(getQuoteDepositCapabilities(software, 'mainnet', 'p2tr').bitcoin).toBe(true)
+  expect(
+    getQuoteDepositCapabilities({ ...software, active: false }, 'mainnet', 'p2tr')
+  ).toMatchObject({
+    bitcoin: false,
+    zcash: { supported: false }
+  })
+})
+
+test('ZEC deposits bind the reviewed account and never fall back from PCZT to local sending', async () => {
+  const scope = { network: 'mainnet', walletId: 'wallet', accountId: 'account' }
+  const payment = {
+    to: 'deposit',
+    amount: '1',
+    from: 'source',
+    fromType: 'shielded',
+    fee: '0.0001',
+    quoteBinding: { provider: 'rhea-cross-chain-dex', depositAddress: 'deposit' }
+  }
+  const sent = []
+  const submit = (account, overrides = {}) =>
+    submitZcashQuoteDeposit({ ...scope, account }, { ...payment, ...overrides }, async input => {
+      sent.push(input)
+      return { step: 'success' }
+    })
+  const hardware = depositAccount({
+    kind: 'hardware',
+    hardware: { vendor: 'keystone', capabilities: ['zcash'] }
+  })
+  expect(getQuoteDepositCapabilities(hardware, 'mainnet', 'p2wpkh')).toMatchObject({
+    bitcoin: false,
+    zcash: { supported: true, messageSigning: false, restrictedDestinations: false }
+  })
+  await expect(submit(hardware)).resolves.toEqual({ step: 'refresh-fee' })
+  await expect(submit(hardware, { fromType: 'transparent' })).rejects.toThrow(/Transparent/)
+  await expect(
+    submit(hardware, {
+      quoteBinding: {
+        provider: 'near-intents',
+        depositAddress: payment.to,
+        recipientType: 'CONFIDENTIAL_INTENTS',
+        fundingSource: 'shielded'
+      }
+    })
+  ).rejects.toThrow(/unavailable/)
+  const software = depositAccount({ kind: 'software' })
+  await expect(submit({ ...software, accountId: 'other' })).rejects.toThrow(/account changed/)
+  await expect(submit(software, { to: 'other' })).rejects.toThrow(/quote changed/)
+  await expect(submit(software)).resolves.toEqual({ step: 'success' })
+  expect(sent).toEqual([
+    { ...payment, txType: 'swap', expectedAccountKey: 'mainnet_wallet_account' }
+  ])
+})
 
 function portfolio() {
   const evmChain = {
@@ -1131,7 +1222,11 @@ test.describe('quote deposit transfer client', () => {
     })
     expect(selectWalletOwnedQuoteAssetExecution(source, 'private')).toBeNull()
     expect(
-      selectWalletOwnedQuoteAssetExecution(source, 'private', new Map([[BSC_CHAIN_ID, `0x${'9'.repeat(40)}`]]))
+      selectWalletOwnedQuoteAssetExecution(
+        source,
+        'private',
+        new Map([[BSC_CHAIN_ID, `0x${'9'.repeat(40)}`]])
+      )
     ).toBeNull()
   })
 
@@ -1875,12 +1970,16 @@ test.describe('quote deposit transfer client', () => {
     expect(source).not.toBeNull()
 
     const binding = nearIntentsBinding(source, 'bc1qdestination', '1200')
-    const prepared = await client.prepare({
+    const deposit = {
       source,
       depositAddress: 'bc1qdestination',
       amountRaw: '1200',
       nearIntentsBinding: binding
-    })
+    }
+    const privateDeposit = { ...deposit, executionMode: 'private' }
+    await expect(client.estimateMaximum(privateDeposit)).rejects.toThrow(/public account/)
+    await expect(client.prepare(privateDeposit)).rejects.toThrow(/public account/)
+    const prepared = await client.prepare(deposit)
     await client.approve(prepared)
 
     expect(calls).toEqual([

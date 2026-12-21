@@ -802,7 +802,7 @@ it('restores the native Shield destination once and quotes the subsequent picker
     restoring: true,
     catalogSettled: false,
     portfolioSettled: true,
-    isLedgerWallet: true
+    restrictedDestinations: true
   }
   assert.equal(resolveNativeShieldDestination({ ...initial, tokens: [eth] }), undefined)
   assert.equal(resolveNativeShieldDestination(initial), near)
@@ -821,10 +821,10 @@ it('restores the native Shield destination once and quotes the subsequent picker
     assert.equal(resolveNativeShieldDestination({ ...settled, tokens: [zec, near, eth] }), eth)
     assert.equal(resolveNativeShieldDestination(settled), zec)
   }
-  for (const isLedgerWallet of [true, false]) {
+  for (const restrictedDestinations of [true, false]) {
     const selected = resolveNativeShieldDestination({
       ...routed,
-      isLedgerWallet,
+      restrictedDestinations,
       restoring: false,
       currentAssetId: near.assetId
     })

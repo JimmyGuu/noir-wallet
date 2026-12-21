@@ -361,7 +361,7 @@ export function resolveNativeShieldDestination<T extends SwapToken>(input: {
   readonly restoring: boolean
   readonly catalogSettled: boolean
   readonly portfolioSettled: boolean
-  readonly isLedgerWallet: boolean
+  readonly restrictedDestinations: boolean
 }): T | undefined {
   const { tokens, currentAssetId, requestedAssetId, savedAssetId } = input
   const canFallback = input.catalogSettled && input.portfolioSettled
@@ -371,7 +371,7 @@ export function resolveNativeShieldDestination<T extends SwapToken>(input: {
   }
   const current = findSavedSwapToken(tokens, currentAssetId)
   if (current || !canFallback) return current
-  if (input.isLedgerWallet) return tokens[0]
+  if (input.restrictedDestinations) return tokens[0]
   return tokens.find(token => token.blockchain === 'eth' && isNativeToken(token)) ?? tokens[0]
 }
 

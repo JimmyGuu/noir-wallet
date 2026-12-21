@@ -291,11 +291,6 @@ import {
 } from './rhea-swap-transaction-monitor'
 import { prepareRheaSwapZcashDestinationCatchUp } from './rhea-swap-zcash-sync'
 import { createRheaSwapActions } from './rhea-swap-actions'
-import {
-  createBackgroundRheaSwapNearCoordinator,
-  handleRheaSwapNearMessage,
-  type RheaSwapNearCoordinator
-} from './rhea-swap-near'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import { parseAccountId, type ChainAccount } from '@/core/accounts/domain'
 import {
@@ -1039,7 +1034,6 @@ let bitcoinTransferController: ReturnType<typeof createBackgroundBitcoinTransfer
 let solanaTransferController: ReturnType<typeof createBackgroundSolanaTransferController> | null =
   null
 let nearTransferController: ReturnType<typeof createBackgroundNearTransferController> | null = null
-let rheaSwapNearCoordinator: RheaSwapNearCoordinator | null = null
 let intentsProtocolAssets: readonly AssetDefinitionInput[] = Object.freeze([])
 let intentsFullCatalogTokens: readonly SwapToken[] = Object.freeze([])
 let intentsProtocolAssetIds: readonly string[] = Object.freeze([])
@@ -1766,7 +1760,17 @@ async function reloadMultichainRuntime(
     ? createBackgroundSolanaTransferController(intentsProtocolAssets, settings)
     : null
   swapActions = rheaSwapService
-    ? createRheaSwapActions(rheaSwapService, settings, { solana: solanaOperationsEnabled })
+    ? createRheaSwapActions(
+        rheaSwapService,
+        settings,
+        { solana: solanaOperationsEnabled, near: nearOperationsEnabled },
+        async ({ scope: { keyDomainId, accountId }, chainIds }) => {
+          await balanceStore.invalidate(
+            { network: DEFAULT_NETWORK, keyDomainId, accountId },
+            chainIds
+          )
+        }
+      )
     : null
   solanaTransactionMonitor = solanaTransferController
     ? createBackgroundNativeTransactionMonitor('solana', solanaTransferController)
@@ -1774,19 +1778,6 @@ async function reloadMultichainRuntime(
   nearTransferController = nearOperationsEnabled
     ? createBackgroundNearTransferController(intentsProtocolAssets, settings)
     : null
-  rheaSwapNearCoordinator =
-    nearOperationsEnabled && rheaSwapService
-      ? createBackgroundRheaSwapNearCoordinator(
-          rheaSwapService,
-          settings,
-          async ({ scope: { keyDomainId, accountId }, chainIds }) => {
-            await balanceStore.invalidate(
-              { network: DEFAULT_NETWORK, keyDomainId, accountId },
-              chainIds
-            )
-          }
-        )
-      : null
   nearTransactionMonitor = nearTransferController
     ? createBackgroundNativeTransactionMonitor('near', nearTransferController)
     : null
@@ -2721,10 +2712,7 @@ const multichainStartupReady = runtimeNetworkReady.then(async () => {
 })
 
 function rheaSignedRecoveryJobs() {
-  return [
-    ...(swapActions?.recoveries ?? []),
-    () => rheaSwapNearCoordinator?.recoverSigned() ?? Promise.resolve(0)
-  ]
+  return swapActions?.recoveries ?? []
 }
 
 const backgroundNetworkServicesReady = multichainStartupReady
@@ -4928,14 +4916,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   }
 
   const nearSwapMessage =
-    message.type === 'PREPARE_RHEA_SWAP_NEAR' ||
     message.type === 'READ_RHEA_SWAP_NEAR_NATIVE_HOLD' ||
     message.type === 'READ_RHEA_SWAP_NEAR_NETWORK_FEE' ||
-    message.type === 'CONFIRM_RHEA_SWAP_NEAR' ||
-    message.type === 'CANCEL_RHEA_SWAP_NEAR' ||
-    message.type === 'PREPARE_NEAR_WRAP_EXCHANGE' ||
-    message.type === 'CONFIRM_NEAR_WRAP_EXCHANGE' ||
-    message.type === 'CANCEL_NEAR_WRAP_EXCHANGE' ||
     message.type === 'READ_NEAR_WRAP_EXCHANGE_SPENDABLE'
   if (
     message.type === 'GET_RHEA_SWAP_TOKENS' ||
@@ -4958,7 +4940,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       sendResponse({ error })
       return true
     }
-    const nearCoordinator = rheaSwapNearCoordinator
+    const actions = swapActions
     const swapOrder = swapActions.order
     const respondWithSwapError = (error: unknown) => {
       const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
@@ -4968,13 +4950,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       sendResponse({ error: safeMessage })
     }
     if (nearSwapMessage) {
-      if (!nearCoordinator) {
-        sendResponse({ error: 'RHEA Swap NEAR execution is unavailable in this build' })
-        return true
-      }
       void accountContextTransition
-        .runActiveOperation(() => handleRheaSwapNearMessage(nearCoordinator, message))
-        .then(sendResponse, respondWithSwapError)
+        .runActiveOperation(() => actions.readEstimate(message))
+        .then(result => sendResponse({ result }), respondWithSwapError)
       return true
     }
     const runScopedSwap = <T>(
@@ -5110,9 +5088,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                     message.type === 'CONFIRM_RHEA_SWAP_EXECUTION' ||
                     message.type === 'CANCEL_RHEA_SWAP_EXECUTION'
                   ? (async () => {
-                      const handle = message.quoteHandle as string
-                      const actions = swapActions
-                      if (!actions) throw new Error('RHEA Swap execution is unavailable')
+                      const handle = (message.exchangeId ?? message.quoteHandle) as string
                       if (message.type === 'CANCEL_RHEA_SWAP_EXECUTION')
                         return actions.cancel(handle)
                       const epoch = await credentialSession.getUnlockEpoch()
@@ -5130,6 +5106,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                         const mode = (message.executionMode ?? 'main') as 'main' | 'private'
                         return accountContextTransition.runActiveOperation(async () => {
                           await validate()
+                          if (message.exchange) return actions.exchange(message.exchange)
                           const binding = await requireCurrentPrivateSwapQuote(
                             handle,
                             mode,
@@ -5142,7 +5119,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                       return actions.confirm(handle, message.payloadFingerprint as string, () =>
                         accountContextTransition.runActiveOperation(async () => {
                           await validate()
-                          await requireCurrentPrivateSwapQuote(handle)
+                          if (!message.exchangeId) await requireCurrentPrivateSwapQuote(handle)
                         })
                       )
                     })()
@@ -5162,11 +5139,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                           )
                         : (async () => {
                             const handle = message.quoteHandle as string
-                            if (
-                              (await nearCoordinator?.hasSignedPending(handle)) ||
-                              (await swapActions?.hasSignedPending(handle))
-                            )
-                              return
+                            if (await swapActions?.hasSignedPending(handle)) return
                             await rheaSwapService.discard(handle)
                           })()
     void operation

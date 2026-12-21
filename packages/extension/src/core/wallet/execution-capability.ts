@@ -92,7 +92,7 @@ export function getAccountExecutionCapabilities(
     allowUnsplitBalance: source?.kind === 'private-key' || source?.kind === 'hardware',
     zcash: Object.freeze({
       keySource: keySource === 'hardware' ? undefined : keySource,
-      messageSigning: keySource === 'software' || keySource === 'private-key',
+      messageSigning: keySource === 'software',
       supported: source?.kind === 'software' || device.zcash,
       bonsai: keySource === 'software',
       restrictedDestinations: supportsNativeZecViewerAuthorization(source)

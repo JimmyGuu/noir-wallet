@@ -17,11 +17,10 @@ import type { TransactionRepository } from '@/ports/repositories'
 import type { RheaSwapPendingStore, StoredSwapReview } from './rhea-swap-pending-store'
 import type { RheaSwapService } from './rhea-swap-service'
 
-const sourceNames = { near: 'NEAR', solana: 'Solana' } as const
-type NativeChain = keyof typeof sourceNames
+type NativeChain = string
 type NativeSource =
-  | Readonly<{ chain: 'near'; hashes: readonly string[] }>
-  | Readonly<{ chain: 'solana'; hash: string }>
+  | Readonly<{ chain: NativeChain; hashes: readonly string[] }>
+  | Readonly<{ chain: NativeChain; hash: string }>
 
 type GraphRecord = Readonly<{
   scope: TransactionAccountScope
@@ -44,7 +43,7 @@ export async function persistRheaSwapNativeGraph(
   const { chain } = source
   const { scope, quoteHandle, binding, graphSuffix, graphCreatedAt } = pending
   const transactionId = parseTransactionId(`tx:rhea-${chain}:${graphSuffix}`)
-  const conflict = `RHEA Swap ${sourceNames[chain]} transaction ID conflicts with an existing record`
+  const conflict = `RHEA Swap ${chain} transaction ID conflicts with an existing record`
   const existing = await repository.get(scope, transactionId)
   if (existing) {
     const protocol = existing.root.intent?.protocol
@@ -69,14 +68,16 @@ export async function persistRheaSwapNativeGraph(
     refund: parseTransactionSegmentId(`segment:rhea-${chain}:refund:${graphSuffix}`)
   }
   const graph =
-    source.chain === 'near'
+    'hashes' in source
       ? createRheaSwapSignedBatchGraph({
           ...graphInput,
           sourceHashes: source.hashes,
           sourceLabels: pending.sourceLabels,
           segmentIds: {
             ...segmentIds,
-            origins: source.hashes.map((_, index) => rheaNearOriginSegmentId(graphSuffix, index))
+            origins: source.hashes.map((_, index) =>
+              parseTransactionSegmentId(`segment:rhea-${chain}:origin:${index}:${graphSuffix}`)
+            )
           }
         })
       : createRheaSwapSignedSourceGraph({
@@ -84,7 +85,7 @@ export async function persistRheaSwapNativeGraph(
           sourceHash: source.hash,
           segmentIds: {
             ...segmentIds,
-            origin: parseTransactionSegmentId(`segment:rhea-solana:origin:${graphSuffix}`)
+            origin: parseTransactionSegmentId(`segment:rhea-${chain}:origin:${graphSuffix}`)
           }
         })
   const created = await writeLocalActivity('create', repository, graph)
@@ -102,7 +103,7 @@ export async function applyRheaSwapNativeBroadcast(input: {
   now: () => number
 }): Promise<TransactionGraph> {
   const { repository, chain, graph, originId, sourceHash, createId, now } = input
-  const label = `RHEA Swap ${sourceNames[chain]}`
+  const label = `RHEA Swap ${chain}`
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const current = attempt === 0 ? graph : await repository.get(graph.root.scope, graph.root.id)
     const origin = current?.segments.find(segment =>
@@ -152,7 +153,7 @@ export async function applyRheaSwapNativeFailure(input: {
   now: () => number
 }): Promise<TransactionGraph> {
   const { repository, chain, graph, originId, sourceHash, failureCode, createId, now } = input
-  const label = `RHEA Swap ${sourceNames[chain]}`
+  const label = `RHEA Swap ${chain}`
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const current = attempt === 0 ? graph : await repository.get(graph.root.scope, graph.root.id)
     const origin = current?.segments.find(segment =>
@@ -201,42 +202,71 @@ export async function completeRheaSwapExecution(
   return Object.freeze(result)
 }
 
-export function createRheaSwapExecution<Pending extends StoredSwapReview, Review>(options: {
+type SwapApproval = { validate: () => Promise<void>; signal?: AbortSignal }
+type StoredReview = Pick<
+  StoredSwapReview,
+  'quoteHandle' | 'scope' | 'payloadFingerprint' | 'expiresAt'
+>
+type ExecutionOptions<Pending extends StoredReview, Review, Result, Input> = {
   pending: RheaSwapPendingStore<Pending>
-  service: Pick<RheaSwapService, 'discard'>
   now?: () => number
-  build: (
-    quoteHandle: string,
-    binding: RheaSwapTransactionBinding,
-    mode: 'main' | 'private'
-  ) => Promise<{ pending: Pending; review: Review }>
+  joinConfirmation?: boolean
+  hasProgress?: (pending: Pending) => boolean
+  beforeSign?: (pending: Pending) => Promise<void>
+  beforeSubmit?: (pending: Pending) => Promise<void>
+  service?: Pick<RheaSwapService, 'discard'>
+  build: (handle: string, input: Input) => Promise<{ pending: Pending; review: Review }>
   remaining: (pending: Pending) => number
   validate: (pending: Pending) => Promise<void>
   sign: (pending: Pending, validate: () => Promise<void>, signal: AbortSignal) => Promise<Pending>
-  submit: (
-    pending: Pending,
-    recovering: boolean,
-    validate: () => Promise<void>
-  ) => Promise<RheaSwapSignedOrderResult>
+  submit: (pending: Pending, recovering: boolean, validate: () => Promise<void>) => Promise<Result>
   cancelCommands: (pending: Pending) => Promise<void>
-}) {
+}
+type QuoteInput = { binding: RheaSwapTransactionBinding; mode: 'main' | 'private' }
+export function createRheaSwapExecution<Pending extends StoredSwapReview, Review>(
+  options: Omit<
+    ExecutionOptions<Pending, Review, RheaSwapSignedOrderResult, QuoteInput>,
+    'build'
+  > & {
+    build: (
+      handle: string,
+      binding: RheaSwapTransactionBinding,
+      mode: QuoteInput['mode']
+    ) => Promise<{ pending: Pending; review: Review }>
+  }
+) {
+  const action = createSwapExecution<Pending, Review, RheaSwapSignedOrderResult, QuoteInput>({
+    ...options,
+    build: (handle, { binding, mode }) => options.build(handle, binding, mode)
+  })
+  return {
+    ...action,
+    async prepare(quoteHandle: string, bindingValue: unknown, mode: unknown = 'main') {
+      if (mode !== 'main' && mode !== 'private')
+        throw new Error('RHEA Swap execution mode is invalid')
+      const binding = parseRheaSwapTransactionBinding(bindingValue)
+      if (binding.quoteHandle !== quoteHandle) throw new Error('RHEA Swap quote handle changed')
+      return action.prepare(quoteHandle, { binding, mode })
+    }
+  }
+}
+export function createSwapExecution<Pending extends StoredReview, Review, Result, Input>(
+  options: ExecutionOptions<Pending, Review, Result, Input>
+) {
   const { pending: store, remaining, now = Date.now } = options
   const signed = (pending: Pending) => remaining(pending) === 0
   const active = new Map<string, AbortController>()
 
-  async function prepare(quoteHandle: string, bindingValue: unknown, mode: unknown = 'main') {
-    if (mode !== 'main' && mode !== 'private')
-      throw new Error('RHEA Swap execution mode is invalid')
-    const binding = parseRheaSwapTransactionBinding(bindingValue)
-    if (binding.quoteHandle !== quoteHandle) throw new Error('RHEA Swap quote handle changed')
+  async function prepare(quoteHandle: string, input: Input) {
     if (active.has(quoteHandle)) throw new Error('RHEA Swap preparation is already in progress')
     const controller = new AbortController()
     active.set(quoteHandle, controller)
     try {
       if (await store.get(quoteHandle)) throw new Error('RHEA Swap review is already pending')
-      const { pending, review } = await options.build(quoteHandle, binding, mode)
+      const { pending, review } = await options.build(quoteHandle, input)
       try {
         controller.signal.throwIfAborted()
+        if (pending.quoteHandle !== quoteHandle) throw new Error('Swap review identifier changed')
         if (pending.expiresAt <= now()) throw new Error('RHEA Swap review is expired')
         await store.put(pending)
         if (controller.signal.aborted) {
@@ -253,10 +283,22 @@ export function createRheaSwapExecution<Pending extends StoredSwapReview, Review
     }
   }
 
-  async function confirm(
+  const inFlight = new Map<string, { fingerprint: string; result: Promise<Result> }>()
+  function confirm(handle: string, fingerprint: string, approval?: SwapApproval) {
+    if (!options.joinConfirmation) return confirmOnce(handle, fingerprint, approval)
+    const current = inFlight.get(handle)
+    if (current)
+      return current.fingerprint === fingerprint
+        ? current.result
+        : Promise.reject(new Error('Swap review is unavailable or expired'))
+    const result = confirmOnce(handle, fingerprint, approval).finally(() => inFlight.delete(handle))
+    inFlight.set(handle, { fingerprint, result })
+    return result
+  }
+  async function confirmOnce(
     quoteHandle: string,
     fingerprint: string,
-    approval?: { validate: () => Promise<void>; signal?: AbortSignal },
+    approval?: SwapApproval,
     recoveryOnly = false
   ) {
     if (active.has(quoteHandle)) throw new Error('RHEA Swap confirmation is already in progress')
@@ -288,6 +330,10 @@ export function createRheaSwapExecution<Pending extends StoredSwapReview, Review
           throw new Error('RHEA Swap review is unavailable or expired')
       }
       await validate()
+      if (!signed(pending) && options.beforeSign) {
+        await options.beforeSign(pending)
+        await validate()
+      }
       while (!signed(pending)) {
         const next = await options.sign(pending, validate, signal)
         await validate()
@@ -308,6 +354,10 @@ export function createRheaSwapExecution<Pending extends StoredSwapReview, Review
           throw error
         }
       }
+      if (options.beforeSubmit) {
+        await options.beforeSubmit(pending)
+        await validate()
+      }
       return await options.submit(pending, recovering, validate)
     } finally {
       active.delete(quoteHandle)
@@ -317,9 +367,9 @@ export function createRheaSwapExecution<Pending extends StoredSwapReview, Review
   async function cancel(quoteHandle: string) {
     active.get(quoteHandle)?.abort()
     const pending = await store.get(quoteHandle)
-    if (!pending || signed(pending)) return
+    if (!pending || signed(pending) || options.hasProgress?.(pending)) return
     await store.delete(quoteHandle)
-    await options.service.discard(quoteHandle).catch(() => {})
+    await options.service?.discard(quoteHandle).catch(() => {})
     await options.cancelCommands(pending).catch(() => {})
   }
 
@@ -338,30 +388,16 @@ export function createRheaSwapExecution<Pending extends StoredSwapReview, Review
     },
     async hasSignedPending(handle: string) {
       const pending = await store.get(handle)
-      return !!pending && signed(pending)
+      return !!pending && (signed(pending) || !!options.hasProgress?.(pending))
     },
-    recoverSigned: () =>
-      recoverRheaSwapExecutions(store, signed, (handle, fingerprint) =>
-        confirm(handle, fingerprint, undefined, true)
+    async recoverSigned() {
+      const pending = (await store.list()).filter(signed)
+      const results = await Promise.allSettled(
+        pending.map(item => confirmOnce(item.quoteHandle, item.payloadFingerprint, undefined, true))
       )
+      return results.filter(result => result.status === 'fulfilled').length
+    }
   }
-}
-
-export async function recoverRheaSwapExecutions<
-  Pending extends {
-    readonly quoteHandle: string
-    readonly payloadFingerprint: string
-  }
->(
-  store: Pick<RheaSwapPendingStore<Pending>, 'list'>,
-  isSigned: (value: Pending) => boolean,
-  confirm: (quoteHandle: string, fingerprint: string) => Promise<RheaSwapSignedOrderResult>
-): Promise<number> {
-  const pending = (await store.list()).filter(isSigned)
-  const results = await Promise.allSettled(
-    pending.map(value => confirm(value.quoteHandle, value.payloadFingerprint))
-  )
-  return results.filter(result => result.status === 'fulfilled').length
 }
 
 type SignedAction = Readonly<{
@@ -385,7 +421,7 @@ export async function submitRheaTransactions(
 ) {
   const { repository, now = Date.now, createId = () => crypto.randomUUID() } = options
   const { sourceHash } = action
-  const chain = 'solana'
+  const chain = pending.chainId.split(':')[0]
   let graph = await persistRheaSwapNativeGraph(repository, pending, { chain, hash: sourceHash })
   const origin = graph.segments.find(segment => segment.role === 'origin')
   if (!origin || origin.status === 'failed' || graph.root.status === 'failed')

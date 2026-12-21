@@ -18,7 +18,6 @@ import {
   type RheaSwapQuoteRequest,
   type RheaSwapQuoteView,
   type RheaSwapReviewView,
-  type RheaSwapSignedOrderResult,
   type RheaSwapSolanaTransactionReview,
   type RheaSwapNearTransactionBatchReview,
   type RheaSwapSubmissionView
@@ -180,23 +179,54 @@ interface RuntimeMessenger {
 export type RheaExecutionReview =
   | Readonly<{ kind: 'message'; review: RheaSwapEvmSignatureReview }>
   | Readonly<{ kind: 'transaction'; review: RheaSwapSolanaTransactionReview }>
+  | Readonly<{ kind: 'batch'; review: RheaSwapNearTransactionBatchReview }>
+  | Readonly<{ kind: 'exchange'; review: RheaSwapNearTransactionBatchReview }>
+
+type NearWrapExchange = Readonly<{
+  sender: string
+  kind: 'direct-wrap' | 'direct-unwrap'
+  amountYocto: string
+}>
+
+const NEAR_WRAP_ID = /^near-wrap:[0-9A-Za-z:_-]{1,120}$/
+
+function executionTarget(handle: string) {
+  if (!handle.startsWith('near-wrap:')) return { quoteHandle: handle }
+  if (!NEAR_WRAP_ID.test(handle)) throw new Error('Invalid NEAR exchange ID')
+  return { exchangeId: handle }
+}
 
 function parseExecutionReview(
   value: unknown,
-  binding: RheaSwapTransactionBinding
+  binding: RheaSwapTransactionBinding | NearWrapExchange
 ): RheaExecutionReview {
   if (!value || typeof value !== 'object' || !('kind' in value) || !('review' in value))
     throw new Error('Invalid swap review')
+  if (!('quoteHandle' in binding)) {
+    if (value.kind !== 'exchange') throw new Error('Unexpected swap action')
+    const review = parseRheaSwapNearTransactionBatchReview(value.review)
+    if (
+      !NEAR_WRAP_ID.test(review.quoteHandle) ||
+      review.executionId !== review.quoteHandle ||
+      review.sender !== binding.sender
+    ) {
+      throw new Error('NEAR exchange review does not match its request')
+    }
+    return Object.freeze({ kind: 'exchange', review })
+  }
   let result: RheaExecutionReview
   if (value.kind === 'message') {
     result = { kind: value.kind, review: parseRheaSwapEvmSignatureReview(value.review) }
   } else if (value.kind === 'transaction') {
     result = { kind: value.kind, review: parseRheaSwapSolanaTransactionReview(value.review) }
+  } else if (value.kind === 'batch') {
+    result = { kind: value.kind, review: parseRheaSwapNearTransactionBatchReview(value.review) }
   } else {
     throw new Error('Unexpected swap action')
   }
   const { review } = result
   if (
+    review.quoteHandle.startsWith('near-wrap:') ||
     review.quoteHandle !== binding.quoteHandle ||
     review.executionId !== binding.executionId ||
     review.chainId !== binding.origin.chainId ||
@@ -232,7 +262,10 @@ function presentFromCatalog(result: RheaSwapCatalogResult): RheaSwapCatalogResul
   })
 }
 
-function parseNearWrapExchangeResult(value: unknown): {
+function parseNearWrapExchangeResult(
+  value: unknown,
+  expectedId: string
+): {
   readonly exchangeId: string
   readonly sourceHash: string
   readonly transactionId: string
@@ -244,8 +277,7 @@ function parseNearWrapExchangeResult(value: unknown): {
   const sourceHash = Reflect.get(value, 'sourceHash')
   const transactionId = Reflect.get(value, 'transactionId')
   if (
-    typeof exchangeId !== 'string' ||
-    !/^near-wrap:[0-9A-Za-z:_-]{1,120}$/.test(exchangeId) ||
+    exchangeId !== expectedId ||
     typeof sourceHash !== 'string' ||
     sourceHash.length === 0 ||
     sourceHash.length > 128 ||
@@ -484,42 +516,34 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         parseRheaSwapEvmSignaturePlan
       ),
     prepareExecution: async (
-      binding: RheaSwapTransactionBinding,
+      input: RheaSwapTransactionBinding | NearWrapExchange,
       executionMode: 'main' | 'private' = 'main'
     ): Promise<RheaExecutionReview> =>
       request(
         {
           type: 'PREPARE_RHEA_SWAP_EXECUTION',
-          quoteHandle: binding.quoteHandle,
-          binding,
-          executionMode
+          ...('quoteHandle' in input
+            ? { quoteHandle: input.quoteHandle, binding: input, executionMode }
+            : { exchange: input })
         },
-        value => parseExecutionReview(value, binding)
+        value => parseExecutionReview(value, input)
       ),
-    confirmExecution: async (
-      quoteHandle: string,
-      payloadFingerprint: string
-    ): Promise<RheaSwapSignedOrderResult> =>
-      request(
-        {
-          type: 'CONFIRM_RHEA_SWAP_EXECUTION',
-          quoteHandle,
-          payloadFingerprint
-        },
-        parseRheaSwapSignedOrderResult
-      ),
-    cancelExecution: (quoteHandle: string): Promise<void> =>
+    confirmExecution: async (handle: string, payloadFingerprint: string) => {
+      const target = executionTarget(handle)
+      return request(
+        { type: 'CONFIRM_RHEA_SWAP_EXECUTION', ...target, payloadFingerprint },
+        value => {
+          if (target.exchangeId) return parseNearWrapExchangeResult(value, handle)
+          const result = parseRheaSwapSignedOrderResult(value)
+          if (result.submission.quoteHandle !== handle) throw new Error('Unexpected swap result')
+          return result
+        }
+      )
+    },
+    cancelExecution: async (handle: string): Promise<void> =>
       requireSuccess(
-        { type: 'CANCEL_RHEA_SWAP_EXECUTION', quoteHandle },
+        { type: 'CANCEL_RHEA_SWAP_EXECUTION', ...executionTarget(handle) },
         'Could not cancel the swap.'
-      ),
-    prepareNearTransactionBatch: async (
-      quoteHandle: string,
-      binding: RheaSwapTransactionBinding
-    ): Promise<RheaSwapNearTransactionBatchReview> =>
-      request(
-        { type: 'PREPARE_RHEA_SWAP_NEAR', quoteHandle, binding },
-        parseRheaSwapNearTransactionBatchReview
       ),
     readNearDirectNativeHold: async (quoteHandle: string, sender: string): Promise<string> =>
       request(
@@ -530,45 +554,6 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
       request(
         { type: 'READ_RHEA_SWAP_NEAR_NETWORK_FEE', quoteHandle, sender },
         parseNearDirectNetworkFee
-      ),
-    confirmNearTransactionBatch: async (
-      quoteHandle: string,
-      payloadFingerprint: string
-    ): Promise<RheaSwapSignedOrderResult> =>
-      request(
-        { type: 'CONFIRM_RHEA_SWAP_NEAR', quoteHandle, payloadFingerprint },
-        parseRheaSwapSignedOrderResult
-      ),
-    cancelNearTransactionBatch: (quoteHandle: string): Promise<void> =>
-      requireSuccess(
-        { type: 'CANCEL_RHEA_SWAP_NEAR', quoteHandle },
-        'Could not cancel the NEAR transactions.'
-      ),
-    prepareNearWrapExchange: async (input: {
-      readonly sender: string
-      readonly kind: 'direct-wrap' | 'direct-unwrap'
-      readonly amountYocto: string
-    }): Promise<RheaSwapNearTransactionBatchReview> =>
-      request(
-        { type: 'PREPARE_NEAR_WRAP_EXCHANGE', ...input },
-        parseRheaSwapNearTransactionBatchReview
-      ),
-    confirmNearWrapExchange: async (
-      exchangeId: string,
-      payloadFingerprint: string
-    ): Promise<{
-      readonly exchangeId: string
-      readonly sourceHash: string
-      readonly transactionId: string
-    }> =>
-      request(
-        { type: 'CONFIRM_NEAR_WRAP_EXCHANGE', exchangeId, payloadFingerprint },
-        parseNearWrapExchangeResult
-      ),
-    cancelNearWrapExchange: (exchangeId: string): Promise<void> =>
-      requireSuccess(
-        { type: 'CANCEL_NEAR_WRAP_EXCHANGE', exchangeId },
-        'Could not cancel the NEAR wrap.'
       ),
     readNearWrapExchangeSpendable: async (
       sender: string,

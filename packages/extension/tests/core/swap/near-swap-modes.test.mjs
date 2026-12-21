@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { RheaSwapNearCoordinator } from '../../../src/background/rhea-swap-near.ts'
+import { createBatchExecution } from '../../../src/background/rhea-swap-batch.ts'
 import { normalizeNearConfidentialQuote } from '../../../src/background/confidential-near-quote.ts'
 import {
   createInitialProductChainRegistry,
@@ -553,7 +553,7 @@ function swapPlan(sender, native = false) {
 function createCoordinator(options) {
   const prepared = []
   const calls = []
-  const coordinator = new RheaSwapNearCoordinator({
+  const coordinator = createBatchExecution({
     service: {
       async readNearTransactionBatchPlan() {
         return options.plan
@@ -706,7 +706,7 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
       return { address: PEA }
     }
   })
-  await incognito.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA))
+  await incognito.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA), 'private')
   expect(incognito.prepared).toHaveLength(1)
   expect(Object.keys(incognito.prepared[0]).sort()).toEqual([
     'accountIndex',
@@ -725,7 +725,7 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
     deriveNearPea: async () => ({ address: OTHER_PEA })
   })
   await expect(
-    mismatched.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA))
+    mismatched.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA), 'private')
   ).rejects.toThrow(NEAR_INCOGNITO_UNFUNDED_ERROR)
   expect(mismatched.prepared).toHaveLength(0)
   expect(mismatched.calls).not.toContain('near-transaction')
@@ -736,7 +736,11 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
     wrappedBalance: '0',
     deriveNearPea: async () => ({ address: PEA })
   })
-  await unregistered.coordinator.prepare(swapBinding(PEA, true).quoteHandle, swapBinding(PEA, true))
+  await unregistered.coordinator.prepare(
+    swapBinding(PEA, true).quoteHandle,
+    swapBinding(PEA, true),
+    'private'
+  )
   expect(unregistered.prepared).toHaveLength(2)
   expect(unregistered.prepared.map(payload => payload.kind)).toEqual([
     'pea-near-transaction',
@@ -1027,9 +1031,7 @@ test('swap catalog lists EVM and ZEC assets when the portfolio only has NEAR', (
     expect(withoutCatalog.map(item => item.managed.protocolAssetId).sort()).toEqual(
       ['nep141:wrap.near', 'nep141:zec.omft.near'].sort()
     )
-    expect(withoutCatalog.some(item => item.managed.protocolAssetId === usdcProtocolId)).toBe(
-      false
-    )
+    expect(withoutCatalog.some(item => item.managed.protocolAssetId === usdcProtocolId)).toBe(false)
     const withCatalog = listShieldFundingAssets(model, managed, tokens, 'mainnet', {
       swapCatalog: true
     })
