@@ -27,7 +27,9 @@ import {
 import {
   getSwapQuoteFailureMessage,
   getSwapQuoteNotice,
-  isSwapRouteUnavailable
+  isSwapRouteUnavailable,
+  presentNearBalanceShortage,
+  readNearBalanceShortage
 } from '@/popup/services/swap-quote-error-message'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
@@ -168,7 +170,6 @@ import { TransactionReviewView } from '@/popup/components/transaction/Transactio
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
 import {
   ConfidentialActivityView,
-  openConfidentialActivity,
   type ConfidentialActivityDisplay
 } from '@/popup/components/transaction/ConfidentialActivitySheet'
 import { homeActivityPath } from '@/lib/wallet-entry'
@@ -2699,13 +2700,7 @@ function DepositWithdrawForm({
             network: selected.chain.chain.displayName
           }
         : undefined
-      if (fixedDirection) setShieldActivity({ plan, display })
-      else
-        void openConfidentialActivity(
-          plan,
-          () => navigate(homeActivityPath(domain, plan.transactionId)),
-          display
-        )
+      setShieldActivity({ plan, display })
     }
   }
   const checkShieldPlan = async (
@@ -2876,15 +2871,26 @@ function DepositWithdrawForm({
   if (shieldActivity && draftScope === scopeKey) {
     const { plan, display } = shieldActivity
     return (
-      <div className="page-container" data-wallet-mode="shield">
+      <div className="page-container" data-wallet-mode={fixedDirection ? 'shield' : walletMode}>
         <ConfidentialActivityView
           plan={plan}
           display={display}
           onDone={() => {
-            fixedShield?.onBack?.()
-            navigate(homeAssetDomainPath('', 'shield'), { replace: true })
+            if (fixedDirection) {
+              fixedShield?.onBack?.()
+              navigate(homeAssetDomainPath('', 'shield'), { replace: true })
+              return
+            }
+            setShieldActivity(null)
           }}
-          onViewActivity={() => navigate(homeActivityPath('shield', plan.transactionId))}
+          onViewActivity={() =>
+            navigate(
+              homeActivityPath(
+                fixedDirection ? 'shield' : (plan.sourceDomain ?? from),
+                plan.transactionId
+              )
+            )
+          }
         />
       </div>
     )
@@ -3075,8 +3081,16 @@ function DepositWithdrawForm({
             shieldError ? (
               <TransactionNotice
                 className="mt-3"
-                message={shieldNotice ?? shieldError}
-                tone={shieldNotice ? 'muted' : feeRefresh ? 'warning' : 'error'}
+                message={presentNearBalanceShortage(shieldNotice ?? shieldError, t)}
+                tone={
+                  readNearBalanceShortage(shieldNotice ?? shieldError)
+                    ? 'warning'
+                    : shieldNotice
+                      ? 'muted'
+                      : feeRefresh
+                        ? 'warning'
+                        : 'error'
+                }
                 retrying={cancellingShield || preparingShield}
                 onRetry={
                   feeRefresh
@@ -3605,10 +3619,16 @@ function DepositWithdrawForm({
                 message={transferNotice ?? transferError}
                 tone={transferNotice ? 'muted' : 'warning'}
               />
-            ) : shieldError && !activeShieldReview && shieldConnection !== 'required' ? (
+            ) : shieldError && !activeShieldReview ? (
               <TransactionNotice
-                message={shieldNotice ?? shieldError}
-                tone={shieldNotice ? 'muted' : 'error'}
+                message={presentNearBalanceShortage(shieldNotice ?? shieldError, t)}
+                tone={
+                  readNearBalanceShortage(shieldNotice ?? shieldError)
+                    ? 'warning'
+                    : shieldNotice
+                      ? 'muted'
+                      : 'error'
+                }
               />
             ) : null}
             <Button

@@ -1292,6 +1292,35 @@ test('Private Swap quote remains bound to the same Account and its managed desti
       account
     )
   ).toThrow(/Send route/)
+  const nearOnlyAccount = {
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    networks: [
+      {
+        chainId: 'near:mainnet',
+        addresses: [{ value: 'alice.near' }]
+      }
+    ]
+  }
+  const nearToEthereum = {
+    fromChain: 'near',
+    toChain: '1',
+    sender: 'alice.near',
+    recipient: `0x${'3'.repeat(40)}`,
+    tokenIn: { address: 'native' },
+    tokenOut: { address: 'native' }
+  }
+  expect(() =>
+    assertPrivateQuoteRoute(
+      nearToEthereum,
+      nearOnlyAccount,
+      'public-cross-chain-send',
+      nearOnlyAccount
+    )
+  ).not.toThrow()
+  expect(() =>
+    assertPrivateQuoteRoute(nearToEthereum, nearOnlyAccount, 'wallet-swap', nearOnlyAccount)
+  ).toThrow(/Swap/)
   expect(() =>
     assertPrivateQuoteRoute(
       { ...publicSwap, recipient: destination, confidentiality: 'basic' },

@@ -56,6 +56,17 @@ export function parseNearChainBridgeProtocolAssetId(protocolAssetId: string): st
 }
 
 /**
+ * NEAR-chain 1Click fungible id for a bridge portfolio contract.
+ * Native NEAR contracts and invalid ids stay unmapped.
+ */
+export function nearChainBridgeProtocolAssetId(contractId: string): string | null {
+  if (!isNearBridgeFungibleContract(contractId) || !isNearPortfolioContractId(contractId)) {
+    return null
+  }
+  return `${NEAR_CHAIN_BRIDGE_PROTOCOL_PREFIX}${contractId}`
+}
+
+/**
  * Protocol id used for a NEAR quote, shield, deposit, or withdraw.
  * A bridge contract uses the catalog `1cs_v1:near:` id only when that id names the same contract.
  */

@@ -861,6 +861,32 @@ test('prepares a USDT confidential deposit from the token balance', async () => 
   ).rejects.toMatchObject({ code: 'insufficient-funds' })
 })
 
+test('parses a prepared ZEC confidential deposit after a NEAR catalog origin prepare', async () => {
+  const zecContractId = 'zec.omft.near'
+  const zecAssetId = `${chainId}/nep141:${zecContractId}`
+  const prepared = await prepareNearConfidentialFungibleDeposit({
+    chainId,
+    accountIndex: 4,
+    assetId: zecAssetId,
+    originAssetId: '1cs_v1:near:nep141:zec.omft.near',
+    signerId,
+    publicKey,
+    depositAddress,
+    amountRaw: '100000',
+    rpc: rpc({
+      calls: [],
+      balance: (20n * oneNear).toString(),
+      wrapped: '100000',
+      registered: new Map()
+    })
+  })
+  expect(prepared.kind).toBe('confidential-ft-deposit')
+  expect(prepared.assetId).toBe(zecAssetId)
+  expect(prepared.tokenContractId).toBe(zecContractId)
+  expect(prepared.transaction.receiverId).toBe(zecContractId)
+  expect(parsePreparedNearConfidentialFungibleDeposit(prepared)).toEqual(prepared)
+})
+
 test('previews the NEAR cluster network fee without an access key', async () => {
   const amountRaw = (3n * oneNear).toString()
   const state = {

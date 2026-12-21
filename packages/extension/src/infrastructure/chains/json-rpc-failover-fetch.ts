@@ -188,7 +188,10 @@ export function createJsonRpcFailoverFetch(
       method !== 'broadcast_tx_async' &&
       method !== 'broadcast_tx_commit'
     const startIndex = cooldown ? 0 : activeIndex
-    const endpointBudgetMs = Math.max(1, Math.floor(options.timeoutMs / endpoints.length))
+    // A submitted transaction cannot move to another endpoint, so it keeps the full deadline.
+    const endpointBudgetMs = mayRetry
+      ? Math.max(1, Math.floor(options.timeoutMs / endpoints.length))
+      : options.timeoutMs
     return withFetchBatchTimeout(
       options.timeoutMs,
       async signal => {

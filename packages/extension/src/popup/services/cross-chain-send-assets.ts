@@ -130,6 +130,21 @@ const mainnetAssets = createAssetRegistry(
   getBundledInitialProductAssetDefinitions('mainnet')
 )
 
+export function listPublicSendRouteChains(
+  accountNetworks: readonly { readonly chain: ChainDefinition }[]
+): readonly { readonly chain: ChainDefinition }[] {
+  const productChains = createInitialProductChainRegistry('mainnet').list()
+  const seen = new Set(productChains.map(chain => chain.id))
+  return [
+    ...productChains.map(chain => ({ chain })),
+    ...accountNetworks.flatMap(network => {
+      if (seen.has(network.chain.id)) return []
+      seen.add(network.chain.id)
+      return [{ chain: network.chain }]
+    })
+  ]
+}
+
 export function getCrossChainSendDestinationCandidates<
   T extends { readonly chain: ChainDefinition }
 >(

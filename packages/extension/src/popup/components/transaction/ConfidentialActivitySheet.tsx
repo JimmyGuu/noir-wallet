@@ -478,9 +478,8 @@ export function openConfidentialActivity(
   display?: ConfidentialActivityDisplay
 ): Promise<void> {
   return openModal<void>({
-    ...(display?.operation === 'send'
-      ? { className: `${fullHeightTransactionDialogClassName} gap-0 p-0`, scroll: 'body' }
-      : { className: 'max-h-[calc(100dvh-1rem)] grid-rows-[minmax(0,1fr)_auto] gap-0 p-0' }),
+    className: `${fullHeightTransactionDialogClassName} gap-0 p-0`,
+    scroll: 'body',
     body: resolve => (
       <ConfidentialActivityView
         plan={plan}
