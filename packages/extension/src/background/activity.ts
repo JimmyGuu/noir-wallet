@@ -34,6 +34,7 @@ import {
   BITCOIN_ACTIVITY_HISTORY_LIMITS,
   IndexedDbBitcoinDiscoveryRepository,
   isActiveBitcoinAddressObservation,
+  bitcoinDiscoveryAccountRoot,
   loadActiveBitcoinDiscoveryContext,
   type BitcoinDiscoveryState
 } from '@/infrastructure/chains/bitcoin'
@@ -371,8 +372,9 @@ export function createBackgroundActivityCoordinator(
         accountIndex: context.accountIndex
       })
       if (!state) return Object.freeze([])
+      const accountRoot = bitcoinDiscoveryAccountRoot(context)
       const selectedObservations = state.observations.filter(observation =>
-        isActiveBitcoinAddressObservation(observation, addressType)
+        isActiveBitcoinAddressObservation(observation, addressType, accountRoot)
       )
       const observations = [...selectedObservations].sort(
         (left, right) =>
@@ -999,9 +1001,12 @@ export function createBackgroundActivityCoordinator(
         accountId: scope.accountId
       })
     ])
+    const accountRoot = bitcoinDiscoveryAccountRoot(context)
     const ownedAddresses = new Set(
       (state?.observations ?? [])
-        .filter(observation => isActiveBitcoinAddressObservation(observation, addressType))
+        .filter(observation =>
+          isActiveBitcoinAddressObservation(observation, addressType, accountRoot)
+        )
         .map(observation => observation.derived.address)
     )
     return filterLocalGraphsForActiveBitcoinAddress(

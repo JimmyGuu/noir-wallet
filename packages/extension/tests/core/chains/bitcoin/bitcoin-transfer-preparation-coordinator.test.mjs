@@ -300,11 +300,15 @@ test('spends Ledger receive children together and reserves a change child on the
       }
     }
   })
-  const plan = await testHarness.coordinator.prepare({
+  const input = {
     ...prepareInput(testHarness, { mode: 'exact', valueSats: '150000' }),
     chainAccount: discovery.chainAccount,
-    ledgerAccount: true
-  })
+    accountRoot: root
+  }
+  await expect(
+    testHarness.coordinator.prepare({ ...input, accountRoot: "m/84'/0'/6'" })
+  ).rejects.toThrow(/transfer scope/)
+  const plan = await testHarness.coordinator.prepare(input)
   expect(plan.selection.selectedUtxos.map(utxo => utxo.derivationPath)).toEqual([
     `${root}/0/0`,
     `${root}/0/1`
@@ -473,7 +477,7 @@ test('rejects a WASM-derived signer that does not match the discovered account',
   })
 
   await expect(testHarness.coordinator.prepare(prepareInput(testHarness))).rejects.toThrow(
-    /WASM-derived Bitcoin signer does not match discovery/
+    /Bitcoin signer does not match discovery/
   )
   expect(testHarness.calls.map(call => call[0])).toEqual(['derive-signer'])
 })

@@ -18,6 +18,7 @@ import {
   parseBitcoinAddressType,
   parseBitcoinFeeRate,
   bitcoinFeeTargetBlocks,
+  bitcoinDiscoveryAccountRoot,
   type ActiveBitcoinDiscoveryContext,
   type BitcoinDiscoveryState,
   type BitcoinTransferOrchestrator,
@@ -171,7 +172,7 @@ export class BackgroundBitcoinTransferController {
         addressType,
         recipient: intent.recipient,
         amount: intent.amount,
-        ...signing.preparation,
+        accountRoot: bitcoinDiscoveryAccountRoot(context),
         ...(feeRateSatsPerVbyteValue === undefined
           ? { feeTargetBlocks: bitcoinFeeTargetBlocks(feeTier) }
           : { feeRateSatsPerVbyte })

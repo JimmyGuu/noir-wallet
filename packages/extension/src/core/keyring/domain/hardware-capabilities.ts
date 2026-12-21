@@ -6,6 +6,7 @@ type HardwareOperations = Readonly<{
   typedData?: 'released' | 'development'
   contract?: 'released' | 'development'
   privateAccount?: boolean
+  accountDiscovery?: boolean
 }>
 
 const adapters = {
@@ -19,7 +20,7 @@ const adapters = {
     },
     near: { transaction: true, message: true },
     solana: { transaction: true },
-    bitcoin: { transaction: true, message: true },
+    bitcoin: { transaction: true, message: true, accountDiscovery: true },
     zcash: { transaction: true }
   },
   keystone: {

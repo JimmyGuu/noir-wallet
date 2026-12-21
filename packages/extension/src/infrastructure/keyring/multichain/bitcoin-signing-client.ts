@@ -80,7 +80,6 @@ export function bitcoinTransferSigning(
   if (source.kind !== 'hardware')
     return {
       execution: {},
-      preparation: {},
       interactionRequired: false
     }
   if (!hardwareOperations(source, 'bitcoin')?.transaction)
@@ -96,7 +95,6 @@ export function bitcoinTransferSigning(
               `signing-command:${source.vendor}-bitcoin:${crypto.randomUUID()}`
             )
           },
-    preparation: source.vendor === 'ledger' ? { ledgerAccount: true } : {},
     interactionRequired: true
   }
 }

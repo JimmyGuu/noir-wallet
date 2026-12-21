@@ -113,8 +113,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
     discoveryRepository,
     reservationRepository: new IndexedDbBitcoinChangeReservationRepository(),
     derivation,
-    ensureDiscovered: (scope, addressIndex) =>
-      discovery.ensureLedgerChangeAddress(scope, addressIndex)
+    ensureDiscovered: (scope, addressIndex) => discovery.ensureChangeAddress(scope, addressIndex)
   })
   const preparation = new BitcoinTransferPreparationCoordinator({
     discoveryRepository,

@@ -209,8 +209,7 @@ export {
 } from './bitcoin-transfer-preparation-coordinator'
 export {
   collectBitcoinSpendableUtxos,
-  isActiveBitcoinAddressObservation,
-  isLedgerBitcoinAccountObservation
+  isActiveBitcoinAddressObservation
 } from './bitcoin-spendable-utxos'
 export {
   BitcoinDiscoveryError,
@@ -222,6 +221,7 @@ export {
 } from './bitcoin-gap-limit-scanner'
 export {
   bitcoinDiscoveryAddressTypeComplete,
+  bitcoinDiscoveryAccountRoot,
   BitcoinDiscoveryCoordinator,
   loadActiveBitcoinDiscoveryContext,
   type ActiveBitcoinDiscoveryContext,
