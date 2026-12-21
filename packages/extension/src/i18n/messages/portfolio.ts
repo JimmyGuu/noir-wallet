@@ -76,6 +76,10 @@ export const portfolioMessages = {
   ],
   copyMemo: ['Copy memo', '메모 복사', '複製備註'],
   aboutRefund: ['About refund address', '환불 주소 정보', '關於退款地址'],
+  refundPlaceholderNear: ['NEAR account', 'NEAR 계정', 'NEAR 帳戶'],
+  refundPlaceholderEvm: ['EVM address', 'EVM 주소', 'EVM 地址'],
+  refundPlaceholderZcash: ['Transparent Zcash address', '투명 Zcash 주소', '透明 Zcash 地址'],
+  refundPlaceholderSolana: ['Solana address', 'Solana 주소', 'Solana 地址'],
   refundInfo: [
     'If this deposit cannot complete, funds return to this address on the sending network.',
     '입금이 완료되지 않으면 보낸 네트워크의 이 주소로 자금이 반환됩니다.',

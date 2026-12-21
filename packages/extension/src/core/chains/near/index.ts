@@ -26,6 +26,7 @@ export {
   nearImplicitAccountIdFromPublicKey,
   nearPublicKeyFromImplicitAccountId,
   parseNearAccountId,
+  parseNearOriginRefundAccount,
   parseNearBase58,
   parseNearPublicKey
 } from './identifiers'

@@ -55,6 +55,7 @@ import {
 import {
   availableDepositTokens,
   defaultDepositRefundAddress,
+  depositRefundAddressError,
   depositSourceAssetId,
   depositStatusLabel,
   canPayShieldDeposit,
@@ -252,8 +253,10 @@ test('uses the selected EVM private refund address while Zcash retains a transpa
   const publicAddress = '0x1111111111111111111111111111111111111111'
   const privateAddress = '0x2222222222222222222222222222222222222222'
   const zcashAddress = 't1QexampleTransparentAddress'
+  const nearAccount = 'ab'.repeat(32)
   const evm = { id: 'eip155:56', family: 'evm' }
   const zcash = { id: 'zcash:mainnet', family: 'zcash' }
+  const near = { id: 'near:mainnet', family: 'near' }
   const networks = [
     {
       chain: evm,
@@ -263,10 +266,18 @@ test('uses the selected EVM private refund address while Zcash retains a transpa
     {
       chain: zcash,
       addresses: [{ value: zcashAddress, privacy: 'transparent' }]
+    },
+    {
+      chain: near,
+      addresses: [{ value: nearAccount, privacy: 'transparent', preferredForReceive: true }]
     }
   ]
   expect(defaultDepositRefundAddress(evm, networks)).toBe(privateAddress)
   expect(defaultDepositRefundAddress(zcash, networks)).toBe(zcashAddress)
+  expect(defaultDepositRefundAddress(near, networks)).toBe(nearAccount)
+  expect(defaultDepositRefundAddress(near, networks.slice(0, 2))).toBe('')
+  expect(depositRefundAddressError(nearAccount, near)).toBeNull()
+  expect(depositRefundAddressError(privateAddress, near)).toBe('Enter a NEAR account')
 })
 
 test('offers current BNB deposits without exposing the deprecated protocol token', () => {
@@ -324,12 +335,19 @@ test('Shield Receive groups wrapped NEAR with BNB NEAR and drops unsupported net
   const network = 'mainnet'
   const registry = createInitialProductChainRegistry(network)
   const refundAddress = '0x2222222222222222222222222222222222222222'
+  const nearAccount = 'ab'.repeat(32)
   const account = {
     walletSource: { kind: 'software' },
     networks: ['eip155:56', 'near:mainnet'].map(chainId => ({
       chain: registry.get(chainId),
       privateExecutionAddress: chainId.startsWith('eip155:') ? refundAddress : undefined,
-      addresses: [{ value: refundAddress, privacy: 'transparent', preferredForReceive: true }]
+      addresses: [
+        {
+          value: chainId === 'near:mainnet' ? nearAccount : refundAddress,
+          privacy: 'transparent',
+          preferredForReceive: true
+        }
+      ]
     }))
   }
   const wrap = {
@@ -478,6 +496,50 @@ test('Shield Receive defaults ZEC to Native, requires an explicit multichain cho
   ).toBe(singleEth.routes[0])
 })
 
+test('NEAR private-key Shield Receive lists catalog tokens without a local refund address', t => {
+  const previousFlags = globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__
+  t.after(() => {
+    globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
+  })
+  globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.near', 'chain.evm', 'chain.zcash']
+  const network = 'mainnet'
+  const registry = createInitialProductChainRegistry(network)
+  const nearAccount = 'ab'.repeat(32)
+  const account = {
+    walletSource: { kind: 'private-key', chainFamily: 'near' },
+    accountIndex: 0,
+    networks: [
+      {
+        chain: registry.get('near:mainnet'),
+        addresses: [{ value: nearAccount, privacy: 'transparent', preferredForReceive: true }]
+      }
+    ]
+  }
+  const catalog = [
+    {
+      assetId: 'nep141:wrap.near',
+      blockchain: 'near',
+      contractAddress: 'wrap.near',
+      decimals: 24,
+      symbol: 'wNEAR'
+    },
+    { assetId: 'nep141:zec.omft.near', blockchain: 'zec', symbol: 'ZEC', decimals: 8 },
+    { assetId: 'nep141:eth.omft.near', blockchain: 'eth', symbol: 'ETH', decimals: 18 }
+  ]
+  const tokens = listShieldReceiveTokens(network, account, catalog)
+  expect(tokens.map(token => token.symbol).sort()).toEqual(['ETH', 'NEAR', 'ZEC'])
+  expect(tokens.find(token => token.symbol === 'ZEC').routes.map(route => route.provider)).toEqual([
+    'near-confidential'
+  ])
+  expect(defaultDepositRefundAddress(registry.get('near:mainnet'), account.networks)).toBe(
+    nearAccount
+  )
+  expect(defaultDepositRefundAddress(registry.get('eip155:1'), account.networks)).toBe('')
+  expect(defaultDepositRefundAddress(registry.get(getZcashChainId(network)), account.networks)).toBe(
+    ''
+  )
+})
+
 const quoteTokens = { send: 'send-jwt', swap: 'swap-jwt' }
 const apiConfig = {
   oneClickApiUrl: 'https://example.test/1click',
@@ -606,7 +668,7 @@ test.describe('confidential funding safety rules', () => {
     const nearAssetId = 'near:mainnet/slip44:397'
     const wrapProtocol = 'nep141:wrap.near'
     const signer = '0x1111111111111111111111111111111111111111'
-    const refundAddress = signer
+    const refundAddress = 'ab'.repeat(32)
     const now = 1_000_000
     const records = new Map()
     const quotes = []
@@ -761,6 +823,16 @@ test.describe('confidential funding safety rules', () => {
         }
       })
     ).rejects.toThrow('External Shield deposit request is invalid')
+    await expect(
+      coordinator.createExternalDeposit({
+        network: 'mainnet',
+        keyDomainId: 'wallet:one',
+        accountId: 'account:one',
+        refundAddress: signer,
+        requestId: 'evm-refund',
+        source: usdtSource
+      })
+    ).rejects.toThrow('refund address is invalid')
     expect(quotes).toEqual([])
 
     const created = await coordinator.createExternalDeposit({
@@ -775,7 +847,7 @@ test.describe('confidential funding safety rules', () => {
       originAsset: usdtProtocol,
       signerId: signer,
       refundTo: refundAddress,
-      viewer: { chainFamily: 'evm', walletAddress: refundAddress, signingMode: 'public' }
+      viewer: { chainFamily: 'evm', walletAddress: signer, signingMode: 'public' }
     })
     expect(created).toMatchObject({
       source: { protocolAssetId: usdtProtocol, assetId: usdtAssetId },
@@ -803,7 +875,8 @@ test.describe('confidential funding safety rules', () => {
     expect(quotes[1]).toMatchObject({
       originAsset: wrapProtocol,
       signerId: signer,
-      viewer: { chainFamily: 'evm', walletAddress: refundAddress, signingMode: 'public' }
+      refundTo: refundAddress,
+      viewer: { chainFamily: 'evm', walletAddress: signer, signingMode: 'public' }
     })
     expect(wrapped.source.assetId).toBe(nearAssetId)
     expect(wrapped.signerId).toBe(signer)
@@ -813,7 +886,7 @@ test.describe('confidential funding safety rules', () => {
 
   test('NEAR Shield login receive keeps the NEAR account as signer and viewer', async () => {
     const nearAccount = `${'ab'.repeat(32)}`
-    const refundAddress = '0x2222222222222222222222222222222222222222'
+    const refundAddress = nearAccount
     const now = 1_000_000
     const quotes = []
     const resolvedChains = []
@@ -915,6 +988,23 @@ test.describe('confidential funding safety rules', () => {
       }
     })
 
+    await expect(
+      coordinator.createExternalDeposit({
+        network: 'mainnet',
+        keyDomainId: 'wallet:one',
+        accountId: 'account:one',
+        refundAddress: '0x2222222222222222222222222222222222222222',
+        requestId: 'near-login-evm-refund',
+        source: {
+          chainId: 'near:mainnet',
+          chainName: 'NEAR',
+          assetId: 'near:mainnet/slip44:397',
+          protocolAssetId: 'nep141:wrap.near'
+        }
+      })
+    ).rejects.toThrow('refund address is invalid')
+    expect(quotes).toEqual([])
+
     const created = await coordinator.createExternalDeposit({
       network: 'mainnet',
       keyDomainId: 'wallet:one',
@@ -934,11 +1024,298 @@ test.describe('confidential funding safety rules', () => {
       refundTo: refundAddress,
       viewer: { chainFamily: 'near', walletAddress: nearAccount }
     })
-    expect(quotes[0].viewer.walletAddress).not.toBe(refundAddress)
     expect(created.signerId).toBe(nearAccount)
     expect(created.depositAddress).toBe('c'.repeat(64))
     expect(resolvedChains.every(chainId => chainId === 'near:mainnet')).toBe(true)
     expect(signatures).toEqual([])
+  })
+
+  test('NEAR Shield receive keeps owned refunds and accepts a typed refund only off the account chains', async () => {
+    const signer = '0x1111111111111111111111111111111111111111'
+    const nearAccount = 'ab'.repeat(32)
+    const typedNear = 'cd'.repeat(32)
+    const zcashRefund = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
+    const strangerZcash = 't1Hxw6JqWMnhDK5jRCieg5bFHM2qt7UtQvu'
+    const evmRefund = '0x2222222222222222222222222222222222222222'
+    const zcashChainId = getZcashChainId('mainnet')
+    const now = 1_000_000
+    const quotes = []
+    const records = new Map()
+    const wrapToken = {
+      assetId: 'nep141:wrap.near',
+      blockchain: 'near',
+      contractAddress: 'wrap.near',
+      decimals: 24,
+      symbol: 'wNEAR',
+      price: 1
+    }
+    const zecToken = {
+      assetId: 'nep141:zec.omft.near',
+      blockchain: 'zec',
+      symbol: 'ZEC',
+      decimals: 8,
+      price: 1
+    }
+    const ethToken = {
+      assetId: 'nep141:eth.omft.near',
+      blockchain: 'eth',
+      symbol: 'ETH',
+      decimals: 18,
+      price: 1
+    }
+    const assets = {
+      'near:mainnet/slip44:397': {
+        asset: { namespace: 'slip44' },
+        metadata: { symbol: 'NEAR', decimals: 24 }
+      },
+      [`${zcashChainId}/slip44:133`]: {
+        asset: { namespace: 'slip44' },
+        metadata: { symbol: 'ZEC', decimals: 8 }
+      },
+      'eip155:1/slip44:60': {
+        asset: { namespace: 'slip44' },
+        metadata: { symbol: 'ETH', decimals: 18 }
+      }
+    }
+    const quoteFlexibleDeposit = async request => {
+      quotes.push(request)
+      const zcash = request.originAsset === zecToken.assetId
+      return {
+        correlationId: `quote-${quotes.length}`,
+        quoteRequest: {
+          dry: false,
+          swapType: 'FLEX_INPUT',
+          confidentiality: 'basic',
+          originAsset: request.originAsset,
+          destinationAsset: request.originAsset,
+          amount: '1000',
+          refundTo: request.refundTo,
+          depositType: 'ORIGIN_CHAIN',
+          refundType: 'ORIGIN_CHAIN',
+          recipient: request.signerId,
+          recipientType: 'CONFIDENTIAL_INTENTS',
+          slippageTolerance: request.slippageBps
+        },
+        quote: {
+          amountIn: '1000',
+          minAmountIn: '1',
+          amountOut: '1000',
+          minAmountOut: '1000',
+          depositAddress: zcash
+            ? zcashRefund
+            : request.originAsset === wrapToken.assetId
+              ? 'd'.repeat(64)
+              : '0x3333333333333333333333333333333333333333',
+          deadline: new Date(now + 60_000).toISOString()
+        }
+      }
+    }
+    const store = {
+      async getSession() {
+        return { accessToken: 'synthetic', expiresAt: now + 1_000_000 }
+      },
+      async listExternalDeposits() {
+        return [...records.values()]
+      },
+      async putExternalDeposit(record) {
+        records.set(record.depositId, record)
+        return record
+      }
+    }
+    const mappings = [
+      { assetId: 'near:mainnet/slip44:397', protocolAssetId: wrapToken.assetId },
+      { assetId: `${zcashChainId}/slip44:133`, protocolAssetId: zecToken.assetId },
+      { assetId: 'eip155:1/slip44:60', protocolAssetId: ethToken.assetId }
+    ]
+    const ownedNear = new ConfidentialFundingCoordinator({
+      network: 'mainnet',
+      evmNetworks: getEvmNetworkConfigs('mainnet').filter(network => network.chainId === 'eip155:1'),
+      assets: { get: id => assets[id] },
+      assetMappings: mappings,
+      getProtocolTokens: () => [wrapToken, zecToken, ethToken],
+      now: () => now,
+      createId: () => `owned-near-${records.size + 1}`,
+      scheduleMonitoring: async () => {},
+      api: { quoteFlexibleDeposit },
+      store,
+      nearDeposit: {
+        async resolveAccount() {
+          return {
+            accountIndex: 0,
+            mainAccountId: nearAccount,
+            publicKey: 'ed25519:11111111111111111111111111111111',
+            peaAccountId: null,
+            walletSource: { kind: 'software' }
+          }
+        }
+      },
+      signer: {
+        async nearShieldLoginKind() {
+          return 'evm'
+        },
+        async resolveIdentity(chainId) {
+          if (chainId === 'near:mainnet') {
+            throw new Error('NEAR confidential signature payload is not a NEP-413 signature')
+          }
+          return {
+            kind: 'evm',
+            address: signer,
+            addressIndex: 0,
+            context: {
+              chainAccount: {
+                scope: {
+                  keyDomainId: 'wallet:one',
+                  accountId: 'account:one',
+                  chainId: 'eip155:1'
+                }
+              }
+            }
+          }
+        },
+        async signMessage() {
+          throw new Error('unused')
+        }
+      }
+    })
+    await expect(
+      ownedNear.createExternalDeposit({
+        network: 'mainnet',
+        keyDomainId: 'wallet:one',
+        accountId: 'account:one',
+        refundAddress: typedNear,
+        requestId: 'owned-near-stranger',
+        source: {
+          chainId: 'near:mainnet',
+          chainName: 'NEAR',
+          assetId: 'near:mainnet/slip44:397',
+          protocolAssetId: wrapToken.assetId
+        }
+      })
+    ).rejects.toThrow('refund address is invalid')
+    const ownedNearDeposit = await ownedNear.createExternalDeposit({
+      network: 'mainnet',
+      keyDomainId: 'wallet:one',
+      accountId: 'account:one',
+      refundAddress: nearAccount,
+      requestId: 'owned-near',
+      source: {
+        chainId: 'near:mainnet',
+        chainName: 'NEAR',
+        assetId: 'near:mainnet/slip44:397',
+        protocolAssetId: wrapToken.assetId
+      }
+    })
+    expect(ownedNearDeposit.refundAddress).toBe(nearAccount)
+    expect(quotes.at(-1)).toMatchObject({
+      refundTo: nearAccount,
+      signerId: signer,
+      viewer: { chainFamily: 'evm', walletAddress: signer, signingMode: 'public' }
+    })
+
+    const nearLogin = kind =>
+      new ConfidentialFundingCoordinator({
+        network: 'mainnet',
+        evmNetworks: getEvmNetworkConfigs('mainnet').filter(
+          network => network.chainId === 'eip155:1'
+        ),
+        assets: { get: id => assets[id] },
+        assetMappings: mappings,
+        getProtocolTokens: () => [wrapToken, zecToken, ethToken],
+        now: () => now,
+        createId: () => `near-login-${kind}-${records.size + 1}`,
+        scheduleMonitoring: async () => {},
+        api: { quoteFlexibleDeposit },
+        store,
+        getNativeZecActiveAccount: () => ({
+          network: 'mainnet',
+          walletId: 'wallet:one',
+          accountId: 'account:one',
+          refundAddresses: kind === 'owned-zcash' ? [zcashRefund] : []
+        }),
+        signer: {
+          async nearShieldLoginKind() {
+            return 'near'
+          },
+          async resolveIdentity(chainId) {
+            if (chainId !== 'near:mainnet') {
+              throw new Error('Confidential funding requires a supported active EVM Account')
+            }
+            return {
+              kind: 'near',
+              address: nearAccount,
+              addressIndex: 0,
+              context: {
+                chainAccount: {
+                  scope: {
+                    keyDomainId: 'wallet:one',
+                    accountId: 'account:one',
+                    chainId: 'near:mainnet'
+                  }
+                }
+              }
+            }
+          },
+          async signMessage() {
+            throw new Error('unused')
+          }
+        }
+      })
+
+    const typedZcash = await nearLogin('manual').createExternalDeposit({
+      network: 'mainnet',
+      keyDomainId: 'wallet:one',
+      accountId: 'account:one',
+      refundAddress: strangerZcash,
+      requestId: 'typed-zcash',
+      source: {
+        chainId: zcashChainId,
+        chainName: 'Zcash',
+        assetId: `${zcashChainId}/slip44:133`,
+        protocolAssetId: zecToken.assetId
+      }
+    })
+    expect(typedZcash.refundAddress).toBe(strangerZcash)
+    expect(quotes.at(-1)).toMatchObject({
+      refundTo: strangerZcash,
+      signerId: nearAccount,
+      viewer: { chainFamily: 'near', walletAddress: nearAccount }
+    })
+
+    await expect(
+      nearLogin('owned-zcash').createExternalDeposit({
+        network: 'mainnet',
+        keyDomainId: 'wallet:one',
+        accountId: 'account:one',
+        refundAddress: strangerZcash,
+        requestId: 'owned-zcash-stranger',
+        source: {
+          chainId: zcashChainId,
+          chainName: 'Zcash',
+          assetId: `${zcashChainId}/slip44:133`,
+          protocolAssetId: zecToken.assetId
+        }
+      })
+    ).rejects.toThrow('transparent Zcash refund address')
+
+    const typedEvm = await nearLogin('manual').createExternalDeposit({
+      network: 'mainnet',
+      keyDomainId: 'wallet:one',
+      accountId: 'account:one',
+      refundAddress: evmRefund,
+      requestId: 'typed-evm',
+      source: {
+        chainId: 'eip155:1',
+        chainName: 'Ethereum',
+        assetId: 'eip155:1/slip44:60',
+        protocolAssetId: ethToken.assetId
+      }
+    })
+    expect(typedEvm.refundAddress).toBe(evmRefund)
+    expect(quotes.at(-1)).toMatchObject({
+      refundTo: evmRefund,
+      signerId: nearAccount,
+      viewer: { chainFamily: 'near', walletAddress: nearAccount }
+    })
   })
 
   test('external Shield deposit is account-bound, idempotent and recovers from status without local signing', async () => {

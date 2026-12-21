@@ -54,7 +54,7 @@ export function listShieldReceiveTokens(
   facts?: NearMessageKeyFacts | null
 ): readonly ShieldReceiveToken[] {
   const external = canReceiveNearShield(network, account, facts)
-    ? listExternalShieldReceiveAssets(network, catalog, account.networks)
+    ? listExternalShieldReceiveAssets(network, catalog)
     : []
   const byProtocolId = new Map(external.map(asset => [asset.token.assetId, asset]))
   const tokens = listDepositTokenChoices(

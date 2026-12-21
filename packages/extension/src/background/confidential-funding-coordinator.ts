@@ -159,7 +159,7 @@ import {
   confidentialOneClickViewerError,
   NEAR_ML_DSA_VIEWER_UNAVAILABLE
 } from '@/core/services/rhea-swap/rhea-swap-protocol'
-import { parseNearAccountId } from '@/core/chains/near/identifiers'
+import { parseNearAccountId, parseNearOriginRefundAccount } from '@/core/chains/near/identifiers'
 import {
   parsePreparedNearConfidentialDeposit,
   type NearTransactionStatus
@@ -469,6 +469,9 @@ export interface ConfidentialFundingCoordinatorOptions {
     scope: Readonly<{ network: Network; keyDomainId: string; accountId: string }>,
     address: string
   ) => Promise<boolean>
+  readonly accountHasSolanaAddress?: (
+    scope: Readonly<{ network: Network; keyDomainId: string; accountId: string }>
+  ) => Promise<boolean>
   // An EVM task leg of this account may sweep into Shield; it is its own deposit's refund address.
   readonly isOwnEvmTaskLeg?: (
     scope: Readonly<{ network: Network; keyDomainId: string; accountId: string }>,
@@ -549,17 +552,18 @@ function evmRefundViewer(refundTo: string, identity: ConfidentialSigningIdentity
   throw new Error('Confidential refund address does not belong to the current account')
 }
 
-function externalShieldDepositViewer(
-  refundAddress: string,
-  identity: ConfidentialSigningIdentity,
-  nearSource: boolean
-): OneClickViewer {
-  // A NEAR login proves later deposit status as that NEAR account. An EVM
-  // Shield login keeps its EVM refund address; that 0x address is not a NEAR viewer.
-  if (nearSource && identity.kind === 'near') {
+function shieldLoginViewer(identity: ConfidentialSigningIdentity): OneClickViewer {
+  if (identity.kind === 'near') {
     return { chainFamily: 'near', walletAddress: identity.address }
   }
-  return evmRefundViewer(refundAddress, identity)
+  return { chainFamily: 'evm', walletAddress: identity.address, signingMode: 'public' }
+}
+
+function evmShieldAccountUnavailable(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message === 'Confidential funding requires a supported active EVM Account'
+  )
 }
 
 function isPositiveRaw(value: string): boolean {
@@ -1183,6 +1187,26 @@ export class ConfidentialFundingCoordinator {
     assertStoredConfidentialQuoteBinding(quote, normalizeNearConfidentialQuote(binding), this.now())
   }
 
+  private async ownedNearRefundAccounts(
+    identity: ConfidentialSigningIdentity
+  ): Promise<readonly string[] | null> {
+    if (!this.options.nearDeposit) return null
+    try {
+      const account = await this.requireNearAccount(identity)
+      return account.peaAccountId
+        ? [account.mainAccountId, account.peaAccountId]
+        : [account.mainAccountId]
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'NEAR Shield deposit requires the active NEAR account'
+      ) {
+        return null
+      }
+      throw error
+    }
+  }
+
   private async requireNearAccount(
     identity: ConfidentialSigningIdentity
   ): Promise<NearConfidentialAccount> {
@@ -1530,36 +1554,77 @@ export class ConfidentialFundingCoordinator {
         throw new Error('External Shield deposit asset catalog changed')
       }
     }
-    const refundAddress = isNear ? input.refundAddress.trim().toLowerCase() : input.refundAddress
-    if (isSolana) {
-      if (
-        !isValidExternalRecipient(input.refundAddress, chain.id, input.network) ||
-        !(await this.options.isOwnSolanaAddress?.(input, input.refundAddress))
+    let refundAddress = input.refundAddress.trim()
+    let manualOriginRefund = false
+    if (isNear) {
+      try {
+        refundAddress = parseNearOriginRefundAccount(refundAddress)
+      } catch {
+        throw new Error('External Shield deposit refund address is invalid')
+      }
+    } else if (isSolana) {
+      if (!isValidExternalRecipient(refundAddress, chain.id, input.network)) {
+        throw new Error('External Shield deposit refund address is invalid')
+      }
+      if (await this.options.isOwnSolanaAddress?.(input, refundAddress)) {
+        manualOriginRefund = false
+      } else if (
+        this.options.isOwnSolanaAddress &&
+        this.options.accountHasSolanaAddress &&
+        !(await this.options.accountHasSolanaAddress(input))
       ) {
+        manualOriginRefund = true
+      } else {
         throw new Error('External Shield deposit refund address is invalid')
       }
     } else if (isZcash) {
+      try {
+        if (parseZcashAddress(refundAddress, input.network).scheme !== 'zcash-transparent-p2pkh') {
+          throw new Error('scheme')
+        }
+      } catch {
+        throw new Error('External Shield deposit requires a transparent Zcash refund address')
+      }
       const active = this.options.getNativeZecActiveAccount?.()
       if (
-        parseZcashAddress(input.refundAddress, input.network).scheme !==
-          'zcash-transparent-p2pkh' ||
-        active?.network !== input.network ||
+        !active ||
+        active.network !== input.network ||
         active.walletId !== input.keyDomainId ||
-        active.accountId !== input.accountId ||
-        !active.refundAddresses.includes(input.refundAddress)
+        active.accountId !== input.accountId
       ) {
         throw new Error('External Shield deposit requires a transparent Zcash refund address')
       }
+      const ownsZcash = active.refundAddresses.length > 0
+      if (ownsZcash && !active.refundAddresses.includes(refundAddress)) {
+        throw new Error('External Shield deposit requires a transparent Zcash refund address')
+      }
+      manualOriginRefund = !ownsZcash
     } else if (!isAddress(refundAddress) || /^0x0{40}$/i.test(refundAddress)) {
       throw new Error('External Shield deposit refund address is invalid')
     }
     setStage('account')
     // The asset chain is not the Shield login. Mnemonic accounts quote and
     // authorize with the EVM session. Only a NEAR key or NEAR Ledger uses that account.
-    const identity =
-      chain.namespace === 'eip155'
-        ? await this.options.signer.resolveIdentity(chain.id)
-        : await this.resolveShieldAccountIdentity()
+    // A wallet with no account on an EVM source chain quotes as its Shield login
+    // and refunds to the address the user supplied.
+    let identity: ConfidentialSigningIdentity
+    if (chain.namespace === 'eip155') {
+      try {
+        identity = await this.options.signer.resolveIdentity(chain.id)
+      } catch (error) {
+        if (!evmShieldAccountUnavailable(error)) throw error
+        manualOriginRefund = true
+        identity = await this.resolveShieldAccountIdentity()
+      }
+    } else {
+      identity = await this.resolveShieldAccountIdentity()
+    }
+    if (isNear) {
+      const owned = await this.ownedNearRefundAccounts(identity)
+      if (owned && !owned.includes(refundAddress)) {
+        throw new Error('External Shield deposit refund address is invalid')
+      }
+    }
     const identityChain = identity.context.chainAccount.scope.chainId
     if (
       identity.context.chainAccount.scope.keyDomainId !== input.keyDomainId ||
@@ -1599,13 +1664,14 @@ export class ConfidentialFundingCoordinator {
       }
       return existing
     }
-    const viewer: OneClickViewer = isZcash
-      ? { chainFamily: 'zcash', walletAddress: input.refundAddress, signingMode: 'transparent' }
-      : isSolana
-        ? { chainFamily: 'solana', walletAddress: refundAddress }
-        : isNear
-          ? externalShieldDepositViewer(refundAddress, identity, isNear)
-          : await this.externalEvmRefundViewer(input, identity)
+    const viewer: OneClickViewer =
+      isNear || manualOriginRefund
+        ? shieldLoginViewer(identity)
+        : isZcash
+          ? { chainFamily: 'zcash', walletAddress: refundAddress, signingMode: 'transparent' }
+          : isSolana
+            ? { chainFamily: 'solana', walletAddress: refundAddress }
+            : await this.externalEvmRefundViewer({ ...input, refundAddress }, identity)
     const route = normalizeNearConfidentialQuote(
       externalShieldDepositQuoteRoute({
         protocolAssetId: input.source.protocolAssetId,

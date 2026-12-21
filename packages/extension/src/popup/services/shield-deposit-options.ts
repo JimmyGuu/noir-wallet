@@ -26,6 +26,7 @@ import {
   NEAR_CONFIDENTIAL_CHAIN_ASSET_ID,
   NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID
 } from '@/background/confidential-near-quote'
+import { parseNearOriginRefundAccount } from '@/core/chains/near'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { formatBaseUnitDecimalAmount, formatDecimalAmount } from '@/lib/number-format'
 import Big from '@/lib/big'
@@ -166,10 +167,16 @@ export function defaultDepositRefundAddress(
   accountNetworks: readonly AccountNetworkView[]
 ): string {
   if (network?.family === 'near') {
-    const evm = accountNetworks.find(item => item.chain.family === 'evm')
-    return (
-      evm?.addresses.find(address => address.privacy === 'transparent')?.value.toLowerCase() ?? ''
-    )
+    const near = accountNetworks.find(item => item.chain.id === network.id)
+    const value =
+      near?.addresses.find(address => address.preferredForReceive)?.value ??
+      near?.addresses.find(address => address.privacy === 'transparent')?.value ??
+      ''
+    try {
+      return value ? parseNearOriginRefundAccount(value) : ''
+    } catch {
+      return ''
+    }
   }
   const accountNetwork = accountNetworks.find(item => item.chain.id === network?.id)
   if (network?.family === 'evm' && accountNetwork?.privateExecutionAddress)
@@ -184,7 +191,15 @@ export function depositRefundAddressError(
   if (!network) return 'Select a network'
   const value = address.trim()
   if (!value) return 'Enter a refund address'
-  if (network.family === 'evm' || network.family === 'near') {
+  if (network.family === 'near') {
+    try {
+      parseNearOriginRefundAccount(value)
+      return null
+    } catch {
+      return 'Enter a NEAR account'
+    }
+  }
+  if (network.family === 'evm') {
     return isAddress(value) && value.toLowerCase() !== zeroAddress
       ? null
       : 'Enter a valid EVM address'

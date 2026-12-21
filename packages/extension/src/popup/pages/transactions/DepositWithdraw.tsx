@@ -1326,7 +1326,7 @@ function DepositWithdrawForm({
   const externalAssets = useMemo(
     () =>
       receiveEntry && canLoadShield && activeAccount
-        ? listExternalShieldReceiveAssets(currentNetwork, catalogTokens, activeAccount.networks)
+        ? listExternalShieldReceiveAssets(currentNetwork, catalogTokens)
         : [],
     [receiveEntry, canLoadShield, activeAccount, currentNetwork, catalogTokens, endpointRuntimeKey]
   )

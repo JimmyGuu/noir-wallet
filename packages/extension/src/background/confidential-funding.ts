@@ -515,6 +515,19 @@ export function createBackgroundConfidentialFundingCoordinator(
                   candidate.identity.value === address
               )
             )
+          },
+          accountHasSolanaAddress: async scope => {
+            const chainId = getSolanaNetworkConfig(scope.network).chainId
+            const snapshot = await readActiveStorageV2Snapshot(storage)
+            return Boolean(
+              snapshot?.chainAccounts.some(
+                candidate =>
+                  candidate.scope.keyDomainId === scope.keyDomainId &&
+                  candidate.scope.accountId === scope.accountId &&
+                  candidate.scope.chainId === chainId &&
+                  candidate.identity.kind === 'account-identifier'
+              )
+            )
           }
         }
       : {}),

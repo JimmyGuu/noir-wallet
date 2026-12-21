@@ -93,6 +93,16 @@ export function parseNearAccountId(value: unknown, label = 'NEAR account ID'): s
   return value
 }
 
+// A lowercase 0x EVM address matches the NEAR account pattern, but ORIGIN_CHAIN
+// refunds on NEAR must be a NEAR account.
+export function parseNearOriginRefundAccount(value: unknown): string {
+  const accountId = parseNearAccountId(value, 'NEAR refund account')
+  if (/^0x[0-9a-f]{40}$/.test(accountId)) {
+    throw new Error('NEAR refund account must not be an EVM address')
+  }
+  return accountId
+}
+
 export function parseNearPublicKey(value: unknown, label = 'NEAR public key'): string {
   if (typeof value !== 'string' || !value.startsWith('ed25519:')) {
     throw new Error(`${label} must be an ed25519 NEAR public key`)

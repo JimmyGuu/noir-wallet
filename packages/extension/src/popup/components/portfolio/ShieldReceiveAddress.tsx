@@ -30,6 +30,7 @@ import {
 } from '@/popup/components/common/CopyToast'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
+import { Input } from '@/popup/components/ui/input'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import { ZcashFundingBadge } from '../zcash/ZcashFundingBadge'
 import { ShieldProviderLogo, SHIELD_PROVIDERS } from './shield-providers'
@@ -116,7 +117,18 @@ export function ShieldReceiveAddress({
   const walletId = account?.walletId ?? ''
   const accountId = account?.accountId ?? ''
   const prices = useAssetPrices(network)
-  const scope = `${network}:${walletId}:${accountId}:${provider}:${asset?.assetId ?? ''}`
+  const ownedRefund = defaultDepositRefundAddress(asset?.chain ?? null, account?.networks ?? [])
+  const needsManualRefund =
+    provider === 'near-confidential' && asset !== null && ownedRefund.length === 0
+  const [manualRefund, setManualRefund] = useState('')
+  const [manualRefundAssetId, setManualRefundAssetId] = useState(asset?.assetId ?? null)
+  if (manualRefundAssetId !== (asset?.assetId ?? null)) {
+    setManualRefundAssetId(asset?.assetId ?? null)
+    setManualRefund('')
+  }
+  const typedRefund = manualRefundAssetId === (asset?.assetId ?? null) ? manualRefund.trim() : ''
+  const refundAddress = needsManualRefund ? typedRefund : ownedRefund
+  const scope = `${network}:${walletId}:${accountId}:${provider}:${asset?.assetId ?? ''}:${refundAddress}`
   const scopeRef = useRef(scope)
   scopeRef.current = scope
   const mounted = useRef(false)
@@ -166,7 +178,6 @@ export function ShieldReceiveAddress({
     typeof currentRecord.quoteAppFeeBps === 'number'
       ? currentRecord.quoteAppFeeBps
       : 0
-  const refundAddress = defaultDepositRefundAddress(asset?.chain ?? null, account?.networks ?? [])
   const sourceAssetId = asset ? depositSourceAssetId(asset.token, asset.chain) : null
   const nearReady =
     provider === 'near-confidential' &&
@@ -181,6 +192,47 @@ export function ShieldReceiveAddress({
     (provider === 'zcash-shield'
       ? Boolean(zcashAddress)
       : nearReady && !depositRefundAddressError(refundAddress, asset?.chain ?? null))
+  const manualRefundError =
+    needsManualRefund && typedRefund
+      ? depositRefundAddressError(refundAddress, asset?.chain ?? null)
+      : null
+  const refundPlaceholder =
+    asset?.chain.family === 'near'
+      ? t('portfolio.refundPlaceholderNear')
+      : asset?.chain.family === 'zcash'
+        ? t('portfolio.refundPlaceholderZcash')
+        : asset?.chain.family === 'solana'
+          ? t('portfolio.refundPlaceholderSolana')
+          : t('portfolio.refundPlaceholderEvm')
+  const refundField = needsManualRefund ? (
+    <div className={inline ? 'mt-5 w-full' : 'mb-3 w-full'}>
+      <div className="flex items-center gap-1 text-sm text-muted">
+        <label htmlFor="shield-receive-refund">{t('swap.refundAddress')}</label>
+        <button
+          type="button"
+          aria-label={t('portfolio.aboutRefund')}
+          aria-expanded={showRefundInfo}
+          title={t('portfolio.aboutRefund')}
+          onClick={() => setShowRefundInfo(value => !value)}
+          className="wallet-interactive flex size-5 items-center justify-center rounded-full"
+        >
+          <Icon icon="lucide:circle-help" width={15} height={15} />
+        </button>
+      </div>
+      <Input
+        id="shield-receive-refund"
+        className="mt-2 h-11 rounded-lg"
+        value={manualRefund}
+        placeholder={refundPlaceholder}
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={manualRefundError ? true : undefined}
+        onChange={event => setManualRefund(event.target.value)}
+      />
+      {showRefundInfo && <p className="mt-2 text-xs text-muted">{t('portfolio.refundInfo')}</p>}
+      {manualRefundError && <p className="mt-2 text-xs text-danger">{manualRefundError}</p>}
+    </div>
+  ) : null
 
   const refreshRecord = useCallback((depositId: string, force: boolean) => {
     const existing = refreshInFlight.current.get(depositId)
@@ -376,31 +428,24 @@ export function ShieldReceiveAddress({
     }
   }
 
-  const nearRefund = currentRecord?.source.chainId.startsWith('near:') === true
   const refundAccount = currentRecord
     ? accountCatalog?.accounts.find(candidate =>
         candidate.networks.some(
           item =>
-            (item.chain.id === currentRecord.source.chainId ||
-              (nearRefund && item.chain.family === 'evm')) &&
+            item.chain.id === currentRecord.source.chainId &&
             (item.privateExecutionAddress?.toLowerCase() ===
               currentRecord.refundAddress.toLowerCase() ||
               item.addresses.some(
                 address =>
                   address.value === currentRecord.refundAddress ||
-                  ((item.chain.family === 'evm' || nearRefund) &&
+                  (item.chain.family === 'evm' &&
                     address.value.toLowerCase() === currentRecord.refundAddress.toLowerCase())
               ))
         )
       )
     : undefined
-  const refundNetwork = refundAccount?.networks.find(item =>
-    nearRefund
-      ? item.chain.family === 'evm' &&
-        item.addresses.some(
-          address => address.value.toLowerCase() === currentRecord?.refundAddress.toLowerCase()
-        )
-      : item.chain.id === currentRecord?.source.chainId
+  const refundNetwork = refundAccount?.networks.find(
+    item => item.chain.id === currentRecord?.source.chainId
   )
   const refundIsPrivate =
     Boolean(currentRecord) &&
@@ -789,6 +834,7 @@ export function ShieldReceiveAddress({
   if (inline) {
     return (
       <>
+        {refundField}
         {currentRecord || (provider === 'zcash-shield' && zcashAddress) ? (
           addressContent
         ) : canGenerate && hardwareShield && !error ? (
@@ -807,7 +853,7 @@ export function ShieldReceiveAddress({
           </button>
         ) : !error && canGenerate ? (
           <ShieldReceiveAddressSkeleton />
-        ) : (
+        ) : needsManualRefund && !error && !manualRefundError ? null : (
           <div className="mt-5">
             {error ? (
               <TransactionNotice
@@ -828,6 +874,7 @@ export function ShieldReceiveAddress({
 
   return (
     <>
+      {refundField}
       <button
         type="button"
         disabled={!canGenerate || busy}
