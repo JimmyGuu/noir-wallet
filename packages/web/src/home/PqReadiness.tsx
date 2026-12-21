@@ -11,11 +11,12 @@
 import './pq-readiness.css'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { PqChainPanel, type PanelChain } from './PqChainPanel'
+import { PqList, type ListFilter } from './PqList'
 import { Coin } from './PqLogos'
 import { Bars, ChainName, Chevron } from './PqMarks'
 import { formatDayFirst } from './privacy/format'
 import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
-import { MARKET_GROUPS, PQ_MARKET, isNoirChain, type MarketChain } from './privacy/pq-market'
+import { MARKET_GROUPS, PQ_MARKET, isNoirChain } from './privacy/pq-market'
 import {
   NOIR_PQ,
   PQ_CHAINS,
@@ -33,8 +34,7 @@ import {
   STATUS_LABELS,
   chainFromHash,
   chainGroup,
-  chainHash,
-  type PqStatus
+  chainHash
 } from './privacy/pq-status'
 import type { MarketDocument } from './privacy/types'
 import { docsUrlFor, walletLinkProps } from './walletStore'
@@ -192,8 +192,6 @@ function ChainCards({
 /** Chips a column of the board shows before "+N more" */
 const CHIPS = 12
 
-type ListFilter = PqStatus | 'all' | 'noir'
-
 function Board({
   onFilter,
   onOpen
@@ -247,81 +245,7 @@ function Board({
   )
 }
 
-function inNoir(chain: MarketChain): string {
-  if (!isNoirChain(chain)) return ''
-  return chainGroup(chain.id) === 'soon' ? 'Coming in Noir' : 'In Noir'
-}
-
-function FullList({
-  filter,
-  onFilter,
-  onOpen
-}: {
-  filter: ListFilter
-  onFilter: (filter: ListFilter) => void
-  onOpen: OpenChain
-}) {
-  const [query, setQuery] = useState('')
-  const wanted = query.trim().toLowerCase()
-  const filters: readonly (readonly [ListFilter, string])[] = [
-    ['all', `All ${PQ_MARKET.length}`],
-    ['noir', `Noir · ${PQ_CHAINS.length}`],
-    ...MARKET_GROUPS.map(
-      ({ status, chains }) => [status, `${STATUS_LABELS[status]} · ${chains.length}`] as const
-    )
-  ]
-  const rows = PQ_MARKET.filter(
-    chain =>
-      (filter === 'all' || (filter === 'noir' ? isNoirChain(chain) : chain.status === filter)) &&
-      `${chain.name} ${chain.symbol}`.toLowerCase().includes(wanted)
-  )
-  return (
-    <div className="pq-card">
-      <div className="pq-all-tools">
-        <input
-          type="search"
-          value={query}
-          placeholder="Search by name or ticker"
-          aria-label="Search chains"
-          onChange={event => setQuery(event.target.value)}
-        />
-        <span className="pq-fine" role="status">
-          {rows.length} {rows.length === 1 ? 'chain' : 'chains'}
-        </span>
-      </div>
-      <div className="pq-pills" role="group" aria-label="Filter the list">
-        {filters.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={filter === key}
-            onClick={() => onFilter(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <ul className="pq-rows">
-        {rows.map(chain => (
-          <li key={chain.id}>
-            <button type="button" className="pq-arow" onClick={() => onOpen(chain.id)}>
-              <ChainName chain={chain} />
-              <span className="pq-arow-in">{inNoir(chain)}</span>
-              <span className={`pq-arow-st is-${chain.status}`}>
-                {STATUS_LABELS[chain.status]}
-                <Bars status={chain.status} />
-              </span>
-              <Chevron />
-            </button>
-          </li>
-        ))}
-      </ul>
-      {rows.length === 0 ? <p className="pq-fine">No chain matches. Try another name.</p> : null}
-    </div>
-  )
-}
-
-function Market({ onOpen }: { onOpen: OpenChain }) {
+function Market({ now, onOpen }: { now: number; onOpen: OpenChain }) {
   const [filter, setFilter] = useState<ListFilter | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Counts up on each request, so that asking for the same filter scrolls again
@@ -347,7 +271,9 @@ function Market({ onOpen }: { onOpen: OpenChain }) {
       </div>
       <Board onFilter={showList} onOpen={onOpen} />
       <div ref={listRef} id="pq-list" className="pq-list" hidden={filter === null}>
-        {filter === null ? null : <FullList filter={filter} onFilter={setFilter} onOpen={onOpen} />}
+        {filter === null ? null : (
+          <PqList filter={filter} now={now} onFilter={setFilter} onOpen={onOpen} />
+        )}
       </div>
       <button
         type="button"
@@ -709,7 +635,7 @@ export function PqReadiness({
       </section>
 
       <ChainCards now={now} zec={zec} scope={scope} onScope={setScope} onOpen={openChain} />
-      <Market onOpen={openChain} />
+      <Market now={now} onOpen={openChain} />
       <Tips zec={zec} onOpen={openChain} />
 
       <Upcoming now={now} onOpen={openChain} />

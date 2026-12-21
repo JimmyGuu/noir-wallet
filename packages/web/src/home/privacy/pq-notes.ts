@@ -9,7 +9,7 @@
  */
 import { CHECKED_ON } from './pq-checked'
 import { COMING_SOON, NOIR_CHAINS, SWAP_CHAINS, isDay } from './pq'
-import { byValue, type PqStatus } from './pq-status'
+import { byValue, type PqAddress, type PqStatus } from './pq-status'
 
 const DAY = 24 * 60 * 60_000
 /** A chain not checked for this many days says so on the page */
@@ -38,6 +38,8 @@ export interface NextStep {
   readonly text: string
   /** The last day it is still ahead, YYYY-MM-DD; without one it stays until the note changes */
   readonly until?: string
+  /** The step the list of all chains shows, when that is not the first one ahead */
+  readonly main?: true
 }
 
 export interface PqSource {
@@ -50,6 +52,7 @@ export interface ChainNotes {
   readonly symbol: string
   /** Whether users can move coins to a quantum-safe key */
   readonly status: PqStatus
+  readonly address: PqAddress
   /** After the status in the list at the top: 'target Q1 2027' */
   readonly hint?: { readonly text: string; readonly until?: string }
   readonly today: string
@@ -81,6 +84,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Zcash',
     symbol: 'ZEC',
     status: 'available',
+    address: 'changes',
     today:
       'since the NU8 upgrade on 17 Dec, transparent ZEC can sit at an address that only a quantum-safe signature can spend from. Shielded ZEC still uses today’s signatures.',
     next: 'quantum-safe signing for shielded ZEC. In draft, no date.',
@@ -186,6 +190,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Ethereum',
     symbol: 'ETH',
     status: 'testing',
+    address: 'open',
     hint: { text: 'target Q1 2027', until: '2027-03-31' },
     today:
       'nothing built into mainnet. Native quantum-safe accounts run on test networks, and the smart accounts you can try today are experimental.',
@@ -236,6 +241,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'Q1 2027 target',
+        main: true,
         title: 'Hegotá on mainnet',
         text: 'Opt-in quantum-safe accounts and a new transaction type. The Foundation favours Q1; Ethereum’s draft roadmap puts this same upgrade in mid 2027.'
       },
@@ -270,6 +276,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'BNB Chain',
     symbol: 'BNB',
     status: 'testing',
+    address: 'planned',
     hint: { text: 'mainnet target Jan 2027', until: '2027-01-31' },
     today:
       'smart accounts can check quantum-safe signatures on BSC testnet since the Hooke upgrade on 21 Dec 2026. Nothing is live on mainnet.',
@@ -356,6 +363,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Base',
     symbol: 'ETH',
     status: 'research',
+    address: 'open',
     hint: { text: 'target Q1 2027', until: '2027-03-31' },
     today: 'nothing live, and no public spec yet.',
     next: 'quantum-safe accounts and a way to move to them. Base’s target: Q1 2027. A 33-member working group of wallets and apps starts in January.',
@@ -399,6 +407,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'Q1 2027 target',
+        main: true,
         title: 'Quantum-safe accounts on mainnet',
         text: 'Signature checks plus a way to move existing accounts.'
       },
@@ -424,6 +433,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Arbitrum',
     symbol: 'ETH',
     status: 'research',
+    address: 'planned',
     hint: { text: '2027 plan' },
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'Offchain Labs proposed a 2027 plan on 17 Dec that brings Ethereum’s quantum-safe accounts to Arbitrum. It needs an Arbitrum DAO vote.',
@@ -456,6 +466,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'After Hegotá',
+        main: true,
         title: 'Quantum-safe accounts on Arbitrum',
         text: 'An ArbOS upgrade, with leanSPHINCS as the leading scheme. Needs a DAO vote.'
       }
@@ -475,6 +486,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Polygon',
     symbol: 'POL',
     status: 'testing',
+    address: 'open',
     hint: { text: 'no date yet' },
     today: 'quantum-safe signature checks run on Polygon’s devnet, a network for developers.',
     next: 'the Amoy testnet, then mainnet. Not dated yet; Polygon promises a dated roadmap in early 2027.',
@@ -528,6 +540,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Bitcoin',
     symbol: 'BTC',
     status: 'planned',
+    address: 'changes',
     hint: { text: 'drafts by end Jan', until: '2027-01-31' },
     today:
       'nothing built into the network. A few third-party locks exist for specialists. About a third of all bitcoin sits at addresses whose public key is already visible on-chain.',
@@ -619,6 +632,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Solana',
     symbol: 'SOL',
     status: 'testing',
+    address: 'planned',
     hint: { text: 'target Feb 2027', until: '2027-02-28' },
     today:
       'nothing built into mainnet. Quantum-safe transactions run on edgenet, a public test network.',
@@ -674,6 +688,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'Feb 2027 target',
+        main: true,
         title: 'Quantum-safe signing on mainnet',
         text: 'ML-DSA-44 signatures, and quantum-safe finality for the network.'
       },
@@ -707,6 +722,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'NEAR',
     symbol: 'NEAR',
     status: 'available',
+    address: 'stays',
     hint: { text: 'on NEAR' },
     today:
       'any NEAR account can add a quantum-safe key and delete the old one, keeping its address.',
@@ -789,6 +805,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Avalanche',
     symbol: 'AVAX',
     status: 'testing',
+    address: 'open',
     today:
       'nothing live on mainnet. Quill, a quantum-safe signer for Safe accounts, runs on a separate Avalanche test network.',
     next: 'bringing signature checks to the C-Chain. That needs audits, a community proposal and a validator vote. No date.',
@@ -841,6 +858,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'X Layer',
     symbol: 'OKB',
     status: 'testing',
+    address: 'open',
     today:
       'nothing live on mainnet. The X Layer testnet checks quantum-safe signatures, and a demo sends test tokens with one.',
     next: 'a mainnet release. X Layer has not published a date we could confirm.',
@@ -883,6 +901,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Monad',
     symbol: 'MON',
     status: 'planned',
+    address: 'planned',
     hint: { text: 'target Q1 2027', until: '2027-03-31' },
     today: 'nothing live. The proposals for quantum-safe accounts are in draft.',
     next: 'signature checks for smart accounts in January, then new keys for regular accounts. Monad’s target for both: Q1 2027.',
@@ -926,6 +945,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'Q1 2027 target',
+        main: true,
         title: 'New keys for existing accounts',
         text: 'Add a quantum-safe key and retire the old one at the same address.'
       },
@@ -952,6 +972,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Optimism',
     symbol: 'ETH',
     status: 'research',
+    address: 'planned',
     hint: { text: 'target 2027', until: '2027-12-31' },
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'quantum-safe accounts that follow Ethereum’s upgrade. Optimism’s target: 2027, with wallets moved by 2029. It needs governance approval.',
@@ -998,6 +1019,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Robinhood Chain',
     symbol: 'ETH',
     status: 'research',
+    address: 'planned',
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'it is built on Arbitrum’s technology, which has a proposed 2027 plan. Each chain decides if and when to adopt it. We found no date from Robinhood.',
     noir: SWAP_NOIR,
@@ -1038,6 +1060,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'HyperEVM',
     symbol: 'HYPE',
     status: 'planned',
+    address: 'planned',
     hint: { text: 'testing on HyperCore' },
     today:
       'nothing live. Hyperliquid, the network HyperEVM is part of, is testing quantum-safe keys on HyperCore, its trading side. HyperEVM does not support them yet.',
@@ -1098,6 +1121,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Gnosis',
     symbol: 'xDAI',
     status: 'research',
+    address: 'open',
     today: 'nothing built into the chain. Accounts still use today’s signatures.',
     next: 'no dated plan for accounts. The community is discussing how to prepare its own treasury and bridge keys.',
     noir: SWAP_NOIR,
@@ -1144,6 +1168,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Plasma',
     symbol: 'XPL',
     status: 'none',
+    address: 'none',
     today: 'nothing live. Accounts use today’s signatures.',
     next: 'no public plan. Plasma’s docs don’t mention quantum-safe signatures.',
     noir: SWAP_NOIR,
@@ -1161,6 +1186,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'Berachain',
     symbol: 'BERA',
     status: 'none',
+    address: 'none',
     today: 'nothing live. Accounts use today’s signatures.',
     next: 'no public plan. Berachain’s docs don’t mention quantum-safe signatures.',
     noir: SWAP_NOIR,

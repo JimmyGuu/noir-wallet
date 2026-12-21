@@ -29,6 +29,17 @@ export const STATUS_HINTS: Readonly<Record<PqStatus, string>> = {
   available: 'usable on the live network'
 }
 
+/** What happens to an address when its owner takes a quantum-safe key, by the project's own plan */
+export type PqAddress = 'stays' | 'planned' | 'changes' | 'open' | 'none'
+
+export const ADDRESS_LABELS: Readonly<Record<PqAddress, string>> = {
+  stays: 'Stays the same',
+  planned: 'Planned to stay',
+  changes: 'Changes',
+  open: 'Not settled',
+  none: 'No plan'
+}
+
 /** How many steps are filled, 1 to 4; 0 without a public plan */
 export function statusStep(status: PqStatus): number {
   return PQ_STEPS.indexOf(status) + 1

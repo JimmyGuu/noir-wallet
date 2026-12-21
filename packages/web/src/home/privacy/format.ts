@@ -2,6 +2,13 @@
 
 const MINUS = '−'
 
+/** A chain's size, to three figures: '$933B', '$11.3B', '$999M' */
+export function formatSize(value: number): string {
+  const [scale, unit] = value >= 1e12 ? [1e12, 'T'] : value >= 1e9 ? [1e9, 'B'] : [1e6, 'M']
+  const figure = value / scale
+  return `$${figure >= 100 ? Math.round(figure) : figure.toFixed(1)}${unit}`
+}
+
 export function formatUsd(value: number | null): string {
   if (value === null) return 'N/A'
   if (value >= 1e9) return `$${(value / 1e9).toFixed(2)}B`

@@ -2,7 +2,7 @@
  * The post-quantum tab's chains that are not in Noir. Checked by hand, on the days in pq-checked.ts. Free of browser, React and Vite globals.
  */
 import type { PqSource } from './pq-notes'
-import type { PqStatus } from './pq-status'
+import type { PqAddress, PqStatus } from './pq-status'
 
 /** A chain Noir offers neither as a network nor in Swap: its status, where it stands and the sources */
 export interface OtherChain {
@@ -10,9 +10,12 @@ export interface OtherChain {
   readonly name: string
   readonly symbol: string
   readonly status: PqStatus
+  readonly address: PqAddress
   readonly text: string
   /** The day a date in `text` falls due, YYYY-MM-DD: pq-check.mjs asks for a fresh look from then on */
   readonly recheck?: string
+  /** What comes next, for the list; none without a public plan. A date here needs `recheck` too */
+  readonly step?: { readonly title: string; readonly when: string }
   readonly sources: readonly PqSource[]
 }
 
@@ -23,8 +26,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Sui',
     symbol: 'SUI',
     status: 'available',
+    address: 'stays',
     text: 'Accounts can switch to a quantum-safe key at the same address since 9 Dec. It is optional and still aimed at developers: the Slush wallet offers it in developer mode, with a public release planned for January 2027.',
     recheck: '2027-01-31',
+    step: { title: 'Slush wallet release', when: 'Jan 2027' },
     sources: [
       { label: 'Sui: Progress and plan', url: 'https://www.sui.io/post-quantum' },
       {
@@ -38,8 +43,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Canton',
     symbol: 'CC',
     status: 'available',
+    address: 'planned',
     text: 'Wallets can opt in to quantum-safe signing since 19 Dec, by moving assets to a wallet that supports it. Switching the key on an existing wallet is planned for Q1 2027.',
     recheck: '2027-03-31',
+    step: { title: 'New key for existing wallets', when: 'Q1 2027 target' },
     sources: [
       {
         label: 'Canton: Live on mainnet',
@@ -56,8 +63,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Stellar',
     symbol: 'XLM',
     status: 'available',
+    address: 'planned',
     text: 'Smart contract accounts can require a quantum-safe signature since November. Ordinary accounts can’t yet. Stellar’s target for them is Q1 2027, at the same address.',
     recheck: '2027-03-31',
+    step: { title: 'Ordinary accounts', when: 'Q1 2027 target' },
     sources: [
       {
         label: 'Stellar: Quantum update',
@@ -74,7 +83,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Bittensor',
     symbol: 'TAO',
     status: 'available',
-    text: 'You can create a new wallet with a quantum-safe key and move your TAO to it. Existing wallets keep today’s signatures. Block signing switched to quantum-safe keys on 17 Dec.',
+    address: 'stays',
+    text: 'In Bittensor’s command-line wallet you can create a quantum-safe wallet, or add a quantum-safe key to an existing one and keep its address. Bittensor says most holders don’t need to act now. Block signing switched to quantum-safe keys on 17 Dec.',
+    step: { title: 'Extension and Ledger support', when: 'No date' },
     sources: [
       {
         label: 'Bittensor docs: Post-quantum guide',
@@ -87,8 +98,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Aptos',
     symbol: 'APT',
     status: 'testing',
+    address: 'planned',
     text: 'Quantum-safe account signatures are on for the public testnet. The vote to turn them on for mainnet passed on 21 Dec, but the change has not taken effect yet.',
     recheck: '2026-12-22',
+    step: { title: 'Switch-on for mainnet', when: 'Vote passed, not live yet' },
     sources: [
       {
         label: 'Aptos: Mainnet vote',
@@ -105,7 +118,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'TRON',
     symbol: 'TRX',
     status: 'testing',
+    address: 'planned',
     text: 'Falcon signatures have been on for the Nile test network since July. The proposal for mainnet is a draft that keeps your address, and it needs a governance vote. No date.',
+    step: { title: 'Mainnet governance vote', when: 'No date' },
     sources: [
       { label: 'TIP-899: The proposal', url: 'https://github.com/tronprotocol/tips/issues/899' },
       {
@@ -119,7 +134,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'XRP Ledger',
     symbol: 'XRP',
     status: 'testing',
+    address: 'planned',
     text: 'Several kinds of quantum-safe keys have run on AlphaNet, a test network. Mainnet has none, no algorithm is chosen, and validators must vote a change in.',
+    step: { title: 'Choice of algorithm', when: 'No date' },
     sources: [
       {
         label: 'XRPL Foundation: The work so far',
@@ -132,7 +149,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Bitcoin Cash',
     symbol: 'BCH',
     status: 'testing',
+    address: 'changes',
     text: 'Ordinary addresses have no quantum-safe option. Independent developers run an early vault app on mainnet and are trying more designs on a test network. Built-in signatures are proposed, with no date.',
+    step: { title: 'Built-in signatures', when: 'No date' },
     sources: [
       { label: 'PQVault: Project page', url: 'https://github.com/mainnet-pat/pq-vault' },
       {
@@ -146,8 +165,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Tempo',
     symbol: 'USD stablecoins',
     status: 'planned',
+    address: 'planned',
     text: 'Accounts can already change keys at the same address. Quantum-safe keys are due with the T15 upgrade: testnet on 7 Jan 2027 and mainnet on 12 Jan, both targets.',
     recheck: '2027-01-07',
+    step: { title: 'T15 upgrade on mainnet', when: '12 Jan 2027 target' },
     sources: [
       {
         label: 'Tempo docs: Network upgrades',
@@ -164,8 +185,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Hedera',
     symbol: 'HBAR',
     status: 'planned',
+    address: 'planned',
     text: 'Optional quantum-safe account keys are planned for the testnet by the end of Q1 2027. Mainnet follows, with no date yet. The proposal is an early draft.',
     recheck: '2027-03-31',
+    step: { title: 'Account keys on testnet', when: 'End Q1 2027 target' },
     sources: [
       {
         label: 'Hedera: Roadmap',
@@ -182,8 +205,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Cardano',
     symbol: 'ADA',
     status: 'planned',
+    address: 'changes',
     text: 'A working draft from Input Output aims for a first quantum-safe version in Q4 2027, with users moving over until the end of 2029. The signature type and dates are still open.',
     recheck: '2027-12-31',
+    step: { title: 'First quantum-safe version', when: 'Q4 2027 target' },
     sources: [
       {
         label: 'Input Output: Draft roadmap (PDF)',
@@ -200,7 +225,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Dogecoin',
     symbol: 'DOGE',
     status: 'planned',
+    address: 'changes',
     text: 'A draft proposal would let the network require a quantum-safe signature. It is not agreed and has no date. Trials on mainnet only record such signatures, and the network doesn’t check them.',
+    step: { title: 'Agreement on the draft', when: 'No date' },
     sources: [
       { label: 'Dogecoin: The draft proposal', url: 'https://github.com/dogecoin/dips/pull/12' },
       {
@@ -214,8 +241,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Sonic',
     symbol: 'S',
     status: 'research',
+    address: 'planned',
     text: 'Validators come first, with quantum-safe keys targeted for Q1 2027. User accounts follow in a later upgrade that keeps your address. No date for that yet.',
     recheck: '2027-03-31',
+    step: { title: 'Validator keys', when: 'Q1 2027 target' },
     sources: [
       {
         label: 'Sonic docs: Post-quantum roadmap',
@@ -228,7 +257,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'TON',
     symbol: 'GRAM',
     status: 'research',
+    address: 'open',
     text: 'Some wallets can register a quantum-safe backup key on mainnet since December. It can’t sign payments, and the recovery process that would use it isn’t designed yet.',
+    step: { title: 'Recovery process', when: 'No date' },
     sources: [
       { label: 'TON Core: Backup keys', url: 'https://t.me/toncore/141' },
       {
@@ -242,7 +273,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Monero',
     symbol: 'XMR',
     status: 'research',
+    address: 'open',
     text: 'Researchers have outlined three stages that end in a fully quantum-safe Monero. The first stage still uses today’s cryptography. No dates.',
+    step: { title: 'First of three stages', when: 'No date' },
     sources: [
       {
         label: 'Monero Research Lab: The outline',
@@ -255,7 +288,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Litecoin',
     symbol: 'LTC',
     status: 'research',
+    address: 'open',
     text: 'Litecoin says its developers are studying the options and has not published a plan or dates. Its advice for now: use a new address each time, and avoid Taproot and MWEB for long-term savings.',
+    step: { title: 'A published plan', when: 'No date' },
     sources: [
       {
         label: 'Litecoin: What is exposed',
@@ -269,7 +304,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Cronos',
     symbol: 'CRO',
     status: 'research',
+    address: 'open',
     text: 'The next version, v1.9, prepares validators for quantum-safe keys, which would still need a governance vote. For user accounts, Cronos Labs is working on a shared plan with other Cosmos chains. No date.',
+    step: { title: 'Version 1.9, for validators', when: 'No date' },
     sources: [
       {
         label: 'Cronos: v1.9 changes',
@@ -286,8 +323,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Algorand',
     symbol: 'ALGO',
     status: 'available',
-    text: 'Users can create a quantum-safe account on the live network today, for example in Pera Wallet. Existing accounts are not moved automatically. A second type of quantum-safe account is due in early 2027. Algorand aims to protect the rest of the network by the end of 2027.',
+    address: 'stays',
+    text: 'Users can create a quantum-safe account on the live network today, or upgrade an existing one, for example in Pera Wallet. Nothing moves automatically. A second type of quantum-safe account is due in early 2027. Algorand aims to protect the rest of the network by the end of 2027.',
     recheck: '2027-03-31',
+    step: { title: 'Second type of account', when: 'Early 2027' },
     sources: [
       {
         label: 'Algorand: ML-DSA accounts early next year',
@@ -308,7 +347,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Arc',
     symbol: 'USDC',
     status: 'available',
+    address: 'open',
     text: 'Smart contract accounts can already use a quantum-safe signature check built into Arc. Ordinary wallets cannot sign this way yet. Arc plans to add that next. No date.',
+    step: { title: 'Ordinary wallets', when: 'No date' },
     sources: [
       {
         label: 'Arc: Quantum-safe security docs',
@@ -325,7 +366,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'ArcBlock',
     symbol: 'ABT',
     status: 'available',
+    address: 'changes',
     text: 'The live network accepts quantum-safe accounts, and existing accounts can move, since 5 December. ArcBlock’s own wallet doesn’t support this yet, so most users must wait. No date.',
+    step: { title: 'Support in its own wallet', when: 'No date' },
     sources: [
       {
         label: 'ArcBlock: Launch announcement',
@@ -342,8 +385,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Polkadot',
     symbol: 'DOT',
     status: 'planned',
+    address: 'open',
     text: 'Quantum-safe accounts are not live yet. Parity, a core developer, aims to offer them across Polkadot’s parachains by the end of March 2027. Users could then move their coins to a new key.',
     recheck: '2027-03-31',
+    step: { title: 'Accounts across parachains', when: 'End Mar 2027 target' },
     sources: [
       {
         label: 'Polkadot: Parity’s quantum-safe plan',
@@ -360,7 +405,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Internet Computer',
     symbol: 'ICP',
     status: 'planned',
+    address: 'open',
     text: 'Not live yet. DFINITY began adding quantum-safe signatures for user requests to the network’s code in December 2026, but nothing uses them yet. No date.',
+    step: { title: 'Switch-on for user requests', when: 'No date' },
     sources: [
       { label: 'DFINITY: First code change', url: 'https://github.com/dfinity/ic/pull/12460' },
       { label: 'DFINITY: Signature check code', url: 'https://github.com/dfinity/ic/pull/12490' }
@@ -371,8 +418,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Kaspa',
     symbol: 'KAS',
     status: 'planned',
+    address: 'changes',
     text: 'Quantum-safe addresses are not live yet. Kaspa developers propose adding them in an upgrade targeted for the end of January 2027. The community still has to adopt it.',
     recheck: '2027-01-31',
+    step: { title: 'Upgrade with new addresses', when: 'End Jan 2027 target' },
     sources: [
       {
         label: 'Kaspa: Core developer’s roadmap',
@@ -389,8 +438,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Cosmos Hub',
     symbol: 'ATOM',
     status: 'planned',
+    address: 'open',
     text: 'Not live on the Cosmos Hub yet. The shared Cosmos software already supports quantum-safe accounts. The Hub plans to move accounts and validators in stages from early 2027.',
     recheck: '2027-01-31',
+    step: { title: 'Accounts start to move', when: 'Early 2027' },
     sources: [
       {
         label: 'Cosmos Hub: Quantum readiness plan',
@@ -407,8 +458,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Filecoin',
     symbol: 'FIL',
     status: 'planned',
+    address: 'open',
     text: 'Not available yet. Filecoin plans an optional quantum-safe vault and then new quantum-safe accounts, both starting in early 2027. A detailed roadmap is due in January 2027.',
     recheck: '2027-01-31',
+    step: { title: 'Detailed roadmap', when: 'Jan 2027' },
     sources: [
       {
         label: 'Filecoin: Plan for quantum safety',
@@ -425,7 +478,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Ethereum Classic',
     symbol: 'ETC',
     status: 'planned',
+    address: 'open',
     text: 'Not available yet. Draft plans from December 2026 describe two network upgrades, the second adding quantum-safe accounts. No activation date is set.',
+    step: { title: 'Second of two upgrades', when: 'No date' },
     sources: [
       {
         label: 'Ethereum Classic: Draft upgrade ECIP-1133',
@@ -442,8 +497,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Tezos',
     symbol: 'XTZ',
     status: 'testing',
+    address: 'planned',
     text: 'Quantum-safe accounts run on a public test network and are switched off on the live one. A proposal now up for vote would add them and let users keep their address, around 25 February 2027.',
     recheck: '2027-02-25',
+    step: { title: 'Upgrade now up for vote', when: 'Around 25 Feb 2027' },
     sources: [
       {
         label: 'Tezos: Vienna proposals',
@@ -460,8 +517,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Stacks',
     symbol: 'STX',
     status: 'testing',
+    address: 'planned',
     text: 'A demo vault on the live network has released funds with a quantum-safe signature. An opt-in vault is planned for April 2027, and ordinary accounts for the second half of 2027.',
     recheck: '2027-04-30',
+    step: { title: 'Opt-in vault', when: 'Apr 2027 target' },
     sources: [
       {
         label: 'Stacks: Quantum roadmap',
@@ -478,7 +537,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Sei',
     symbol: 'SEI',
     status: 'planned',
+    address: 'planned',
     text: 'Not available yet. A draft proposal would let users add a quantum-safe key and keep their address. It passed a governance vote on 20 December 2026. No launch date.',
+    step: { title: 'Launch, after the vote passed', when: 'No date' },
     sources: [
       {
         label: 'Sei: SIP-5 proposal',
@@ -499,8 +560,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Starknet',
     symbol: 'STRK',
     status: 'testing',
+    address: 'stays',
     text: 'An experimental quantum-safe account made a transfer on mainnet in July. It is unaudited and not meant for real funds yet. Starknet aims for full protection in 2027.',
     recheck: '2027-12-31',
+    step: { title: 'Full protection', when: '2027 target' },
     sources: [
       { label: 'Starknet: Quantum roadmap', url: 'https://quantum.starkware.co/roadmap' },
       {
@@ -514,8 +577,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Dash',
     symbol: 'DASH',
     status: 'planned',
+    address: 'changes',
     text: 'Quantum-safe addresses are not live yet. Dash is building them and aims to release them to everyone in February 2027. Moving coins to them will be optional.',
     recheck: '2027-02-28',
+    step: { title: 'Quantum-safe addresses', when: 'Feb 2027 target' },
     sources: [
       {
         label: 'Dash: Quantum-safe upgrade plan',
@@ -532,8 +597,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Flare',
     symbol: 'FLR',
     status: 'planned',
+    address: 'planned',
     text: 'Quantum-safe accounts are not live yet. Flare plans to let users link a quantum-safe key to their existing address by the end of June 2027, if wallets support it.',
     recheck: '2027-06-30',
+    step: { title: 'New key for existing addresses', when: 'End Jun 2027 target' },
     sources: [
       {
         label: 'Flare: Path to quantum safety',
@@ -550,8 +617,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Celestia',
     symbol: 'TIA',
     status: 'planned',
+    address: 'changes',
     text: 'Not live yet. Celestia plans to add quantum-safe accounts in late Q1 2027, switched on by a community vote. New accounts of the old type would end in Q3 2027.',
     recheck: '2027-03-31',
+    step: { title: 'Quantum-safe accounts', when: 'Late Q1 2027 target' },
     sources: [
       {
         label: 'Celestia: Post-quantum roadmap',
@@ -568,7 +637,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'THORChain',
     symbol: 'RUNE',
     status: 'planned',
+    address: 'changes',
     text: 'Not available yet. Draft code would let RUNE holders move to a quantum-safe account, but it is still under review and would start switched off. No date.',
+    step: { title: 'Review of the draft code', when: 'No date' },
     sources: [
       {
         label: 'THORChain: Quantum-safe accounts proposal',
@@ -585,7 +656,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Mantle',
     symbol: 'MNT',
     status: 'research',
+    address: 'open',
     text: 'Not available yet. Mantle has tried quantum-safe signatures on its test network and is researching accounts that could use them. No date.',
+    step: { title: 'Research on accounts', when: 'No date' },
     sources: [
       {
         label: 'Mantle: Road to quantum-safe security',
@@ -602,7 +675,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Injective',
     symbol: 'INJ',
     status: 'research',
+    address: 'planned',
     text: 'Not available yet. Injective says it is developing quantum-safe accounts that would keep the same address. A full roadmap is promised. No date.',
+    step: { title: 'Full roadmap', when: 'No date' },
     sources: [
       {
         label: 'Injective: Official quantum statement',
@@ -619,6 +694,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Arweave',
     symbol: 'AR',
     status: 'none',
+    address: 'none',
     text: 'We found no published plan for quantum-safe accounts. Arweave’s software signs with two kinds of wallet key, and neither is quantum-safe.',
     sources: [
       {
@@ -632,8 +708,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Aztec',
     symbol: 'AZTEC',
     status: 'planned',
+    address: 'open',
     text: 'Not live yet. Accounts with quantum-safe signatures run on an internal test network that is not open to the public. Aztec aims for a fully quantum-safe network in 2027.',
     recheck: '2027-12-31',
+    step: { title: 'Fully quantum-safe network', when: '2027 target' },
     sources: [
       {
         label: 'Aztec: Internal test network',
@@ -650,8 +728,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Celo',
     symbol: 'CELO',
     status: 'research',
+    address: 'open',
     text: 'Not available yet. Celo says it will be ready for quantum threats by the end of June 2027, including accounts. It has not published a design for them.',
     recheck: '2027-06-30',
+    step: { title: 'Ready for quantum threats', when: 'End Jun 2027 target' },
     sources: [
       { label: 'Celo: Mid 2027 target', url: 'https://x.com/Celo/status/2132607830213714405' },
       {
@@ -665,8 +745,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Conflux',
     symbol: 'CFX',
     status: 'planned',
+    address: 'open',
     text: 'Not live yet. Quantum-safe smart wallets are planned for mid 2027 after testing and audits, then built-in accounts in 2028. The full move is targeted for 2029.',
     recheck: '2027-06-30',
+    step: { title: 'Quantum-safe smart wallets', when: 'Mid 2027 target' },
     sources: [
       {
         label: 'Conflux: Post-quantum roadmap',
@@ -679,6 +761,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Decred',
     symbol: 'DCR',
     status: 'none',
+    address: 'none',
     text: 'No quantum-safe accounts and no published plan for them. Only the optional coin mixing feature has quantum-safe protection today.',
     sources: [
       {
@@ -696,7 +779,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Derive',
     symbol: 'DRV',
     status: 'research',
+    address: 'open',
     text: 'No quantum-safe keys yet. Derive says it will follow the quantum-safe signature standard Ethereum adopts, delivered in a regular upgrade. No date.',
+    step: { title: 'Ethereum’s standard', when: 'No date' },
     sources: [
       {
         label: 'Derive: Post-quantum roadmap',
@@ -709,7 +794,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Fraxtal',
     symbol: 'FRAX',
     status: 'research',
+    address: 'open',
     text: 'Not available yet. Frax says Fraxtal will adopt Ethereum’s account upgrade for quantum-safe signatures as soon as it is ready. No date.',
+    step: { title: 'Ethereum’s account upgrade', when: 'No date' },
     sources: [
       {
         label: 'Frax: Quantum security plan',
@@ -722,6 +809,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'HSK Chain',
     symbol: 'HSK',
     status: 'none',
+    address: 'none',
     text: 'We found no published plan for quantum-safe accounts in its docs or blog.',
     sources: [
       {
@@ -735,6 +823,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Ink',
     symbol: 'ETH',
     status: 'none',
+    address: 'none',
     text: 'Ink has published no quantum-safe plan of its own. It is built on the OP Stack, whose developers aim to add quantum-safe accounts in 2027, subject to a vote.',
     recheck: '2027-12-31',
     sources: [
@@ -750,8 +839,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'IoTeX',
     symbol: 'IOTX',
     status: 'planned',
+    address: 'planned',
     text: 'Not available yet. A draft plan would let users switch to quantum-safe keys and keep their address. Some code is written but switched off. The target is March 2027, not guaranteed.',
     recheck: '2027-03-31',
+    step: { title: 'Switch to new keys', when: 'Mar 2027 target' },
     sources: [
       {
         label: 'IoTeX: Quantum map',
@@ -768,8 +859,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Kaia',
     symbol: 'KAIA',
     status: 'planned',
+    address: 'planned',
     text: 'Not live yet. Kaia aims to let users switch their account to a quantum-safe key on the live network by the end of March 2027, keeping the same address.',
     recheck: '2027-03-31',
+    step: { title: 'Switch to new keys', when: 'End Mar 2027 target' },
     sources: [
       {
         label: 'Kaia: Quantum-safe plan',
@@ -783,6 +876,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Kite',
     symbol: 'KITE',
     status: 'none',
+    address: 'none',
     text: 'Kite has published no plan for quantum-safe accounts that we could find. We checked its docs, whitepaper and GitHub page.',
     sources: [
       {
@@ -797,7 +891,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Lighter',
     symbol: 'LIT',
     status: 'research',
+    address: 'open',
     text: 'No quantum-safe keys yet. Lighter is comparing options and says it will add quantum-safe signing for trading keys once it picks one. No date.',
+    step: { title: 'Choice of signature', when: 'No date' },
     sources: [
       {
         label: 'Lighter: Post-quantum roadmap',
@@ -810,7 +906,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Linea',
     symbol: 'LINEA',
     status: 'research',
+    address: 'open',
     text: 'Not available yet. Linea plans quantum-safe accounts in step with Ethereum, but has published no design for them. No date.',
+    step: { title: 'A design for accounts', when: 'No date' },
     sources: [
       {
         label: 'Linea: 2027 security roadmap',
@@ -823,7 +921,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Midnight',
     symbol: 'NIGHT',
     status: 'research',
+    address: 'open',
     text: 'Midnight still signs transactions with today’s cryptography. Proposals for quantum-safe signatures are open for review. No date.',
+    step: { title: 'Open proposals', when: 'No date' },
     sources: [
       {
         label: 'Midnight: Its path',
@@ -840,7 +940,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Morph',
     symbol: 'BGB',
     status: 'research',
+    address: 'open',
     text: 'Not live. Morph is studying the cost and ease of quantum-safe accounts and says user accounts will follow the same standard as Ethereum. No date.',
+    step: { title: 'Ethereum’s standard', when: 'No date' },
     sources: [
       {
         label: 'Morph: Quantum-safe position',
@@ -853,7 +955,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Pearl',
     symbol: 'PRL',
     status: 'testing',
+    address: 'changes',
     text: 'The live network accepts quantum-safe payments, and the team proved it with a real transfer in May 2026. Pearl’s own wallet cannot make them yet. Wallet support is planned. No date.',
+    step: { title: 'Wallet support', when: 'No date' },
     sources: [
       { label: 'Pearl: Whitepaper', url: 'https://pearlresearch.ai/research/int-whitepaper' },
       {
@@ -867,7 +971,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Pharos',
     symbol: 'PROS',
     status: 'research',
+    address: 'open',
     text: 'Pharos tested quantum-safe transactions internally in November and is building a test network. Nothing changes for users today. No date.',
+    step: { title: 'Test network', when: 'No date' },
     sources: [
       {
         label: 'Pharos: Where it stands',
@@ -880,8 +986,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Provenance Blockchain',
     symbol: 'HASH',
     status: 'planned',
+    address: 'changes',
     text: 'Not available yet. Provenance plans to upgrade its network in early 2027 and start moving accounts to quantum-safe keys from the second quarter of 2027. The dates are targets.',
     recheck: '2027-02-28',
+    step: { title: 'Network upgrade', when: 'Early 2027 target' },
     sources: [
       {
         label: 'Provenance: Quantum-safe migration plan (PDF)',
@@ -894,6 +1002,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Ronin',
     symbol: 'RON',
     status: 'none',
+    address: 'none',
     text: 'No plan for quantum-safe accounts found in Ronin’s docs or blog. Ronin runs on Optimism’s software, which has its own 2027 plan, but Ronin has not published one.',
     recheck: '2027-12-31',
     sources: [
@@ -909,8 +1018,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Rootstock',
     symbol: 'RBTC',
     status: 'planned',
+    address: 'open',
     text: 'Not live yet. The roadmap has a formal proposal and testnet work in 2027, then quantum-safe signatures and a new smart account on the main network in 2028.',
     recheck: '2027-12-31',
+    step: { title: 'Formal proposal and testnet', when: '2027 target' },
     sources: [
       {
         label: 'Rootstock: Post-quantum roadmap',
@@ -923,8 +1034,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'SKALE',
     symbol: 'SKL',
     status: 'planned',
+    address: 'open',
     text: 'Not available yet. SKALE plans tools for quantum-safe vaults by early 2027, then quantum-safe transactions and wallets for users between April and September 2027.',
     recheck: '2027-02-28',
+    step: { title: 'Tools for quantum-safe vaults', when: 'Early 2027 target' },
     sources: [
       {
         label: 'SKALE: Quantum resistance roadmap',
@@ -941,6 +1054,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Stable',
     symbol: 'STABLE',
     status: 'none',
+    address: 'none',
     text: 'No plan for quantum-safe accounts found in Stable’s docs or roadmap. Accounts there use standard Ethereum keys.',
     sources: [
       {
@@ -958,6 +1072,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Unichain',
     symbol: 'ETH',
     status: 'none',
+    address: 'none',
     text: 'Unichain has published no quantum-safe plan of its own. It is built on the OP Stack, whose developers aim to add quantum-safe accounts in 2027, subject to a vote.',
     recheck: '2027-12-31',
     sources: [
@@ -973,6 +1088,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'VeChain',
     symbol: 'VET',
     status: 'none',
+    address: 'none',
     text: 'We found no published plan for quantum-safe accounts on VeChain. Its docs, blog, forum and improvement proposals do not mention one.',
     sources: [
       {
@@ -990,6 +1106,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'World Chain',
     symbol: 'WLD',
     status: 'none',
+    address: 'none',
     text: 'We found no plan for quantum-safe accounts. World uses quantum-safe proofs in World ID, its identity system, but they don’t protect coins in a wallet.',
     sources: [
       {
@@ -1007,7 +1124,9 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'ZKsync Era',
     symbol: 'ZK',
     status: 'research',
+    address: 'open',
     text: 'No quantum-safe accounts yet. Current work covers the proofs that secure the network. ZKsync calls moving user signatures a separate track. No date.',
+    step: { title: 'A plan for user signatures', when: 'No date' },
     sources: [
       {
         label: 'ZKsync: Quantum-safe proofs update',

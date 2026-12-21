@@ -265,15 +265,15 @@ The post-quantum tab (`?view=pq`) covers the chains in Noir, those coming to it,
 
 `pnpm --filter @noir-wallet/web privacy:pq-check` lists the dates that have come due and the chains not checked for over 14 days. With `--sources` it also opens every source and lists those whose words on quantum safety changed, and those a script cannot read, such as posts on X. Set `GITHUB_TOKEN` for GitHub's higher rate limit.
 
-| When                             | What to do                                                                                                                                             |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Every day                        | Run `privacy:pq-check` and update the chains whose dates have come due.                                                                                |
-| Every week, and before a release | Run it with `--sources`. Read the changed sources and those it cannot read. Run `privacy:pq-values`, which refreshes the values that order the chains. |
-| Every month                      | Search for news on every chain, most of all those with no public plan. A new announcement is often on a page that is not among the sources yet.        |
+| When                             | What to do                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every day                        | Run `privacy:pq-check` and update the chains whose dates have come due.                                                                                                 |
+| Every week, and before a release | Run it with `--sources`. Read the changed sources and those it cannot read. Run `privacy:pq-values`, which refreshes the sizes the list shows and orders the chains by. |
+| Every month                      | Search for news on every chain, most of all those with no public plan. A new announcement is often on a page that is not among the sources yet.                         |
 
 For each chain read:
 
-1. Compare its sources with its `status`, texts and dates, and with `PQ_UPCOMING`. `STATUS_HINTS` in `pq-status.ts` says what each status means. A card in `pq-others.ts` whose text has a date ahead needs a `recheck` day.
+1. Compare its sources with its `status`, `address`, texts and dates, and with `PQ_UPCOMING`. `address` is what the project plans for an address when its owner takes a quantum-safe key; use `stays` only where that works today. The list of all chains takes the next step from `step` in `pq-others.ts`, and for Noir's chains from their timeline: the step marked `main`, or the first still ahead. `STATUS_HINTS` in `pq-status.ts` says what each status means. A card in `pq-others.ts` whose text has a date ahead needs a `recheck` day.
 2. Use only the project's own announcements, specs, code and releases. Do not copy another tracker's ratings.
 3. Run `privacy:pq-check --checked <ids>`, or `--checked unchanged` for every chain whose sources were read and did not change. It sets the day the page shows for each chain (`pq-checked.ts`) and saves the new reading (`scripts/pq-sources.json`). Do this only for chains that were really checked: after 14 days without one, the page says that a chain may be out of date.
 

@@ -2,7 +2,7 @@
  * The post-quantum tab's whole market: the chains in Noir or coming to it, with the others we
  * check. Free of browser, React and Vite globals.
  */
-import { PQ_CHAINS, type PqChain } from './pq-notes'
+import { PQ_CHAINS, isAhead, type PqChain } from './pq-notes'
 import { OTHER_PQ, type OtherChain } from './pq-others'
 import { PQ_STEPS, byValue, type PqStatus } from './pq-status'
 
@@ -32,3 +32,13 @@ export const MARKET_GROUPS: readonly MarketGroup[] = [...PQ_STEPS]
       chains: [...chains.filter(isNoirChain), ...chains.filter(chain => !isNoirChain(chain))]
     }
   })
+
+/** What a chain does next, for the list: the step marked `main`, or the first still ahead */
+export function listStep(
+  chain: MarketChain,
+  now: number
+): { readonly title: string; readonly when: string } | null {
+  if (!isNoirChain(chain)) return chain.step ?? null
+  const ahead = chain.ahead.filter(item => isAhead(item, now))
+  return ahead.find(item => item.main) ?? ahead[0] ?? null
+}

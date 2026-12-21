@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { formatDayFirst } from '../src/home/privacy/format.ts'
+import { formatDayFirst, formatSize } from '../src/home/privacy/format.ts'
 import { COMING_SOON, NOIR_CHAINS, SWAP_CHAINS, isDay } from '../src/home/privacy/pq.ts'
 import { chainGuide } from '../src/home/privacy/pq-guide.ts'
 import {
@@ -16,9 +16,10 @@ import {
 } from '../src/home/privacy/pq-notes.ts'
 import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
-import { MARKET_GROUPS, PQ_MARKET, isNoirChain } from '../src/home/privacy/pq-market.ts'
+import { MARKET_GROUPS, PQ_MARKET, isNoirChain, listStep } from '../src/home/privacy/pq-market.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
+  ADDRESS_LABELS,
   PQ_STEPS,
   byValue,
   chainFromHash,
@@ -172,4 +173,44 @@ test('the market holds every chain once, with Noir’s first at each step', () =
     const noir = chains.filter(isNoirChain)
     assert.deepEqual(chains.slice(0, noir.length), noir, status)
   }
+})
+
+test('the list says what happens to each chain’s address and what comes next', () => {
+  const now = Date.parse('2026-12-21T12:00:00Z')
+  for (const chain of PQ_MARKET) {
+    assert.ok(ADDRESS_LABELS[chain.address], chain.id)
+    // Without a public plan there is nothing to say about the address or the next step
+    assert.equal(chain.address === 'none', chain.status === 'none', chain.id)
+    assert.equal(listStep(chain, now) === null, chain.status === 'none', chain.id)
+  }
+  // For Noir's chains the short answer agrees with the one in the panel
+  const says = { stays: /^Yes/, planned: /^(Yes|Planned)/, changes: /^No\./, none: /^No plan/ }
+  for (const { id, address, facts } of PQ_CHAINS) {
+    const [, answer] = facts.find(([label]) => label === 'Keeps your address')
+    if (says[address]) assert.match(answer, says[address], id)
+  }
+  for (const { id, step, recheck } of OTHER_PQ) {
+    if (step && step.when !== 'No date') assert.ok(recheck, id)
+  }
+})
+
+test('the list shows the marked step of a chain, or the first one still ahead', () => {
+  const chain = PQ_CHAINS.find(({ id }) => id === 'ethereum')
+  assert.ok(chain.ahead.filter(item => item.main).length === 1)
+  assert.equal(listStep(chain, Date.parse('2026-12-21T12:00:00Z')).title, 'Hegotá on mainnet')
+  const unmarked = { ...chain, ahead: chain.ahead.map(item => ({ ...item, main: undefined })) }
+  assert.equal(listStep(unmarked, Date.parse('2026-12-21T12:00:00Z')).title, 'Next test network')
+  assert.equal(
+    listStep(unmarked, Date.parse('2027-01-01T12:00:00Z')).title,
+    'Validator path chosen'
+  )
+  for (const { id, ahead } of PQ_CHAINS) assert.ok(ahead.filter(item => item.main).length <= 1, id)
+})
+
+test('a chain’s size is written to three figures', () => {
+  assert.equal(formatSize(1_240_000_000_000), '$1.2T')
+  assert.equal(formatSize(912_966_707_352), '$913B')
+  assert.equal(formatSize(11_270_000_000), '$11.3B')
+  assert.equal(formatSize(998_600_000), '$999M')
+  assert.equal(formatSize(25_040_000), '$25.0M')
 })
