@@ -12,7 +12,7 @@ import './pq-readiness.css'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { PqChainPanel, type PanelChain } from './PqChainPanel'
 import { Coin } from './PqLogos'
-import { Bars, ChainName, Chevron, Pill, ZecSplit, Checked } from './PqMarks'
+import { Bars, ChainName, Chevron } from './PqMarks'
 import { formatDayFirst } from './privacy/format'
 import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
 import {
@@ -29,6 +29,7 @@ import {
   PQ_UPCOMING,
   SOON_PQ,
   SWAP_PQ,
+  checkedOn,
   isAhead,
   type PqChain
 } from './privacy/pq-notes'
@@ -78,6 +79,7 @@ function HeroRow({ chain, text, onOpen }: { chain: PqChain; text: string; onOpen
   )
 }
 
+/** A chain's name and status; what works today, what comes next and the sources open with it */
 function ChainCard({
   chain,
   zec,
@@ -93,40 +95,26 @@ function ChainCard({
   const soon = chainGroup(chain.id) === 'soon'
   const live = chain.id === 'zcash' && zec === 'live'
   return (
-    <article className={`pq-card pq-ccard${live ? ' is-live' : ''}${soon ? ' is-soon' : ''}`}>
-      <h3>
-        <ChainName chain={chain} />
-        <Pill status={status} />
-      </h3>
-      {chain.id === 'zcash' ? <ZecSplit chain={chain} /> : <Bars status={status} />}
-      <p className="pq-ccard-noir">
-        <b>
-          {soon
-            ? 'Coming in Noir.'
-            : live
-              ? 'In Noir 2.2.1 and later.'
-              : chain.id === 'zcash'
-                ? 'Rolling out in Noir.'
-                : 'In Noir.'}
-        </b>{' '}
-        {chain.noir}
-      </p>
-      <p>
-        <b>Today:</b> {chain.today}
-      </p>
-      <p>
-        <b>Next:</b> {chain.next}
-      </p>
-      {chain.id === 'zcash' ? (
-        <p className="pq-fine">Bonsai’s outside security audit is still in progress.</p>
-      ) : null}
-      <div className="pq-ccard-foot">
-        <button type="button" className="pq-link" onClick={() => onOpen(chain.id)}>
-          {chain.id === 'zcash' ? 'Steps and full progress →' : 'See full progress →'}
-        </button>
-        <Checked id={chain.id} now={now} />
-      </div>
-    </article>
+    <li>
+      <button
+        type="button"
+        className={`pq-card pq-ccard${live ? ' is-live' : ''}${soon ? ' is-soon' : ''}`}
+        onClick={() => onOpen(chain.id)}
+      >
+        <span className="pq-ccard-top">
+          <ChainName chain={chain} />
+          {soon ? <small>Coming in Noir</small> : null}
+          <Chevron />
+        </span>
+        <span className={`pq-ccard-st is-${status}`}>
+          <Bars status={status} />
+          {heroStatus(chain, zec, now)}
+        </span>
+        {checkedOn(chain.id, now).late ? (
+          <span className="pq-checked is-late">May be out of date</span>
+        ) : null}
+      </button>
+    </li>
   )
 }
 
@@ -136,30 +124,21 @@ function NoirWork({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
     <ul className="pq-work">
       <li className="is-available">
         <h3>{zec === 'live' ? 'Live in Noir' : 'Rolling out in Noir'}</h3>
-        <p>
-          Quantum-safe signing for transparent ZEC. Noir 2.2.1 was ready on 15 Dec, two days before
-          Zcash’s upgrade.
-        </p>
+        <p>Quantum-safe signing for transparent ZEC, from Noir 2.2.1.</p>
         <button type="button" className="pq-link" onClick={() => onOpen('zcash')}>
           See the steps →
         </button>
       </li>
       <li className="is-testing">
         <h3>Next in Noir</h3>
-        <p>
-          Quantum-safe Ethereum accounts, when the Hegotá upgrade goes live. The Ethereum
-          Foundation’s target is Q1 2027.
-        </p>
+        <p>Quantum-safe Ethereum accounts, once Hegotá goes live. Target: Q1 2027.</p>
         <button type="button" className="pq-link" onClick={() => onOpen('ethereum')}>
           Ethereum’s progress →
         </button>
       </li>
       <li>
         <h3>On every Noir chain</h3>
-        <p>
-          We check all {PQ_CHAINS.length} against the projects’ own sources, date each check and
-          link the user guide for the {NOIR_PQ.length} you can use today.
-        </p>
+        <p>We check all {PQ_CHAINS.length} against the projects’ own sources.</p>
       </li>
     </ul>
   )
@@ -191,9 +170,7 @@ function ChainCards({
       <div className="pq-sec-head">
         <div>
           <h2 id="pq-chains">What Noir does, chain by chain</h2>
-          <p className="pq-sub">
-            What you can do in Noir on each chain, where the chain stands and what comes next.
-          </p>
+          <p className="pq-sub">Select a chain for what works today and what comes next.</p>
         </div>
         <div className="pq-pills" role="group" aria-label="Show chains">
           {scopes.map(([key, label]) => (
@@ -209,11 +186,11 @@ function ChainCards({
         </div>
       </div>
       <NoirWork zec={zec} onOpen={onOpen} />
-      <div className="pq-cards">
+      <ul className="pq-cards">
         {shown.map(chain => (
           <ChainCard key={chain.id} chain={chain} zec={zec} now={now} onOpen={onOpen} />
         ))}
-      </div>
+      </ul>
     </section>
   )
 }

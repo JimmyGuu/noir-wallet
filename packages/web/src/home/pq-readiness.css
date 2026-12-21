@@ -395,39 +395,54 @@
 /* ---------- Noir's chains ---------- */
 .pq-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
-  gap: 16px;
+  /* Three across at most */
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(270px, calc((100% - 24px) / 3))), 1fr)
+  );
+  gap: 12px;
 }
-.pq-ccard h3 {
+.pq .pq-ccard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  background: var(--face);
+  text-align: left;
+}
+.pq .pq-ccard:hover {
+  background: #15171a;
+}
+.pq .pq-ccard:focus-visible {
+  border-radius: 14px;
+}
+.pq-ccard-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  font-size: 20px;
 }
 .pq-ccard .pq-name {
+  flex: 1;
+  font-size: 17px;
   font-weight: 700;
 }
-.pq-ccard .pq-name small {
-  font-size: 15px;
-}
-.pq-ccard p {
-  color: #d5d9dd;
-  font-size: 15px;
-}
-.pq-ccard p b {
-  color: #fff;
-  font-weight: 600;
-}
-.pq-ccard .pq-ccard-noir {
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--face-2);
-  line-height: 1.45;
-}
-.pq-ccard .pq-fine {
+.pq-ccard-top > small {
+  flex: none;
   color: var(--muted);
+  font-size: 12px;
+}
+.pq-ccard-st {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--c);
   font-size: 13px;
+}
+.pq-ccard .pq-bars i {
+  width: 12px;
 }
 .pq .pq-checked {
   color: var(--muted);
@@ -439,30 +454,9 @@
 .pq-ccard.is-live {
   border-color: #0f5c42;
 }
-.pq-ccard.is-live .pq-ccard-noir {
-  background: rgba(0, 209, 138, 0.1);
-  color: #fff;
-}
-.pq-ccard.is-live .pq-ccard-noir b {
-  color: var(--acc);
-}
 .pq-ccard.is-soon {
   border-style: dashed;
 }
-.pq-ccard-foot {
-  margin-top: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.pq .pq-ccard-foot .pq-link {
-  align-self: center;
-  margin: 0;
-  padding: 0;
-}
-
 .pq .pq-work {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
@@ -861,6 +855,9 @@ html:has(.pq-panel[open]) {
   display: flex;
   flex-direction: column;
   padding: 4px 24px 28px;
+}
+.pq .pq-panel-body > p + p {
+  margin-top: 10px;
 }
 .pq .pq-panel-body h3 {
   margin: 26px 0 8px;
