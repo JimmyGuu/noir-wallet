@@ -8,6 +8,7 @@ import {
   decodeNearContractId,
   isNearPortfolioContractId,
   NEAR_MAINNET_NATIVE_ASSET_ID,
+  nearChainBridgeProtocolAssetId,
   nearFungibleAssetId
 } from '@/core/chains/near/near-portfolio-assets'
 import { parseAssetId, parseChainId } from '@/core/chains/registry'
@@ -882,7 +883,12 @@ export function parsePreparedNearConfidentialFungibleDeposit(
   if (chain.id !== MAINNET_CHAIN_ID) {
     throw new Error('Prepared NEAR fungible deposit requires NEAR mainnet')
   }
-  const contractId = fungibleContractId(record.assetId, chain.id)
+  const preparedAsset = parseAssetId(record.assetId)
+  const originAssetId =
+    preparedAsset.namespace === 'nep141'
+      ? nearChainBridgeProtocolAssetId(decodeNearContractId(preparedAsset.reference))
+      : null
+  const contractId = fungibleContractId(record.assetId, chain.id, originAssetId ?? undefined)
   if (record.tokenContractId !== contractId) {
     throw new Error('Prepared NEAR fungible deposit asset does not match its contract')
   }
