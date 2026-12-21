@@ -442,14 +442,8 @@ export class RheaSwapService {
     })
   }
 
-  async readPreparedBuild(quoteHandle: string): Promise<SwapBuild> {
-    const record = await this.requireSession(quoteHandle)
-    if (!record.build) throw new Error('RHEA Swap has not been prepared')
-    const quote = normalizeQuote(record.request, record.quoteRaw, record.receivedAt)
-    this.assertQuoteFresh(record, quote)
-    const build = normalizeBuild(record.build.raw, record.build.executionId, record.build.request)
-    this.assertBuildMatchesQuote(build, quote, record.privateSwapScope?.purpose)
-    return build
+  async readPreparedBuild(quoteHandle: string, allowExpired = false): Promise<SwapBuild> {
+    return this.readBuild(await this.requireSession(quoteHandle), allowExpired)
   }
 
   async readZcashTransferDeadline(

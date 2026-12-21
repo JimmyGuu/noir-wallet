@@ -34,7 +34,7 @@ import {
 } from './dapp-execution-mode'
 import { evmDAppOperationStore } from './evm-dapp-operation-store'
 import type { RheaSwapService } from './rhea-swap-service'
-import type { RheaSwapEvmSignatureCoordinator } from './rhea-swap-evm-signature'
+import type { RheaOrderExecution } from './rhea-swap-order'
 import { EvmDAppPrivateTransferCoordinator } from './evm-dapp-private-transfer'
 import { EVM_TRANSACTION_MONITOR_ALARM } from './evm-transaction-monitor'
 import { NEAR_INTENTS_TRANSACTION_MONITOR_ALARM } from './near-intents-transaction-monitor'
@@ -87,7 +87,7 @@ export function createBackgroundEvmDAppHandler(
   ) => Promise<void>,
   rhea?: Readonly<{
     service: RheaSwapService
-    signatureCoordinator: RheaSwapEvmSignatureCoordinator
+    signatureCoordinator: RheaOrderExecution
   }>
 ): BackgroundEvmDAppHandler {
   const storageRepository = new IndexedDbStorageV2Repository()

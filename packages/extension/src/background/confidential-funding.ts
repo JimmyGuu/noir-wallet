@@ -36,10 +36,7 @@ import {
   type PreparedNearConfidentialDeposit
 } from '@/infrastructure/chains/near'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import {
-  NearMultichainSigningClient,
-  readNearFullAccessKey
-} from '@/infrastructure/keyring/multichain/near-signing-client'
+import type { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
 import { parseChainId } from '@/core/chains/registry'
 import { parseSigningCommandId } from '@/core/keyring/ports/signing'
 import { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
@@ -68,7 +65,7 @@ import {
   NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID
 } from './confidential-near-quote'
 import { loadActiveNearTransferContext } from './near-transfer'
-import { nearLedgerSigningBridge } from './ledger-signing-bridge'
+import { createNearSigner } from './native-signing'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
 import { isTaskPeaLegAddress } from './task-pea'
 import { requestBoundEvmSignature } from './hardware-evm-signing'
@@ -176,15 +173,7 @@ export function createNearShieldDeposit(
   signer?: NearShieldDepositSigner
 ): NonNullable<ConfidentialFundingCoordinatorOptions['nearDeposit']> {
   const rpc = createConfiguredNearRpcClient({ chainId: 'near:mainnet', rpcUrl })
-  const nearSigner =
-    signer ??
-    new NearMultichainSigningClient({
-      credentials: credentialSession,
-      ledger: nearLedgerSigningBridge,
-      readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-        rpc.getAccessKey(accountId, publicKey, signal)
-      )
-    })
+  const nearSigner = signer ?? createNearSigner(rpc)
   const resolveAccount = async (
     identity: ConfidentialSigningIdentity
   ): Promise<NearConfidentialAccount> => {
@@ -443,13 +432,7 @@ export function createBackgroundConfidentialFundingCoordinator(
       chainId => loadActiveEvmPortfolioContext(storage, chainId),
       operation => accountContextTransition.runActiveOperation(operation),
       {
-        client: new NearMultichainSigningClient({
-          credentials: credentialSession,
-          ledger: nearLedgerSigningBridge,
-          readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-            nearRpc.getAccessKey(accountId, publicKey, signal)
-          )
-        }),
+        client: createNearSigner(nearRpc),
         rpc: nearRpc,
         chainId: parseChainId(near.chainId).id,
         loadContext: async chainId => {

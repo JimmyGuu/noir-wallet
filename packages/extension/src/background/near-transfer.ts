@@ -18,9 +18,8 @@ import {
   NearTransferOrchestrator
 } from '@/infrastructure/chains/near'
 import {
-  NearMultichainSigningClient,
   nearSigningAccountIndex,
-  readNearFullAccessKey
+  type NearMultichainSigningClient
 } from '@/infrastructure/keyring/multichain/near-signing-client'
 import {
   IndexedDbStorageV2Repository,
@@ -28,8 +27,7 @@ import {
 } from '@/infrastructure/persistence/repositories'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
 
-import { credentialSession } from './credential-session'
-import { nearLedgerSigningBridge } from './ledger-signing-bridge'
+import { createNearSigner } from './native-signing'
 import { NEAR_TRANSACTION_MONITOR_ALARM } from './native-transaction-monitor'
 import {
   isSelectedTransferScope,
@@ -108,13 +106,7 @@ export function createBackgroundNearTransferController(
     ...protocolAssets
   ])
   const rpc = createConfiguredNearRpcClient({ chainId: network.chainId, rpcUrl: network.rpcUrl })
-  const signer = new NearMultichainSigningClient({
-    credentials: credentialSession,
-    ledger: nearLedgerSigningBridge,
-    readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-      rpc.getAccessKey(accountId, publicKey, signal)
-    )
-  })
+  const signer = createNearSigner(rpc)
   const deriveNearPea = (
     keyDomainId: Parameters<NearMultichainSigningClient['deriveNearPea']>[0],
     accountIndex: number,

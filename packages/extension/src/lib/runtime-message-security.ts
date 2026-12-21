@@ -894,21 +894,14 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     }
   },
   GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_RHEA_SWAP_EVM_SIGNATURE: {
+  PREPARE_RHEA_SWAP_EXECUTION: {
     required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding },
     optional: { executionMode: value => value === 'main' || value === 'private' }
   },
-  CONFIRM_RHEA_SWAP_EVM_SIGNATURE: {
+  CONFIRM_RHEA_SWAP_EXECUTION: {
     required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
   },
-  CANCEL_RHEA_SWAP_EVM_SIGNATURE: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_RHEA_SWAP_SOLANA: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding }
-  },
-  CONFIRM_RHEA_SWAP_SOLANA: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
-  },
-  CANCEL_RHEA_SWAP_SOLANA: { required: { quoteHandle: isRheaSwapQuoteHandle } },
+  CANCEL_RHEA_SWAP_EXECUTION: { required: { quoteHandle: isRheaSwapQuoteHandle } },
   PREPARE_RHEA_SWAP_NEAR: {
     required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding }
   },
@@ -1581,12 +1574,9 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     PREPARE_RHEA_SWAP: ['extension-page'],
     GET_RHEA_SWAP_EVM_PLAN: ['extension-page'],
     GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: ['extension-page'],
-    PREPARE_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    CONFIRM_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    CANCEL_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    PREPARE_RHEA_SWAP_SOLANA: ['extension-page'],
-    CONFIRM_RHEA_SWAP_SOLANA: ['extension-page'],
-    CANCEL_RHEA_SWAP_SOLANA: ['extension-page'],
+    PREPARE_RHEA_SWAP_EXECUTION: ['extension-page'],
+    CONFIRM_RHEA_SWAP_EXECUTION: ['extension-page'],
+    CANCEL_RHEA_SWAP_EXECUTION: ['extension-page'],
     PREPARE_RHEA_SWAP_NEAR: ['extension-page'],
     READ_RHEA_SWAP_NEAR_NATIVE_HOLD: ['extension-page'],
     READ_RHEA_SWAP_NEAR_NETWORK_FEE: ['extension-page'],

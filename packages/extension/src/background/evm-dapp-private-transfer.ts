@@ -27,7 +27,7 @@ import {
 } from '@/infrastructure/chains/evm'
 import type { BackgroundEvmTransferController } from './evm-transfer-controller'
 import type { ledgerInlineHost } from './ledger-signing-coordinator'
-import type { RheaSwapEvmSignatureCoordinator } from './rhea-swap-evm-signature'
+import type { RheaOrderExecution } from './rhea-swap-order'
 
 const DEFAULT_SLIPPAGE_BPS = 100
 const DEFAULT_WAIT_MS = 15 * 60 * 1_000
@@ -330,7 +330,6 @@ export interface EvmDAppPrivateTransferCoordinatorOptions {
     | 'quote'
     | 'prepare'
     | 'readEvmTransactionPlan'
-    | 'readEvmSignaturePlan'
     | 'recordTransactionSubmission'
     | 'reportSubmission'
     | 'getOrderStatus'
@@ -338,8 +337,8 @@ export interface EvmDAppPrivateTransferCoordinatorOptions {
     | 'discard'
   >
   readonly signatureCoordinator: Pick<
-    RheaSwapEvmSignatureCoordinator,
-    'prepare' | 'confirm' | 'cancel'
+    RheaOrderExecution,
+    'readPlan' | 'prepare' | 'confirm' | 'cancel'
   >
   readonly transferController: BackgroundEvmTransferController
   readonly approval: Readonly<{
@@ -959,8 +958,7 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
     let routePrepared: Awaited<
       ReturnType<BackgroundEvmTransferController['prepareContractCall']>
     > | null = null
-    let signatureReview: Awaited<ReturnType<RheaSwapEvmSignatureCoordinator['prepare']>> | null =
-      null
+    let signatureReview: Awaited<ReturnType<RheaOrderExecution['prepare']>> | null = null
     let executionStarted = false
     try {
       const plan =
@@ -969,7 +967,7 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
           : null
       const signaturePlan =
         review.execution.kind === 'evm-signature'
-          ? await this.options.service.readEvmSignaturePlan(quote.quoteHandle)
+          ? await this.options.signatureCoordinator.readPlan(quote.quoteHandle, 'private')
           : null
       const approvalCall = plan?.approval ?? signaturePlan?.approval ?? null
       if (approvalCall) {
@@ -1079,7 +1077,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
       if (signatureReview) {
         const result = await this.options.signatureCoordinator.confirm(
           signatureReview.quoteHandle,
-          signatureReview.payloadFingerprint
+          signatureReview.payloadFingerprint,
+          { validate: input.ensureIdentity, signal: input.signal }
         )
         submission = result.submission
         signatureReview = null

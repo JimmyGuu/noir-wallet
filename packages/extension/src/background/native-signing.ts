@@ -8,7 +8,16 @@ import {
   IndexedDbStorageV2Repository
 } from '@/infrastructure/persistence/repositories'
 import { readActiveLedgerHardwareCredential } from '@/infrastructure/keyring/active-hardware-credential-inventory'
+import type { NearReadRpc } from '@/infrastructure/chains/near'
 import type { LedgerSigningAccountBinding } from '@/infrastructure/keyring/multichain/ledger-signing-bridge'
+import {
+  NearMultichainSigningClient,
+  readNearFullAccessKey
+} from '@/infrastructure/keyring/multichain/near-signing-client'
+import {
+  SolanaMultichainSigningClient,
+  type SolanaMultichainSigningClientOptions
+} from '@/infrastructure/keyring/multichain/solana-signing-client'
 import type { ChainId } from '@/core/chains/domain'
 import { parseKeyDomainId, type KeyDomainId } from '@/core/keyring/domain'
 import { credentialSession } from './credential-session'
@@ -101,7 +110,7 @@ export async function readLedgerProvisioningCredential(walletId: unknown) {
     await credentialSession.getProvisioningPassword()
   )
 }
-export const solanaLedgerSigningBridge = Object.freeze({
+const solanaLedgerSigningBridge = Object.freeze({
   resolveAccount: resolveLedgerSigningAccount,
   requestSignature: (
     request: import('@/lib/ledger/solana').LedgerSolanaSigningRequest,
@@ -115,3 +124,21 @@ export const nearLedgerSigningBridge = Object.freeze({
     binding: import('@/infrastructure/keyring/multichain/ledger-signing-bridge').LedgerSigningBinding
   ) => requestLedgerSignature(request, binding)
 })
+
+export function createSolanaSigner(rpc?: SolanaMultichainSigningClientOptions['rpc']) {
+  return new SolanaMultichainSigningClient({
+    credentials: credentialSession,
+    rpc,
+    ledger: solanaLedgerSigningBridge
+  })
+}
+
+export function createNearSigner(rpc: Pick<NearReadRpc, 'getAccessKey'>) {
+  return new NearMultichainSigningClient({
+    credentials: credentialSession,
+    ledger: nearLedgerSigningBridge,
+    readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
+      rpc.getAccessKey(accountId, publicKey, signal)
+    )
+  })
+}

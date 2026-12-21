@@ -290,11 +290,7 @@ import {
   scheduleRheaSwapTransactionMonitorRetry
 } from './rhea-swap-transaction-monitor'
 import { prepareRheaSwapZcashDestinationCatchUp } from './rhea-swap-zcash-sync'
-import { createBackgroundRheaSwapEvmSignatureCoordinator } from './rhea-swap-evm-signature'
-import {
-  createBackgroundRheaSwapSolanaCoordinator,
-  type RheaSwapSolanaCoordinator
-} from './rhea-swap-solana'
+import { createRheaSwapActions } from './rhea-swap-actions'
 import {
   createBackgroundRheaSwapNearCoordinator,
   handleRheaSwapNearMessage,
@@ -537,7 +533,7 @@ import {
   registerKeystoneEvmSigningTabLifecycle,
   submitKeystoneEvmSigningResponse
 } from './keystone-evm-message-signing'
-import { readLedgerProvisioningCredential } from './ledger-signing-bridge'
+import { readLedgerProvisioningCredential } from './native-signing'
 
 import type { ChromeTokenVisibilityRepository } from '@/infrastructure/portfolio/chrome-token-visibility'
 import type { DetectedEvmAssetRecord, UserEvmAssetRecord } from '@/core/chains/user-assets'
@@ -895,12 +891,7 @@ const rheaSwapTransactionMonitor = rheaSwapService
       }
     })
   : null
-const rheaSwapEvmSignatureCoordinator = rheaSwapService
-  ? createBackgroundRheaSwapEvmSignatureCoordinator(
-      rheaSwapService,
-      new EvmMultichainSigningClient({ credentials: credentialSession })
-    )
-  : null
+let swapActions: ReturnType<typeof createRheaSwapActions> | null = null
 let userEvmAssetCoordinator: UserEvmAssetCoordinator | null = null
 let detectedEvmAssetCoordinator: DetectedEvmAssetCoordinator | null = null
 let tokenVisibility: ChromeTokenVisibilityRepository | null = null
@@ -1047,7 +1038,6 @@ let bitcoinTransferController: ReturnType<typeof createBackgroundBitcoinTransfer
   null
 let solanaTransferController: ReturnType<typeof createBackgroundSolanaTransferController> | null =
   null
-let rheaSwapSolanaCoordinator: RheaSwapSolanaCoordinator | null = null
 let nearTransferController: ReturnType<typeof createBackgroundNearTransferController> | null = null
 let rheaSwapNearCoordinator: RheaSwapNearCoordinator | null = null
 let intentsProtocolAssets: readonly AssetDefinitionInput[] = Object.freeze([])
@@ -1628,6 +1618,7 @@ async function reloadMultichainRuntime(
   const bitcoinRpcUrl = resolveConfiguredBitcoinRpcUrl(settings)
 
   if (shouldCancelAwaitingApprovals) {
+    await swapActions?.invalidate()
     await evmTransferRouter?.cancelAllAwaitingApprovals()
     await solanaTransferController?.cancelAllAwaitingApprovals()
     await nearTransferController?.cancelAllAwaitingApprovals()
@@ -1774,10 +1765,9 @@ async function reloadMultichainRuntime(
   solanaTransferController = solanaOperationsEnabled
     ? createBackgroundSolanaTransferController(intentsProtocolAssets, settings)
     : null
-  rheaSwapSolanaCoordinator =
-    solanaOperationsEnabled && rheaSwapService
-      ? createBackgroundRheaSwapSolanaCoordinator(rheaSwapService, settings)
-      : null
+  swapActions = rheaSwapService
+    ? createRheaSwapActions(rheaSwapService, settings, { solana: solanaOperationsEnabled })
+    : null
   solanaTransactionMonitor = solanaTransferController
     ? createBackgroundNativeTransactionMonitor('solana', solanaTransferController)
     : null
@@ -1804,10 +1794,10 @@ async function reloadMultichainRuntime(
     evmTransferController,
     activeEvm,
     handleEvmDAppNetworkRequest,
-    rheaSwapService && rheaSwapEvmSignatureCoordinator
+    rheaSwapService && swapActions
       ? {
           service: rheaSwapService,
-          signatureCoordinator: rheaSwapEvmSignatureCoordinator
+          signatureCoordinator: swapActions.order
         }
       : undefined
   )
@@ -1829,8 +1819,8 @@ async function reloadMultichainRuntime(
         evmTransferRuntime?.controllers.get(chainId) ?? null,
         network,
         handleEvmDAppNetworkRequest,
-        rheaSwapService && rheaSwapEvmSignatureCoordinator
-          ? { service: rheaSwapService, signatureCoordinator: rheaSwapEvmSignatureCoordinator }
+        rheaSwapService && swapActions
+          ? { service: rheaSwapService, signatureCoordinator: swapActions.order }
           : undefined
       )
     }
@@ -2421,6 +2411,7 @@ async function switchGlobalNetworkMode(target: Network): Promise<{ restartRequir
   if (!(await credentialSession.hasUnlockSession())) {
     throw new Error('Unlock the wallet before switching networks')
   }
+  await swapActions?.invalidate()
   cancelIncognitoDeviceRequests('Network mode changed. Review this action again.')
   cancelAllKeystoneEvmSigning('Network mode changed. Review this action again.')
   await cancelAllLedgerSigning('Network mode changed. Review this action again.')
@@ -2500,6 +2491,11 @@ async function switchGlobalNetworkMode(target: Network): Promise<{ restartRequir
     }
   })
 }
+accountContextTransition.registerInvalidator({
+  invalidate: async request => {
+    await swapActions?.invalidate(request)
+  }
+})
 accountContextTransition.registerInvalidator({
   invalidate: async request => {
     const scope = {
@@ -2726,8 +2722,7 @@ const multichainStartupReady = runtimeNetworkReady.then(async () => {
 
 function rheaSignedRecoveryJobs() {
   return [
-    () => rheaSwapEvmSignatureCoordinator?.recoverSigned() ?? Promise.resolve(0),
-    () => rheaSwapSolanaCoordinator?.recoverSigned() ?? Promise.resolve(0),
+    ...(swapActions?.recoveries ?? []),
     () => rheaSwapNearCoordinator?.recoverSigned() ?? Promise.resolve(0)
   ]
 }
@@ -4949,36 +4944,22 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'PREPARE_RHEA_SWAP' ||
     message.type === 'GET_RHEA_SWAP_EVM_PLAN' ||
     message.type === 'GET_RHEA_SWAP_EVM_SIGNATURE_PLAN' ||
-    message.type === 'PREPARE_RHEA_SWAP_EVM_SIGNATURE' ||
-    message.type === 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE' ||
-    message.type === 'CANCEL_RHEA_SWAP_EVM_SIGNATURE' ||
-    message.type === 'PREPARE_RHEA_SWAP_SOLANA' ||
-    message.type === 'CONFIRM_RHEA_SWAP_SOLANA' ||
-    message.type === 'CANCEL_RHEA_SWAP_SOLANA' ||
+    message.type === 'PREPARE_RHEA_SWAP_EXECUTION' ||
+    message.type === 'CONFIRM_RHEA_SWAP_EXECUTION' ||
+    message.type === 'CANCEL_RHEA_SWAP_EXECUTION' ||
     nearSwapMessage ||
     message.type === 'RECORD_RHEA_SWAP_SUBMISSION' ||
     message.type === 'REPORT_RHEA_SWAP_SUBMISSION' ||
     message.type === 'DISCARD_RHEA_SWAP'
   ) {
-    if (!rheaSwapService || !rheaSwapEvmSignatureCoordinator) {
+    if (!rheaSwapService || !swapActions) {
       const error = 'RHEA Swap is unavailable in this build or network'
       console.error(error)
       sendResponse({ error })
       return true
     }
-    const solanaCoordinator = rheaSwapSolanaCoordinator
     const nearCoordinator = rheaSwapNearCoordinator
-    if (
-      (message.type === 'PREPARE_RHEA_SWAP_SOLANA' ||
-        message.type === 'CONFIRM_RHEA_SWAP_SOLANA' ||
-        message.type === 'CANCEL_RHEA_SWAP_SOLANA') &&
-      !solanaCoordinator
-    ) {
-      const error = 'RHEA Swap Solana execution is unavailable in this build'
-      console.error(error)
-      sendResponse({ error })
-      return true
-    }
+    const swapOrder = swapActions.order
     const respondWithSwapError = (error: unknown) => {
       const safeMessage = getSafeRheaSwapRuntimeErrorMessage(error)
       if (!(error instanceof RheaSwapHttpError) && !readNearBalanceShortage(safeMessage)) {
@@ -5123,90 +5104,75 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                 })()
               : message.type === 'GET_RHEA_SWAP_EVM_SIGNATURE_PLAN'
                 ? runScopedSwap(message.quoteHandle as string, () =>
-                    rheaSwapEvmSignatureCoordinator.readPlan(message.quoteHandle as string)
+                    swapOrder.readPlan(message.quoteHandle as string)
                   )
-                : message.type === 'PREPARE_RHEA_SWAP_EVM_SIGNATURE'
-                  ? runScopedSwap(
-                      message.quoteHandle as string,
-                      () =>
-                        rheaSwapEvmSignatureCoordinator.prepare(
-                          message.quoteHandle as string,
-                          message.binding,
-                          message.executionMode
-                        ),
-                      message.executionMode as 'main' | 'private' | undefined,
-                      parseRheaSwapTransactionBinding(message.binding)
-                    )
-                  : message.type === 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE'
-                    ? runScopedSwap(message.quoteHandle as string, () =>
-                        rheaSwapEvmSignatureCoordinator.confirm(
-                          message.quoteHandle as string,
-                          message.payloadFingerprint as string
+                : message.type === 'PREPARE_RHEA_SWAP_EXECUTION' ||
+                    message.type === 'CONFIRM_RHEA_SWAP_EXECUTION' ||
+                    message.type === 'CANCEL_RHEA_SWAP_EXECUTION'
+                  ? (async () => {
+                      const handle = message.quoteHandle as string
+                      const actions = swapActions
+                      if (!actions) throw new Error('RHEA Swap execution is unavailable')
+                      if (message.type === 'CANCEL_RHEA_SWAP_EXECUTION')
+                        return actions.cancel(handle)
+                      const epoch = await credentialSession.getUnlockEpoch()
+                      const validate = async () => {
+                        if (
+                          !epoch ||
+                          walletLockCleanupPending ||
+                          networkRestartRequired ||
+                          actions !== swapActions ||
+                          epoch !== (await credentialSession.getUnlockEpoch())
                         )
+                          throw new Error('Wallet changed. Review the swap again.')
+                      }
+                      if (message.type === 'PREPARE_RHEA_SWAP_EXECUTION') {
+                        const mode = (message.executionMode ?? 'main') as 'main' | 'private'
+                        return accountContextTransition.runActiveOperation(async () => {
+                          await validate()
+                          const binding = await requireCurrentPrivateSwapQuote(
+                            handle,
+                            mode,
+                            parseRheaSwapTransactionBinding(message.binding)
+                          )
+                          if (!binding) throw new Error('Swap binding is unavailable')
+                          return actions.prepare(handle, binding, mode)
+                        })
+                      }
+                      return actions.confirm(handle, message.payloadFingerprint as string, () =>
+                        accountContextTransition.runActiveOperation(async () => {
+                          await validate()
+                          await requireCurrentPrivateSwapQuote(handle)
+                        })
                       )
-                    : message.type === 'CANCEL_RHEA_SWAP_EVM_SIGNATURE'
-                      ? accountContextTransition
-                          .runActiveOperation(() =>
-                            rheaSwapEvmSignatureCoordinator.cancel(message.quoteHandle as string)
-                          )
-                          .then(() => Object.freeze({ success: true }))
-                      : message.type === 'PREPARE_RHEA_SWAP_SOLANA'
-                        ? accountContextTransition.runActiveOperation(() =>
-                            solanaCoordinator
-                              ? solanaCoordinator.prepare(
-                                  message.quoteHandle as string,
-                                  message.binding
-                                )
-                              : Promise.reject(
-                                  new Error('RHEA Swap Solana execution is unavailable')
-                                )
-                          )
-                        : message.type === 'CONFIRM_RHEA_SWAP_SOLANA'
-                          ? accountContextTransition.runActiveOperation(() =>
-                              solanaCoordinator
-                                ? solanaCoordinator.confirm(
-                                    message.quoteHandle as string,
-                                    message.payloadFingerprint as string
-                                  )
-                                : Promise.reject(
-                                    new Error('RHEA Swap Solana execution is unavailable')
-                                  )
+                    })()
+                  : message.type === 'RECORD_RHEA_SWAP_SUBMISSION'
+                    ? rheaSwapService.recordTransactionSubmission(
+                        message.quoteHandle as string,
+                        message.sourceHash as string
+                      )
+                    : message.type === 'REPORT_RHEA_SWAP_SUBMISSION'
+                      ? rheaSwapService.reportSubmission(message.quoteHandle as string)
+                      : message.type === 'SELECT_RHEA_SWAP_ROUTE'
+                        ? runScopedSwap(message.quoteHandle as string, () =>
+                            rheaSwapService.selectRoute(
+                              message.quoteHandle as string,
+                              message.routeIndex as number
                             )
-                          : message.type === 'CANCEL_RHEA_SWAP_SOLANA'
-                            ? accountContextTransition
-                                .runActiveOperation(() =>
-                                  solanaCoordinator
-                                    ? solanaCoordinator.cancel(message.quoteHandle as string)
-                                    : Promise.reject(
-                                        new Error('RHEA Swap Solana execution is unavailable')
-                                      )
-                                )
-                                .then(() => Object.freeze({ success: true }))
-                            : message.type === 'RECORD_RHEA_SWAP_SUBMISSION'
-                              ? rheaSwapService.recordTransactionSubmission(
-                                  message.quoteHandle as string,
-                                  message.sourceHash as string
-                                )
-                              : message.type === 'REPORT_RHEA_SWAP_SUBMISSION'
-                                ? rheaSwapService.reportSubmission(message.quoteHandle as string)
-                                : message.type === 'SELECT_RHEA_SWAP_ROUTE'
-                                  ? runScopedSwap(message.quoteHandle as string, () =>
-                                      rheaSwapService.selectRoute(
-                                        message.quoteHandle as string,
-                                        message.routeIndex as number
-                                      )
-                                    )
-                                  : (async () => {
-                                      const handle = message.quoteHandle as string
-                                      if (await nearCoordinator?.hasSignedPending(handle)) return
-                                      await rheaSwapService.discard(handle)
-                                    })()
+                          )
+                        : (async () => {
+                            const handle = message.quoteHandle as string
+                            if (
+                              (await nearCoordinator?.hasSignedPending(handle)) ||
+                              (await swapActions?.hasSignedPending(handle))
+                            )
+                              return
+                            await rheaSwapService.discard(handle)
+                          })()
     void operation
       .then(result => {
         sendResponse(
-          message.type === 'DISCARD_RHEA_SWAP' ||
-            message.type === 'CANCEL_RHEA_SWAP_EVM_SIGNATURE' ||
-            message.type === 'CANCEL_RHEA_SWAP_SOLANA'
+          message.type === 'DISCARD_RHEA_SWAP' || message.type === 'CANCEL_RHEA_SWAP_EXECUTION'
             ? { success: true }
             : { result }
         )
@@ -7242,11 +7208,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             .restoreStuckWithdrawals([accountScope])
             .then(() => zcashTxMonitor.recheckNow())
         : zcashTxMonitor.recheckNow(),
-      Promise.all([
-        rheaSwapEvmSignatureCoordinator?.recoverSigned() ?? Promise.resolve(0),
-        rheaSwapSolanaCoordinator?.recoverSigned() ?? Promise.resolve(0),
-        rheaSwapNearCoordinator?.recoverSigned() ?? Promise.resolve(0)
-      ]).then(() => rheaSwapTransactionMonitor?.recheckNow() ?? false)
+      Promise.all(rheaSignedRecoveryJobs().map(recover => recover())).then(
+        () => rheaSwapTransactionMonitor?.recheckNow() ?? false
+      )
     ]).then(results => {
       for (const result of results) {
         if (result.status === 'rejected') {
@@ -8022,6 +7986,7 @@ async function performWalletLockState(): Promise<void> {
     ])
 
     const workerResults = await Promise.allSettled([
+      swapActions?.invalidate(),
       credentialSession.lock(),
       confidentialFundingStore.clearAllSessions(),
       forwardKeyringRpcToOffscreen<boolean>('worker.recreate', { walletId: '__global_lock__' })

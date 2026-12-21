@@ -177,6 +177,38 @@ interface RuntimeMessenger {
   (message: Readonly<Record<string, unknown>>): Promise<unknown>
 }
 
+export type RheaExecutionReview =
+  | Readonly<{ kind: 'message'; review: RheaSwapEvmSignatureReview }>
+  | Readonly<{ kind: 'transaction'; review: RheaSwapSolanaTransactionReview }>
+
+function parseExecutionReview(
+  value: unknown,
+  binding: RheaSwapTransactionBinding
+): RheaExecutionReview {
+  if (!value || typeof value !== 'object' || !('kind' in value) || !('review' in value))
+    throw new Error('Invalid swap review')
+  let result: RheaExecutionReview
+  if (value.kind === 'message') {
+    result = { kind: value.kind, review: parseRheaSwapEvmSignatureReview(value.review) }
+  } else if (value.kind === 'transaction') {
+    result = { kind: value.kind, review: parseRheaSwapSolanaTransactionReview(value.review) }
+  } else {
+    throw new Error('Unexpected swap action')
+  }
+  const { review } = result
+  if (
+    review.quoteHandle !== binding.quoteHandle ||
+    review.executionId !== binding.executionId ||
+    review.chainId !== binding.origin.chainId ||
+    (result.kind === 'message'
+      ? review.sender.toLowerCase() !== binding.sender.toLowerCase()
+      : review.sender !== binding.sender)
+  ) {
+    throw new Error('Swap review does not match its quote')
+  }
+  return Object.freeze(result)
+}
+
 const MAXIMUM_TOKEN_CATALOG_ENTRIES = RHEA_SWAP_CHAIN_CATALOG.length * 2
 const MAXIMUM_CONCURRENT_TOKEN_CATALOG_REQUESTS = 4
 const RHEA_SWAP_TOKEN_CATALOG_TTL_MS = 60 * 60 * 1_000
@@ -451,57 +483,35 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         { type: 'GET_RHEA_SWAP_EVM_SIGNATURE_PLAN', quoteHandle },
         parseRheaSwapEvmSignaturePlan
       ),
-    prepareEvmSignature: async (
-      quoteHandle: string,
+    prepareExecution: async (
       binding: RheaSwapTransactionBinding,
       executionMode: 'main' | 'private' = 'main'
-    ): Promise<RheaSwapEvmSignatureReview> =>
+    ): Promise<RheaExecutionReview> =>
       request(
         {
-          type: 'PREPARE_RHEA_SWAP_EVM_SIGNATURE',
-          quoteHandle,
+          type: 'PREPARE_RHEA_SWAP_EXECUTION',
+          quoteHandle: binding.quoteHandle,
           binding,
           executionMode
         },
-        parseRheaSwapEvmSignatureReview
+        value => parseExecutionReview(value, binding)
       ),
-    confirmEvmSignature: async (
+    confirmExecution: async (
       quoteHandle: string,
       payloadFingerprint: string
     ): Promise<RheaSwapSignedOrderResult> =>
       request(
         {
-          type: 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE',
+          type: 'CONFIRM_RHEA_SWAP_EXECUTION',
           quoteHandle,
           payloadFingerprint
         },
         parseRheaSwapSignedOrderResult
       ),
-    cancelEvmSignature: (quoteHandle: string): Promise<void> =>
+    cancelExecution: (quoteHandle: string): Promise<void> =>
       requireSuccess(
-        { type: 'CANCEL_RHEA_SWAP_EVM_SIGNATURE', quoteHandle },
-        'Could not cancel the swap signature.'
-      ),
-    prepareSolanaTransaction: async (
-      quoteHandle: string,
-      binding: RheaSwapTransactionBinding
-    ): Promise<RheaSwapSolanaTransactionReview> =>
-      request(
-        { type: 'PREPARE_RHEA_SWAP_SOLANA', quoteHandle, binding },
-        parseRheaSwapSolanaTransactionReview
-      ),
-    confirmSolanaTransaction: async (
-      quoteHandle: string,
-      payloadFingerprint: string
-    ): Promise<RheaSwapSignedOrderResult> =>
-      request(
-        { type: 'CONFIRM_RHEA_SWAP_SOLANA', quoteHandle, payloadFingerprint },
-        parseRheaSwapSignedOrderResult
-      ),
-    cancelSolanaTransaction: (quoteHandle: string): Promise<void> =>
-      requireSuccess(
-        { type: 'CANCEL_RHEA_SWAP_SOLANA', quoteHandle },
-        'Could not cancel the Solana transaction.'
+        { type: 'CANCEL_RHEA_SWAP_EXECUTION', quoteHandle },
+        'Could not cancel the swap.'
       ),
     prepareNearTransactionBatch: async (
       quoteHandle: string,

@@ -28,7 +28,10 @@ import {
   type RheaSwapToken
 } from '@/core/services/rhea-swap'
 import type { TransactionGraph } from '@/core/transactions/domain'
-import { readRheaSwapStoredString as readStoredString } from './rhea-swap-pending-store'
+import {
+  pendingSwapQuoteHandles,
+  readRheaSwapStoredString as readStoredString
+} from './rhea-swap-pending-store'
 import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/config/extension'
 import {
@@ -384,20 +387,7 @@ export class ChromeRheaSwapQuoteStore implements RheaSwapQuoteSessionStore {
     existing.sort((left, right) => left.record.receivedAt - right.record.receivedAt)
     const removeCount = Math.max(0, existing.length - MAXIMUM_RECORDS + 1)
     if (removeCount > 0) {
-      // A signed NEAR batch still needs its quote to record the eventual broadcast.
-      const signedNear = Object.entries(await chrome.storage.session.get(null))
-        .filter(([key]) => key.startsWith('rhea_swap_near:'))
-        .map(([, value]) => value)
-      const protectedHandles = new Set(
-        signedNear.flatMap(value =>
-          isRecord(value) &&
-          typeof value.quoteHandle === 'string' &&
-          Array.isArray(value.signedTransactions) &&
-          value.signedTransactions.length > 0
-            ? [value.quoteHandle]
-            : []
-        )
-      )
+      const protectedHandles = await pendingSwapQuoteHandles()
       const removable = existing.filter(
         item =>
           item.record.submission === undefined && !protectedHandles.has(item.record.quoteHandle)

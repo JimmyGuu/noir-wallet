@@ -69,12 +69,10 @@ import { isFundingSource, isZcashPaymentAddress } from '@/core/zcash/address'
 import { ZcashFundingBadge } from '@/popup/components/zcash/ZcashFundingBadge'
 import { isZecToken, type SwapToken } from '@/core/services/intents-api'
 import type {
-  RheaSwapEvmSignatureReview,
   RheaSwapNearTransactionBatchReview,
   RheaSwapQuoteView,
   RheaSwapReviewView,
-  RheaSwapToken,
-  RheaSwapSolanaTransactionReview
+  RheaSwapToken
 } from '@/core/services/rhea-swap'
 import {
   detectAddressType,
@@ -286,7 +284,8 @@ import {
   getSwapPrepareRequoteMessage,
   isSwapAwaitingBroadcastMessage,
   retrySwapRead,
-  rheaSwapClient
+  rheaSwapClient,
+  type RheaExecutionReview
 } from '@/popup/services/rhea-swap-client'
 import {
   NO_SWAP_ROUTE_NOTICE,
@@ -304,10 +303,7 @@ import {
   parsePublicPrivateSwapRoute,
   readPublicPrivacySwapType
 } from '@/popup/services/public-private-send-preview'
-import {
-  prepareRheaEvmReview,
-  type PendingRheaEvmAfterApproval
-} from '@/popup/services/rhea-evm-review'
+import { prepareWalletReview, type PendingRheaEvmAfterApproval } from '@/popup/services/rhea-review'
 import { swapApprovalContinuationClient } from '@/popup/services/swap-approval-continuation-client'
 import type { CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
 import type { SwapApprovalContinuation } from '@/background/swap-approval-continuation'
@@ -373,8 +369,7 @@ const CROSS_CHAIN_SEND_CAPABILITIES = Object.freeze(
 )
 
 type PendingRheaSigningReview =
-  | Readonly<{ kind: 'evm-signature'; review: RheaSwapEvmSignatureReview }>
-  | Readonly<{ kind: 'solana-transaction'; review: RheaSwapSolanaTransactionReview }>
+  | RheaExecutionReview
   | Readonly<{ kind: 'near-transaction-batch'; review: RheaSwapNearTransactionBatchReview }>
   | Readonly<{ kind: 'near-wrap-exchange'; review: RheaSwapNearTransactionBatchReview }>
 
@@ -2388,13 +2383,11 @@ function SwapWorkflow({
     await Promise.all([
       prepared ? quoteDepositTransferClient.reject(prepared).catch(() => {}) : Promise.resolve(),
       signingQuote
-        ? (signingQuote.kind === 'evm-signature'
-            ? rheaSwapClient.cancelEvmSignature(signingQuote.quoteHandle)
-            : signingQuote.kind === 'solana-transaction'
-              ? rheaSwapClient.cancelSolanaTransaction(signingQuote.quoteHandle)
-              : signingQuote.kind === 'near-wrap-exchange'
-                ? rheaSwapClient.cancelNearWrapExchange(signingQuote.quoteHandle)
-                : rheaSwapClient.cancelNearTransactionBatch(signingQuote.quoteHandle)
+        ? (signingQuote.kind === 'near-wrap-exchange'
+            ? rheaSwapClient.cancelNearWrapExchange(signingQuote.quoteHandle)
+            : signingQuote.kind === 'near-transaction-batch'
+              ? rheaSwapClient.cancelNearTransactionBatch(signingQuote.quoteHandle)
+              : rheaSwapClient.cancelExecution(signingQuote.quoteHandle)
           ).catch(() => {})
         : Promise.resolve()
     ])
@@ -3920,32 +3913,19 @@ function SwapWorkflow({
                 feeTier: feeTierOverride ?? networkFeeTier
               })
             )
-          } else if (
-            walletOwnedSource.family === 'evm' &&
-            (review.execution.kind === 'evm-transaction' ||
-              review.execution.kind === 'evm-signature')
-          ) {
-            const capabilities = getNetworkExecutionCapabilities(
-              swapAccount,
-              walletOwnedSource.chain.chain.id,
-              executionSourceMode,
-              currentNetwork
-            )
-            if (
-              !capabilities.transaction ||
-              (review.execution.kind === 'evm-signature' && !capabilities.typedData)
-            ) {
-              throw new Error(t('swap.assetsUnavailable'))
-            }
-            const evmReview = await prepareRheaEvmReview({
+          } else if (walletOwnedSource.family === 'evm' || walletOwnedSource.family === 'solana') {
+            const action = await prepareWalletReview({
               source: walletOwnedSource,
-              execution: review.execution.kind,
+              review,
               binding,
               executionMode: executionSourceMode,
-              isHardwareWallet,
-              isLedgerWallet: isHardwareWallet && capabilities.approval,
-              allowCombinedApproval:
-                capabilities.combinedApproval && (ordinarySwapRequested || crossChainSendRequested),
+              capabilities: getNetworkExecutionCapabilities(
+                swapAccount,
+                walletOwnedSource.chain.chain.id,
+                executionSourceMode,
+                currentNetwork
+              ),
+              allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
               feeTier: feeTierOverride ?? networkFeeTier,
               feeEdit: evmFeeEdit,
               customFee: scopedCustomFee,
@@ -3954,43 +3934,23 @@ function SwapWorkflow({
               measure,
               measureRead
             })
-            if (evmReview.kind === 'cancelled') return
-            if (evmReview.kind === 'blocked') {
-              preparationNotice = evmReview.notice
-            } else if (evmReview.kind === 'prepared') {
-              prepared = evmReview.transfer
-              pendingEvmAfterApproval = evmReview.afterApproval
+            if (action.kind === 'cancelled') return
+            if (action.kind === 'blocked') {
+              preparationNotice = action.notice
+            } else if (action.kind === 'prepared') {
+              prepared = action.transfer
+              pendingEvmAfterApproval = action.afterApproval
             } else {
-              if (requestSequence !== quoteRequestSequence.current) return
-              const signatureReview = await measure('rhea-prepare-evm-signature', () =>
-                rheaSwapClient.prepareEvmSignature(result.quoteHandle, binding, executionSourceMode)
-              )
               if (requestSequence !== quoteRequestSequence.current) {
-                await rheaSwapClient.cancelEvmSignature(result.quoteHandle).catch(() => {})
+                await rheaSwapClient.cancelExecution(binding.quoteHandle).catch(() => {})
                 return
               }
               pendingRheaSigningQuote.current = {
-                kind: 'evm-signature',
-                quoteHandle: result.quoteHandle
+                kind: action.signing.kind,
+                quoteHandle: binding.quoteHandle
               }
-              setRheaSigningReview({ kind: 'evm-signature', review: signatureReview })
+              setRheaSigningReview(action.signing)
             }
-          } else if (
-            walletOwnedSource.family === 'solana' &&
-            review.execution.kind === 'solana-transaction'
-          ) {
-            const solanaReview = await measure('rhea-prepare-solana', () =>
-              rheaSwapClient.prepareSolanaTransaction(result.quoteHandle, binding)
-            )
-            if (requestSequence !== quoteRequestSequence.current) {
-              await rheaSwapClient.cancelSolanaTransaction(result.quoteHandle).catch(() => {})
-              return
-            }
-            pendingRheaSigningQuote.current = {
-              kind: 'solana-transaction',
-              quoteHandle: result.quoteHandle
-            }
-            setRheaSigningReview({ kind: 'solana-transaction', review: solanaReview })
           } else if (
             walletOwnedSource.family === 'near' &&
             review.execution.kind === 'near-transaction-batch'
@@ -4167,7 +4127,6 @@ function SwapWorkflow({
       networkFeeTier,
       scopedCustomFee,
       executionSourceMode,
-      isHardwareWallet,
       swapAccount,
       currentNetwork,
       zcashKeySource,
@@ -4775,20 +4734,15 @@ function SwapWorkflow({
       setNearSwapSubmissionSteps(beforeSubmission)
       setSendPhase('submitting')
       try {
-        const signedOrder = await (rheaSigningReview.kind === 'evm-signature'
-          ? rheaSwapClient.confirmEvmSignature(
+        const signedOrder = await (rheaSigningReview.kind === 'near-transaction-batch'
+          ? rheaSwapClient.confirmNearTransactionBatch(
               signingReview.quoteHandle,
               signingReview.payloadFingerprint
             )
-          : rheaSigningReview.kind === 'solana-transaction'
-            ? rheaSwapClient.confirmSolanaTransaction(
-                signingReview.quoteHandle,
-                signingReview.payloadFingerprint
-              )
-            : rheaSwapClient.confirmNearTransactionBatch(
-                signingReview.quoteHandle,
-                signingReview.payloadFingerprint
-              ))
+          : rheaSwapClient.confirmExecution(
+              signingReview.quoteHandle,
+              signingReview.payloadFingerprint
+            ))
         pendingRheaSigningQuote.current = null
         setRheaSigningReview(null)
         const origin = signedOrder.graph.segments
@@ -4798,7 +4752,7 @@ function SwapWorkflow({
           origin?.evidence?.transactionHash,
           undefined,
           signedOrder.graph.root.id,
-          rheaSigningReview.kind === 'evm-signature',
+          rheaSigningReview.kind === 'message',
           undefined,
           undefined,
           rheaSigningReview.kind === 'near-transaction-batch'
@@ -6343,7 +6297,7 @@ function SwapWorkflow({
           router={recoveringApproval ? approvalRecovery.router : swapResultRouter}
           internalDestination={internalDestination}
           reviewDetails={reviewDetails}
-          signedOrder={rheaSigningReview?.kind === 'evm-signature'}
+          signedOrder={rheaSigningReview?.kind === 'message'}
           approvalProgress={
             recoveringApproval
               ? approvalRecovery?.approval
@@ -6979,11 +6933,11 @@ function SwapWorkflow({
             balanceAction
               ? t('swap.confirmAction', { action: balanceActionLabel })
               : crossChainSendRequested
-                ? rheaSigningReview?.kind === 'solana-transaction' ||
+                ? rheaSigningReview?.kind === 'transaction' ||
                   rheaSigningReview?.kind === 'near-transaction-batch'
                   ? t('swap.signSubmitSend')
                   : t('swap.signSendOrder')
-                : rheaSigningReview?.kind === 'solana-transaction' ||
+                : rheaSigningReview?.kind === 'transaction' ||
                     rheaSigningReview?.kind === 'near-transaction-batch'
                   ? t('swap.signSubmit')
                   : t('swap.signOrder')

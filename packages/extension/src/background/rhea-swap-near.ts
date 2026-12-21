@@ -77,7 +77,7 @@ import {
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
 import type { TransactionRepository } from '@/ports/repositories'
 import { credentialSession } from './credential-session'
-import { nearLedgerSigningBridge } from './ledger-signing-bridge'
+import { nearLedgerSigningBridge } from './native-signing'
 import {
   encodeNearDAppFunctionArgs,
   parseNearDAppTransactionBatch,

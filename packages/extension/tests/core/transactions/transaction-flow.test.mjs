@@ -106,22 +106,7 @@ describe('Cross-chain transaction lifecycle regressions', () => {
     )
   })
 
-  it('routes non-transaction RHEA builds through chain-specific review and confirmation', () => {
-    assert.match(
-      swapSource,
-      /execution\.kind === 'evm-signature'[\s\S]*?prepareEvmSignature\([\s\S]*?confirmEvmSignature\(/,
-      'EVM typed-data orders must use the Background signing coordinator'
-    )
-    assert.match(
-      swapSource,
-      /execution\.kind === 'solana-transaction'[\s\S]*?prepareSolanaTransaction\([\s\S]*?confirmSolanaTransaction\(/,
-      'Solana serialized transactions must use the Background signing coordinator'
-    )
-    assert.match(
-      swapSource,
-      /execution\.kind === 'near-transaction-batch'[\s\S]*?prepareNearTransactionBatch\([\s\S]*?confirmNearTransactionBatch\(/,
-      'NEAR transaction batches must use the Background signing coordinator'
-    )
+  it('keeps signing details out of the swap summary', () => {
     assert.doesNotMatch(swapReviewSource, /Transaction details/)
     assert.doesNotMatch(swapReviewSource, /<span>\{signingActionLabel\}<\/span>/)
     assert.doesNotMatch(swapReviewSource, /signingNetworkFee/)

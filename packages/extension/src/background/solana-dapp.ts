@@ -7,12 +7,11 @@ import {
   createConfiguredSolanaRpcClient,
   parseSolanaPublicKey
 } from '@/infrastructure/chains/solana'
-import { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 
 import { accountContextTransition } from './account-context-transition'
 import { credentialSession } from './credential-session'
-import { solanaLedgerSigningBridge } from './ledger-signing-bridge'
+import { createSolanaSigner } from './native-signing'
 import { dappHandler } from './dapp-handler'
 import { BackgroundNativeTransferDAppHandler } from './native-transfer-dapp-handler'
 import { BackgroundSolanaDAppHandler } from './solana-dapp-handler'
@@ -61,11 +60,7 @@ export function createBackgroundSolanaDAppHandler(
   return new BackgroundSolanaDAppHandler({
     native,
     network,
-    signer: new SolanaMultichainSigningClient({
-      credentials: credentialSession,
-      rpc,
-      ledger: solanaLedgerSigningBridge
-    }),
+    signer: createSolanaSigner(rpc),
     rpc,
     requestApproval: (origin, action, data) =>
       dappHandler.requestExternalApproval(origin, action, data),

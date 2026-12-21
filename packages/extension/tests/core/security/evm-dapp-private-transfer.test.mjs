@@ -133,9 +133,6 @@ function createHarness({
         }
       }
     },
-    async readEvmSignaturePlan() {
-      return { approval: null }
-    },
     async recordTransactionSubmission(_quoteHandle, sourceHash) {
       calls.recorded.push(sourceHash)
       return {
@@ -172,6 +169,9 @@ function createHarness({
     network,
     service,
     signatureCoordinator: {
+      async readPlan() {
+        return { approval: null }
+      },
       async prepare(quoteHandle, binding, executionMode) {
         calls.preparedSignature = { quoteHandle, binding, executionMode }
         return {
@@ -179,7 +179,10 @@ function createHarness({
           payloadFingerprint: '33'.repeat(32)
         }
       },
-      async confirm(quoteHandle, fingerprint) {
+      async confirm(quoteHandle, fingerprint, approval) {
+        calls.beforeOrderConfirmation?.()
+        await approval.validate()
+        approval.signal?.throwIfAborted()
         calls.confirmed.push({ quoteHandle, fingerprint })
         if (calls.confirmError) throw calls.confirmError
         return {
@@ -728,6 +731,27 @@ test.describe('EVM dApp Private transfer coordinator', () => {
       await expect(state.coordinator.send(state.input)).rejects.toThrow(status)
       expect(state.storeValues.size).toBe(0)
     }
+  })
+
+  test('stops a Private order when the dApp loses access or aborts during confirmation', async () => {
+    const revoked = createHarness()
+    let authorized = true
+    revoked.input.ensureIdentity = async () => {
+      if (!authorized) throw new Error('Origin revoked')
+    }
+    revoked.calls.beforeOrderConfirmation = () => {
+      authorized = false
+    }
+    await expect(revoked.coordinator.send(revoked.input)).rejects.toThrow('Origin revoked')
+    expect(revoked.calls.confirmed).toHaveLength(0)
+
+    const cancelled = createHarness()
+    const controller = new AbortController()
+    cancelled.calls.beforeOrderConfirmation = () => controller.abort()
+    await expect(
+      cancelled.coordinator.send({ ...cancelled.input, signal: controller.signal })
+    ).rejects.toThrow(/abort/i)
+    expect(cancelled.calls.confirmed).toHaveLength(0)
   })
 
   test('retains the request fingerprint after an ambiguous signing response', async () => {
