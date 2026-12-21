@@ -151,6 +151,14 @@ function ids(rows) {
 
 const software = { kind: 'software' }
 const nearKey = { kind: 'private-key', chainFamily: 'near' }
+const nearLedger = {
+  kind: 'hardware',
+  hardware: {
+    vendor: 'ledger',
+    firmwareProfile: 'generic',
+    capabilities: ['evm', 'near']
+  }
+}
 const blockedNearKey = {
   nearAccountId: NEAR_ACCOUNT,
   privateKeyScheme: 'ml-dsa-65',
@@ -179,10 +187,17 @@ test('quick Shield omits NEAR without a spendable balance, on testnet, or withou
   expect(ids(withoutNear)).toEqual([USDC_ID])
 })
 
-test('a NEAR principal quick-shields NEAR and does not fund the shared EVM account', () => {
-  const rows = listed({ account: account({ walletSource: nearKey }) })
-  expect(ids(rows)).toEqual([NEAR_ID])
-  expect(rows[0].providers).toEqual(['near-confidential'])
+test('a NEAR principal quick-shields NEAR and EVM catalog assets', () => {
+  const ledgerRows = listed({ account: account({ walletSource: nearLedger }) })
+  const ledgerProviders = Object.fromEntries(
+    ledgerRows.map(row => [row.asset.asset.id, row.providers])
+  )
+  expect(ledgerProviders[NEAR_ID]).toEqual(['near-confidential'])
+  expect(ledgerProviders[USDC_ID]).toEqual(['near-confidential'])
+
+  const nearOnlyRows = listed({ account: account({ walletSource: nearKey }) })
+  expect(ids(nearOnlyRows)).toEqual([NEAR_ID])
+  expect(nearOnlyRows[0].providers).toEqual(['near-confidential'])
 })
 
 test('an ML-DSA-only NEAR principal cannot start quick Shield', () => {

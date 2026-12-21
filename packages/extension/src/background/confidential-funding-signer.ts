@@ -1,4 +1,8 @@
-import { resolveShieldLoginKind, type ShieldLoginKind } from '@/core/accounts/confidential-identity'
+import {
+  isNearLedgerAccount,
+  resolveShieldLoginKind,
+  type ShieldLoginKind
+} from '@/core/accounts/confidential-identity'
 import { loadNearMessageKeyFacts } from '@/core/chains/near/near-message-auth'
 import { nearAccessKeyChainId } from '@/core/chains/near/key-capabilities'
 import type { ChainId } from '@/core/chains/domain'
@@ -342,7 +346,10 @@ export class ConfidentialFundingSigner {
     if (loginKind === 'near-key-unsupported') {
       throw new Error('Add an Ed25519 key to use this feature.')
     }
-    if (loginKind === 'near-ledger') {
+    // Public NEAR identity is a source-chain signing fact. A Ledger that can
+    // sign NEAR has no PEA, even when the Shield principal stays on EVM.
+    // Keep the near-ledger login path for a stripped hardware source.
+    if (loginKind === 'near-ledger' || isNearLedgerAccount(context.keyDomainSource)) {
       return Object.freeze({
         kind: 'near' as const,
         context,
@@ -397,7 +404,7 @@ export class ConfidentialFundingSigner {
         current.context.chainAccount.scope.accountId !==
           input.identity.context.chainAccount.scope.accountId ||
         !sameConfidentialAddress(current.address, input.identity.address) ||
-        !confidentialPeasMatch(loginKind, current, input.identity) ||
+        !confidentialPeasMatch(current, input.identity) ||
         current.addressIndex !== input.identity.addressIndex
       ) {
         throw new Error('Active Wallet Account changed before confidential signing')
@@ -963,17 +970,14 @@ function sameOptionalConfidentialPea(left?: string, right?: string): boolean {
 }
 
 function confidentialPeasMatch(
-  loginKind: ShieldLoginKind,
   current: ConfidentialSigningIdentity,
   requested: ConfidentialSigningIdentity
 ): boolean {
-  if (loginKind !== 'near-ledger') {
-    return sameConfidentialAddress(
-      requireConfidentialPea(current),
-      requireConfidentialPea(requested)
-    )
+  // Hardware NEAR identities have no PEA. Software identities still require one.
+  if (current.context.keyDomainSource.kind === 'hardware') {
+    return sameOptionalConfidentialPea(current.peaAddress, requested.peaAddress)
   }
-  return sameOptionalConfidentialPea(current.peaAddress, requested.peaAddress)
+  return sameConfidentialAddress(requireConfidentialPea(current), requireConfidentialPea(requested))
 }
 
 function parseNep413SigningPayload(payload: string): {

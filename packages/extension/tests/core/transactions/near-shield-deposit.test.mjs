@@ -454,6 +454,9 @@ test('a failed NEAR Shield quote does not prepare a transfer', async () => {
       async putBalances() {}
     },
     signer: {
+      async nearShieldLoginKind() {
+        return 'evm'
+      },
       async resolveIdentity() {
         return {
           address: checksummedRecipient,
@@ -593,6 +596,11 @@ test('NEAR Incognito cluster preview uses the Shield confidential principal', as
       }
     },
     signer: {
+      async nearShieldLoginKind() {
+        return state.walletSource.kind === 'private-key' && state.walletSource.chainFamily === 'near'
+          ? 'near'
+          : 'evm'
+      },
       async resolveIdentity(chainId) {
         state.identityChains.push(chainId)
         const evm = String(chainId).startsWith('eip155:')
@@ -607,7 +615,7 @@ test('NEAR Incognito cluster preview uses the Shield confidential principal', as
     },
     repository: new InMemoryTransactionRepository(),
     assets,
-    evmNetworks: [],
+    evmNetworks: [getEvmNetworkConfigs('mainnet')[0]],
     assetMappings: Object.freeze([
       { assetId: 'near:mainnet/slip44:397', protocolAssetId: 'nep141:wrap.near' }
     ]),
@@ -805,6 +813,9 @@ test('NEAR Incognito cluster preview accepts wNEAR and rejects a wNEAR shield de
       }
     },
     signer: {
+      async nearShieldLoginKind() {
+        return 'evm'
+      },
       async resolveIdentity(chainId) {
         const evm = String(chainId).startsWith('eip155:')
         return {
@@ -818,7 +829,7 @@ test('NEAR Incognito cluster preview accepts wNEAR and rejects a wNEAR shield de
     },
     repository: new InMemoryTransactionRepository(),
     assets,
-    evmNetworks: [],
+    evmNetworks: [getEvmNetworkConfigs('mainnet')[0]],
     assetMappings: Object.freeze([
       { assetId: 'near:mainnet/slip44:397', protocolAssetId: 'nep141:wrap.near' }
     ]),
@@ -1001,6 +1012,13 @@ test('a direct NEAR Shield deposit uses the EVM confidential principal', async t
         }
       },
       signer: {
+        async nearShieldLoginKind() {
+          return walletSource.kind === 'private-key' && walletSource.chainFamily === 'near'
+            ? 'near'
+            : walletSource.kind === 'hardware'
+              ? 'near-ledger'
+              : 'evm'
+        },
         async resolveIdentity(chainId) {
           const evm = String(chainId).startsWith('eip155:')
           return {
@@ -1851,6 +1869,9 @@ test('a rejected hardware NEAR status proof leaves the broadcast deposit confirm
       }
     },
     signer: {
+      async nearShieldLoginKind() {
+        return 'near-ledger'
+      },
       async resolveIdentity() {
         return {
           kind: 'near',
@@ -1943,4 +1964,327 @@ test('a rejected hardware NEAR status proof leaves the broadcast deposit confirm
   } finally {
     globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
   }
+})
+
+const principalEvmAddress = '0x1111111111111111111111111111111111111111'
+const principalEvmChainId = getEvmNetworkConfig('mainnet').chainId
+const principalNow = 1_000_000
+
+function principalWalletSource(loginKind) {
+  return loginKind === 'evm'
+    ? {
+        kind: 'hardware',
+        vendor: 'ledger',
+        capabilities: ['evm', 'near'],
+        confidentialPrincipal: 'evm'
+      }
+    : {
+        kind: 'hardware',
+        vendor: 'ledger',
+        capabilities: ['evm', 'near']
+      }
+}
+
+function principalIdentity(kind, chainId, loginKind) {
+  return {
+    kind,
+    address: kind === 'near' ? nearAccount : principalEvmAddress,
+    peaAddress: kind === 'evm' ? '0x2222222222222222222222222222222222222222' : undefined,
+    addressIndex: 0,
+    context: {
+      keyDomainSource: principalWalletSource(loginKind),
+      chainAccount: {
+        scope: { ...scope, chainId },
+        ...(kind === 'evm'
+          ? {
+              identity: { kind: 'account-identifier', value: principalEvmAddress },
+              derivation: { scheme: 'bip44', path: "m/44'/60'/0'/0/0" }
+            }
+          : {})
+      }
+    }
+  }
+}
+
+function createPrincipalCoordinator(loginKind) {
+  const quotes = []
+  const records = new Map()
+  const plans = new Map()
+  const preparedIdentities = []
+  const confirmIdentities = []
+  const coordinator = new ConfidentialFundingCoordinator({
+    network: 'mainnet',
+    evmNetworks: [{ chainId: principalEvmChainId, rpcUrl: 'https://rpc.example.test' }],
+    now: () => principalNow,
+    createId: () => `shield-deposit-principal-${quotes.length + records.size + 1}`,
+    scheduleMonitoring: async () => {},
+    authorizeOneClickOrderOwner: async () => {},
+    assets: {
+      get: id => ({
+        asset: { id, chainId: id.split('/')[0], kind: 'native', namespace: 'slip44' },
+        metadata: { symbol: 'ASSET', decimals: id.startsWith('near:') ? 24 : 18 }
+      }),
+      list: () => []
+    },
+    assetMappings: [
+      { assetId: `${principalEvmChainId}/slip44:60`, protocolAssetId: 'nep141:eth.omft.near' },
+      { assetId: 'near:mainnet/slip44:397', protocolAssetId: 'nep141:wrap.near' }
+    ],
+    store: {
+      getSession: async () => ({
+        accessToken: 'session',
+        refreshToken: 'refresh',
+        expiresAt: principalNow + 1_000_000,
+        refreshExpiresAt: principalNow + 2_000_000
+      }),
+      putBalances: async () => {},
+      listPlans: async () => [...plans.values()],
+      getPlan: async planId => plans.get(planId) ?? null,
+      putPlan: async plan => {
+        plans.set(plan.planId, plan)
+      },
+      deletePlan: async planId => {
+        plans.delete(planId)
+      },
+      listExternalDeposits: async () => [...records.values()],
+      putExternalDeposit: async record => {
+        records.set(record.depositId, record)
+      }
+    },
+    signer: {
+      nearShieldLoginKind: async () => loginKind,
+      resolveIdentity: async chainId => {
+        const id = String(chainId)
+        if (id.startsWith('near:')) return principalIdentity('near', id, loginKind)
+        if (id.startsWith('eip155:')) return principalIdentity('evm', id, loginKind)
+        throw new Error(`Wallet cannot resolve ${id}`)
+      },
+      signMessage: async () => {
+        throw new Error('deposit quote must not sign')
+      },
+      prepareTransaction: async ({ identity }) => {
+        preparedIdentities.push(identity)
+        return {
+          commandId: 'command-principal',
+          payloadFingerprint: 'a'.repeat(64),
+          expiresAt: principalNow + 60_000
+        }
+      },
+      confirmTransaction: async ({ identity }) => {
+        confirmIdentities.push(identity)
+        throw new Error('confirm-reached')
+      },
+      cancelTransaction: async () => {}
+    },
+    api: {
+      getBalances: async () => [],
+      quote: async request => {
+        quotes.push(request)
+        const deadline = new Date(principalNow + 60_000).toISOString()
+        return {
+          correlationId: 'quote-principal',
+          quoteRequest: {
+            dry: request.dry,
+            swapType: 'EXACT_INPUT',
+            confidentiality: 'basic',
+            originAsset: request.originAsset,
+            destinationAsset: request.destinationAsset,
+            amount: request.amountRaw,
+            refundTo: request.refundTo ?? request.signerId,
+            recipient: request.recipient,
+            depositType: request.depositType,
+            refundType: request.refundType,
+            recipientType: request.recipientType,
+            slippageTolerance: request.slippageBps,
+            deadline
+          },
+          quote: {
+            amountIn: request.amountRaw,
+            amountOut: request.amountRaw,
+            minAmountOut: request.amountRaw,
+            depositAddress: request.originAsset.includes('wrap.near')
+              ? nearAccount
+              : '0x3333333333333333333333333333333333333333',
+            deadline
+          }
+        }
+      }
+    },
+    repository: new InMemoryTransactionRepository(),
+    nearDeposit: {
+      async resolveAccount() {
+        return {
+          accountIndex: 0,
+          mainAccountId: nearAccount,
+          publicKey: 'ed25519:11111111111111111111111111111111',
+          peaAccountId: null,
+          walletSource: principalWalletSource(loginKind)
+        }
+      },
+      adapter: {
+        kind: 'near',
+        async prepareDeposit() {
+          throw new Error('quote-captured')
+        },
+        async confirmDeposit() {
+          throw new Error('confirm was not expected')
+        },
+        async cancelDeposit() {}
+      },
+      async broadcastSignedTransaction() {
+        throw new Error('broadcast was not expected')
+      },
+      async getTransactionStatus() {
+        return { status: 'unknown' }
+      }
+    }
+  })
+  coordinator.rpcByChain.set(principalEvmChainId, {
+    assertExpectedChain: async () => {},
+    getPendingNonce: async () => '0',
+    getNativeBalance: async () => '1000000000000000000',
+    simulateCall: async () => '0x',
+    estimateGas: async () => '21000',
+    getMaximumPriorityFeePerGas: async () => '1000000000',
+    getLatestBlockFee: async () => ({ blockNumber: '1', baseFeePerGas: '1000000000' }),
+    broadcastRawTransaction: async () => {
+      throw new Error('broadcast was not expected')
+    }
+  })
+  return { coordinator, quotes, plans, preparedIdentities, confirmIdentities }
+}
+
+function principalDeposit(chainId, assetId, protocolAssetId) {
+  return {
+    network: 'mainnet',
+    ...scope,
+    operation: 'deposit',
+    sourceDomain: 'public',
+    destinationDomain: 'shield',
+    source: {
+      chainId,
+      chainName: chainId.startsWith('near:') ? 'near' : 'eth',
+      assetId,
+      protocolAssetId,
+      amountRaw: '1000'
+    },
+    destination: {
+      chainId,
+      chainName: chainId.startsWith('near:') ? 'near' : 'eth',
+      assetId,
+      protocolAssetId
+    },
+    slippageBps: 50
+  }
+}
+
+function principalQuoteFields(quotes) {
+  return quotes.map(quote => ({
+    recipient: quote.recipient,
+    signerId: quote.signerId,
+    refundTo: quote.refundTo,
+    viewer: quote.viewer
+  }))
+}
+
+test('NEAR principal Shield deposits credit the NEAR account from every source chain', async () => {
+  const { coordinator, quotes, plans, preparedIdentities, confirmIdentities } =
+    createPrincipalCoordinator('near-ledger')
+  const evmReview = await coordinator.prepare(
+    principalDeposit(principalEvmChainId, `${principalEvmChainId}/slip44:60`, 'nep141:eth.omft.near')
+  )
+  await coordinator
+    .prepare(principalDeposit('near:mainnet', 'near:mainnet/slip44:397', 'nep141:wrap.near'))
+    .catch(() => {})
+  expect(principalQuoteFields(quotes)).toEqual([
+    {
+      recipient: nearAccount,
+      signerId: nearAccount,
+      refundTo: principalEvmAddress,
+      viewer: { chainFamily: 'near', walletAddress: nearAccount }
+    },
+    {
+      recipient: nearAccount,
+      signerId: nearAccount,
+      refundTo: nearAccount,
+      viewer: { chainFamily: 'near', walletAddress: nearAccount }
+    }
+  ])
+  const evmPlan = plans.get(evmReview.planId)
+  expect(evmPlan.signerId).toBe(nearAccount)
+  expect(evmPlan.source.address).toBe(principalEvmAddress)
+  expect(preparedIdentities).toHaveLength(1)
+  expect(preparedIdentities[0].kind).toBe('evm')
+  expect(preparedIdentities[0].address).toBe(principalEvmAddress)
+  await expect(coordinator.confirm(evmReview.planId, evmReview.payloadFingerprint)).rejects.toThrow(
+    'confirm-reached'
+  )
+  expect(confirmIdentities).toHaveLength(1)
+  expect(confirmIdentities[0].kind).toBe('evm')
+  expect(confirmIdentities[0].address).toBe(principalEvmAddress)
+})
+
+test('EVM principal Shield deposits credit the EVM account from every source chain', async () => {
+  const { coordinator, quotes, plans, preparedIdentities, confirmIdentities } =
+    createPrincipalCoordinator('evm')
+  const evmReview = await coordinator.prepare(
+    principalDeposit(principalEvmChainId, `${principalEvmChainId}/slip44:60`, 'nep141:eth.omft.near')
+  )
+  await coordinator
+    .prepare(principalDeposit('near:mainnet', 'near:mainnet/slip44:397', 'nep141:wrap.near'))
+    .catch(() => {})
+  expect(principalQuoteFields(quotes)).toEqual([
+    {
+      recipient: principalEvmAddress,
+      signerId: principalEvmAddress,
+      refundTo: principalEvmAddress,
+      viewer: { chainFamily: 'evm', walletAddress: principalEvmAddress, signingMode: 'public' }
+    },
+    {
+      recipient: principalEvmAddress,
+      signerId: principalEvmAddress,
+      refundTo: nearAccount,
+      viewer: { chainFamily: 'evm', walletAddress: principalEvmAddress, signingMode: 'public' }
+    }
+  ])
+  const evmPlan = plans.get(evmReview.planId)
+  expect(evmPlan.signerId).toBe(principalEvmAddress)
+  expect(evmPlan.source.address).toBe(principalEvmAddress)
+  expect(preparedIdentities).toHaveLength(1)
+  expect(preparedIdentities[0].kind).toBe('evm')
+  expect(preparedIdentities[0].address).toBe(principalEvmAddress)
+  await expect(coordinator.confirm(evmReview.planId, evmReview.payloadFingerprint)).rejects.toThrow(
+    'confirm-reached'
+  )
+  expect(confirmIdentities).toHaveLength(1)
+  expect(confirmIdentities[0].kind).toBe('evm')
+  expect(confirmIdentities[0].address).toBe(principalEvmAddress)
+})
+
+test('NEAR principal external EVM receive credits the NEAR account and refunds the supplied address', async () => {
+  const { coordinator, quotes } = createPrincipalCoordinator('near-ledger')
+  const refundAddress = '0x4444444444444444444444444444444444444444'
+  const created = await coordinator.createExternalDeposit({
+    network: 'mainnet',
+    ...scope,
+    refundAddress,
+    requestId: 'near-principal-evm-receive',
+    source: {
+      chainId: principalEvmChainId,
+      chainName: 'Ethereum',
+      assetId: `${principalEvmChainId}/slip44:60`,
+      protocolAssetId: 'nep141:eth.omft.near',
+      amountRaw: '1000'
+    }
+  })
+  expect(principalQuoteFields(quotes)).toEqual([
+    {
+      recipient: nearAccount,
+      signerId: nearAccount,
+      refundTo: refundAddress,
+      viewer: { chainFamily: 'near', walletAddress: nearAccount }
+    }
+  ])
+  expect(created.signerId).toBe(nearAccount)
+  expect(created.refundAddress).toBe(refundAddress)
 })

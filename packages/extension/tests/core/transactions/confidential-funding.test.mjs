@@ -1378,8 +1378,8 @@ test.describe('confidential funding safety rules', () => {
         expect(order.depositMemo).toBe('memo-1')
         expect(order.viewer).toEqual({
           chainFamily: 'evm',
-          walletAddress: refundAddress,
-          signingMode: 'private'
+          walletAddress: address,
+          signingMode: 'public'
         })
         return {
           status: serviceStatus,
@@ -1522,6 +1522,9 @@ test.describe('confidential funding safety rules', () => {
         }
       },
       signer: {
+        async nearShieldLoginKind() {
+          return 'evm'
+        },
         async resolveIdentity() {
           return {
             address,

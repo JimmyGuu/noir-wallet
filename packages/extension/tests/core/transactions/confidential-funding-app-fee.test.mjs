@@ -242,6 +242,9 @@ function clusterHarness() {
     getPrivateOrderDetails: async () => []
   }
   const signer = {
+    async nearShieldLoginKind() {
+      return 'evm'
+    },
     resolveIdentity: async chainId => ({
       address: signerId,
       peaAddress,
@@ -267,7 +270,7 @@ function clusterHarness() {
       }),
       list: () => []
     },
-    evmNetworks: [],
+    evmNetworks: [{ chainId: 'eip155:1', rpcUrl: 'https://rpc.example.test' }],
     assetMappings: [{ assetId, protocolAssetId }],
     now: () => state.now,
     createId: () => `fee-${plans.size}`,

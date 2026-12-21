@@ -368,6 +368,43 @@ test('rejects hardware and non-zero imported NEAR keys before deriving a confide
   )
 })
 
+test('resolves a public NEAR identity for an EVM-principal Ledger that can sign NEAR', async () => {
+  const source = { ...LEDGER_NEAR, confidentialPrincipal: 'evm' }
+  const ledger = createNearSigner({
+    address: IMPLICIT,
+    source,
+    execution: { kind: 'external' }
+  })
+  await expect(ledger.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('evm')
+  const identity = await ledger.signer.resolveIdentity('near:mainnet')
+  expect(identity.kind).toBe('near')
+  expect(identity.address).toBe(IMPLICIT)
+  expect(identity.addressIndex).toBe(0)
+  expect(identity.peaAddress).toBeUndefined()
+  expect(ledger.counts().derives).toBe(0)
+
+  const signed = await ledger.signer.signMessage({
+    identity,
+    chainId: 'near:mainnet',
+    payload: authEnvelope(IMPLICIT)
+  })
+  expect(signed.standard).toBe('nep413')
+  expect(ledger.counts().derives).toBe(0)
+
+  const nearPrincipal = createNearSigner({
+    address: IMPLICIT,
+    source: { ...LEDGER_NEAR, confidentialPrincipal: 'near' },
+    execution: { kind: 'external' }
+  })
+  await expect(nearPrincipal.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('near-ledger')
+  await expect(nearPrincipal.signer.resolveIdentity('near:mainnet')).resolves.toMatchObject({
+    kind: 'near',
+    address: IMPLICIT,
+    addressIndex: 0
+  })
+  expect(nearPrincipal.counts().derives).toBe(0)
+})
+
 test('resolves a NEAR Ledger account as the Shield identity and signs NEP-413', async () => {
   const ledger = createNearSigner({
     address: IMPLICIT,

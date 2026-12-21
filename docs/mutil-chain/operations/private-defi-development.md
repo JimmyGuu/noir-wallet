@@ -4,13 +4,13 @@ This guide covers local setup, data sources, recovery, and diagnosis for Global 
 
 ## 1. Account and Balance Model
 
-| Concept                                 | Meaning                                                                                                                                                                             |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Main                                    | Public EVM account. It signs EVM Confidential login and Intents requests. A NEAR-to-NEAR route uses the current NEAR account instead. Deposits can be funded by Main or Global PEA. |
-| Confidential                            | NEAR Intents abstract balance associated with the Main signer. It is not an on-chain address and cannot directly sign an EVM transaction.                                           |
-| Global PEA                              | EVM execution address controlled by an independent WASM child key. It holds on-chain assets and Gas and executes dApp and protocol transactions.                                    |
-| Displayed Private and Shield balances   | Private shows Global PEA on-chain assets; Shield shows the Confidential abstract balance separately.                                                                                |
-| Directly spendable Confidential balance | Only the Global PEA's `privateOnchainRaw`.                                                                                                                                          |
+| Concept                                 | Meaning                                                                                                                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Main                                    | Public EVM account. An EVM Shield principal signs Confidential login and Intents requests with Main. A NEAR principal uses the current NEAR account. Deposits can be funded by Main, the NEAR account, or Global PEA, and they credit the Shield principal. |
+| Confidential                            | NEAR Intents abstract balance associated with the Shield principal. It is not an on-chain address and cannot directly sign an EVM transaction.                                                                                                              |
+| Global PEA                              | EVM execution address controlled by an independent WASM child key. It holds on-chain assets and Gas and executes dApp and protocol transactions.                                                                                                            |
+| Displayed Private and Shield balances   | Private shows Global PEA on-chain assets; Shield shows the Confidential abstract balance separately.                                                                                                                                                        |
+| Directly spendable Confidential balance | Only the Global PEA's `privateOnchainRaw`.                                                                                                                                                                                                                  |
 
 The UI separates Public / Private usage modes from Public / Shield / Private asset categories. Internal names such as `private`, `PrivateExecution`, and `privateOnchainRaw` do not make abstract balances spendable from the PEA.
 

@@ -72,7 +72,7 @@ function storedLedgerConfidentialPrincipal(
   return principal === 'evm' || principal === 'near' ? principal : null
 }
 
-function isNearLedgerAccount(source: ConfidentialIdentityWalletSource): boolean {
+export function isNearLedgerAccount(source: ConfidentialIdentityWalletSource): boolean {
   return ledgerCapabilities(source)?.includes('near') === true
 }
 

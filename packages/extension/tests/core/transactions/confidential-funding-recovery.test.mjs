@@ -1061,6 +1061,9 @@ async function nearEvmClusterConfirmHarness(direction) {
       async putBalances() {}
     },
     signer: {
+      async nearShieldLoginKind() {
+        return 'evm'
+      },
       async resolveIdentity(chainId) {
         const near = String(chainId).startsWith('near:')
         return {
@@ -1078,7 +1081,7 @@ async function nearEvmClusterConfirmHarness(direction) {
     },
     repository: new InMemoryTransactionRepository(),
     assets: { list: () => [] },
-    evmNetworks: [],
+    evmNetworks: [getEvmNetworkConfig('mainnet')],
     assetMappings: [],
     now: () => clock,
     nearDeposit: {
@@ -1269,6 +1272,9 @@ test.describe('confidential funding persisted recovery', () => {
         putBalances: async () => {}
       },
       signer: {
+        async nearShieldLoginKind() {
+          return 'evm'
+        },
         resolveIdentity: async () => ({
           address: signerId,
           addressIndex: 0,
@@ -1286,7 +1292,7 @@ test.describe('confidential funding persisted recovery', () => {
       },
       repository,
       assets: {},
-      evmNetworks: [],
+      evmNetworks: [getEvmNetworkConfig('mainnet')],
       assetMappings: [],
       now: () => now,
       scheduleMonitoring: async () => {}
@@ -2356,6 +2362,9 @@ test.describe('confidential funding persisted recovery', () => {
       verification: 'verified'
     }
     const signer = {
+      async nearShieldLoginKind() {
+        return 'evm'
+      },
       resolveIdentity: async () => ({
         address: signerId,
         peaAddress,
@@ -2418,7 +2427,7 @@ test.describe('confidential funding persisted recovery', () => {
       signer,
       repository,
       assets: { get: () => asset, list: () => [asset] },
-      evmNetworks: [],
+      evmNetworks: [getEvmNetworkConfig('mainnet')],
       assetMappings: [{ assetId, protocolAssetId }],
       scheduleMonitoring: async () => {}
     })
@@ -3892,6 +3901,12 @@ test.describe('confidential funding persisted recovery', () => {
     }
     const coordinator = new ConfidentialFundingCoordinator({
       network: 'mainnet',
+      nearDeposit: {
+        resolveAccount: async () => ({
+          mainAccountId: nearAccount,
+          peaAccountId: null
+        })
+      },
       api: {
         getStatus: async () => {
           throw new Error('NEAR shield status must not use the legacy order endpoint')
@@ -3921,6 +3936,9 @@ test.describe('confidential funding persisted recovery', () => {
         putBalances: async () => {}
       },
       signer: {
+        async nearShieldLoginKind() {
+          return 'near-ledger'
+        },
         async resolveIdentity() {
           return identity
         },
@@ -4427,6 +4445,9 @@ test.describe('confidential funding persisted recovery', () => {
         putBalances: async () => {}
       },
       signer: {
+        async nearShieldLoginKind() {
+          return 'evm'
+        },
         async resolveIdentity(chainId) {
           const evm = String(chainId).startsWith('eip155:')
           return {
@@ -4685,6 +4706,9 @@ test.describe('confidential funding persisted recovery', () => {
           putBalances: async () => {}
         },
         signer: {
+          async nearShieldLoginKind() {
+            return 'near-ledger'
+          },
           async resolveIdentity() {
             return identity
           },

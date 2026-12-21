@@ -78,14 +78,10 @@ export function getQuickShieldAssets({
           enabledFlags
         })
       : []
+  const evmMainnet = network === 'mainnet' && isNewWalletFamilyEnabled('evm', enabledFlags)
   const nearChains = new Set<string>([
-    // A NEAR principal does not fund the shared EVM Shield account.
-    ...(nearAddressShield
-      ? []
-      : getShieldTransferChainIds(
-          account,
-          network === 'mainnet' && isNewWalletFamilyEnabled('evm', enabledFlags)
-        )),
+    // A NEAR principal still funds its own Shield account from EVM catalog assets.
+    ...getShieldTransferChainIds(account, evmMainnet),
     ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : []),
     ...nearPublicDepositChains
   ])
