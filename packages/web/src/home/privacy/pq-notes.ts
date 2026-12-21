@@ -4,8 +4,8 @@
  * project's own documents, code and releases (`sources`), never from another tracker. Nothing
  * updates them: scripts/pq-check.mjs says which to read again, and pq-checked.ts keeps the days.
  *
- * `status` follows STATUS_HINTS in pq-status.ts. An entry with `until` disappears after that day
- * (UTC).
+ * `status` follows the rules on PqStatus in pq-status.ts. An entry with `until` disappears after
+ * that day (UTC).
  */
 import { CHECKED_ON } from './pq-checked'
 import { COMING_SOON, NOIR_CHAINS, SWAP_CHAINS, isDay } from './pq'
@@ -53,11 +53,11 @@ export interface ChainNotes {
   /** Whether users can move assets to a quantum-safe key */
   readonly status: PqStatus
   readonly address: PqAddress
-  /** After the status in the list at the top: 'target Q1 2027' */
-  readonly hint?: { readonly text: string; readonly until?: string }
+  /** After the status in the chain's row: 'Testing · Q1 2027 target'. `label` stands in for the status there */
+  readonly hint?: { readonly text?: string; readonly until?: string; readonly label?: string }
   readonly today: string
   readonly next: string
-  /** What Noir does about it */
+  /** What Noir does about it, for the panel's box on Noir */
   readonly noir: string
   /** What the status means for someone holding assets there */
   readonly meaning: string
@@ -77,18 +77,17 @@ export interface PqChain extends ChainNotes {
 /** Shielded ZEC signs on its own: new shielded signing is in draft (zcash/zips#1499) */
 export const SHIELDED_ZEC_STATUS: PqStatus = 'planned'
 
-const SWAP_NOIR = 'Choose it in Swap, or add it under Settings > Networks to hold and send there.'
-
 const NOTES: Readonly<Record<string, ChainNotes>> = {
   zcash: {
     name: 'Zcash',
     symbol: 'ZEC',
     status: 'available',
     address: 'changes',
+    hint: { label: 'Live in Noir', text: 'Transparent ZEC' },
     today:
       'since the NU8 upgrade on 17 Dec, transparent ZEC can sit at an address that only a quantum-safe signature can spend from. Shielded ZEC still uses today’s signatures.',
     next: 'quantum-safe signing for shielded ZEC. In draft, no date.',
-    noir: 'Move ZEC to a Quantum-Safe address, which is transparent: balances and transfers there are public. ZEC you move out of Shield stops being private.',
+    noir: 'Noir 2.2.1 was ready before Zcash activated the upgrade. If you’re moving ZEC out of Shield, the amount you move becomes public. Any ZEC you leave in Shield stays private.',
     meaning:
       'The upgrade covers transparent ZEC only. You can move ZEC to a new transparent address that needs a quantum-safe Bonsai signature to spend. Older transparent addresses and all shielded ZEC keep today’s signatures. Shielded ZEC in the Ironwood pool is built so a future upgrade could recover it.',
     facts: [
@@ -191,11 +190,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'ETH',
     status: 'testing',
     address: 'open',
-    hint: { text: 'target Q1 2027', until: '2027-03-31' },
+    hint: { text: 'Q1 2027 target', until: '2027-03-31' },
     today:
       'nothing built into mainnet. Native quantum-safe accounts run on test networks, and the smart accounts you can try today are experimental.',
     next: 'the Hegotá upgrade adds opt-in quantum-safe accounts. Ethereum Foundation target: Q1 2027. Validators follow in a later upgrade.',
-    noir: 'Quantum-safe accounts come to Noir when Hegotá goes live.',
+    noir: 'We plan to offer PQ signing once Ethereum enables it. You don’t need to move your ETH today.',
     meaning:
       'Developers are testing new ways to sign transactions on Ethereum’s test networks. Your regular Ethereum account still uses its existing key.',
     facts: [
@@ -277,11 +276,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'BNB',
     status: 'testing',
     address: 'planned',
-    hint: { text: 'mainnet target Jan 2027', until: '2027-01-31' },
+    hint: { text: 'Jan 2027 target', until: '2027-01-31' },
     today:
       'smart accounts can check quantum-safe signatures on BSC testnet since the Hooke upgrade on 21 Dec 2026. Nothing is live on mainnet.',
     next: 'the Hooke upgrade on mainnet. BNB Chain aims for mid to late January 2027, with no date scheduled yet. Later phases let existing accounts add quantum-safe keys at the same address.',
-    noir: 'Quantum-safe accounts come to Noir when BSC mainnet supports them.',
+    noir: 'We plan to add PQ signing for eligible accounts. Your BNB account still uses its existing key.',
     meaning:
       'BNB Chain’s first step lets smart accounts check quantum-safe signatures. Existing BNB Smart Chain accounts keep their current signing method.',
     facts: [
@@ -364,10 +363,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'ETH',
     status: 'research',
     address: 'open',
-    hint: { text: 'target Q1 2027', until: '2027-03-31' },
+    hint: { text: 'Q1 2027 target', until: '2027-03-31' },
     today: 'nothing live, and no public spec yet.',
     next: 'quantum-safe accounts and a way to move to them. Base’s target: Q1 2027. A 33-member working group of wallets and apps starts in January.',
-    noir: 'Quantum-safe accounts come to Noir when Base supports them.',
+    noir: 'We plan to support the upgrade once Base enables it. Your account still uses its current key.',
     meaning:
       'Base plans to test quantum-safe signatures, and a way to upgrade existing accounts, with wallet providers. Your current Base account has not changed.',
     facts: [
@@ -434,10 +433,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'ETH',
     status: 'research',
     address: 'planned',
-    hint: { text: '2027 plan' },
+    hint: { text: '2027 proposal' },
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'Offchain Labs proposed a 2027 plan on 17 Dec that brings Ethereum’s quantum-safe accounts to Arbitrum. It needs an Arbitrum DAO vote.',
-    noir: 'Quantum-safe accounts come to Noir when Arbitrum supports them.',
+    noir: 'We plan to support PQ signing once Arbitrum enables it. Your current key still works.',
     meaning:
       'Offchain Labs has outlined how Arbitrum could add quantum-safe accounts. Arbitrum One still needs a governance vote before those changes can go live.',
     facts: [
@@ -487,14 +486,14 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'POL',
     status: 'testing',
     address: 'open',
-    hint: { text: 'no date yet' },
+    hint: { text: 'Smart accounts' },
     today: 'quantum-safe signature checks run on Polygon’s devnet, a network for developers.',
     next: 'the Amoy testnet, then mainnet. Not dated yet; Polygon promises a dated roadmap in early 2027.',
-    noir: 'Quantum-safe accounts come to Noir when Polygon mainnet supports them.',
+    noir: 'We plan to support PQ signing for eligible accounts once Polygon enables it.',
     meaning:
       'Polygon is testing signature checks for smart accounts on a developer network. Ordinary Polygon accounts still sign transactions as before.',
     facts: [
-      ['Keeps your address', 'Smart accounts first; regular signing unchanged'],
+      ['Keeps your address', 'Not settled. Smart accounts come first'],
       ['Action today', 'None'],
       ['First scheme', 'ML-DSA-65, then SLH-DSA'],
       ['Mainnet', 'After the Amoy testnet, no date yet']
@@ -541,11 +540,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'BTC',
     status: 'planned',
     address: 'changes',
-    hint: { text: 'drafts by end Jan', until: '2027-01-31' },
+    hint: { text: 'Drafts in Jan 2027', until: '2027-01-31' },
     today:
       'nothing built into the network. A few third-party locks exist for specialists. About 28% of all bitcoin sits at addresses whose public key is already visible on-chain (21 Dec 2026).',
     next: 'developers aim to publish draft proposals by the end of January 2027. No activation date.',
-    noir: 'Release date not set yet.',
+    noir: 'We plan to add Bitcoin accounts. The timing and signing options are still open.',
     meaning:
       'Developers are drafting new ways to authorize BTC payments. The January target is for proposals; Bitcoin’s users would still need to agree on an upgrade.',
     facts: [
@@ -633,11 +632,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'SOL',
     status: 'testing',
     address: 'planned',
-    hint: { text: 'target Feb 2027', until: '2027-02-28' },
+    hint: { text: 'Feb 2027 target', until: '2027-02-28' },
     today:
       'nothing built into mainnet. Quantum-safe transactions run on edgenet, a public test network.',
     next: 'quantum-safe signatures on mainnet. Solana’s target: Feb 2027. A registry for backup keys is meant to let you keep your address.',
-    noir: 'Release date not set yet.',
+    noir: 'We plan to add Solana accounts. We haven’t set a launch date or confirmed PQ signing in Noir.',
     meaning:
       'Solana plans a new transaction format with optional quantum-safe signatures, and developers have tested prototypes. Current accounts keep using their existing keys.',
     facts: [
@@ -723,11 +722,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'NEAR',
     status: 'available',
     address: 'stays',
-    hint: { text: 'on NEAR' },
+    hint: { label: 'Live on NEAR', text: 'Not in Noir' },
     today:
       'any NEAR account can add a quantum-safe key and delete the old one, keeping its address.',
     next: 'quantum-safe checks for validators, starting early Feb 2027.',
-    noir: 'Release date not set yet.',
+    noir: 'We plan to add native NEAR accounts. We haven’t announced when they’ll launch or which signing options they’ll support.',
     meaning:
       'NEAR already lets compatible wallets add a quantum-safe key to an existing account. Using a NEAR-powered swap in Noir does not change your signing key.',
     facts: [
@@ -806,10 +805,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'AVAX',
     status: 'testing',
     address: 'open',
+    hint: { text: 'Smart accounts' },
     today:
       'nothing live on mainnet. Quill, a quantum-safe signer for Safe accounts, runs on a separate Avalanche test network.',
     next: 'bringing signature checks to the C-Chain. That needs audits, a community proposal and a validator vote. No date.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Avalanche under Settings → Networks. Your account uses standard signing.',
     meaning:
       'Ava Labs is testing quantum-safe signers for smart accounts. Your regular Avalanche account still uses its existing key.',
     facts: [
@@ -859,10 +859,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'OKB',
     status: 'testing',
     address: 'open',
+    hint: { text: 'Test tokens only' },
     today:
       'nothing live on mainnet. The X Layer testnet checks quantum-safe signatures, and a demo sends test tokens with one.',
     next: 'a mainnet release. X Layer has not published a date we could confirm.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add X Layer under Settings → Networks. Your existing key still signs payments.',
     meaning:
       'You can try a quantum-safe transfer with test tokens on X Layer’s demo page. Your account on X Layer mainnet has not changed.',
     facts: [
@@ -902,10 +903,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'MON',
     status: 'planned',
     address: 'planned',
-    hint: { text: 'target Q1 2027', until: '2027-03-31' },
+    hint: { text: 'Q1 2027 target', until: '2027-03-31' },
     today: 'nothing live. The proposals for quantum-safe accounts are in draft.',
     next: 'signature checks for smart accounts in January, then new keys for regular accounts. Monad’s target for both: Q1 2027.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Monad under Settings → Networks. Your existing key still signs payments.',
     meaning:
       'Monad plans to let you add a quantum-safe key and retire the old one at the same address. Your Monad account still uses its existing key.',
     facts: [
@@ -973,10 +974,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'ETH',
     status: 'research',
     address: 'planned',
-    hint: { text: 'target 2027', until: '2027-12-31' },
+    hint: { text: '2027 target', until: '2027-12-31' },
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'quantum-safe accounts that follow Ethereum’s upgrade. Optimism’s target: 2027, with wallets moved by 2029. It needs governance approval.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Optimism under Settings → Networks. Your existing key still signs payments.',
     meaning:
       'Optimism plans to adopt Ethereum’s quantum-safe accounts as they ship. You don’t need to do anything yet.',
     facts: [
@@ -1020,9 +1021,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'ETH',
     status: 'research',
     address: 'planned',
+    hint: { text: 'No date yet' },
     today: 'nothing live. Accounts still use today’s signatures.',
     next: 'it is built on Arbitrum’s technology, which has a proposed 2027 plan. Each chain decides if and when to adopt it. We found no date from Robinhood.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Robinhood Chain under Settings → Networks. Your current key still works.',
     meaning:
       'Robinhood Chain could get quantum-safe accounts from Arbitrum’s upgrades. We found no public commitment from Robinhood yet.',
     facts: [
@@ -1061,11 +1063,11 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'HYPE',
     status: 'planned',
     address: 'planned',
-    hint: { text: 'testing on HyperCore' },
+    hint: { label: 'Proposed for HyperEVM' },
     today:
       'nothing live. Hyperliquid, the network HyperEVM is part of, is testing quantum-safe keys on HyperCore, its trading side. HyperEVM does not support them yet.',
     next: 'support on HyperEVM, with no date. Hyperliquid also plans a technical proposal in Q1 2027.',
-    noir: SWAP_NOIR,
+    noir: 'Your HyperEVM signing key stays the same. Use Swap or add HyperEVM under Settings → Networks.',
     meaning:
       'On Hyperliquid’s test network, an account can add a quantum-safe key and keep its address. It works for HyperCore only, and assets on HyperEVM still use today’s signatures. You don’t need to do anything.',
     facts: [
@@ -1122,9 +1124,10 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     symbol: 'xDAI',
     status: 'research',
     address: 'open',
+    hint: { text: 'No date yet' },
     today: 'nothing built into the chain. Accounts still use today’s signatures.',
     next: 'no dated plan for accounts. The community is discussing how to prepare its own treasury and bridge keys.',
-    noir: SWAP_NOIR,
+    noir: 'You can use Gnosis in Swap or add it under Settings → Networks. Your account uses standard signing.',
     meaning:
       'Gnosis has shown a quantum-safe signature in a demo, and its community is discussing first steps. Nothing has changed for your account.',
     facts: [
@@ -1171,7 +1174,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     address: 'none',
     today: 'nothing live. Accounts use today’s signatures.',
     next: 'no public plan. Plasma’s docs don’t mention quantum-safe signatures.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Plasma under Settings → Networks. No account upgrade is needed today.',
     meaning:
       'We found no quantum-safe plan in Plasma’s docs. That doesn’t mean your assets are at risk today, only that there is no date to watch.',
     facts: [
@@ -1189,7 +1192,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     address: 'none',
     today: 'nothing live. Accounts use today’s signatures.',
     next: 'no public plan. Berachain’s docs don’t mention quantum-safe signatures.',
-    noir: SWAP_NOIR,
+    noir: 'Use Swap or add Berachain under Settings → Networks. No account upgrade is needed today.',
     meaning:
       'We found no quantum-safe plan in Berachain’s docs. That doesn’t mean your assets are at risk today, only that there is no date to watch.',
     facts: [
@@ -1209,72 +1212,72 @@ export interface Milestone {
   readonly until: string
 }
 
-/** The Coming up list, soonest first */
+/** Network upgrades to watch, soonest first */
 export const PQ_UPCOMING: readonly Milestone[] = [
   {
     when: 'Mid to late Jan 2027',
     chain: 'bnb-chain',
-    text: 'Hooke upgrade on mainnet (target)',
+    text: 'Hooke would let smart accounts check PQ signatures on the live network.',
     until: '2027-01-31'
   },
   {
-    when: 'End Jan 2027',
+    when: 'End of Jan 2027',
     chain: 'bitcoin',
-    text: 'developers’ draft proposals for quantum-safe signatures',
+    text: 'Developers aim to publish draft proposals for PQ signing.',
     until: '2027-01-31'
   },
   {
     when: 'Jan 2027',
     chain: 'monad',
-    text: 'quantum-safe signature checks for smart accounts (target)',
+    text: 'Smart accounts could start verifying PQ signatures.',
     until: '2027-01-31'
   },
   {
     when: 'Early Feb 2027',
     chain: 'near',
-    text: 'quantum-safe validator checkpoints on mainnet (target)',
+    text: 'Validators plan to use PQ signatures to confirm the network’s history.',
     until: '2027-02-28'
   },
   {
     when: 'Feb 2027',
     chain: 'solana',
-    text: 'quantum-safe signatures on mainnet (target)',
+    text: 'Users could opt in to PQ signing on the live network.',
     until: '2027-02-28'
   },
   {
     when: 'Q1 2027',
     chain: 'ethereum',
-    text: 'Hegotá upgrade with opt-in quantum-safe accounts (target)',
+    text: 'Hegotá could let users opt in to PQ accounts.',
     until: '2027-03-31'
   },
   {
     when: 'Q1 2027',
     chain: 'base',
-    text: 'quantum-safe accounts and migration (target)',
+    text: 'Base aims to let existing accounts switch to PQ signing.',
     until: '2027-03-31'
   },
   {
     when: 'Q1 2027',
     chain: 'monad',
-    text: 'new keys for existing accounts, same address (target)',
+    text: 'Users could change signing keys and keep their address.',
     until: '2027-03-31'
   },
   {
     when: 'Q1 2027',
     chain: 'hyperevm',
-    text: 'Hyperliquid’s technical proposal (target)',
+    text: 'Hyperliquid plans to publish its technical proposal.',
     until: '2027-03-31'
   },
   {
     when: '2027',
     chain: 'optimism',
-    text: 'follows Ethereum’s upgrade, if governance approves (target)',
+    text: 'Adoption depends on Ethereum’s upgrade and a governance vote.',
     until: '2027-12-31'
   },
   {
     when: '2027',
     chain: 'arbitrum',
-    text: 'follows Ethereum’s upgrade, after a DAO vote',
+    text: 'Arbitrum One needs a DAO vote to adopt the proposed changes.',
     until: '2027-12-31'
   }
 ]

@@ -11,7 +11,9 @@ import './privacy-dashboard.css'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { PRIVACY } from '../seo'
 import { prefersReducedMotion, useReveals } from './motion'
+import { PqIcon, type PqIconName } from './PqIcons'
 import { PqReadiness } from './PqReadiness'
+import { PqFooter, PqHeader } from './PqShell'
 import {
   addressQuery,
   buildDataset,
@@ -881,17 +883,22 @@ function Methodology({
   )
 }
 
-const VIEWS: readonly (readonly [View, string])[] = [
-  ['pq', 'Quantum tracker'],
-  ['bn254', 'BN254 alert']
+const VIEWS: readonly (readonly [View, string, PqIconName, number])[] = [
+  ['pq', 'Quantum tracker', 'tracker', 19],
+  ['bn254', 'BN254 alert', 'alert', 17]
 ]
-const PQ_TITLE = 'Is your crypto quantum-safe? · Noir Wallet'
+const PQ_TITLE = 'Post-Quantum Wallet Tracker | Noir Wallet'
 
-/** The two tabs at the top; each shows its own part of the page */
+/** The two tabs at the top; each shows its own part of the page, in its own design */
 function Tabs({ view, onPick }: { view: View; onPick: (view: View) => void }) {
+  const quantum = view === 'pq'
   return (
-    <div className="wrap-n pd-tabs" role="tablist" aria-label="Monitor">
-      {VIEWS.map(([key, label]) => (
+    <div
+      className={quantum ? 'pq-wrap pq-tabs' : 'wrap-n pd-tabs'}
+      role="tablist"
+      aria-label="Monitor"
+    >
+      {VIEWS.map(([key, label, icon, size]) => (
         <button
           key={key}
           type="button"
@@ -902,6 +909,7 @@ function Tabs({ view, onPick }: { view: View; onPick: (view: View) => void }) {
           className={view === key ? 'is-on' : undefined}
           onClick={() => onPick(key)}
         >
+          {quantum ? <PqIcon name={icon} size={size} /> : null}
           {label}
         </button>
       ))}
@@ -990,10 +998,11 @@ export default function PrivacyDashboard() {
     })
   }
 
+  const quantum = view === 'pq'
   return (
-    <>
-      <SiteHeader base="/" />
-      <main className="pd">
+    <div className={quantum ? 'pq-page' : undefined}>
+      {quantum ? <PqHeader /> : <SiteHeader base="/" />}
+      <main className={quantum ? undefined : 'pd'}>
         <Tabs view={view} onPick={pickView} />
         {/* Both tabs stay rendered, so each keeps its filters, open rows and scroll reveals */}
         <div
@@ -1020,16 +1029,20 @@ export default function PrivacyDashboard() {
           <Bn254Warning />
           <Methodology dataset={dataset} market={market} now={now} />
         </div>
-        <div id="pd-view-pq" role="tabpanel" aria-labelledby="pd-tab-pq" hidden={view !== 'pq'}>
+        <div id="pd-view-pq" role="tabpanel" aria-labelledby="pd-tab-pq" hidden={!quantum}>
           <PqReadiness
             market={market}
             now={now}
-            active={view === 'pq'}
+            active={quantum}
             onShowBn254={() => pickView('bn254')}
           />
         </div>
       </main>
-      <SiteFooter statue={false} />
-    </>
+      {quantum ? <PqFooter /> : null}
+      {/* Stays rendered, as the scroll reveals only see what is there from the start */}
+      <div hidden={quantum}>
+        <SiteFooter statue={false} />
+      </div>
+    </div>
   )
 }

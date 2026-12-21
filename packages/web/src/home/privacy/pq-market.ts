@@ -4,7 +4,7 @@
  */
 import { PQ_CHAINS, isAhead, type PqChain } from './pq-notes'
 import { OTHER_PQ, type OtherChain } from './pq-others'
-import { PQ_STEPS, byValue, type PqStatus } from './pq-status'
+import { PQ_STEPS, STATUS_LABELS, byValue, type PqStatus } from './pq-status'
 
 export type MarketChain = PqChain | OtherChain
 
@@ -41,4 +41,16 @@ export function listStep(
   if (!isNoirChain(chain)) return chain.step ?? null
   const ahead = chain.ahead.filter(item => isAhead(item, now))
   return ahead.find(item => item.main) ?? ahead[0] ?? null
+}
+
+/** A row's line on where the chain stands: 'Testing · Q1 2027 target'. A date that passed drops out */
+export function statusLine(chain: PqChain, now: number): string {
+  const { hint } = chain
+  const label = hint?.label ?? STATUS_LABELS[chain.status]
+  return hint?.text && isAhead(hint, now) ? `${label} · ${hint.text}` : label
+}
+
+/** A step's date, as the page writes it */
+export function stepDate(when: string): string {
+  return when === 'No date' ? 'No date yet' : when
 }

@@ -6,7 +6,14 @@
 import { COMING_SOON } from './pq'
 import { PQ_VALUES } from './pq-values'
 
-/** 'none' comes before the first step: the project has published no plan */
+/**
+ * What puts a chain at each status; pq-notes.ts and pq-others.ts are graded by these:
+ * - `none`: no plan found in its docs. It comes before the first step
+ * - `research`: no technical spec yet
+ * - `planned`: designed, not live yet
+ * - `testing`: on test networks
+ * - `available`: usable on the live network
+ */
 export type PqStatus = 'available' | 'testing' | 'planned' | 'research' | 'none'
 
 /** The steps in the order a chain takes them */
@@ -14,29 +21,29 @@ export const PQ_STEPS: readonly PqStatus[] = ['research', 'planned', 'testing', 
 
 export const STATUS_LABELS: Readonly<Record<PqStatus, string>> = {
   none: 'No public plan',
-  research: 'Researching',
-  planned: 'Planned',
+  research: 'Research',
+  planned: 'Proposed',
   testing: 'Testing',
-  available: 'Available'
+  available: 'Live option'
 }
 
-/** What puts a chain at each step; pq-notes.ts is graded by these */
+/** What each status means, for readers */
 export const STATUS_HINTS: Readonly<Record<PqStatus, string>> = {
-  none: 'none found in its docs',
-  research: 'no technical spec yet',
-  planned: 'designed, not live yet',
-  testing: 'on test networks',
-  available: 'usable on the live network'
+  none: 'No published plan found.',
+  research: 'Teams are exploring options.',
+  planned: 'A design is under review.',
+  testing: 'Developers are testing it.',
+  available: 'Eligible accounts can opt in.'
 }
 
 /** What happens to an address when its owner takes a quantum-safe key, by the project's own plan */
 export type PqAddress = 'stays' | 'planned' | 'changes' | 'open' | 'none'
 
 export const ADDRESS_LABELS: Readonly<Record<PqAddress, string>> = {
-  stays: 'Stays the same',
+  stays: 'Same address',
   planned: 'Planned to stay',
-  changes: 'Changes',
-  open: 'Not settled',
+  changes: 'New address',
+  open: 'Undecided',
   none: 'No plan'
 }
 

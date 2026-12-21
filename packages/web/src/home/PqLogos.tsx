@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 /** The wallet's own icons (packages/extension, config/icons.ts) for chains that are not built-in networks */
 const ICON_FILES: Readonly<Record<string, string>> = {
@@ -186,16 +186,23 @@ const LOGOS: Readonly<Record<string, { readonly fill: string; readonly mark: Rea
   }
 }
 
-export function Coin({ id }: { id: string }) {
+/** A steady colour for a chain without a mark, from its ID */
+function hue(id: string): number {
+  return [...id].reduce((sum, letter) => (sum * 17 + letter.charCodeAt(0)) % 360, 0)
+}
+
+export function Coin({ id, size = 24 }: { id: string; size?: number }) {
+  const width = { '--d': `${size}px` } as CSSProperties
   const file = ICON_FILES[id]
   if (file) {
     return (
       <img
         className="pq-coin"
+        style={width}
         src={`https://assets.zknoir.com/chain/${file}`}
         alt=""
-        width={30}
-        height={30}
+        width={size}
+        height={size}
         loading="lazy"
       />
     )
@@ -203,13 +210,17 @@ export function Coin({ id }: { id: string }) {
   const logo = LOGOS[id]
   if (!logo) {
     return (
-      <span className="pq-coin is-letter" aria-hidden="true">
+      <span
+        className="pq-coin is-letter"
+        style={{ ...width, background: `hsl(${hue(id)} 34% 25%)` }}
+        aria-hidden="true"
+      >
         {id.charAt(0).toUpperCase()}
       </span>
     )
   }
   return (
-    <svg className="pq-coin" viewBox="0 0 40 40" fill="white" aria-hidden="true">
+    <svg className="pq-coin" style={width} viewBox="0 0 40 40" fill="white" aria-hidden="true">
       <circle cx="20" cy="20" r="20" fill={logo.fill} />
       {logo.mark}
     </svg>

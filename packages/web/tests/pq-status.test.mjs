@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { formatDayFirst, formatSize } from '../src/home/privacy/format.ts'
 import { COMING_SOON, NOIR_CHAINS, SWAP_CHAINS, isDay } from '../src/home/privacy/pq.ts'
-import { chainGuide } from '../src/home/privacy/pq-guide.ts'
+import { ZEC_GUIDES, ZEC_STEPS, chainGuide } from '../src/home/privacy/pq-guide.ts'
 import {
   NOIR_PQ,
   SWAP_PQ,
@@ -16,11 +16,19 @@ import {
 } from '../src/home/privacy/pq-notes.ts'
 import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
-import { MARKET_GROUPS, PQ_MARKET, isNoirChain, listStep } from '../src/home/privacy/pq-market.ts'
+import {
+  MARKET_GROUPS,
+  PQ_MARKET,
+  isNoirChain,
+  listStep,
+  statusLine,
+  stepDate
+} from '../src/home/privacy/pq-market.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
   ADDRESS_LABELS,
   PQ_STEPS,
+  STATUS_LABELS,
   byValue,
   chainFromHash,
   chainHash,
@@ -77,25 +85,62 @@ test('every chain in Noir or coming to it has dated notes and https sources', ()
 test('every chain in Noir has a guide, and its links reach headings in the user guide', () => {
   for (const id of COMING_SOON) assert.equal(chainGuide(id), null)
   assert.equal(chainGuide('sui'), null)
-  assert.ok(chainGuide('zcash').steps.length > 0)
-  for (const id of [...NOIR_CHAINS, ...SWAP_CHAINS]) {
-    const { links } = chainGuide(id)
-    assert.ok(links.length > 0, id)
-    for (const { path } of links) {
-      const [page, anchor] = path.split('/#')
-      const text = readFileSync(
-        new URL(`../../docs/content/docs/${page}.mdx`, import.meta.url),
-        'utf8'
-      )
-      const anchors = [...text.matchAll(/^\s*#{2,4} (.+)$/gm)].map(([, heading]) =>
-        heading
-          .toLowerCase()
-          .replace(/[^a-z0-9 -]/g, '')
-          .replaceAll(' ', '-')
-      )
-      assert.ok(anchors.includes(anchor), path)
-    }
+  // Zcash has its own steps and links
+  assert.equal(chainGuide('zcash'), null)
+  const paths = [...NOIR_CHAINS, ...SWAP_CHAINS].filter(id => id !== 'zcash').map(chainGuide)
+  assert.ok(paths.every(Boolean))
+  for (const path of [...new Set(paths), ...ZEC_GUIDES.map(link => link.path)]) {
+    const [page, anchor] = path.split('/#')
+    const text = readFileSync(
+      new URL(`../../docs/content/docs/${page}.mdx`, import.meta.url),
+      'utf8'
+    )
+    const anchors = [...text.matchAll(/^\s*#{2,4} (.+)$/gm)].map(([, heading]) =>
+      heading
+        .toLowerCase()
+        .replace(/[^a-z0-9 -]/g, '')
+        .replaceAll(' ', '-')
+    )
+    assert.ok(anchors.includes(anchor), path)
   }
+})
+
+test('the steps for moving ZEC use the wallet’s own words', () => {
+  const root = new URL('../../extension/src/', import.meta.url)
+  const messages = [
+    ...readdirSync(new URL('i18n/messages/', root)).map(name => `i18n/messages/${name}`),
+    // The button on the ZEC row
+    'popup/components/zcash/ZcashFundingBadge.tsx'
+  ]
+    .map(file => readFileSync(new URL(file, root), 'utf8'))
+    .join('\n')
+  for (const step of ZEC_STEPS) {
+    const words = step.split('*').filter((_, index) => index % 2 === 1)
+    assert.ok(words.length > 0, step)
+    assert.equal(step.split('*').length % 2, 1, `an asterisk without its pair: ${step}`)
+    for (const word of words) assert.ok(messages.includes(`'${word}'`), word)
+  }
+})
+
+test('a chain’s row gives its status and a date that is still ahead', () => {
+  const now = Date.parse('2026-12-21T12:00:00Z')
+  const line = (id, at = now) =>
+    statusLine(
+      PQ_CHAINS.find(chain => chain.id === id),
+      at
+    )
+  assert.equal(line('ethereum'), 'Testing · Q1 2027 target')
+  assert.equal(line('ethereum', Date.parse('2027-04-01T00:00:00Z')), 'Testing')
+  assert.equal(line('near'), 'Live on NEAR · Not in Noir')
+  assert.equal(line('hyperevm'), 'Proposed for HyperEVM')
+  assert.equal(line('plasma'), 'No public plan')
+  // A label of its own still names the status it stands in for
+  const first = text => text.split(' ')[0]
+  for (const { id, status, hint } of PQ_CHAINS) {
+    if (hint?.label) assert.equal(first(hint.label), first(STATUS_LABELS[status]), id)
+  }
+  assert.equal(stepDate('No date'), 'No date yet')
+  assert.equal(stepDate('Jan 2027'), 'Jan 2027')
 })
 
 test('dates pass at the end of their day', () => {
@@ -106,12 +151,21 @@ test('dates pass at the end of their day', () => {
   assert.equal(formatDayFirst('2026-12-07'), '7 Dec 2026')
 })
 
-test('the tracker keeps the site’s typeface, with Doto for its large figures only', () => {
+test('the tracker uses the two typefaces its page loads, at the optical size of the design', () => {
   const css = readFileSync(new URL('../src/home/pq-readiness.css', import.meta.url), 'utf8')
-  const families = [...css.matchAll(/(?:font-family|font)\s*:\s*([^;]+);/g)].map(match => match[1])
-  assert.deepEqual(families.sort(), ["'Doto', ui-monospace, monospace", 'inherit'])
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const families = [...css.matchAll(/--(?:head|read): '([^']+)'/g)].map(match => match[1])
+  assert.deepEqual(families, ['DM Sans', 'Inter'])
+  for (const family of families) {
+    assert.ok(page.includes(`family=${family.replaceAll(' ', '+')}:`), family)
+  }
+  for (const [, family] of css.matchAll(/font-family\s*:\s*([^;]+);/g)) {
+    assert.match(family, /^var\(--(head|read)\)$/)
+  }
+  // The shorthand would drop the optical size that site.css sets for DM Sans
+  for (const [, font] of css.matchAll(/[\s{]font\s*:\s*([^;]+);/g)) assert.equal(font, 'inherit')
   for (const [, weight] of css.matchAll(/font-weight\s*:\s*([^;]+);/g)) {
-    assert.ok(['400', '500', '600', '700'].includes(weight), `font-weight: ${weight}`)
+    assert.ok(['400', '700'].includes(weight), `font-weight: ${weight}`)
   }
 })
 
