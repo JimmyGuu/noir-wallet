@@ -1,6 +1,6 @@
 # Confidential DeFi Development and Troubleshooting
 
-This guide covers local setup, data sources, recovery, and diagnosis for Global PEA, NEAR Confidential Shield, Confidential Send/Swap, and dApp Confidential transfers. Mnemonic and imported EVM keys share the EVM Shield account. An imported NEAR key at account index 0 and a Ledger with NEAR capability sign in with that NEAR address using NEP-413, stored separately from the EVM erc191 session. EVM-only Ledger and Keystone accounts still sign the EVM personal message. Hardware accounts still have no Global PEA. Account capabilities are defined in `packages/extension/src/core/chains/evm/execution-capability.ts`; funding boundaries are enforced in `packages/extension/src/core/services/confidential-funding/`.
+This guide covers local setup, data sources, recovery, and diagnosis for Global PEA, NEAR Confidential Shield, Confidential Send/Swap, and dApp Confidential transfers. Mnemonic and imported EVM keys share the EVM Shield account. An imported NEAR key at account index 0 signs in with that NEAR address using NEP-413, stored separately from the EVM erc191 session. A new Ledger that includes EVM uses the EVM personal-sign account. A Ledger without EVM uses the NEAR address. An already imported Ledger keeps the principal it already had. Keystone accounts still sign the EVM personal message. Hardware accounts still have no Global PEA. Account capabilities are defined in `packages/extension/src/core/chains/evm/execution-capability.ts`; funding boundaries are enforced in `packages/extension/src/core/services/confidential-funding/`.
 
 ## 1. Account and Balance Model
 
@@ -64,7 +64,7 @@ In Private/Confidential mode, native-asset sends, ERC-20 `transfer`, and support
 | Main/PEA on-chain balance, nonce, and confirmation | Current EVM RPC registry | Standard EVM JSON-RPC                                                             |
 | PEA Swap and dApp Confidential transfer            | RHEA Cross-chain SDK/API | Quote, prepare, submit, and order status                                          |
 
-Shield order tracking requires a separate read-only authorization. If a hardware swap needs this authorization, open the original order in Activity and select **Continue**. Do not start another swap.
+Shield order tracking requires a separate read-only authorization. Hardware Shield deposits, withdrawals, swaps, clusters, and EVM receive addresses request that authorization while the account is confirming. If a hardware order is waiting for this authorization, open the original order in Activity and select **Continue**. Do not start another transfer.
 
 ## 4. Local Setup
 

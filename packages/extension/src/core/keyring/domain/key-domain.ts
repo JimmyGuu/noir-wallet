@@ -29,6 +29,11 @@ export type KeyDomainSource =
       readonly vendor: HardwareCredentialMetadata['vendor']
       readonly firmwareProfile: HardwareCredentialMetadata['firmwareProfile']
       readonly capabilities: HardwareCredentialMetadata['capabilities']
+      /**
+       * Frozen Confidential login principal for a Ledger wallet. Absent on
+       * wallets imported before this field existed.
+       */
+      readonly confidentialPrincipal?: 'evm' | 'near'
     }
 
 export interface KeyDomain {
@@ -170,7 +175,13 @@ export function parseKeyDomain(value: unknown): KeyDomain {
       throw new Error('Invalid private-key KeyDomain source')
     }
   } else if (value.source.kind === 'hardware') {
-    if (!hasExactKeys(value.source, ['kind', 'vendor', 'firmwareProfile', 'capabilities'])) {
+    if (
+      !hasExactKeys(
+        value.source,
+        ['kind', 'vendor', 'firmwareProfile', 'capabilities'],
+        ['confidentialPrincipal']
+      )
+    ) {
       throw new Error('Invalid hardware KeyDomain source')
     }
     const metadata = parseHardwareCredentialMetadata({
@@ -178,9 +189,18 @@ export function parseKeyDomain(value: unknown): KeyDomain {
       firmwareProfile: value.source.firmwareProfile,
       capabilities: value.source.capabilities
     })
+    const confidentialPrincipal = value.source.confidentialPrincipal
+    if (
+      confidentialPrincipal !== undefined &&
+      confidentialPrincipal !== 'evm' &&
+      confidentialPrincipal !== 'near'
+    ) {
+      throw new Error('Invalid hardware KeyDomain source')
+    }
     source = Object.freeze({
       kind: 'hardware',
-      ...metadata
+      ...metadata,
+      ...(confidentialPrincipal === undefined ? {} : { confidentialPrincipal })
     })
   } else {
     throw new Error('Invalid KeyDomain source kind')

@@ -93,7 +93,10 @@ export interface NearConfidentialAccount {
         chainFamily: 'eip155' | 'bip122' | 'solana' | 'near'
         accountIndex: number
       }>
-    | Readonly<{ kind: 'hardware' }>
+    | Readonly<{
+        kind: 'hardware'
+        confidentialPrincipal?: 'evm' | 'near'
+      }>
 }
 
 export interface NearConfidentialDepositSigning {
