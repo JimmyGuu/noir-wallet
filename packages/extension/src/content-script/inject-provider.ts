@@ -3,6 +3,8 @@
  * across the isolated content-script bridge; secrets never enter this realm.
  */
 
+import { canInjectDappProvider } from '@/core/dapp/access-policy'
+import { isProviderEvent, type ProviderChain } from '@/core/dapp/provider-events'
 import {
   decodeBase58,
   decodeBase64,
@@ -239,10 +241,7 @@ function removeProviderListener(chainId: string, event: string, handler: Provide
   if (handlers?.size === 0) eventListeners.delete(key)
 }
 
-async function requestProvider(
-  chainId: 'zcash' | 'evm' | 'bitcoin' | 'solana' | 'near' | 'multichain' | 'shield',
-  args: ProviderRequestArguments
-) {
+async function requestProvider(chainId: ProviderChain, args: ProviderRequestArguments) {
   if (
     !args ||
     typeof args !== 'object' ||
@@ -789,141 +788,131 @@ function createNearProvider(): NearProvider {
   return Object.freeze(provider)
 }
 
-const earlyEthereumProvider = evmProviderEnabled
-  ? (window as Window & { __noirEarlyEvmProvider?: EarlyEthereumProviderRegistration })
-      .__noirEarlyEvmProvider
-  : undefined
-const evmProvider = evmProviderEnabled ? createEthereumProvider() : null
-if (evmProvider) earlyEthereumProvider?.attach(evmProvider.provider)
-const ethereumProvider = evmProvider
-  ? (earlyEthereumProvider?.provider ?? evmProvider.provider)
-  : null
-const bitcoinProvider = bitcoinProviderEnabled ? createBitcoinProvider() : null
-const solanaProvider = solanaProviderEnabled ? createSolanaProvider() : null
-const nearProvider = nearProviderEnabled ? createNearProvider() : null
-const multichainProvider = createMultichainProvider()
-const noirWalletProvider: NoirWalletProvider = Object.freeze({
-  isNoirWallet: true,
-  version: appVersion,
-  request: (args: ProviderRequestArguments) => multichainProvider.request(args),
-  multichain: multichainProvider,
-  zcash: createZcashProvider(),
-  ...(ethereumProvider ? { ethereum: ethereumProvider } : {}),
-  ...(bitcoinProvider ? { bitcoin: bitcoinProvider } : {}),
-  ...(solanaProvider ? { solana: solanaProvider } : {}),
-  ...(nearProvider ? { near: nearProvider } : {}),
-  shield: Object.freeze({
-    request: (args: ProviderRequestArguments) => requestProvider('shield', args)
-  })
-})
-
-window.addEventListener('message', event => {
-  if (event.source !== window) return
-  if (event.data?.target !== 'noir-provider') return
-  if (event.data?.type !== 'NOIR_EVENT') return
-  if (
-    event.data.chainId !== 'zcash' &&
-    event.data.chainId !== 'evm' &&
-    event.data.chainId !== 'bitcoin' &&
-    event.data.chainId !== 'solana' &&
-    event.data.chainId !== 'near' &&
-    event.data.chainId !== 'multichain'
-  ) {
-    return
-  }
-  if (typeof event.data.eventName !== 'string') return
-  if (event.data.chainId === 'evm') {
-    evmProvider?.handleEvent(event.data.eventName, event.data.data)
-    return
-  }
-  emitProviderEvent(event.data.chainId, event.data.eventName, event.data.data)
-})
-
-Object.defineProperty(window, 'noirwallet', {
-  value: noirWalletProvider,
-  writable: false,
-  configurable: false,
-  enumerable: true
-})
-
-if (solanaProvider) {
-  registerSolanaWalletStandard({
-    chain: networkMode === 'testnet' ? 'solana:devnet' : 'solana:mainnet',
-    request: (method, params = []) => requestProvider('solana', { method, params }),
-    onAccountCapabilitiesChanged: listener => {
-      addProviderListener('solana', 'accountCapabilitiesChanged', value => {
-        if (!Array.isArray(value)) return
-        listener(
-          value.flatMap(item =>
-            item &&
-            typeof item === 'object' &&
-            typeof item.address === 'string' &&
-            typeof item.signMessage === 'boolean'
-              ? [{ address: item.address, signMessage: item.signMessage }]
-              : []
-          )
-        )
-      })
-    },
-    onAccountsChanged: listener => {
-      addProviderListener('solana', 'accountsChanged', value => {
-        listener(Array.isArray(value) ? value.filter(item => typeof item === 'string') : [])
-      })
-    }
-  })
-}
-
-if (nearProvider) {
-  registerNearConnectWallet({
-    network: networkMode,
+function installProviders() {
+  const earlyEthereumProvider = evmProviderEnabled
+    ? (window as Window & { __noirEarlyEvmProvider?: EarlyEthereumProviderRegistration })
+        .__noirEarlyEvmProvider
+    : undefined
+  const evmProvider = evmProviderEnabled ? createEthereumProvider() : null
+  if (evmProvider) earlyEthereumProvider?.attach(evmProvider.provider)
+  const ethereumProvider = evmProvider
+    ? (earlyEthereumProvider?.provider ?? evmProvider.provider)
+    : null
+  const bitcoinProvider = bitcoinProviderEnabled ? createBitcoinProvider() : null
+  const solanaProvider = solanaProviderEnabled ? createSolanaProvider() : null
+  const nearProvider = nearProviderEnabled ? createNearProvider() : null
+  const multichainProvider = createMultichainProvider()
+  const noirWalletProvider: NoirWalletProvider = Object.freeze({
+    isNoirWallet: true,
     version: appVersion,
-    connect: async () => {
-      const connection = await nearProvider.requestSignIn()
-      return Object.freeze({
-        accountId: connection.accountId,
-        publicKey: connection.accessKey.publicKey
-      })
-    },
-    disconnect: () => nearProvider.signOut(),
-    getAccounts: () => nearProvider.getAccounts(),
-    signAndSendTransaction: input => nearProvider.signAndSendTransaction(input),
-    signAndSendTransactions: input => nearProvider.signAndSendTransactions(input),
-    signMessage: input => nearProvider.signMessage(input)
+    request: (args: ProviderRequestArguments) => multichainProvider.request(args),
+    multichain: multichainProvider,
+    zcash: createZcashProvider(),
+    ...(ethereumProvider ? { ethereum: ethereumProvider } : {}),
+    ...(bitcoinProvider ? { bitcoin: bitcoinProvider } : {}),
+    ...(solanaProvider ? { solana: solanaProvider } : {}),
+    ...(nearProvider ? { near: nearProvider } : {}),
+    shield: Object.freeze({
+      request: (args: ProviderRequestArguments) => requestProvider('shield', args)
+    })
   })
-}
 
-if (
-  ethereumProvider &&
-  !earlyEthereumProvider &&
-  (!('ethereum' in window) || window.ethereum === undefined)
-) {
-  Object.defineProperty(window, 'ethereum', {
-    value: ethereumProvider,
-    writable: true,
-    configurable: true,
+  window.addEventListener('message', ({ source, data: message }) => {
+    if (source !== window || message?.target !== 'noir-provider' || !isProviderEvent(message))
+      return
+    const { chainId, eventName, data } = message
+    if (chainId === 'evm') evmProvider?.handleEvent(eventName, data)
+    else emitProviderEvent(chainId, eventName, data)
+  })
+
+  Object.defineProperty(window, 'noirwallet', {
+    value: noirWalletProvider,
+    writable: false,
+    configurable: false,
     enumerable: true
   })
-}
 
-if (ethereumProvider && !earlyEthereumProvider) {
-  const providerInfo = Object.freeze({
-    uuid: crypto.randomUUID(),
-    name: NOIR_WALLET_PROVIDER_NAME,
-    icon: NOIR_WALLET_PROVIDER_ICON,
-    rdns: import.meta.env.NOIR_WALLET_RDNS
-  })
-  const providerDetail = Object.freeze({ info: providerInfo, provider: ethereumProvider })
-  // MAIN-world script ordering can vary between extensions. Let a later bootstrap
-  // reuse this provider and UUID rather than announcing a second Noir instance.
-  Object.defineProperty(window, '__noirFallbackEvmProvider', {
-    value: providerDetail,
-    configurable: false
-  })
-  const announceProvider = () => {
-    window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: providerDetail }))
+  if (solanaProvider) {
+    registerSolanaWalletStandard({
+      chain: networkMode === 'testnet' ? 'solana:devnet' : 'solana:mainnet',
+      request: (method, params = []) => requestProvider('solana', { method, params }),
+      onAccountCapabilitiesChanged: listener => {
+        addProviderListener('solana', 'accountCapabilitiesChanged', value => {
+          if (!Array.isArray(value)) return
+          listener(
+            value.flatMap(item =>
+              item &&
+              typeof item === 'object' &&
+              typeof item.address === 'string' &&
+              typeof item.signMessage === 'boolean'
+                ? [{ address: item.address, signMessage: item.signMessage }]
+                : []
+            )
+          )
+        })
+      },
+      onAccountsChanged: listener => {
+        addProviderListener('solana', 'accountsChanged', value => {
+          listener(Array.isArray(value) ? value.filter(item => typeof item === 'string') : [])
+        })
+      }
+    })
   }
-  window.addEventListener('eip6963:requestProvider', announceProvider)
-  announceProvider()
+
+  if (nearProvider) {
+    registerNearConnectWallet({
+      network: networkMode,
+      version: appVersion,
+      connect: async () => {
+        const connection = await nearProvider.requestSignIn()
+        return Object.freeze({
+          accountId: connection.accountId,
+          publicKey: connection.accessKey.publicKey
+        })
+      },
+      disconnect: () => nearProvider.signOut(),
+      getAccounts: () => nearProvider.getAccounts(),
+      signAndSendTransaction: input => nearProvider.signAndSendTransaction(input),
+      signAndSendTransactions: input => nearProvider.signAndSendTransactions(input),
+      signMessage: input => nearProvider.signMessage(input)
+    })
+  }
+
+  if (
+    ethereumProvider &&
+    !earlyEthereumProvider &&
+    (!('ethereum' in window) || window.ethereum === undefined)
+  ) {
+    Object.defineProperty(window, 'ethereum', {
+      value: ethereumProvider,
+      writable: true,
+      configurable: true,
+      enumerable: true
+    })
+  }
+
+  if (ethereumProvider && !earlyEthereumProvider) {
+    const providerInfo = Object.freeze({
+      uuid: crypto.randomUUID(),
+      name: NOIR_WALLET_PROVIDER_NAME,
+      icon: NOIR_WALLET_PROVIDER_ICON,
+      rdns: import.meta.env.NOIR_WALLET_RDNS
+    })
+    const providerDetail = Object.freeze({ info: providerInfo, provider: ethereumProvider })
+    // MAIN-world script ordering can vary between extensions. Let a later bootstrap
+    // reuse this provider and UUID rather than announcing a second Noir instance.
+    Object.defineProperty(window, '__noirFallbackEvmProvider', {
+      value: providerDetail,
+      configurable: false
+    })
+    const announceProvider = () => {
+      window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: providerDetail }))
+    }
+    window.addEventListener('eip6963:requestProvider', announceProvider)
+    announceProvider()
+  }
+
+  window.dispatchEvent(new Event('noirwallet#initialized'))
 }
 
-window.dispatchEvent(new Event('noirwallet#initialized'))
+if (canInjectDappProvider(window)) installProviders()

@@ -1,4 +1,5 @@
 import type { AccountRef, DAppChainAuthorization } from '@/core/dapp/dapp-manager'
+import type { DAppExecutionMode } from '@/core/dapp/dapp-execution-mode'
 
 export interface DAppSessionAccountOption {
   readonly id: string
@@ -9,6 +10,7 @@ export interface DAppSessionAccountOption {
 }
 
 export interface DAppSessionAccountProposal {
+  readonly executionMode?: DAppExecutionMode
   readonly chainId: string
   readonly chainName: string
   readonly iconChain: string

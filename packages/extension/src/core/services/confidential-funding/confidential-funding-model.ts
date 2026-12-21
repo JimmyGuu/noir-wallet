@@ -255,6 +255,7 @@ export interface ConfidentialFundingPlan {
   readonly backendStatus?: string
   readonly errorStatus?: string
   readonly dedupKey?: string
+  readonly dappSiteFingerprint?: string
   readonly createdAt: number
   readonly updatedAt: number
 }

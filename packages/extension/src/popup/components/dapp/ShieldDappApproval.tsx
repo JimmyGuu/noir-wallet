@@ -2,6 +2,7 @@ import { useTranslation } from '@/i18n'
 import { formatSortAddress } from '@/lib/format'
 import { Button } from '../ui/button'
 import { WarningBox } from '../ui/WarningBox'
+import type { DAppSite } from '@/popup/services/dapp-site'
 import { ApprovalWindowLayout } from './ApprovalWindowLayout'
 import { QuoteFeeAmount } from '../transaction/QuoteFeeAmount'
 import { AmountDisplay } from '../common/AmountDisplay'
@@ -13,8 +14,7 @@ interface ShieldDappApprovalProps {
   readonly action: ShieldDappApprovalAction
   readonly data: unknown
   readonly showExactNetworkFee: boolean
-  readonly domain: string
-  readonly pageUrl: string
+  readonly site: DAppSite
   readonly accountDisplayName: string
   readonly isLoading: boolean
   readonly onDecision: (approved: boolean) => void
@@ -85,8 +85,7 @@ export function ShieldDappApproval(props: ShieldDappApprovalProps) {
     >
       <div className="space-y-4">
         <DAppRequestHeader
-          domain={props.domain}
-          pageUrl={props.pageUrl}
+          {...props.site}
           action={t(isTransfer ? 'dapp.sendFromShield' : 'dapp.receiveIntoShield')}
           description={
             ready

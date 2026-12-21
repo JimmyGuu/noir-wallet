@@ -133,7 +133,7 @@ import {
   NativeZecIntentsSwapCoordinator,
   type NativeZecActiveAccountSnapshot
 } from './native-zec-intents-swap'
-import { ShieldDappCoordinator } from './shield-dapp-coordinator'
+import { ShieldDappCoordinator, shieldDappSiteFingerprint } from './shield-dapp-coordinator'
 import type { ShieldDappOperationReport } from '@/core/services/confidential-funding/shield-dapp-projection'
 import type { authorizeOneClickOrderOwner, queryOneClickOrderStatus } from './one-click-status'
 import { OneClickAuthorizationRequired } from './one-click-status-client'
@@ -665,8 +665,15 @@ function confidentialSigningChainId(sourceChainId: string, destinationChainId: s
   throw new Error('Confidential funding requires an EVM signing chain')
 }
 
+interface ShieldZcashSubmission {
+  readonly origin: string
+  readonly payment: ReviewedShieldZcashDeposit
+  readonly verifySite: () => Promise<void>
+}
+
 function directApprovalIntent(plan: ConfidentialFundingPlan): unknown {
   return {
+    dappSiteFingerprint: plan.dappSiteFingerprint,
     network: plan.network,
     keyDomainId: plan.keyDomainId,
     accountId: plan.accountId,
@@ -789,8 +796,9 @@ export class ConfidentialFundingCoordinator {
       getProtocolTokens: options.getProtocolTokens,
       getNativeZecActiveAccount: options.getNativeZecActiveAccount,
       now: this.now,
-      prepare: value => this.prepare(value),
-      createExternalDeposit: value => this.createExternalDeposit(value),
+      prepare: (siteFingerprint, value) => this.prepare(value, siteFingerprint),
+      createExternalDeposit: (siteFingerprint, value) =>
+        this.createExternalDeposit(value, siteFingerprint),
       refreshBalances: (scope, authorize) => this.refreshBalances(scope, authorize),
       refreshExternalDeposit: depositId => this.refreshExternalDeposit(depositId),
       continuePlan: planId => this.continuePlan(planId),
@@ -933,12 +941,13 @@ export class ConfidentialFundingCoordinator {
   }
 
   async createExternalDeposit(
-    input: CreateExternalShieldDepositInput
+    input: CreateExternalShieldDepositInput,
+    dappSiteFingerprint?: string
   ): Promise<ExternalShieldDeposit> {
     return this.prepareQueue.run(async () => {
       let stage: ExternalShieldDepositFailureStage = 'request'
       try {
-        return await this.createExternalDepositExclusive(input, next => {
+        return await this.createExternalDepositExclusive(input, dappSiteFingerprint, next => {
           stage = next
         })
       } catch (error) {
@@ -990,6 +999,7 @@ export class ConfidentialFundingCoordinator {
 
   private async createExternalDepositExclusive(
     input: CreateExternalShieldDepositInput,
+    dappSiteFingerprint: string | undefined,
     setStage: (stage: ExternalShieldDepositFailureStage) => void
   ): Promise<ExternalShieldDeposit> {
     const chain = parseChainId(input.source.chainId)
@@ -1087,7 +1097,7 @@ export class ConfidentialFundingCoordinator {
     const existing = requestId
       ? (await this.options.store.listExternalDeposits()).find(
           record =>
-            matchesExternalShieldDepositRequest(record, input, requestId) &&
+            matchesExternalShieldDepositRequest(record, input, requestId, dappSiteFingerprint) &&
             (record.phase === 'awaiting-payment' || record.phase === 'processing')
         )
       : undefined
@@ -1246,6 +1256,7 @@ export class ConfidentialFundingCoordinator {
       expiresAt,
       phase: 'awaiting-payment',
       ...(input.requestId ? { requestId: input.requestId } : {}),
+      ...(dappSiteFingerprint ? { dappSiteFingerprint } : {}),
       quote,
       createdAt,
       updatedAt: createdAt
@@ -2014,12 +2025,16 @@ export class ConfidentialFundingCoordinator {
     }
   }
 
-  async prepare(value: PrepareConfidentialFundingInput): Promise<ConfidentialFundingReview> {
-    return this.prepareQueue.run(() => this.prepareExclusive(value))
+  async prepare(
+    value: PrepareConfidentialFundingInput,
+    dappSiteFingerprint?: string
+  ): Promise<ConfidentialFundingReview> {
+    return this.prepareQueue.run(() => this.prepareExclusive(value, dappSiteFingerprint))
   }
 
   private async prepareExclusive(
-    value: PrepareConfidentialFundingInput
+    value: PrepareConfidentialFundingInput,
+    dappSiteFingerprint?: string
   ): Promise<ConfidentialFundingReview> {
     const input = this.parseInput(value)
     if (
@@ -2047,7 +2062,7 @@ export class ConfidentialFundingCoordinator {
       return this.reservationQueue.run(() =>
         input.operation === 'cluster'
           ? this.prepareCluster(input, sourceIdentity, destinationIdentity)
-          : this.prepareDirect(input, sourceIdentity, destinationIdentity)
+          : this.prepareDirect(input, sourceIdentity, destinationIdentity, dappSiteFingerprint)
       )
     }
 
@@ -2289,7 +2304,8 @@ export class ConfidentialFundingCoordinator {
       { operation: 'deposit' | 'withdraw' | 'swap' | 'confidential-transfer' }
     >,
     sourceIdentity: ConfidentialSigningIdentity,
-    destinationIdentity: ConfidentialSigningIdentity
+    destinationIdentity: ConfidentialSigningIdentity,
+    dappSiteFingerprint?: string
   ): Promise<ConfidentialFundingReview> {
     const allPlans = (await this.options.store.listPlans()).filter(
       plan =>
@@ -2317,6 +2333,10 @@ export class ConfidentialFundingCoordinator {
       plan => isUnsignedDirectWithdraw(plan) && !this.confirmingByPlan.has(plan.planId)
     ))
       await this.continuePlan(orphan.planId)
+    const dedupInput = dappSiteFingerprint
+      ? { ...input, dedupKey: `shield-dapp:${dappSiteFingerprint}` }
+      : input
+    const dedupKey = `shield:${await fingerprintConfidentialValue(dedupInput)}`
     const plans = (await this.options.store.listPlans()).filter(
       plan =>
         plan.network === input.network &&
@@ -2324,14 +2344,16 @@ export class ConfidentialFundingCoordinator {
         plan.accountId === input.accountId &&
         !(plan.phase === 'prepared' && plan.approvalExpiresAt <= this.now())
     )
-    const dedupKey = `shield:${await fingerprintConfidentialValue(input)}`
     const duplicate = plans.find(
-      plan => plan.operation === input.operation && plan.dedupKey === dedupKey
+      plan =>
+        plan.operation === input.operation &&
+        plan.dedupKey === dedupKey &&
+        !isTerminalPhase(plan.phase)
     )
-    if (duplicate && duplicate.phase === 'prepared' && duplicate.approvalExpiresAt > this.now()) {
-      return reviewFromPlan(duplicate, this.options.assets)
-    }
-    if (duplicate && !isTerminalPhase(duplicate.phase) && duplicate.phase !== 'prepared') {
+    if (duplicate) {
+      if (duplicate.dappSiteFingerprint !== dappSiteFingerprint) {
+        throw new Error('Shield operation is unavailable')
+      }
       return reviewFromPlan(duplicate, this.options.assets)
     }
 
@@ -2493,6 +2515,7 @@ export class ConfidentialFundingCoordinator {
       operation: input.operation,
       sourceDomain: input.sourceDomain,
       destinationDomain: input.destinationDomain,
+      ...(dappSiteFingerprint ? { dappSiteFingerprint } : {}),
       transactionId: `tx:confidential:${planId}`,
       phase: 'prepared',
       source: Object.freeze({
@@ -3370,6 +3393,7 @@ export class ConfidentialFundingCoordinator {
 
   async quoteShieldDappZcashReceive(
     input: {
+      readonly origin: string
       readonly scope: ExternalShieldDepositScope
       readonly operationId: string
       readonly payloadFingerprint: string
@@ -3378,8 +3402,14 @@ export class ConfidentialFundingCoordinator {
   ): Promise<ReviewedShieldZcashDeposit> {
     const record = await this.getExternalDeposit(input.operationId)
     if (reviewed) assertReviewedShieldZcashDeposit(record, reviewed)
+    const siteFingerprint = await shieldDappSiteFingerprint(input.origin)
     if (
-      !matchesExternalShieldDepositRequest(record, input.scope, input.payloadFingerprint) ||
+      !matchesExternalShieldDepositRequest(
+        record,
+        input.scope,
+        input.payloadFingerprint,
+        siteFingerprint
+      ) ||
       record.source.chainId !== getZcashChainId(record.network) ||
       !isExternalShieldDepositAwaitingSubmission(record)
     ) {
@@ -3400,30 +3430,32 @@ export class ConfidentialFundingCoordinator {
    * Broadcast the confirmed transparent ZEC payment, then keep the deposit in processing
    * while the provider still reports PENDING_DEPOSIT.
    */
-  submitShieldDappZcashReceive(input: {
-    readonly payment: ReviewedShieldZcashDeposit
-    readonly verifySite: () => Promise<void>
-  }): Promise<ShieldDappOperationReport> {
-    const operationId = input.payment.depositId
-    const pending = this.zcashDepositSubmissions.get(operationId)
+  async submitShieldDappZcashReceive(
+    input: ShieldZcashSubmission
+  ): Promise<ShieldDappOperationReport> {
+    const siteFingerprint = await shieldDappSiteFingerprint(input.origin)
+    if (input.payment.dappSiteFingerprint !== siteFingerprint) {
+      throw new Error('External Shield deposit is unavailable')
+    }
+    const submissionKey = `${siteFingerprint}:${input.payment.depositId}`
+    const pending = this.zcashDepositSubmissions.get(submissionKey)
     if (pending) return pending
     const operation = this.submitShieldDappZcashReceiveExclusive(input).finally(() => {
-      if (this.zcashDepositSubmissions.get(operationId) === operation) {
-        this.zcashDepositSubmissions.delete(operationId)
+      if (this.zcashDepositSubmissions.get(submissionKey) === operation) {
+        this.zcashDepositSubmissions.delete(submissionKey)
       }
     })
-    this.zcashDepositSubmissions.set(operationId, operation)
+    this.zcashDepositSubmissions.set(submissionKey, operation)
     return operation
   }
 
-  private async submitShieldDappZcashReceiveExclusive(input: {
-    readonly payment: ReviewedShieldZcashDeposit
-    readonly verifySite: () => Promise<void>
-  }): Promise<ShieldDappOperationReport> {
+  private async submitShieldDappZcashReceiveExclusive(
+    input: ShieldZcashSubmission
+  ): Promise<ShieldDappOperationReport> {
     const { payment, verifySite } = input
     let record = await this.getExternalDeposit(payment.depositId)
     assertReviewedShieldZcashDeposit(record, payment)
-    const statusInput = { scope: payment, operationId: payment.depositId }
+    const statusInput = { origin: input.origin, scope: payment, operationId: payment.depositId }
     if (!isExternalShieldDepositAwaitingSubmission(record)) {
       return this.readShieldDappStatus(statusInput)
     }
@@ -3444,6 +3476,7 @@ export class ConfidentialFundingCoordinator {
       throw new Error('ZEC deposit payment did not return a transaction id')
     }
     const current = await this.getExternalDeposit(record.depositId)
+    assertReviewedShieldZcashDeposit(current, payment)
     if (isExternalShieldDepositAwaitingSubmission(current)) {
       record = Object.freeze({
         ...current,

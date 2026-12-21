@@ -9,6 +9,7 @@ import type {
 import { isAddress } from 'viem'
 import type { ConfidentialFundingCoordinator } from './confidential-funding-coordinator'
 import { ShieldProviderError } from '@/core/dapp/shield-provider'
+import { parseDappSiteKey } from '@/core/dapp/site-scope'
 import type { ShieldDappOperationReport } from '@/core/services/confidential-funding/shield-dapp-projection'
 
 const NEAR_CONFIDENTIAL_LAYER = 'near-confidential'
@@ -283,20 +284,13 @@ export interface ShieldDepositApproval {
   ): Promise<ReturnType<typeof shieldDepositFee> | undefined>
 }
 
-function requireShieldOrigin(origin: string | undefined): string {
-  if (typeof origin !== 'string' || origin.length === 0 || origin.length > 2048) {
-    throw new ShieldProviderError(4100, 'This site is not authorized for Shield.')
-  }
+function requireShieldOrigin(origin = ''): string {
   try {
-    const url = new URL(origin)
-    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.origin !== origin) {
-      throw new Error('invalid origin')
-    }
-  } catch (error) {
-    if (error instanceof ShieldProviderError) throw error
+    parseDappSiteKey(origin)
+    return origin
+  } catch {
     throw new ShieldProviderError(4100, 'This site is not authorized for Shield.')
   }
-  return origin
 }
 
 function sameShieldScope(left: ShieldScope, right: ShieldScope): boolean {
@@ -452,8 +446,9 @@ export async function handleShieldDAppRequest(input: {
       : Object.freeze({ layer: NEAR_CONFIDENTIAL_LAYER, tokens: catalog.tokens })
   }
   if (input.method === 'shield_getTransactionStatus') {
-    const { scope } = await requireConnectedShieldSite(site)
+    const { origin, scope } = await requireConnectedShieldSite(site)
     return input.coordinator.readShieldDappStatus({
+      origin,
       scope,
       operationId: readShieldOperationId(input.params)
     })
@@ -496,12 +491,6 @@ const SHIELD_APPROVAL_FIELDS = [
   'destinationAssetId'
 ] as const
 
-function shieldApprovalAwaiting(
-  phase: string | undefined
-): phase is undefined | 'prepared' | 'needs-auth' {
-  return phase === undefined || phase === 'prepared' || phase === 'needs-auth'
-}
-
 function shieldApprovalSummary(prepared: object): Readonly<Record<string, string>> {
   const record = prepared as Record<string, unknown>
   const summary: Record<string, string> = { layer: NEAR_CONFIDENTIAL_LAYER }
@@ -525,11 +514,35 @@ interface ShieldOperationRequest {
   readonly verifySite: () => Promise<void>
 }
 
-async function confirmApprovedShieldPlan(
+async function approveShieldPlan(
   input: ShieldOperationRequest,
-  prepared: Readonly<{ planId: string; payloadFingerprint: string }>,
-  rejectPrepared: () => Promise<void>
+  action: ShieldApprovalAction,
+  prepared: Readonly<{ planId: string; payloadFingerprint: string; phase: string }>
 ): Promise<ShieldDappOperationReport> {
+  if (prepared.phase !== 'prepared' && prepared.phase !== 'needs-auth') {
+    return input.coordinator.reportStoredShieldDappPlan(
+      await input.coordinator.getPlan(prepared.planId)
+    )
+  }
+  const rejectPrepared = async () => {
+    await input.coordinator.cancel(prepared.planId).catch(() => undefined)
+  }
+  if (!input.requestApproval) {
+    await rejectPrepared()
+    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
+  }
+  let approved: boolean
+  try {
+    approved = await input.requestApproval(action, shieldApprovalSummary(prepared))
+  } catch {
+    await rejectPrepared()
+    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
+  }
+  if (!approved) {
+    await rejectPrepared()
+    const operation = action === 'shieldReceive' ? 'receive' : 'transfer'
+    throw new ShieldProviderError(4001, `The Shield ${operation} was rejected.`)
+  }
   try {
     await input.verifySite()
   } catch (error) {
@@ -548,6 +561,7 @@ async function approveExternalShieldReceive(
     throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
   }
   const order = {
+    origin: input.origin,
     scope: input.scope,
     operationId: prepared.planId,
     payloadFingerprint: prepared.payloadFingerprint
@@ -575,7 +589,11 @@ async function approveExternalShieldReceive(
         const payment = await renew(assertActive)
         const fee = shieldDepositFee(payment)
         if (fee.networkFee !== displayedFee) return fee
-        submission ??= input.coordinator.submitShieldDappZcashReceive({ payment, verifySite })
+        submission ??= input.coordinator.submitShieldDappZcashReceive({
+          origin: input.origin,
+          payment,
+          verifySite
+        })
       }
       const attempt = submission
       try {
@@ -629,34 +647,12 @@ async function receiveShield(input: ShieldOperationRequest): Promise<ShieldDappO
     prepared.phase === 'failed'
   ) {
     return input.coordinator.readShieldDappStatus({
+      origin: input.origin,
       scope: input.scope,
       operationId: prepared.planId
     })
   }
-  if (!shieldApprovalAwaiting(prepared.phase)) {
-    return input.coordinator.reportStoredShieldDappPlan(
-      await input.coordinator.getPlan(prepared.planId)
-    )
-  }
-  const rejectPrepared = async () => {
-    await input.coordinator.cancel(prepared.planId).catch(() => undefined)
-  }
-  if (!input.requestApproval) {
-    await rejectPrepared()
-    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
-  }
-  let approved = false
-  try {
-    approved = await input.requestApproval('shieldReceive', shieldApprovalSummary(prepared))
-  } catch {
-    await rejectPrepared()
-    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
-  }
-  if (!approved) {
-    await rejectPrepared()
-    throw new ShieldProviderError(4001, 'The Shield receive was rejected.')
-  }
-  return confirmApprovedShieldPlan(input, prepared, rejectPrepared)
+  return approveShieldPlan(input, 'shieldReceive', prepared)
 }
 
 async function transferShield(input: ShieldOperationRequest): Promise<ShieldDappOperationReport> {
@@ -676,28 +672,5 @@ async function transferShield(input: ShieldOperationRequest): Promise<ShieldDapp
     token: readTokenRef(record.token, 'Shield token'),
     destination: readTransferDestination(record.destination)
   })
-  if (!shieldApprovalAwaiting(prepared.phase)) {
-    return input.coordinator.reportStoredShieldDappPlan(
-      await input.coordinator.getPlan(prepared.planId)
-    )
-  }
-  const rejectPrepared = async () => {
-    await input.coordinator.cancel(prepared.planId).catch(() => undefined)
-  }
-  if (!input.requestApproval) {
-    await rejectPrepared()
-    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
-  }
-  let approved = false
-  try {
-    approved = await input.requestApproval('shieldTransfer', shieldApprovalSummary(prepared))
-  } catch {
-    await rejectPrepared()
-    throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
-  }
-  if (!approved) {
-    await rejectPrepared()
-    throw new ShieldProviderError(4001, 'The Shield transfer was rejected.')
-  }
-  return confirmApprovedShieldPlan(input, prepared, rejectPrepared)
+  return approveShieldPlan(input, 'shieldTransfer', prepared)
 }

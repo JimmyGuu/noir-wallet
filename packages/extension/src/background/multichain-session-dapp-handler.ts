@@ -19,10 +19,12 @@ import {
 } from '@/core/dapp/native-transfer-provider'
 import type { AccountRef, DAppChainAuthorization, DAppManager } from '@/core/dapp/dapp-manager'
 import { shouldAutoConnectDApp } from '@/core/dapp/first-party-policy'
+import { canAutoAuthorize, storedSitePolicy } from '@/core/dapp/access-policy'
 import { DedupPromise } from '@/lib/async-utils'
 import type { Network } from '@/types'
 import { ZCASH_DAPP_RUNTIME_METHODS } from '@/lib/runtime-message-security'
 import type { BackgroundBitcoinDAppHandler } from './bitcoin-dapp-handler'
+import { dappApprovalMetadata, type DAppTabInfo as MultichainSessionTabInfo } from './dapp-document'
 import type { DAppHandler } from './dapp-handler'
 import {
   selectDAppSessionAccounts,
@@ -37,13 +39,6 @@ import type { FirstPartyDAppSessionSnapshot } from './first-party-dapp-session'
 export interface MultichainSessionRequest {
   readonly method: Caip25RuntimeMethod
   readonly params?: readonly unknown[] | Readonly<Record<string, unknown>>
-}
-
-export interface MultichainSessionTabInfo {
-  readonly windowId?: number | undefined
-  readonly title?: string
-  readonly favIconUrl?: string
-  readonly pageUrl?: string
 }
 
 type ChainFamily = 'zcash' | 'evm' | 'bitcoin' | 'solana' | 'near'
@@ -407,7 +402,7 @@ export class BackgroundMultichainSessionDAppHandler {
         return this.createSession(request.params, origin, tabInfo)
       case 'wallet_getSession':
         parseCaip25NoParams(request.params)
-        return this.getSession(origin)
+        return this.getSession(origin, tabInfo)
       case 'wallet_getTokenList':
       case 'wallet_openTokenManager':
         parseCaip25NoParams(request.params)
@@ -415,7 +410,7 @@ export class BackgroundMultichainSessionDAppHandler {
       case 'wallet_revokeSession':
         parseCaip25NoParams(request.params)
         await this.options.zcash.revokeAllPermissions(origin, 'site')
-        await this.notifySessionChanged(origin)
+        await this.notifySessionChanged(origin, { request: tabInfo })
         return null
       case 'wallet_invokeMethod':
         return this.invokeMethod(request.params, origin, tabInfo)
@@ -438,7 +433,7 @@ export class BackgroundMultichainSessionDAppHandler {
     openManager: boolean,
     tabInfo: MultichainSessionTabInfo
   ): Promise<unknown> {
-    const session = await this.getSession(origin)
+    const session = await this.getSession(origin, tabInfo)
     const snapshot = await this.options.readFirstPartySnapshot?.()
     const active = snapshot?.activeReference
     if (!session || !snapshot || !active) {
@@ -485,11 +480,14 @@ export class BackgroundMultichainSessionDAppHandler {
 
   async notifySessionChanged(
     origin: string,
-    options: { readonly storedAuthorizationOnly?: boolean } = {}
+    options: {
+      readonly storedAuthorizationOnly?: boolean
+      readonly request?: MultichainSessionTabInfo
+    } = {}
   ): Promise<void> {
     const session = options.storedAuthorizationOnly
       ? await this.getStoredSession(origin)
-      : await this.getSession(origin)
+      : await this.getSession(origin, options.request)
     await this.options.approval
       .broadcastProviderEvent(
         origin,
@@ -522,7 +520,7 @@ export class BackgroundMultichainSessionDAppHandler {
         item => activeReference && sameAccount(item.reference, activeReference)
       )
       const existing = active
-        ? await this.options.manager.getChainAuthorization(origin, chainId)
+        ? await this.options.manager.getChainAuthorization(origin, chainId, 'main')
         : null
       const accounts = catalogAccounts.map(({ reference, address, label }) => ({
         id: JSON.stringify([reference.walletId, reference.accountId]),
@@ -533,6 +531,7 @@ export class BackgroundMultichainSessionDAppHandler {
       }))
       proposal = {
         ...supported,
+        ...(supported.family === 'evm' ? { executionMode: 'main' as const } : {}),
         accounts,
         preselectedIds: accounts
           .filter(
@@ -603,8 +602,9 @@ export class BackgroundMultichainSessionDAppHandler {
     origin: string,
     tabInfo: MultichainSessionTabInfo
   ): Promise<Caip25Session> {
-    const parsed = parseCaip25CreateSessionRequest(params, origin)
-    if (shouldAutoConnectDApp(origin)) {
+    const firstParty = canAutoAuthorize(origin, tabInfo.access)
+    const parsed = parseCaip25CreateSessionRequest(params, firstParty ? origin : undefined)
+    if (firstParty) {
       for (const [chainId, scope] of Object.entries(parsed.scopes)) {
         const supported = this.supportedScopes.get(chainId)
         if (supported) assertScopeCapabilities(supported, scope)
@@ -613,7 +613,7 @@ export class BackgroundMultichainSessionDAppHandler {
       if (automatic !== undefined) {
         if (!automatic)
           throw new Caip25ProviderError(4100, 'Unlock Noir Wallet before connecting this site.')
-        await this.notifySessionChanged(origin)
+        await this.notifySessionChanged(origin, { request: tabInfo })
         return automatic
       }
     }
@@ -661,6 +661,21 @@ export class BackgroundMultichainSessionDAppHandler {
       (a, b) =>
         Number(Boolean(b.proposal.activeReference)) - Number(Boolean(a.proposal.activeReference))
     )
+    const evmScopes = prepared.filter(item => item.supported.family === 'evm')
+    const executionMode = evmScopes.length
+      ? (snapshot?.executionMode ?? evmScopes[0].proposal.executionMode)
+      : undefined
+    if (
+      evmScopes.some(
+        ({ proposal }) =>
+          proposal.executionMode !== undefined && proposal.executionMode !== executionMode
+      )
+    ) {
+      throw new Caip25ProviderError(
+        4100,
+        'Wallet execution mode changed. Review the connection again.'
+      )
+    }
     const evmProposal = evmApprovalProposal(prepared)
     const approvalScopes = prepared.flatMap((item, index) => {
       if (!evmProposal || item.supported.family !== 'evm') return [item.proposal]
@@ -683,9 +698,7 @@ export class BackgroundMultichainSessionDAppHandler {
       origin,
       'multichainConnect',
       {
-        ...(snapshot && prepared.some(item => item.supported.family === 'evm')
-          ? { executionMode: snapshot.executionMode }
-          : {}),
+        ...(executionMode === undefined ? {} : { executionMode }),
         scopes: approvalScopes.map(proposal => ({
           chainId: proposal.chainId,
           chainName: proposal.chainName,
@@ -713,8 +726,7 @@ export class BackgroundMultichainSessionDAppHandler {
           })),
           preselectedIds: proposal.preselectedIds
         })),
-        ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
-        ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
+        ...dappApprovalMetadata(tabInfo)
       }
     )
     if (!decision.approved) {
@@ -765,6 +777,7 @@ export class BackgroundMultichainSessionDAppHandler {
     )
     if (snapshot && (await this.options.readFirstPartySnapshot?.())?.identity !== snapshot.identity)
       throw new Caip25ProviderError(4100, 'Wallet accounts changed. Review the connection again.')
+    await tabInfo.sourceDocument?.check()
     await this.options.manager.setCaip25Session(
       origin,
       tabInfo,
@@ -779,11 +792,12 @@ export class BackgroundMultichainSessionDAppHandler {
             accounts: zcashSelection.authorization.accounts,
             binding: zcashSelection.authorization.binding
           },
-      authorizationRevision
+      authorizationRevision,
+      { executionMode }
     )
-    const session = await this.getSession(origin)
+    const session = await this.getSession(origin, tabInfo)
     if (!session) throw new Caip25ProviderError(-32603, 'The session could not be persisted.')
-    await this.notifySessionChanged(origin)
+    await this.notifySessionChanged(origin, { request: tabInfo })
     return session
   }
 
@@ -913,8 +927,12 @@ export class BackgroundMultichainSessionDAppHandler {
     })
   }
 
-  private async getSession(origin: string): Promise<Caip25Session | null> {
-    const automatic = await this.getFirstPartySession(origin)
+  private async getSession(
+    origin: string,
+    tabInfo?: MultichainSessionTabInfo
+  ): Promise<Caip25Session | null> {
+    if (tabInfo && !canAutoAuthorize(origin, tabInfo.access)) return this.getStoredSession(origin)
+    const automatic = await this.getFirstPartySession(origin, tabInfo)
     return automatic === undefined ? this.getStoredSession(origin) : automatic
   }
 
@@ -922,6 +940,7 @@ export class BackgroundMultichainSessionDAppHandler {
     const revision = await this.options.manager.getAuthorizationRevision(origin)
     const stored = await this.options.manager.getCaip25Session(origin)
     if (!stored) return null
+    const { bindEvmMode } = storedSitePolicy(origin)
     let snapshot: FirstPartyDAppSessionSnapshot | null | undefined
     let usedCatalog = false
     const scopes: Record<string, Caip25Session['scopes'][string]> = Object.create(null)
@@ -931,24 +950,33 @@ export class BackgroundMultichainSessionDAppHandler {
       let addresses: readonly string[] | undefined
       if (
         supported.family === 'evm' &&
-        scope.accounts?.length &&
+        (bindEvmMode || scope.accounts?.length) &&
         this.options.readFirstPartySnapshot
       ) {
         if (snapshot === undefined) snapshot = await this.options.readFirstPartySnapshot()
-        if (snapshot?.executionMode === 'main') {
-          const available = snapshot.accounts[scope.chainId] ?? []
-          const authorized = await this.options.manager.getChainAuthorization(origin, scope.chainId)
-          addresses = [
-            ...new Set(
-              available
-                .filter(
-                  ({ reference }) =>
-                    authorized?.accounts.some(account => sameAccount(account, reference)) &&
-                    scope.accounts?.some(account => sameAccount(account, reference))
-                )
-                .map(account => account.address)
-            )
-          ]
+        if (bindEvmMode || snapshot?.executionMode === 'main') {
+          const authorized =
+            snapshot &&
+            (await this.options.manager.getChainAuthorization(
+              origin,
+              scope.chainId,
+              snapshot.executionMode
+            ))
+          if (!snapshot || !authorized) addresses = []
+          else if (snapshot.executionMode === 'main') {
+            const available = snapshot.accounts[scope.chainId] ?? []
+            addresses = [
+              ...new Set(
+                available
+                  .filter(
+                    ({ reference }) =>
+                      authorized.accounts.some(account => sameAccount(account, reference)) &&
+                      scope.accounts?.some(account => sameAccount(account, reference))
+                  )
+                  .map(account => account.address)
+              )
+            ]
+          }
           usedCatalog = true
         }
       }
@@ -1009,6 +1037,19 @@ export class BackgroundMultichainSessionDAppHandler {
       )
     }
     const supported = this.getSupportedScope(parsed.scope)
+    if (supported.family === 'evm' && storedSitePolicy(origin).bindEvmMode) {
+      const snapshot = await this.options.readFirstPartySnapshot?.()
+      const authorized = this.options.readFirstPartySnapshot
+        ? snapshot &&
+          (await this.options.manager.getChainAuthorization(
+            origin,
+            parsed.scope,
+            snapshot.executionMode
+          ))
+        : (await this.getScopeAccounts(origin, supported)).length > 0
+      if (!authorized)
+        throw new Caip25ProviderError(4100, 'Reconnect the EVM account to use this scope.')
+    }
     if (
       supported.family === 'evm' &&
       (this.options.getActiveEvmChainId
