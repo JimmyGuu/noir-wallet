@@ -1,5 +1,10 @@
 import { padEvmGasEstimate } from '@/infrastructure/chains/evm/evm-fee-tier'
-import type { EvmRpcCall } from '@/infrastructure/chains/evm/evm-rpc-client'
+import {
+  evmStationEstimateOverrideBalance,
+  isEvmStateOverrideUnsupported,
+  type EvmRpcCall,
+  type EvmSenderBalanceOverride
+} from '@/infrastructure/chains/evm/evm-rpc-client'
 import { readFourMemeNativeBalance, type FourMemeBscRpc } from './bsc'
 import { fundFourMemeReceivingAddress, isGasStationBalanceError } from './gas'
 import type { FourMemeUnsignedTx } from './digest'
@@ -49,14 +54,23 @@ export function fourMemeGasShortfall(nativeBalance: bigint, estimatedFee: bigint
 async function estimateCallGas(
   rpc: FourMemeBscRpc,
   call: EvmRpcCall,
-  preceding: EvmRpcCall | undefined
+  preceding: EvmRpcCall | undefined,
+  stateOverride: EvmSenderBalanceOverride
 ): Promise<bigint> {
-  try {
+  const estimate = async (override?: EvmSenderBalanceOverride) => {
     if (preceding) {
-      const sequential = await rpc.estimateGasAfterCall(preceding, call)
+      const sequential = await rpc.estimateGasAfterCall(preceding, call, undefined, override)
       if (sequential) return BigInt(sequential)
     }
-    return padEvmGasEstimate(BigInt(await rpc.estimateGas(call)))
+    return padEvmGasEstimate(BigInt(await rpc.estimateGas(call, undefined, override)))
+  }
+  try {
+    try {
+      return await estimate(stateOverride)
+    } catch (error) {
+      if (!isEvmStateOverrideUnsupported(error)) throw error
+      return await estimate()
+    }
   } catch (error) {
     if (BigInt(call.valueRaw) > 0n && isFourMemeInsufficientNativeFunds(error)) {
       return padEvmGasEstimate(FOUR_MEME_VALUE_TX_FALLBACK_GAS)
@@ -73,11 +87,16 @@ export async function estimateFourMemeReceivingGasFee(
 ): Promise<bigint> {
   if (transactions.length === 0) return 0n
   const gasPrice = BigInt(await rpc.getGasPrice())
+  const nativeBalance = await readFourMemeNativeBalance(rpc, from)
   let totalGas = 0n
   let preceding: EvmRpcCall | undefined
   for (const tx of transactions) {
     const call = receivingCall(from, tx)
-    totalGas += await estimateCallGas(rpc, call, preceding)
+    const stateOverride = {
+      address: from,
+      balanceRaw: evmStationEstimateOverrideBalance(nativeBalance, BigInt(call.valueRaw))
+    }
+    totalGas += await estimateCallGas(rpc, call, preceding, stateOverride)
     preceding = call
   }
   return totalGas * gasPrice

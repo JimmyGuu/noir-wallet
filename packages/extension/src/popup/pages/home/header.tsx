@@ -21,6 +21,7 @@ type HeaderProps = Omit<ComponentProps<typeof AccountSwitcher>, 'renderAccountTo
   readonly balancesHidden: boolean
   readonly modeActionsReady: boolean
   readonly modeSwitchPending: boolean
+  readonly showGasStationEntry: boolean
   readonly onDAppClick: () => void | Promise<void>
 }
 
@@ -35,6 +36,7 @@ export function Header({
   balancesHidden,
   modeActionsReady,
   modeSwitchPending,
+  showGasStationEntry,
   onDAppClick,
   ...switcherProps
 }: HeaderProps) {
@@ -70,10 +72,12 @@ export function Header({
         inert={switcherProps.switching}
         className="flex items-center justify-end gap-3"
       >
-        <GasStationEntry
-          switching={switcherProps.switching}
-          onClick={() => navigate.navigate('/gas-station')}
-        />
+        {showGasStationEntry ? (
+          <GasStationEntry
+            switching={switcherProps.switching}
+            onClick={() => navigate.navigate('/gas-station')}
+          />
+        ) : null}
         <Popover>
           <PopoverTrigger asChild>
             <button

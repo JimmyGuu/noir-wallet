@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
-import { AccountAvatar } from '@/popup/components/account/AccountAvatar'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/popup/components/ui/dialog'
 import { TokenIcon } from '@/popup/components/tokens/TokenIcon'
 import { useDepositTokenSelector, type DepositTokenRow } from './use-deposit-token-selector'
@@ -17,10 +16,8 @@ export function GasStationDepositTokenSelector({
   onSelect
 }: GasStationDepositTokenSelectorProps) {
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null)
-  const { accounts, selectedAccount, selectAccount, tokens, loading, error, refresh } =
-    useDepositTokenSelector(open)
+  const { tokens, loading, error, refresh } = useDepositTokenSelector(open)
   const selectedTokenVisible = tokens.some(token => token.id === selectedTokenId)
-  const sections = Array.from(new Set(tokens.map(token => token.section)))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -53,51 +50,6 @@ export function GasStationDepositTokenSelector({
           </button>
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain pb-4">
-          <div
-            className="flex gap-2.5 overflow-x-auto px-3 pb-4 pt-3"
-            role="group"
-            aria-label="Accounts"
-          >
-            {accounts.map(account => (
-              <button
-                key={`${account.walletId}:${account.accountId}`}
-                type="button"
-                aria-pressed={
-                  account.walletId === selectedAccount?.walletId &&
-                  account.accountId === selectedAccount?.accountId
-                }
-                onClick={() => {
-                  selectAccount(account.walletId, account.accountId)
-                  setSelectedTokenId(null)
-                }}
-                className="flex w-[78px] shrink-0 flex-col items-center gap-1.5 text-center focus-visible:rounded-xl focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <span
-                  className={cn(
-                    'flex size-[78px] items-center justify-center rounded-xl border bg-card',
-                    account.walletId === selectedAccount?.walletId &&
-                      account.accountId === selectedAccount?.accountId
-                      ? 'border-primary'
-                      : 'border-white/10'
-                  )}
-                >
-                  <AccountAvatar
-                    walletId={account.walletId}
-                    width={42}
-                    height={42}
-                    title={account.accountDisplayName}
-                    className="size-[42px] rounded-full object-cover"
-                  />
-                </span>
-                <span
-                  className="w-full truncate text-[10px] leading-3 text-muted"
-                  title={account.accountDisplayName}
-                >
-                  {account.accountDisplayName}
-                </span>
-              </button>
-            ))}
-          </div>
           {loading && <p className="px-4 py-6 text-center text-sm text-muted">Loading tokens…</p>}
           {!loading && error != null && (
             <div className="px-4 py-6 text-center text-sm text-muted">
@@ -109,89 +61,62 @@ export function GasStationDepositTokenSelector({
           )}
           {!loading &&
             error == null &&
-            sections.map(section => (
-              <div key={section}>
-                <h3 className="px-4 pb-2 pt-3 text-sm text-muted">{section}</h3>
-                {tokens
-                  .filter(token => token.section === section)
-                  .map(token => (
-                    <div
-                      key={token.id}
-                      className="group relative"
-                      title={token.disabledReason}
-                      tabIndex={token.disabledReason ? 0 : undefined}
-                      aria-label={
-                        token.disabledReason
-                          ? `${token.symbol}: ${token.disabledReason}`
-                          : undefined
-                      }
-                    >
-                      <button
-                        key={token.id}
-                        type="button"
-                        disabled={Boolean(token.disabledReason)}
-                        aria-describedby={
-                          token.disabledReason ? `${token.id}-unavailable` : undefined
-                        }
-                        onClick={() => {
-                          setSelectedTokenId(token.id)
-                          onSelect(token)
-                          onOpenChange(false)
-                        }}
-                        className={cn(
-                          'flex min-h-[66px] w-full items-center gap-2 px-4 text-left focus-visible:outline-2 focus-visible:outline-primary',
-                          token.disabledReason && 'cursor-not-allowed opacity-50',
-                          selectedTokenVisible && token.id === selectedTokenId
-                            ? 'bg-primary/10'
-                            : 'hover:bg-card'
-                        )}
-                      >
-                        <TokenIcon
-                          assetId={token.assetId}
-                          symbol={token.symbol}
-                          icon={token.iconUrl}
-                          blockchain={token.network}
-                          size={32}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-medium">{token.symbol}</span>
-                            {token.badge && (
-                              <span
-                                className={cn(
-                                  'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-3',
-                                  token.badge === 'Legacy'
-                                    ? 'bg-card text-muted'
-                                    : 'bg-indigo-500/15 text-indigo-400'
-                                )}
-                              >
-                                {token.badge}
-                              </span>
-                            )}
-                          </div>
-                          <span className="block truncate text-xs text-muted">{token.network}</span>
-                        </div>
-                        <div className="min-w-0 max-w-[45%] text-right">
-                          <span className="block break-all text-sm font-medium">
-                            {token.amount}
-                          </span>
-                          <span className="block text-xs text-muted">{token.fiatValue}</span>
-                        </div>
-                      </button>
-                      {token.disabledReason && (
-                        <span
-                          id={`${token.id}-unavailable`}
-                          role="tooltip"
-                          className="pointer-events-none absolute bottom-full left-4 z-10 rounded-md bg-[#313141] px-2 py-1 text-xs text-white opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                        >
-                          {token.disabledReason}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+            tokens.map(token => (
+              <div
+                key={token.id}
+                className="group relative"
+                title={token.disabledReason}
+                tabIndex={token.disabledReason ? 0 : undefined}
+                aria-label={
+                  token.disabledReason ? `${token.symbol}: ${token.disabledReason}` : undefined
+                }
+              >
+                <button
+                  key={token.id}
+                  type="button"
+                  disabled={Boolean(token.disabledReason)}
+                  aria-describedby={token.disabledReason ? `${token.id}-unavailable` : undefined}
+                  onClick={() => {
+                    setSelectedTokenId(token.id)
+                    onSelect(token)
+                    onOpenChange(false)
+                  }}
+                  className={cn(
+                    'flex min-h-[66px] w-full items-center gap-2 px-4 text-left focus-visible:outline-2 focus-visible:outline-primary',
+                    token.disabledReason && 'cursor-not-allowed opacity-50',
+                    selectedTokenVisible && token.id === selectedTokenId
+                      ? 'bg-primary/10'
+                      : 'hover:bg-card'
+                  )}
+                >
+                  <TokenIcon
+                    assetId={token.assetId}
+                    symbol={token.symbol}
+                    icon={token.iconUrl}
+                    blockchain={token.chainIcon}
+                    size={32}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{token.symbol}</span>
+                    <span className="block truncate text-xs text-muted">{token.network}</span>
+                  </div>
+                  <div className="min-w-0 max-w-[45%] text-right">
+                    <span className="block break-all text-sm font-medium">{token.amount}</span>
+                    <span className="block text-xs text-muted">{token.fiatValue}</span>
+                  </div>
+                </button>
+                {token.disabledReason && (
+                  <span
+                    id={`${token.id}-unavailable`}
+                    role="tooltip"
+                    className="pointer-events-none absolute bottom-full left-4 z-10 rounded-md bg-[#313141] px-2 py-1 text-xs text-white opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    {token.disabledReason}
+                  </span>
+                )}
               </div>
             ))}
-          {!loading && error == null && sections.length === 0 && (
+          {!loading && error == null && tokens.length === 0 && (
             <p className="px-4 py-6 text-center text-sm text-muted">No tokens available</p>
           )}
         </div>

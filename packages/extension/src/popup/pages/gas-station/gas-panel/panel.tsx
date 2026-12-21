@@ -1,11 +1,13 @@
 import { useRef } from 'react'
 import { GasStationPanelRates } from './components/rates'
 import { GasStationPanelEmpty } from './components/empty'
-import { gasStationApi } from '../api/endpoints'
+import { gasStationApi } from '../api/popup-client'
 import { useBalance } from '../hooks/use-balance'
+import { useChains } from '../hooks/use-chains'
 import { GasStationPanelTabs } from './components/tabs'
-import type { GasStationQuoteTarget } from './operation'
+import { createGasStationQuote, type GasStationQuoteTarget } from './operation'
 import { useGasFundingPreview } from './use-funding-preview'
+import { addEvmL1FeeWei } from '@/infrastructure/chains/evm'
 import { exceedsGasStationBalance, gasTokenUsd, indicativeFreezeUsd } from './fee-display'
 
 export interface GasStationFeeView {
@@ -67,15 +69,22 @@ export function GasStationPanel({
   const stableGasLimit = gasLimit ?? (operation.feeLoading ? feeSnapshot.current.gasLimit : null)
   const stableFeePerGas =
     selectedFeePerGasWei ?? (operation.feeLoading ? feeSnapshot.current.selectedFeePerGasWei : null)
-  const {
-    balance,
-    loading: balanceLoading,
-    error: balanceError
-  } = useBalance(gasStationApi, balanceScope)
-  const { quote, error, loading } = useGasFundingPreview({
+  const { balance } = useBalance(gasStationApi, balanceScope)
+  const { chains } = useChains(gasStationApi)
+  const resolvedOperation = {
     ...operation,
+    ...createGasStationQuote({
+      chainId: operation.chainId,
+      amount: operation.amount,
+      feeLoading: operation.feeLoading,
+      chains
+    }),
+    l1FeeWei: operation.l1FeeWei
+  }
+  const { quote, error, loading } = useGasFundingPreview({
+    ...resolvedOperation,
     amount: stableAmount,
-    feeLoading: operation.feeLoading && !stableAmount
+    feeLoading: resolvedOperation.feeLoading && !stableAmount
   })
   const tierRates = Object.fromEntries(
     tiers.flatMap(tier => {
@@ -93,6 +102,7 @@ export function GasStationPanel({
         ? { custom: { feeWei: stableFeePerGas, gasLimit: '1' } }
         : {})
   }
+  const feeWithL1 = (amount: string) => addEvmL1FeeWei(amount, operation.l1FeeWei)
   const tierCosts = Object.fromEntries(
     tiers.flatMap(tier => {
       const amount = stableTiers[tier]
@@ -101,7 +111,7 @@ export function GasStationPanel({
         quote && stableAmount
           ? tier === selectedSpeed && !operation.feeLoading
             ? quote.estimated_freeze_usd
-            : indicativeFreezeUsd(amount, stableAmount, quote, nativeDecimals)
+            : indicativeFreezeUsd(feeWithL1(amount), stableAmount, quote, nativeDecimals)
           : null
       return cost ? [[tier, cost]] : []
     })
@@ -109,7 +119,8 @@ export function GasStationPanel({
   const tokenCosts = Object.fromEntries(
     tiers.flatMap(tier => {
       const amount = stableTiers[tier]
-      const cost = amount && quote ? gasTokenUsd(amount, nativeDecimals, quote.price) : null
+      const cost =
+        amount && quote ? gasTokenUsd(feeWithL1(amount), nativeDecimals, quote.price) : null
       return cost ? [[tier, cost]] : []
     })
   )
@@ -121,7 +132,7 @@ export function GasStationPanel({
           ? gasTokenUsd(stableAmount, nativeDecimals, quote.price)
           : null
       : null
-  const available = !balanceLoading && !balanceError ? (balance?.available ?? null) : null
+  const available = balance?.available ?? null
   const insufficient = Object.fromEntries(
     [...tiers, 'custom' as const].flatMap(speed => {
       const cost = speed === 'custom' ? customCost : tierCosts[speed]
@@ -142,13 +153,7 @@ export function GasStationPanel({
       className="flex h-[260px] w-[254px] flex-col rounded-lg bg-[#313141] p-1 text-white shadow-xl"
       aria-label="Gas options"
     >
-      <GasStationPanelTabs
-        selected={payer}
-        onSelect={next => {
-          if (next === 'station' && !operation.supported) return
-          onPayerChange(next)
-        }}
-      />
+      <GasStationPanelTabs selected={payer} onSelect={onPayerChange} />
       {payer === 'station' ? (
         <div className="flex flex-1 flex-col">
           {noneAffordable ? (
@@ -190,7 +195,7 @@ export function GasStationPanel({
             />
           )}
           {error && <p className="px-2 text-xs text-[#BCBCC8]">{error}</p>}
-          {!operation.supported && (
+          {!resolvedOperation.supported && (
             <p className="px-2 text-xs text-[#BCBCC8]">Gas Station is unavailable on this chain</p>
           )}
         </div>

@@ -1,4 +1,5 @@
 import type { GasStationChain } from '../api/endpoints'
+import { isBuiltinGasStationEvmChainId } from '../supported-chains'
 import { calculateGasFunding, validateGasFundingRange } from './requirement'
 
 /** An operation adapter supplies chain-specific fees, never signing material. */
@@ -17,34 +18,64 @@ export interface GasStationOperation {
 
 export type GasStationOperationInput = Omit<GasStationOperation, 'chain' | 'supported'>
 
-const evmGasChains: Readonly<Record<string, string>> = {
-  'eip155:1': 'eth',
-  'eip155:56': 'bnb',
-  'eip155:42161': 'arb',
-  'eip155:137': 'pol'
-}
-
 /** Quote preview identity. `GET /gas-station/quote` takes only the chain and amount. */
 export interface GasStationQuoteTarget {
+  readonly chainId: string
   readonly chain: string
   readonly amount: string | null
   readonly feeLoading: boolean
   readonly supported: boolean
+  readonly l1FeeWei?: string | null
+}
+
+/** Match a wallet chain ID to the Gas Station catalog entry advertised by `/chains`. */
+export function findGasStationCatalogChain(
+  chains: readonly GasStationChain[] | null | undefined,
+  chainId: string
+): GasStationChain | null {
+  if (!chains || !chainId) return null
+  const matches = chains.filter(chain => gasStationCatalogChainId(chain) === chainId)
+  return matches.length === 1 ? matches[0]! : null
+}
+
+export function findGasEnabledStationChain(
+  chains: readonly GasStationChain[] | null | undefined,
+  chainId: string
+): GasStationChain | null {
+  const listed = findGasStationCatalogChain(chains, chainId)
+  return listed?.enabled && listed.gas_enabled ? listed : null
+}
+
+function gasStationCatalogChainId(chain: GasStationChain): string | null {
+  if (chain.chain_family !== 'evm') return null
+  const chainId = `eip155:${chain.chain_id}`
+  return isBuiltinGasStationEvmChainId(chainId) ? chainId : null
 }
 
 export function createGasStationQuote(input: {
   readonly chainId: string
   readonly amount: string | null
   readonly feeLoading: boolean
+  readonly chains?: readonly GasStationChain[] | null
 }): GasStationQuoteTarget {
-  const chain = evmGasChains[input.chainId] ?? ''
-  return { chain, amount: input.amount, feeLoading: input.feeLoading, supported: Boolean(chain) }
+  const listed = findGasEnabledStationChain(input.chains, input.chainId)
+  const supported = listed?.chain_family === 'evm'
+  return {
+    chainId: input.chainId,
+    chain: supported ? listed.chain : '',
+    amount: input.amount,
+    feeLoading: input.feeLoading,
+    supported
+  }
 }
 
-/** OP Stack chains need an L1 data-fee estimate before they can be offered here. */
-export function createGasStationOperation(input: GasStationOperationInput): GasStationOperation {
-  const chain = evmGasChains[input.chainId] ?? ''
-  return { ...input, chain, supported: Boolean(chain) }
+export function createGasStationOperation(
+  input: GasStationOperationInput,
+  chains?: readonly GasStationChain[] | null
+): GasStationOperation {
+  const listed = findGasEnabledStationChain(chains, input.chainId)
+  const supported = listed?.chain_family === 'evm'
+  return { ...input, chain: supported ? listed.chain : '', supported }
 }
 
 export function resolveGasStationFunding(
@@ -58,13 +89,8 @@ export function resolveGasStationFunding(
     operation.maximumNetworkFee === null
   )
     return null
-  const chain = chains.find(
-    candidate =>
-      candidate.chain === operation.chain &&
-      candidate.gas_enabled &&
-      (candidate.chain_family !== 'evm' || operation.chainId === `eip155:${candidate.chain_id}`)
-  )
-  if (!chain) return null
+  const chain = findGasEnabledStationChain(chains, operation.chainId)
+  if (!chain || chain.chain !== operation.chain) return null
   const amount = calculateGasFunding({
     nativeBalance: operation.nativeBalance,
     nativePrincipal: operation.nativePrincipal,

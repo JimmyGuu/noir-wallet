@@ -170,6 +170,7 @@ import {
   type V1PlaintextCredential
 } from '@/core/wallet/v1-password-change'
 import { credentialSession } from './credential-session'
+import { registerZcashOneClickRuntime } from './zcash-one-click-access'
 import { generateCanonicalMnemonic } from '@/infrastructure/keyring/multichain/canonical-mnemonic-generator'
 import {
   getFullZcashRecoveryBirthdayHeight,
@@ -6870,3 +6871,8 @@ export class BackgroundZcashWalletRuntime {
 }
 
 export const backgroundZcashWalletRuntime = new BackgroundZcashWalletRuntime()
+
+// Sync tests transpile this module with unknown imports stubbed as {}.
+if (typeof registerZcashOneClickRuntime === 'function') {
+  registerZcashOneClickRuntime(backgroundZcashWalletRuntime)
+}

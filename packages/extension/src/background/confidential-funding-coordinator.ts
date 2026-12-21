@@ -1,4 +1,5 @@
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
+import { isGasStationFundingActivityGraph } from '@/infrastructure/persistence/repositories/transaction-repository-support'
 import type { Network } from '@/types'
 import { isTransactionSubmissionUnknown } from '@/core/zcash/transfer-result'
 import {
@@ -255,12 +256,15 @@ interface ConfidentialFundingRouteInput {
   readonly slippageBps: number
   readonly feeTier?: NetworkFeeTier
   readonly feeSelection?: EvmFeeSelection
+  readonly stationPaysGas?: boolean
   readonly dedupKey?: string
   readonly externalRecipient?: string
   readonly confidentialRecipient?: string
   readonly purpose?: ConfidentialFundingPurpose
   /** Shield send only. Cover uses EXACT_OUTPUT; fee deducted uses EXACT_INPUT. */
   readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
+  /** Reuse the Activity plan created when Gas Station funding started. */
+  readonly reservedPlanId?: string
 }
 
 export type PrepareConfidentialFundingInput = ConfidentialFundingRouteInput &
@@ -1722,6 +1726,7 @@ export class ConfidentialFundingCoordinator {
     | (NonNullable<ConfidentialFundingReview['sourceNetworkFee']> &
         NonNullable<ConfidentialFundingReview['sourceEvmFee']> & {
           readonly tierMaximumFeeWei?: Partial<Record<'low' | 'standard' | 'fast', string>>
+          readonly l1FeeWei?: string
         })
     | null
   >
@@ -1910,6 +1915,7 @@ export class ConfidentialFundingCoordinator {
     | (NonNullable<ConfidentialFundingReview['sourceNetworkFee']> &
         NonNullable<ConfidentialFundingReview['sourceEvmFee']> & {
           readonly tierMaximumFeeWei?: Partial<Record<'low' | 'standard' | 'fast', string>>
+          readonly l1FeeWei?: string
         })
     | null
   > {
@@ -1945,7 +1951,8 @@ export class ConfidentialFundingCoordinator {
           amountRaw: input.source.amountRaw
         },
         rpc,
-        ...(input.feeSelection ? { feeSelection: input.feeSelection } : { feeTier: input.feeTier })
+        ...(input.feeSelection ? { feeSelection: input.feeSelection } : { feeTier: input.feeTier }),
+        ...(input.stationPaysGas === true ? { stationPaysGas: true } : {})
       })
       this.assertSameAccount(identity, await this.options.signer.resolveIdentity(chainId))
       return Object.freeze({
@@ -1957,7 +1964,8 @@ export class ConfidentialFundingCoordinator {
         maxPriorityFeePerGasWei: fee.maxPriorityFeePerGasWei,
         ...(fee.gasPriceWei ? { gasPriceWei: fee.gasPriceWei } : {}),
         transactionType: fee.transactionType ?? 'eip1559',
-        ...(fee.tierMaximumFeeWei ? { tierMaximumFeeWei: fee.tierMaximumFeeWei } : {})
+        ...(fee.tierMaximumFeeWei ? { tierMaximumFeeWei: fee.tierMaximumFeeWei } : {}),
+        ...(fee.l1FeeWei ? { l1FeeWei: fee.l1FeeWei } : {})
       })
     } catch {
       return null
@@ -2306,7 +2314,7 @@ export class ConfidentialFundingCoordinator {
       preparedTransfer: prepared
     })
 
-    const planId = this.createId()
+    const planId = input.reservedPlanId ?? this.createId()
     const createdAt = this.now()
     const expectedOutputRaw = previews.quotes
       .reduce((sum, quote) => sum + BigInt(quote.quote.amountOut), 0n)
@@ -2560,7 +2568,7 @@ export class ConfidentialFundingCoordinator {
     const preparedDeposit =
       prepared && signing ? Object.freeze({ ...signing, preparedTransfer: prepared }) : undefined
     const createdAt = this.now()
-    const planId = this.createId()
+    const planId = input.reservedPlanId ?? this.createId()
     const approvalExpiresAt = Math.min(
       quoteDeadline(quote),
       isDeposit ? Number.MAX_SAFE_INTEGER : Date.parse(String(quote.quoteRequest.deadline ?? '')),
@@ -2720,7 +2728,7 @@ export class ConfidentialFundingCoordinator {
     const preparedDeposit =
       prepared && signing ? Object.freeze({ ...signing, preparedTransfer: prepared }) : undefined
     const createdAt = this.now()
-    const planId = this.createId()
+    const planId = input.reservedPlanId ?? this.createId()
     const expectedOutputRaw = previews.quotes
       .reduce((sum, quote) => sum + BigInt(quote.quote.amountOut), 0n)
       .toString()
@@ -4210,6 +4218,7 @@ export class ConfidentialFundingCoordinator {
       (value.feeTier !== undefined && !['low', 'standard', 'fast'].includes(value.feeTier)) ||
       (value.feeSelection !== undefined &&
         (value.feeTier !== undefined || value.sourceDomain === 'shield' || !sourceIsEvm)) ||
+      (value.stationPaysGas !== undefined && typeof value.stationPaysGas !== 'boolean') ||
       (value.dedupKey !== undefined && !isBoundedLabel(value.dedupKey, 160)) ||
       (value.swapType !== undefined &&
         (value.operation !== 'withdraw' ||
@@ -4261,8 +4270,13 @@ export class ConfidentialFundingCoordinator {
       ...(value.purpose ? { purpose: value.purpose } : {}),
       ...(value.feeTier ? { feeTier: value.feeTier } : {}),
       ...(value.feeSelection ? { feeSelection: parseEvmFeeSelection(value.feeSelection) } : {}),
+      ...(value.stationPaysGas === true ? { stationPaysGas: true } : {}),
       ...(value.dedupKey ? { dedupKey: value.dedupKey } : {}),
-      ...(value.swapType ? { swapType: value.swapType } : {})
+      ...(value.swapType ? { swapType: value.swapType } : {}),
+      ...(typeof value.reservedPlanId === 'string' &&
+      /^[a-zA-Z0-9:_-]{1,160}$/.test(value.reservedPlanId)
+        ? { reservedPlanId: value.reservedPlanId }
+        : {})
     }) as PrepareConfidentialFundingInput & {
       readonly source: PrepareConfidentialFundingInput['source'] & { readonly chainId: ChainId }
       readonly destination: PrepareConfidentialFundingInput['destination'] & {
@@ -5725,7 +5739,7 @@ export class ConfidentialFundingCoordinator {
       scope,
       parseTransactionId(plan.transactionId)
     )
-    if (existing) {
+    if (existing && !isGasStationFundingActivityGraph(existing)) {
       const origin = existing.segments.find(segment => segment.role === 'origin')
       if (
         !plan.preparedDeposit?.transactionHash ||
@@ -5832,6 +5846,14 @@ export class ConfidentialFundingCoordinator {
       signedWithdrawFingerprint: plan.requestFingerprint,
       now: plan.createdAt
     })
+    if (existing && isGasStationFundingActivityGraph(existing)) {
+      const replaced = await this.options.repository.replaceNonTerminal(graph)
+      if (replaced.status !== 'applied') {
+        throw new Error('Confidential funding transaction ID conflicts')
+      }
+      this.notifyActivityChanged(plan)
+      return
+    }
     const result = await writeLocalActivity('create', this.options.repository, graph)
     if (result.status === 'id-conflict') {
       throw new Error('Confidential funding transaction ID conflicts')

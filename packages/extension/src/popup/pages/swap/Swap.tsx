@@ -52,6 +52,7 @@ import { Icon } from '@iconify/react'
 import { useNavigate } from '../../provider/Router'
 import { openModal } from '../../provider/ModalManager'
 import { useWalletStore } from '@/store/wallet-store'
+import { currentGasStationChains } from '@/store/gas-station-store'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { buildAccountKey } from '@/core/wallet/account-scope'
 import { useTransactionResultStore } from '@/store/transaction-result-store'
@@ -291,7 +292,8 @@ import {
   GasStationFeeDisplay,
   gasStationSubmissionCopy,
   supportsGasStation,
-  useGasStationPayment
+  useGasStationPayment,
+  useGasStationSupport
 } from '@/popup/pages/gas-station/gas-panel'
 import { swapApprovalContinuationClient } from '@/popup/services/swap-approval-continuation-client'
 import type { CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
@@ -1608,7 +1610,7 @@ function SwapWorkflow({
         : mainWalletOwnedSource
   const gasStationChainId =
     walletOwnedSource?.family === 'evm' ? walletOwnedSource.chain.chain.id : ''
-  const gasStationSupported = supportsGasStation({
+  const gasStationSupported = useGasStationSupport({
     chainId: gasStationChainId,
     family: walletOwnedSource?.family
   })
@@ -3818,10 +3820,13 @@ function SwapWorkflow({
             }
             const stationPath =
               gas.payer === 'station' &&
-              supportsGasStation({
-                chainId: walletOwnedSource.chain.chain.id,
-                family: walletOwnedSource.family
-              }) &&
+              supportsGasStation(
+                {
+                  chainId: walletOwnedSource.chain.chain.id,
+                  family: walletOwnedSource.family
+                },
+                currentGasStationChains()
+              ) &&
               review.execution.kind === 'evm-transaction'
             const applyEstimate = async (stationPaysGas: boolean) => {
               const estimated = await estimateRheaEvmReview({
@@ -3873,10 +3878,13 @@ function SwapWorkflow({
               } catch (error) {
                 if (
                   review.execution.kind === 'evm-transaction' &&
-                  supportsGasStation({
-                    chainId: walletOwnedSource.chain.chain.id,
-                    family: walletOwnedSource.family
-                  }) &&
+                  supportsGasStation(
+                    {
+                      chainId: walletOwnedSource.chain.chain.id,
+                      family: walletOwnedSource.family
+                    },
+                    currentGasStationChains()
+                  ) &&
                   error instanceof EvmWalletClientError &&
                   error.code === 'insufficient-funds'
                 ) {
@@ -4339,6 +4347,7 @@ function SwapWorkflow({
   )
 
   const refreshExpiredReview = useCallback(async () => {
+    if (gas.frozen) return
     if (viewStep === 'review') {
       await reviewLiveQuote()
       return
@@ -4359,6 +4368,7 @@ function SwapWorkflow({
     setQuoteRefreshTick(current => current + 1)
   }, [
     discardPreparedQuoteTransfer,
+    gas.frozen,
     liveQuoteRequest,
     reviewLiveQuote,
     swap.setDepositAddress,
@@ -4409,7 +4419,12 @@ function SwapWorkflow({
         : quoteResult
           ? 0
           : null,
-    active: viewStep === 'review' && !shieldNativeZecSwap && !isPreparingReview && !isSending,
+    active:
+      viewStep === 'review' &&
+      !shieldNativeZecSwap &&
+      !isPreparingReview &&
+      !isSending &&
+      !gas.frozen,
     refresh:
       rheaQuoteAccepted &&
       !transferPreparationError &&
@@ -4924,6 +4939,7 @@ function SwapWorkflow({
             nativePrincipal:
               walletOwnedSource.asset.asset.kind === 'native' ? (rheaReview?.amountIn ?? '0') : '0',
             maximumNetworkFee: stationEvmEstimate.maximumNetworkFee,
+            l1FeeWei: stationEvmEstimate.feeEstimate.l1FeeWei,
             scope: JSON.stringify([
               currentNetwork,
               effectiveWalletId,
@@ -4935,69 +4951,83 @@ function SwapWorkflow({
             feeKey
           },
           describeError: cause => getSwapSubmissionErrorMessage(cause),
-          continue: async () => {
+          expiresAt: getRheaSwapQuoteDeadline(quoteResult),
+          continuation: (() => {
             const tokenIn = swap.tokenIn
             const tokenOut = swap.tokenOut
             if (!tokenIn || !tokenOut || !rheaReview) {
               throw new Error('Swap review does not match the requested transfer.')
             }
             const destination = resolveRheaSwapDestinationIdentity(tokenOut, portfolio)
-            const prepareOnce = () =>
-              prepareRheaEvmReview({
+            return {
+              kind: 'swap' as const,
+              quoteHandle: quoteResult.quoteHandle,
+              binding: createRheaSwapBinding({
                 source: walletOwnedSource,
-                execution: 'evm-transaction',
-                binding: createRheaSwapBinding({
-                  source: walletOwnedSource,
-                  destinationAssetId: destination.assetId,
-                  destinationChainId: destination.chainId,
-                  tokenIn,
-                  tokenOut,
-                  quote: quoteResult,
-                  review: rheaReview,
-                  ...(isPrivateFunding ||
-                  privateTransferRequested ||
-                  privateBalanceTransferRequested ||
-                  crossChainSendRequested
-                    ? { userAction: 'transfer' as const }
-                    : {}),
-                  ...(liveQuoteRequest?.request.confidentiality === undefined
-                    ? {}
-                    : { confidentiality: liveQuoteRequest.request.confidentiality })
-                }),
-                executionMode: executionSourceMode,
-                isHardwareWallet,
-                isLedgerWallet,
-                allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
-                feeTier: networkFeeTier,
-                feeEdit: undefined,
-                customFee: scopedCustomFee,
-                debugRequestId: createDebugRequestId('swap-prepare'),
-                isCurrent: () => true,
-                measure: async (_stage, operation) => operation(),
-                measureRead: async (_stage, operation) => operation()
-              })
-            let evmReview
-            try {
-              evmReview = await prepareOnce()
-            } catch (cause) {
-              if (!(cause instanceof EvmWalletClientError) || cause.code !== 'insufficient-funds') {
-                throw cause
-              }
-              evmReview = await prepareOnce()
+                destinationAssetId: destination.assetId,
+                destinationChainId: destination.chainId,
+                tokenIn,
+                tokenOut,
+                quote: quoteResult,
+                review: rheaReview,
+                ...(isPrivateFunding ||
+                privateTransferRequested ||
+                privateBalanceTransferRequested ||
+                crossChainSendRequested
+                  ? { userAction: 'transfer' as const }
+                  : {}),
+                ...(liveQuoteRequest?.request.confidentiality === undefined
+                  ? {}
+                  : { confidentiality: liveQuoteRequest.request.confidentiality })
+              }),
+              executionMode: executionSourceMode,
+              feeSelection: stationEvmEstimate.feeSelection,
+              allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
+              isHardwareWallet,
+              isLedgerWallet,
+              sourceChainId: walletOwnedSource.chain.chain.id,
+              sourceAssetId: walletOwnedSource.asset.asset.id,
+              sourceAddress: walletOwnedSource.refundAddress,
+              sourceAssetKind: walletOwnedSource.asset.asset.kind === 'native' ? 'native' : 'token',
+              nativeBalanceRaw: walletOwnedSource.networkFeeAsset.balance.availableRaw,
+              amountIn: swap.amountIn,
+              destinationAssetId: destination.assetId,
+              recipientAddress: resolvedRecipientAddress ?? quoteResult.recipient,
+              destinationMode,
+              customRecipient: requiresRecipientAddress,
+              ...(liveQuoteRequest?.key ? { quoteRequestKey: liveQuoteRequest.key } : {}),
+              ...(publicPrivacySendRequested ? { purpose: 'public-private-send' as const } : {})
             }
-            if (evmReview.kind !== 'prepared') {
-              throw new Error(
-                evmReview.kind === 'blocked'
-                  ? evmReview.notice
-                  : 'Swap review does not match the requested transfer.'
+          })(),
+          activity: {
+            kind: 'swap',
+            senderAddress: walletOwnedSource.refundAddress,
+            recipientAddress: resolvedRecipientAddress ?? quoteResult.recipient,
+            recipientChainId: swap.tokenOut
+              ? resolveRheaSwapDestinationIdentity(swap.tokenOut, portfolio).chainId
+              : walletOwnedSource.chain.chain.id,
+            assetId: walletOwnedSource.asset.asset.id,
+            amountRaw: rheaReview?.amountIn ?? '0',
+            feeAssetId: walletOwnedSource.networkFeeAsset.asset.id,
+            feeLimitRaw: stationEvmEstimate.maximumNetworkFee
+          },
+          continue: async task => {
+            setStationEvmEstimate(null)
+            if (task?.result?.kind === 'awaiting-signature') {
+              window.close()
+              return
+            }
+            if (task?.result?.kind === 'swap') {
+              if (task.result.combined || task.result.approvalPending) {
+                setViewStep('approval-pending')
+                return
+              }
+              navigateToSwapResult(
+                task.result.transactionHash,
+                undefined,
+                task.result.transactionId
               )
             }
-            preparedTransfer = evmReview.transfer
-            pendingApproval = evmReview.afterApproval
-            pendingQuoteTransfer.current = evmReview.transfer
-            setPreparedQuoteTransfer(evmReview.transfer)
-            setPendingRheaEvmAfterApproval(evmReview.afterApproval)
-            setStationEvmEstimate(null)
           }
         })
         if (funded.error) {
@@ -5006,11 +5036,9 @@ function SwapWorkflow({
           setSendPhase('idle')
           return
         }
-        if (!preparedTransfer) {
-          feeConfirmationInFlight.current = false
-          setSendPhase('idle')
-          return
-        }
+        feeConfirmationInFlight.current = false
+        setSendPhase('idle')
+        return
       }
       if (!preparedTransfer) {
         feeConfirmationInFlight.current = false
@@ -6014,7 +6042,7 @@ function SwapWorkflow({
   }
 
   const handleReturnToInput = useCallback(() => {
-    if (feeConfirmationInFlight.current) return
+    if (feeConfirmationInFlight.current && gas.fundingPhase === null) return
     gas.dismiss()
     setRefreshedNativeFeeScope(null)
     setCombinedApprovalContext(null)
@@ -6764,7 +6792,7 @@ function SwapWorkflow({
             submitting={reviewSubmitting}
             submissionTitle={stationSubmission?.submissionTitle}
             submissionDescription={stationSubmission?.submissionDescription}
-            cancelDisabled={sendPhase === 'funding'}
+            cancelDisabled={false}
             onCancel={
               publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput
             }
@@ -6821,7 +6849,7 @@ function SwapWorkflow({
             submitting={reviewSubmitting}
             submissionTitle={stationSubmission?.submissionTitle}
             submissionDescription={stationSubmission?.submissionDescription}
-            cancelDisabled={sendPhase === 'funding'}
+            cancelDisabled={false}
             reviewedQuoteReady={reviewedQuoteReady}
             quoteExpired={reviewExpired}
             quoteAcceptanceLabel={quoteAcceptanceLabel}
@@ -7296,7 +7324,8 @@ function SwapWorkflow({
             formEvmFee.feeEstimate.transactionType === 'legacy'
               ? ('legacy' as const)
               : ('eip1559' as const),
-          ...(formTierMaximumFeeWei ? { tierMaximumFeeWei: formTierMaximumFeeWei } : {})
+          ...(formTierMaximumFeeWei ? { tierMaximumFeeWei: formTierMaximumFeeWei } : {}),
+          ...(formEvmFee.feeEstimate.l1FeeWei ? { l1FeeWei: formEvmFee.feeEstimate.l1FeeWei } : {})
         }
       : null
     const ordinarySwapNetworkFeeControl = !ordinarySwapFeeForm ? undefined : swap.isZecSource ? (

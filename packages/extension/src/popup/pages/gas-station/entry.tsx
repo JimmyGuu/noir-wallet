@@ -1,8 +1,7 @@
 import { formatFiatAmount } from '@/lib/number-format'
-import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
-import { gasStationBalanceScope } from '@/store/gas-station-store'
+import { gasStationWalletScope } from '@/store/gas-station-store'
 import { useWalletStore } from '@/store/wallet-store'
-import { gasStationApi } from './api/endpoints'
+import { gasStationApi } from './api/popup-client'
 import { useBalance } from './hooks/use-balance'
 import { GasStationIcon } from './icons/pump'
 
@@ -13,21 +12,11 @@ export function GasStationEntry({
   onClick: () => void
   switching: boolean
 }) {
-  const { activeAccount, contextChanging } = useActiveAccountNetworks()
   const network = useWalletStore(state => state.currentNetwork)
   const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
-  const scope =
-    !switching &&
-    !contextChanging &&
-    activeAccount?.walletId === walletId &&
-    activeAccount?.accountId === accountId &&
-    walletId &&
-    accountId
-      ? gasStationBalanceScope(network, walletId, accountId)
-      : null
+  const scope = walletId ? gasStationWalletScope(network, walletId) : null
   const { balance, loading } = useBalance(gasStationApi, scope)
-  const unavailable = !scope || loading || !balance
+  const unavailable = !scope || !balance || switching
   const amount = balance ? formatFiatAmount(balance.available, { showSign: true }) : null
   return (
     <button
@@ -36,11 +25,11 @@ export function GasStationEntry({
       disabled={unavailable}
       className="group wallet-interactive relative w-fit shrink-0 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:cursor-not-allowed"
       aria-label={amount ? `Gas Station, ${amount}` : 'Gas Station balance unavailable'}
-      aria-busy={Boolean(scope && loading)}
+      aria-busy={Boolean(scope && loading && !balance)}
     >
       <div className="flex h-[30px] min-w-[75px] items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2 text-sm font-normal leading-[18px] text-white">
         <GasStationIcon size={12} className="shrink-0 text-[#BCBCC8]" />
-        {loading && scope ? (
+        {loading && scope && !balance ? (
           <span className="h-3 w-9 animate-pulse rounded bg-white/20" aria-hidden="true" />
         ) : (
           <span className="whitespace-nowrap">{amount ?? '—'}</span>

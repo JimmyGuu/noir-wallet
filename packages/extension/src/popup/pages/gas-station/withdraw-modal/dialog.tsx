@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog'
 import { useWalletStore } from '@/store/wallet-store'
-import { gasStationBalanceScope } from '@/store/gas-station-store'
+import { gasStationBalanceScope, gasStationWalletScope } from '@/store/gas-station-store'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import type { Binding, GasStationChain } from '../api/endpoints'
-import { gasStationApi } from '../api/endpoints'
+import { gasStationApi } from '../api/popup-client'
 import { useBalance } from '../hooks/use-balance'
 import { useChains } from '../hooks/use-chains'
 import { useWithdraw } from '../hooks/use-withdraw'
+import { useWithdrawQuote } from '../hooks/use-withdraw-quote'
+import { HistoryLoadingIcon } from '../icons/history-loading'
 import { GasStationWithdrawAmount } from './amount'
 import { GasStationWithdrawDestination } from './destination'
 import { GasStationWithdrawReview } from './review'
@@ -44,8 +46,9 @@ export function GasStationWithdrawDialog({
     accountId
       ? gasStationBalanceScope(network, walletId, accountId)
       : null
+  const balanceScope = walletId ? gasStationWalletScope(network, walletId) : null
   const { chains } = useChains(gasStationApi)
-  const { balance, refresh: refreshBalance } = useBalance(open ? gasStationApi : null, scope)
+  const { balance, refresh: refreshBalance } = useBalance(open ? gasStationApi : null, balanceScope)
   const withdrawal = useWithdraw(scope, open, () => {
     void refreshBalance()
     onUpdate?.()
@@ -122,6 +125,14 @@ export function GasStationWithdrawDialog({
   )
   const destination = bound.includes(recipient) ? recipient : (bound[0] ?? '')
   const validAmount = /^\d+(?:\.\d{1,6})?$/.test(amount) && /[1-9]/.test(amount)
+  const quote = useWithdrawQuote({
+    open,
+    network,
+    chain,
+    token: selectedToken,
+    amount,
+    recipient: destination
+  })
   const canContinue =
     !!scope &&
     !!chain &&
@@ -130,7 +141,9 @@ export function GasStationWithdrawDialog({
     validAmount &&
     units(balance.debt) === 0n &&
     units(amount) <= units(balance.available) &&
-    !!selectedToken
+    !!selectedToken &&
+    quote.quoteReady &&
+    !quote.quoteLoading
   const close = () => {
     if (withdrawal.busy || withdrawal.retryPending) return
     if (withdrawal.review) withdrawal.cancel()
@@ -202,17 +215,32 @@ export function GasStationWithdrawDialog({
             />
             <div className="mt-[13px] flex items-center justify-between text-sm leading-[18px]">
               <span className="text-[#A7A9AF]">Est. Receive</span>
-              <span className="font-medium">— {selectedToken ?? 'USDT'}</span>
+              <span className="font-medium">
+                {quote.quoteLoading ? (
+                  <span
+                    role="status"
+                    aria-label="Loading withdrawal quote"
+                    className="inline-flex items-center justify-end"
+                  >
+                    <HistoryLoadingIcon />
+                  </span>
+                ) : quote.shownQuote ? (
+                  `${quote.shownQuote.amountOutFormatted} ${selectedToken ?? 'USDT'}`
+                ) : (
+                  `— ${selectedToken ?? 'USDT'}`
+                )}
+              </span>
             </div>
             {chain && validAmount && units(amount) > units(chain.withdraw_max_usd) && (
               <p role="status">
                 This withdrawal requires manual review; balance is not frozen during review.
               </p>
             )}
-            <p>
-              Network fees are deducted from the amount. Receive amount is available after
-              submission.
-            </p>
+            {quote.quoteError && (
+              <p role="alert" className="mt-3 text-sm text-[#FFB5B5]">
+                {quote.quoteError}
+              </p>
+            )}
             {error && <p role="alert">{error}</p>}
             {withdrawal.error && <p role="alert">{withdrawal.error}</p>}
             <button
@@ -235,6 +263,11 @@ export function GasStationWithdrawDialog({
         ) : (
           <GasStationWithdrawReview
             intent={withdrawal.review.intent}
+            estimatedReceive={
+              quote.shownQuote
+                ? `${quote.shownQuote.amountOutFormatted} ${withdrawal.review.intent.token}`
+                : null
+            }
             busy={withdrawal.busy}
             retryPending={withdrawal.retryPending}
             error={withdrawal.error}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { gasStationApi } from '../api/endpoints'
+import { gasStationApi } from '../api/popup-client'
 import type { GasQuote } from '../api/endpoints'
 import { previewGasFunding, type GasStationQuoteRequest } from './funding'
 import type { GasStationQuoteTarget } from './operation'

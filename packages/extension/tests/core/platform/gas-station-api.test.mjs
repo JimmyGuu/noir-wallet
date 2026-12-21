@@ -1,12 +1,26 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { GasStationApi } from '../../../src/popup/pages/gas-station/api/endpoints.ts'
-import { parseGasStationDepositTarget } from '../../../src/store/gas-station-store.ts'
+import {
+  applyHistoryPoll,
+  mergeHistoryPage
+} from '../../../src/popup/pages/gas-station/history-page.ts'
+import {
+  parseGasStationDepositTarget,
+  useGasStationChainStore
+} from '../../../src/store/gas-station-store.ts'
+import { filterSupportedGasStationChains } from '../../../src/popup/pages/gas-station/supported-chains.ts'
 import { prepareGasStationDepositSend } from '../../../src/popup/pages/gas-station/deposit-modal/send.ts'
 import {
   resolveGasStationDepositPair,
   fetchGasStationDepositQuote
 } from '../../../src/popup/pages/gas-station/deposit-modal/quote.ts'
+import {
+  fetchGasStationWithdrawQuote,
+  gasStationWithdrawAmountRaw,
+  resolveGasStationWithdrawPair
+} from '../../../src/popup/pages/gas-station/withdraw-modal/quote.ts'
+import { isCurrentGasStationDepositIntent } from '../../../src/popup/pages/gas-station/deposit-modal/intent.ts'
 
 const origin = 'https://apinoir.refburrow.top'
 const balance = { balance: '1.5', frozen: '0.5', available: '1', debt: '0' }
@@ -120,6 +134,32 @@ test('Gas Station NEAR USDC config requires the exact enabled deposit asset and 
   assert.equal(parseGasStationDepositTarget([]), null)
 })
 
+test('Gas Station catalog keeps only currently supported wallet chains after /chains returns', () => {
+  const advertised = [
+    { ...nearChain, chain: 'eth', chain_family: 'evm', chain_id: 1, tokens: [] },
+    { ...nearChain, chain: 'bnb', chain_family: 'evm', chain_id: 56, tokens: [] },
+    { ...nearChain, chain: 'base', chain_family: 'evm', chain_id: 8453, tokens: [] },
+    { ...nearChain, chain: 'arb', chain_family: 'evm', chain_id: 42161, tokens: [] },
+    { ...nearChain, chain: 'pol', chain_family: 'evm', chain_id: 137, tokens: [] },
+    { ...nearChain, chain: 'op', chain_family: 'evm', chain_id: 10, tokens: [] },
+    { ...nearChain, chain: 'sol', chain_family: 'solana', chain_id: 501, tokens: [] },
+    nearChain
+  ]
+  assert.deepEqual(
+    filterSupportedGasStationChains(advertised, 'mainnet').map(chain => chain.chain),
+    ['eth', 'bnb', 'base', 'arb', 'pol']
+  )
+  useGasStationChainStore.getState().setChains('mainnet', advertised)
+  assert.deepEqual(
+    useGasStationChainStore.getState().chainSnapshot?.chains.map(chain => chain.chain),
+    ['eth', 'bnb', 'base', 'arb', 'pol']
+  )
+  assert.deepEqual(useGasStationChainStore.getState().chainSnapshot?.depositTarget, {
+    recipient,
+    protocolId: `nep141:${contract}`
+  })
+})
+
 test('Gas Station deposit quote requires an exact wallet route and advertised destination', async () => {
   const usdc = {
     assetId: `nep141:${contract}`,
@@ -199,6 +239,81 @@ test('Gas Station deposit quote requires an exact wallet route and advertised de
   assert.equal(resolveGasStationDepositPair({ ...input, catalog: [...catalog, catalog[0]] }), null)
   await assert.rejects(
     fetchGasStationDepositQuote({ ...input, amount: '1000001', refundTo: erc20, viewer: null }),
+    /unavailable/
+  )
+})
+
+test('Gas Station withdrawal quote matches NEAR USDC to the selected destination asset', async () => {
+  const usdc = {
+    assetId: `nep141:${contract}`,
+    blockchain: 'near',
+    contractAddress: contract,
+    symbol: 'USDC',
+    decimals: 6
+  }
+  const bnbUsdt = '0x' + '55'.repeat(20)
+  const destination = {
+    assetId: 'nep141:bsc-usdt.omft.near',
+    blockchain: 'bsc',
+    contractAddress: bnbUsdt,
+    symbol: 'USDT',
+    decimals: 18
+  }
+  const catalog = [usdc, destination].map(token => ({
+    ...token,
+    price: 1,
+    priceUpdatedAt: new Date(0).toISOString()
+  }))
+  const chain = {
+    ...nearChain,
+    chain: 'bnb',
+    chain_family: 'evm',
+    chain_id: 56,
+    tokens: [
+      {
+        chain: 'bnb',
+        symbol: 'USDT',
+        contract: bnbUsdt,
+        decimals: 18,
+        deposit_enabled: true,
+        withdraw_enabled: true
+      }
+    ]
+  }
+  const input = {
+    network: 'mainnet',
+    catalog,
+    origin: { recipient, protocolId: `nep141:${contract}` },
+    chain,
+    token: 'USDT',
+    recipient: '0x' + 'ab'.repeat(20)
+  }
+  assert.equal(gasStationWithdrawAmountRaw('10.5'), '10500000')
+  assert.equal(gasStationWithdrawAmountRaw('0'), null)
+  assert.deepEqual(resolveGasStationWithdrawPair(input), {
+    origin: catalog[0],
+    destination: catalog[1],
+    refundTo: recipient,
+    recipient: input.recipient
+  })
+  assert.equal(resolveGasStationWithdrawPair({ ...input, network: 'testnet' }), null)
+  assert.equal(
+    resolveGasStationWithdrawPair({
+      ...input,
+      catalog: [catalog[0], { ...catalog[1], contractAddress: '0x' + '66'.repeat(20) }]
+    }),
+    null
+  )
+  assert.equal(
+    resolveGasStationWithdrawPair({
+      ...input,
+      catalog: [catalog[0], { ...catalog[1], symbol: 'USDC' }]
+    })?.destination.assetId,
+    destination.assetId
+  )
+  assert.equal(resolveGasStationWithdrawPair({ ...input, catalog: [...catalog, catalog[1]] }), null)
+  await assert.rejects(
+    fetchGasStationWithdrawQuote({ ...input, amount: '0', recipient: input.recipient }),
     /unavailable/
   )
 })
@@ -477,4 +592,105 @@ test('Gas Station refuses incomplete success envelopes', async () => {
     fetch: async () => new Response(JSON.stringify({ data: balance }), { status: 200 })
   })
   await assert.rejects(client.balance())
+})
+
+function historyItem(id, status = 'PENDING') {
+  return {
+    id,
+    type: 'deposit',
+    ref_id: id,
+    direction: 'in',
+    status,
+    chain: 'near',
+    symbol: 'USDC',
+    asset: 'usdc',
+    amount: '1',
+    amount_usd: '1',
+    counterparty: null,
+    tx_hash: null,
+    error: null,
+    created_at: 1,
+    updated_at: 1
+  }
+}
+
+test('Gas Station history poll prepends new items and updates loaded statuses', () => {
+  const previous = {
+    list: [historyItem('a'), historyItem('b'), historyItem('c', 'SETTLED')],
+    page_size: 20,
+    page_number: 2,
+    has_next_page: true
+  }
+  const merged = applyHistoryPoll(previous, [
+    historyItem('n', 'REPORTED'),
+    historyItem('a', 'CREDITED'),
+    historyItem('b', 'CREDITED')
+  ])
+  assert.deepEqual(
+    merged.list.map(item => [item.id, item.status]),
+    [
+      ['n', 'REPORTED'],
+      ['a', 'CREDITED'],
+      ['b', 'CREDITED'],
+      ['c', 'SETTLED']
+    ]
+  )
+  assert.equal(merged.page_number, 2)
+  assert.equal(merged.has_next_page, true)
+})
+
+test('Gas Station deposit intent stays current until amount, asset, account, wallet, or network changes', () => {
+  const started = {
+    network: 'mainnet',
+    walletId: 'wallet-1',
+    accountId: 'account-1',
+    amount: '10',
+    selectedAssetId: 'eip155:56/slip44:714',
+    selectedFundingSource: null,
+    selectedWalletId: 'wallet-1',
+    selectedAccountId: 'account-1'
+  }
+  assert.equal(isCurrentGasStationDepositIntent(started, { ...started }), true)
+  assert.equal(isCurrentGasStationDepositIntent(started, { ...started, amount: '20' }), false)
+  assert.equal(
+    isCurrentGasStationDepositIntent(started, {
+      ...started,
+      selectedAssetId: 'eip155:56/slip44:60'
+    }),
+    false
+  )
+  assert.equal(
+    isCurrentGasStationDepositIntent(started, { ...started, selectedFundingSource: 'shielded' }),
+    false
+  )
+  assert.equal(
+    isCurrentGasStationDepositIntent(started, { ...started, accountId: 'account-2' }),
+    false
+  )
+  assert.equal(
+    isCurrentGasStationDepositIntent(started, { ...started, walletId: 'wallet-2' }),
+    false
+  )
+  assert.equal(isCurrentGasStationDepositIntent(started, { ...started, network: 'testnet' }), false)
+})
+
+test('Gas Station history page merge keeps later pages without duplicating shifted items', () => {
+  const previous = {
+    list: [historyItem('n'), historyItem('a'), historyItem('b')],
+    page_size: 20,
+    page_number: 1,
+    has_next_page: true
+  }
+  const merged = mergeHistoryPage(previous, {
+    list: [historyItem('b'), historyItem('c')],
+    page_size: 20,
+    page_number: 2,
+    has_next_page: false
+  })
+  assert.deepEqual(
+    merged.list.map(item => item.id),
+    ['n', 'a', 'b', 'c']
+  )
+  assert.equal(merged.page_number, 2)
+  assert.equal(merged.has_next_page, false)
 })

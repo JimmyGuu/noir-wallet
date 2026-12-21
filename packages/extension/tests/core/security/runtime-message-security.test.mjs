@@ -1659,6 +1659,37 @@ test.describe('Runtime message security', () => {
       feeSelection: { kind: 'tier', tier: 'fast' },
       executionMode: 'main'
     })
+    expect(
+      parseTrustedExtensionRuntimeMessage({
+        type: 'ESTIMATE_EVM_TRANSFER_FEE',
+        intent: transferIntent,
+        feeSelection: { kind: 'tier', tier: 'fast' },
+        executionMode: 'main',
+        stationPaysGas: true
+      })
+    ).toEqual({
+      type: 'ESTIMATE_EVM_TRANSFER_FEE',
+      intent: transferIntent,
+      feeSelection: { kind: 'tier', tier: 'fast' },
+      executionMode: 'main',
+      stationPaysGas: true
+    })
+    expect(
+      parseTrustedExtensionRuntimeMessage({
+        type: 'ESTIMATE_EVM_CONTRACT_CALL_FEE',
+        intent: {
+          chainId: 'eip155:1',
+          contractAddress: '0x2222222222222222222222222222222222222222',
+          valueRaw: '0',
+          calldata: '0x'
+        },
+        executionMode: 'main',
+        stationPaysGas: true
+      })
+    ).toMatchObject({
+      type: 'ESTIMATE_EVM_CONTRACT_CALL_FEE',
+      stationPaysGas: true
+    })
     expect(() =>
       parseTrustedExtensionRuntimeMessage({
         type: 'ESTIMATE_EVM_TRANSFER_FEE',

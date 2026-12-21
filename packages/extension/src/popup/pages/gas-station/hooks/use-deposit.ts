@@ -3,7 +3,7 @@ import Big from '@/lib/big'
 import type { QuoteResult } from '@/core/services/intents-api'
 import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
 import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
-import { gasStationApi } from '../api/endpoints'
+import { gasStationApi } from '../api/popup-client'
 import { useChains } from './use-chains'
 import { findAssetPrice } from '@/core/prices'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
@@ -14,7 +14,6 @@ import { useWalletStore } from '@/store/wallet-store'
 import {
   gasStationBalanceScope,
   selectGasStationDepositTarget,
-  useGasStationBindingStore,
   useGasStationChainStore
 } from '@/store/gas-station-store'
 import {
@@ -28,7 +27,17 @@ import {
   type PreparedDepositSend
 } from '../deposit-modal/send'
 import { listDepositAssets, usdToToken, type DepositAsset } from '../deposit-modal/deposit-assets'
-import { fetchGasStationDepositQuote, resolveGasStationDepositPair } from '../deposit-modal/quote'
+import {
+  gasStationDepositIntentKey,
+  isCurrentGasStationDepositIntent,
+  type GasStationDepositIntent
+} from '../deposit-modal/intent'
+import {
+  fetchGasStationDepositQuote,
+  resolveGasStationDepositOrigin,
+  resolveGasStationDepositPair
+} from '../deposit-modal/quote'
+import { ensureGasStationAddressBound } from '../ensure-binding'
 
 interface UseDepositOptions {
   open: boolean
@@ -73,9 +82,10 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
   const [preparedKey, setPreparedKey] = useState<string | null>(null)
   const preparedRef = useRef<PreparedDepositSend | null>(null)
   const busyRef = useRef(false)
-  const currentRequestRef = useRef<string | null>(null)
   const openRef = useRef(open)
   openRef.current = open
+  const amountRef = useRef('')
+  const selectedAssetRef = useRef<typeof selectedAsset>(null)
   const [busy, setBusy] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [pendingReport, setPendingReport] = useState<{
@@ -92,14 +102,30 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
   const [quoteState, setQuoteState] = useState<{ key: string; quote: QuoteResult } | null>(null)
   const [quoteLoadingKey, setQuoteLoadingKey] = useState<string | null>(null)
   const [quoteError, setQuoteError] = useState<{ key: string; message: string } | null>(null)
-  const assets = listDepositAssets(validScope ? portfolio.model : null, { network, zcash })
+  const assets = listDepositAssets(validScope ? portfolio.model : null, {
+    network,
+    zcash,
+    source: selectedAsset?.asset.fundingSource
+  })
   const asset = selectedAsset
     ? validScope && selectedInContext
       ? (assets.find(item => item.assetId === selectedAsset.asset.assetId) ?? null)
       : null
-    : (assets.find(item => item.symbol === 'ZEC' && item.available !== '0') ??
-      assets.find(item => item.available !== '0') ??
-      null)
+    : (assets.find(
+        item =>
+          item.available !== '0' &&
+          !item.chainId.startsWith('zcash:') &&
+          !item.chainId.startsWith('bitcoin:') &&
+          portfolio.model &&
+          catalog.length > 0 &&
+          resolveGasStationDepositOrigin({
+            assetId: item.assetId,
+            network,
+            portfolio: portfolio.model,
+            catalog,
+            requireFresh: false
+          })
+      ) ?? null)
   const price = asset ? (findAssetPrice(prices, asset.assetId)?.priceUsd ?? null) : null
   const tokenAmount = asset ? usdToToken(amount || '0', price, asset.decimals) : null
   const selectedWalletId = selectedInContext ? selectedAsset!.walletId : walletId
@@ -192,15 +218,20 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
       : sendSource.refundAddress === normalizedRefund)
       ? sendSource
       : null
-  const activeRequestKey = JSON.stringify([
-    scope,
-    asset?.assetId,
-    quoteAmount,
-    quoteKey,
-    depositTarget?.recipient
-  ])
-  currentRequestRef.current = activeRequestKey
-  const reviewActive = preparedKey === activeRequestKey ? preparedSend : null
+  const depositIntent: GasStationDepositIntent = {
+    network,
+    walletId,
+    accountId,
+    amount,
+    selectedAssetId: selectedAsset?.asset.assetId ?? null,
+    selectedFundingSource: selectedAsset?.asset.fundingSource ?? null,
+    selectedWalletId: selectedAsset?.walletId ?? null,
+    selectedAccountId: selectedAsset?.accountId ?? null
+  }
+  const depositIntentKey = gasStationDepositIntentKey(depositIntent)
+  amountRef.current = amount
+  selectedAssetRef.current = selectedAsset
+  const reviewActive = preparedKey === depositIntentKey ? preparedSend : null
 
   useEffect(() => {
     if (!open || !scope) return
@@ -281,12 +312,12 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
   }, [quoteEligible, quoteKey])
 
   useEffect(() => {
-    if (!preparedSend || (open && preparedKey === activeRequestKey)) return
+    if (!preparedSend || (open && preparedKey === depositIntentKey)) return
     preparedRef.current = null
     setPreparedSend(null)
     setPreparedKey(null)
     if (!busyRef.current) void rejectGasStationDepositSend(preparedSend).catch(() => {})
-  }, [open, preparedSend, preparedKey, activeRequestKey])
+  }, [open, preparedSend, preparedKey, depositIntentKey])
 
   async function report(address: string, expectedScope: string) {
     const state = useWalletStore.getState()
@@ -299,6 +330,21 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     )
       throw new Error('Wallet changed; return to this account before reporting')
     return gasStationApi.reportDeposit({ deposit_address: address })
+  }
+
+  function readDepositIntent(): GasStationDepositIntent {
+    const state = useWalletStore.getState()
+    const selected = selectedAssetRef.current
+    return {
+      network: state.currentNetwork,
+      walletId: state.currentWalletId,
+      accountId: state.currentAccountId,
+      amount: amountRef.current,
+      selectedAssetId: selected?.asset.assetId ?? null,
+      selectedFundingSource: selected?.asset.fundingSource ?? null,
+      selectedWalletId: selected?.walletId ?? null,
+      selectedAccountId: selected?.accountId ?? null
+    }
   }
 
   async function prepare() {
@@ -323,46 +369,24 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     busyRef.current = true
     setBusy(true)
     setSendError(null)
+    const startedIntent = readDepositIntent()
+    const depositStillCurrent = () =>
+      openRef.current && isCurrentGasStationDepositIntent(startedIntent, readDepositIntent())
     try {
-      const bindingStore = useGasStationBindingStore.getState()
-      if (!bindingStore.hasVerifiedBinding(scope, family, normalizedRefund)) {
-        const bindings = await gasStationApi.bindings([`${family}:${normalizedRefund}`])
-        const binding = bindings.items.find(
-          item =>
-            item.chain_family === family &&
-            (family === 'solana'
-              ? item.address === normalizedRefund
-              : item.address.toLowerCase() === normalizedRefund)
+      if (family !== 'evm' && family !== 'solana' && family !== 'near') {
+        throw new Error(
+          'Unable to bind this refund address. Verify the active account and try again.'
         )
-        if (!binding?.bound) {
-          const response: unknown = await chrome.runtime.sendMessage({
-            type: 'GAS_STATION_BIND_ADDRESS',
-            family,
-            address: normalizedRefund
-          })
-          if (
-            !response ||
-            typeof response !== 'object' ||
-            !('result' in response) ||
-            !response.result ||
-            typeof response.result !== 'object' ||
-            !('bound' in response.result) ||
-            response.result.bound !== true
-          )
-            throw new Error(
-              'Unable to bind this refund address. Verify the active account and try again.'
-            )
-        }
-        if (
-          !openRef.current ||
-          currentRequestRef.current !== activeRequestKey ||
-          useWalletStore.getState().currentNetwork !== network ||
-          useWalletStore.getState().currentWalletId !== selectedWalletId ||
-          useWalletStore.getState().currentAccountId !== selectedAccountId
-        )
-          throw new Error('Deposit selection or account changed during binding verification')
-        bindingStore.setVerifiedBinding(scope, family, normalizedRefund)
       }
+      await ensureGasStationAddressBound({
+        scope,
+        family,
+        address: normalizedRefund,
+        api: gasStationApi,
+        isCurrent: depositStillCurrent,
+        bindFailureMessage:
+          'Unable to bind this refund address. Verify the active account and try again.'
+      })
       const send = await prepareGasStationDepositSend({
         context: {
           network,
@@ -386,17 +410,13 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
         quote: quoteState.quote,
         source: boundSource
       })
-      if (
-        !openRef.current ||
-        currentRequestRef.current !== activeRequestKey ||
-        !send.context.isActive()
-      ) {
+      if (!depositStillCurrent() || !send.context.isActive()) {
         await rejectGasStationDepositSend(send)
         return
       }
       preparedRef.current = send
       setPreparedSend(send)
-      setPreparedKey(activeRequestKey)
+      setPreparedKey(gasStationDepositIntentKey(startedIntent))
     } catch (error) {
       setSendError(error instanceof Error ? error.message : 'Unable to prepare deposit')
     } finally {

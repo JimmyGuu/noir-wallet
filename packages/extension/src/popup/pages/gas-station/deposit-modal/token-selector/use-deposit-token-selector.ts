@@ -1,25 +1,28 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Big from '@/lib/big'
 import { findAssetPrice } from '@/core/prices'
 import { getZcashChainId } from '@/core/chains/registry'
 import { formatFiatAmount, formatTokenQuantity } from '@/lib/number-format'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
-import { usePortfolioSnapshot, useZcashBalance } from '@/popup/hooks/usePortfolioSnapshot'
+import { usePortfolioSnapshot } from '@/popup/hooks/usePortfolioSnapshot'
+import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
+import { sortTokenPickerRows } from '@/popup/services/token-selector-visibility'
 import { useWalletStore } from '@/store/wallet-store'
+import type { SwapToken } from '@/core/services/intents-api'
 import type { DepositAsset } from '../deposit-assets'
 import { listDepositAssets, resolveDepositAssetAvailable } from '../deposit-assets'
+import { resolveGasStationDepositOrigin } from '../quote'
 
 export interface DepositTokenRow {
   readonly id: string
-  readonly section: string
   readonly symbol: string
   readonly network: string
+  readonly chainIcon: string
   readonly amount: string
   readonly fiatValue: string
   readonly assetId: string
   readonly iconUrl?: string
-  readonly badge?: string
   readonly asset: DepositAsset
   readonly walletId: string
   readonly accountId: string
@@ -37,35 +40,23 @@ function usdValue(amount: string, price: string | undefined): string {
 
 export function useDepositTokenSelector(open: boolean) {
   const network = useWalletStore(state => state.currentNetwork)
-  const currentWalletId = useWalletStore(state => state.currentWalletId)
-  const currentAccountId = useWalletStore(state => state.currentAccountId)
+  const walletId = useWalletStore(state => state.currentWalletId)
+  const accountId = useWalletStore(state => state.currentAccountId)
   const {
-    catalog,
     activeAccount,
     contextChanging,
     error: accountError,
     refresh: refreshAccounts
   } = useActiveAccountNetworks()
-  const [requestedAccount, setRequestedAccount] = useState<{
-    scope: string
-    walletId: string
-    accountId: string
-  } | null>(null)
-  const accountScope = `${network}:${currentWalletId}:${currentAccountId}`
-  const accounts = contextChanging ? [] : (catalog?.accounts ?? [])
-  const defaultAccount = accounts.find(
-    account => account.walletId === currentWalletId && account.accountId === currentAccountId
+  const validScope = Boolean(
+    open &&
+    walletId &&
+    accountId &&
+    activeAccount &&
+    !contextChanging &&
+    activeAccount.walletId === walletId &&
+    activeAccount.accountId === accountId
   )
-  const selectedAccount =
-    accounts.find(
-      account =>
-        requestedAccount?.scope === accountScope &&
-        account.walletId === requestedAccount.walletId &&
-        account.accountId === requestedAccount.accountId
-    ) ?? defaultAccount
-  const walletId = selectedAccount?.walletId ?? null
-  const accountId = selectedAccount?.accountId ?? null
-  const validScope = Boolean(open && walletId && accountId && activeAccount && !contextChanging)
   const portfolio = usePortfolioSnapshot(
     validScope ? walletId : null,
     validScope ? accountId : null,
@@ -74,68 +65,95 @@ export function useDepositTokenSelector(open: boolean) {
       refreshConfidential: false
     }
   )
-  const zcash = useZcashBalance(
-    network,
-    validScope ? walletId : null,
-    validScope ? accountId : null
-  )
   const prices = useAssetPrices(network, open, { kind: 'assets' })
+  const [catalog, setCatalog] = useState<readonly SwapToken[]>(() =>
+    swapTokenCatalogClient.getCachedTokens()
+  )
+  const [catalogError, setCatalogError] = useState(false)
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const loadCatalog = () => {
+    setCatalogLoading(true)
+    setCatalogError(false)
+    return swapTokenCatalogClient
+      .refresh()
+      .then(tokens => {
+        setCatalog(tokens)
+        setCatalogError(false)
+      })
+      .catch(() => {
+        const cached = swapTokenCatalogClient.getCachedTokens()
+        setCatalog(cached)
+        setCatalogError(cached.length === 0)
+      })
+      .finally(() => {
+        setCatalogLoading(false)
+      })
+  }
+  useEffect(() => {
+    if (!open) return
+    void loadCatalog()
+  }, [open])
   const tokens = useMemo(() => {
-    if (!validScope || !portfolio.model || !walletId || !accountId) return []
-    const rows: DepositTokenRow[] = []
-    for (const asset of listDepositAssets(portfolio.model, { network, zcash })) {
+    if (!validScope || !portfolio.model || !walletId || !accountId || catalog.length === 0)
+      return []
+    const rows: Array<DepositTokenRow & { sortAmount: string; priceUsd?: string }> = []
+    const zcashChainId = getZcashChainId(network)
+    for (const asset of listDepositAssets(portfolio.model, { network })) {
+      // Quote and send still settle through EVM, Solana, or NEAR.
+      if (asset.chainId === zcashChainId) continue
+      if (
+        !resolveGasStationDepositOrigin({
+          assetId: asset.assetId,
+          network,
+          portfolio: portfolio.model,
+          catalog,
+          requireFresh: false
+        })
+      )
+        continue
       const view = portfolio.model.assets.find(item => item.asset.id === asset.assetId)
       if (!view) continue
       const price = findAssetPrice(prices, asset.assetId)?.priceUsd
-      const add = (section: string, amount: string, source: string, badge?: string) => {
-        rows.push({
-          id: `${walletId}:${accountId}:${asset.assetId}:${source}`,
-          section,
-          symbol: asset.symbol,
-          network: asset.chainName,
-          amount: formatTokenQuantity(amount),
-          fiatValue: usdValue(amount, price),
-          assetId: asset.assetId,
-          iconUrl: asset.iconUrl,
-          badge,
-          asset: { ...asset, available: amount },
-          walletId,
-          accountId,
-          disabledReason: ['bitcoin', 'zcash'].includes(view.asset.chainId.split(':')[0])
-            ? 'BTC and ZEC deposits are not supported yet'
-            : undefined
-        })
-      }
-      if (view.asset.kind === 'native' && view.asset.chainId === getZcashChainId(network)) {
-        if (!zcash) continue
-        for (const source of ['transparent', 'shielded', 'bonsai'] as const) {
-          const amount = resolveDepositAssetAvailable(view, { network, zcash, source })
-          if (source === 'bonsai' && !zcash.bonsaiAccount) continue
-          if (new Big(amount).eq(0)) continue
-          add(
-            source === 'shielded' ? 'Shield balance' : 'Public wallet balance',
-            amount,
-            source,
-            source === 'bonsai' ? 'Quantum-Safe' : source === 'transparent' ? 'Legacy' : undefined
-          )
-        }
-      } else {
-        const amount = resolveDepositAssetAvailable(view)
-        if (new Big(amount).gt(0)) add('Public wallet balance', amount, 'public')
-      }
+      const amount = resolveDepositAssetAvailable(view)
+      if (!new Big(amount).gt(0)) continue
+      rows.push({
+        id: `${walletId}:${accountId}:${asset.assetId}:public`,
+        symbol: asset.symbol,
+        network: asset.chainName,
+        chainIcon: asset.chainIcon,
+        amount: formatTokenQuantity(amount),
+        fiatValue: usdValue(amount, price),
+        assetId: asset.assetId,
+        iconUrl: asset.iconUrl,
+        asset: { ...asset, available: amount },
+        walletId,
+        accountId,
+        sortAmount: amount,
+        priceUsd: price
+      })
     }
-    return rows
-  }, [validScope, portfolio.model, network, prices, walletId, accountId, zcash])
+    return sortTokenPickerRows(
+      rows,
+      row => ({
+        amount: row.sortAmount,
+        symbol: row.symbol,
+        decimals: row.asset.decimals,
+        priceUsd: row.priceUsd
+      }),
+      'funded'
+    ).map(({ sortAmount: _, priceUsd: __, ...row }) => row)
+  }, [validScope, portfolio.model, network, prices, walletId, accountId, catalog])
   return {
-    accounts,
-    selectedAccount,
-    selectAccount: (walletId: string, accountId: string) =>
-      setRequestedAccount({ scope: accountScope, walletId, accountId }),
     tokens,
-    loading: open && ((!catalog && !accountError) || (!!selectedAccount && !portfolio.model)),
-    error: accountError ? new Error('Accounts unavailable') : null,
+    loading:
+      open &&
+      ((!activeAccount && !accountError) ||
+        (!!activeAccount && !portfolio.model) ||
+        (catalog.length === 0 && catalogLoading)),
+    error: accountError || catalogError ? new Error('Tokens unavailable') : null,
     refresh: () => {
       if (accountError) void refreshAccounts()
+      void loadCatalog()
     }
   }
 }

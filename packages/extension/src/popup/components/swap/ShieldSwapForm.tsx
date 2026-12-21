@@ -78,8 +78,8 @@ import {
   GasStationFeeControl,
   GasStationFeeDisplay,
   gasStationSubmissionCopy,
-  supportsGasStation,
-  useGasStationPayment
+  useGasStationPayment,
+  useGasStationSupport
 } from '@/popup/pages/gas-station/gas-panel'
 import { getTransferDomainBalanceRaw } from '@/popup/services/private-balance-transfer'
 import {
@@ -213,6 +213,7 @@ export function ShieldSwapForm({
       maxPriorityFeePerGasWei?: string | null
       gasPriceWei?: string | null
       transactionType?: 'legacy' | 'eip1559'
+      l1FeeWei?: string
     }
   }> | null>(null)
   const [activeActivity, setActiveActivity] = useState<Readonly<{
@@ -646,7 +647,7 @@ export function ShieldSwapForm({
         retryPreview()
     }
   }
-  const gasStationSupported = supportsGasStation({
+  const gasStationSupported = useGasStationSupport({
     chainId: from?.chain.chain.id,
     family: from?.chain.chain.family,
     sourceDomain: previewRequest?.sourceDomain ?? 'shield'
@@ -726,6 +727,7 @@ export function ShieldSwapForm({
         nativeBalance: nativeFeeRaw,
         nativePrincipal: from.asset.asset.kind === 'native' ? request.source.amountRaw : '0',
         maximumNetworkFee: fee.raw,
+        l1FeeWei: fee.l1FeeWei,
         scope: JSON.stringify([
           network,
           account.walletId,
@@ -1004,6 +1006,7 @@ export function ShieldSwapForm({
                 ? stationDraft.request.source.amountRaw
                 : '0',
             maximumNetworkFee: stationDraft.sourceNetworkFee.raw,
+            l1FeeWei: stationDraft.sourceNetworkFee.l1FeeWei,
             scope: JSON.stringify([
               network,
               account.walletId,
@@ -1015,22 +1018,29 @@ export function ShieldSwapForm({
             feeKey
           },
           describeError: cause => getSwapQuoteFailureMessage(cause),
-          continue: async () => {
-            let review = await confidentialFundingClient.prepare(stationDraft.request)
-            if (review.phase !== 'prepared') {
-              review = await confidentialFundingClient.prepare(stationDraft.request)
-            }
-            if (review.phase !== 'prepared') {
-              throw new Error('Swap review could not be prepared. Try again.')
-            }
-            confirmationAttempt.current = review.planId
-            const plan = await confidentialFundingClient.confirm(
-              review.planId,
-              review.payloadFingerprint
-            )
+          expiresAt: stationDraft.preview.expiresAt,
+          continuation: {
+            kind: 'confidential',
+            request: stationDraft.request,
+            planId: crypto.randomUUID()
+          },
+          activity: {
+            kind: 'swap',
+            senderAddress: sourceAddress,
+            recipientAddress: sourceAddress,
+            recipientChainId: stationDraft.to.chain.chain.id,
+            assetId: stationDraft.from.asset.asset.id,
+            amountRaw: stationDraft.request.source.amountRaw,
+            feeAssetId: nativeFeeAsset.asset.id,
+            feeLimitRaw: stationDraft.sourceNetworkFee.raw
+          },
+          continue: async task => {
             setStationDraft(null)
-            if (canOpenShieldActivity(plan)) openActivity(plan.transactionId)
-            else await inspectPlan(plan.planId)
+            if (task?.result?.kind === 'confidential') {
+              const plan = await confidentialFundingClient.get(task.result.planId)
+              if (canOpenShieldActivity(plan)) openActivity(plan.transactionId)
+              else await inspectPlan(plan.planId)
+            }
           }
         })
         if (funded.error) setError(funded.error)
@@ -1453,7 +1463,7 @@ export function ShieldSwapForm({
           submissionDescription={
             gasStationSubmissionCopy(gas.fundingPhase, gas.fundingStatus)?.submissionDescription
           }
-          cancelDisabled={gas.fundingPhase === 'funding'}
+          cancelDisabled={false}
           preparing={refreshingReview}
           onCancel={() => void cancelReview()}
         />

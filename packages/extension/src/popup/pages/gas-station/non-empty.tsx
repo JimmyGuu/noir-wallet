@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { HistoryPage } from './api/endpoints'
 import { GasStationBalance } from './components/balance'
 import { GasStationHeader } from './components/header'
 import { GasStationHistory } from './components/history'
@@ -9,10 +10,23 @@ import { GasStationDepositDialog } from './deposit-modal/dialog'
 import { GasStationWithdrawDialog } from './withdraw-modal/dialog'
 import { isLowGasStationBalance } from './low-balance'
 
-export function GasStationNonEmpty({ balance, scope }: { balance: string; scope: string }) {
+export function GasStationNonEmpty({
+  balance,
+  history,
+  onHistoryUpdate
+}: {
+  balance: string
+  history: {
+    result: HistoryPage | null
+    loading: boolean
+    loadingMore: boolean
+    error: unknown
+    loadMore: () => Promise<void>
+  }
+  onHistoryUpdate: () => void
+}) {
   const [depositOpen, setDepositOpen] = useState(false)
   const [withdrawOpen, setWithdrawOpen] = useState(false)
-  const [historyRevision, setHistoryRevision] = useState(0)
   const lowBalance = isLowGasStationBalance(balance)
   return (
     <>
@@ -20,7 +34,13 @@ export function GasStationNonEmpty({ balance, scope }: { balance: string; scope:
         <GasStationHeader />
         <main className="min-h-0 flex-1 overflow-y-auto px-4">
           <GasStationBalance available={balance} />
-          <GasStationHistory key={`${scope}:${historyRevision}`} scope={scope} />
+          <GasStationHistory
+            result={history.result}
+            loading={history.loading}
+            loadingMore={history.loadingMore}
+            error={history.error}
+            loadMore={history.loadMore}
+          />
         </main>
         <div className="shrink-0 px-4 pt-4 pb-[19px]">
           {lowBalance && (
@@ -37,12 +57,12 @@ export function GasStationNonEmpty({ balance, scope }: { balance: string; scope:
       <GasStationDepositDialog
         open={depositOpen}
         onOpenChange={setDepositOpen}
-        onUpdate={() => setHistoryRevision(value => value + 1)}
+        onUpdate={onHistoryUpdate}
       />
       <GasStationWithdrawDialog
         open={withdrawOpen}
         onOpenChange={setWithdrawOpen}
-        onUpdate={() => setHistoryRevision(value => value + 1)}
+        onUpdate={onHistoryUpdate}
       />
     </>
   )

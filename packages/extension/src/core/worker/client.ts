@@ -50,6 +50,7 @@ import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { decodeWorkerRpcError, type WorkerRpcErrorResponse } from './rpc-errors'
 import { readZeroIndexerOptionsForWorker } from '@/infrastructure/chains/zero-indexer-preferences'
 import type { ZeroIndexerOptions } from '@/core/zcash/zero-indexer'
+import { saveWalletDb } from '@/lib/indexed-db'
 
 const { LIGHT, MEDIUM, WASM_HEAVY, TRANSACTION } = WALLET_CONFIG.SYNC.RPC_TIMEOUT_MS
 const syncOwner: SyncOwner = {
@@ -1181,7 +1182,6 @@ export class ZcashWorkerClient {
       })
       if (options?.requireWrite && saved !== true) throw new Error('Wallet snapshot was not saved')
     } else {
-      const { saveWalletDb } = await import('@/lib/indexed-db')
       const result = await this.requestToWorker('wallet.dbToBytes', { walletId: this.wid() })
       const chunks = (Array.isArray(result) ? result : [result]).map(c =>
         c instanceof Uint8Array ? c : new Uint8Array(c as ArrayBuffer)

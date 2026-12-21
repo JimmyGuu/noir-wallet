@@ -256,7 +256,11 @@ export async function estimateRheaEvmReview(
     transaction: RheaSwapEvmCallView,
     forApproval: boolean
   ): Promise<EvmFeeEstimate> => {
-    const options = { feeSelection: feeSelection(forApproval), executionMode }
+    const options = {
+      feeSelection: feeSelection(forApproval),
+      executionMode,
+      ...(input.stationPaysGas === true ? { stationPaysGas: true } : {})
+    }
     return source.asset.asset.kind === 'native' && transaction.data === '0x' && !forApproval
       ? wallet.estimateTransferFee(
           {

@@ -2,16 +2,24 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useWalletStore } from '@/store/wallet-store'
 import { useGasStationChainStore } from '@/store/gas-station-store'
 import type { GasStationApi } from '../api/endpoints'
+import { filterSupportedGasStationChains, gasStationCatalogNetwork } from '../supported-chains'
 
 type Chain = Awaited<ReturnType<GasStationApi['chains']>>[number]
 type Snapshot = Readonly<{
+  advertised: readonly Chain[] | null
   chains: readonly Chain[] | null
   loading: boolean
   error: unknown
   updatedAt: number
 }>
 
-const empty: Snapshot = { chains: null, loading: true, error: null, updatedAt: 0 }
+const empty: Snapshot = {
+  advertised: null,
+  chains: null,
+  loading: true,
+  error: null,
+  updatedAt: 0
+}
 const cache = new WeakMap<GasStationApi, Map<string, Snapshot>>()
 const pending = new WeakMap<GasStationApi, Map<string, Promise<void>>>()
 const listeners = new WeakMap<GasStationApi, Map<string, Set<() => void>>>()
@@ -62,16 +70,32 @@ export function useChains(api: GasStationApi) {
       const request = api
         .chains(signal)
         .then(
-          chains => {
+          advertised => {
             if (!signal?.aborted) {
-              useGasStationChainStore.getState().setChains(network, chains)
-              publish(api, network, { chains, loading: false, error: null, updatedAt: Date.now() })
+              const chains = filterSupportedGasStationChains(
+                advertised,
+                gasStationCatalogNetwork(network)
+              )
+              useGasStationChainStore.getState().setChains(network, advertised)
+              publish(api, network, {
+                advertised,
+                chains,
+                loading: false,
+                error: null,
+                updatedAt: Date.now()
+              })
             }
           },
           error => {
             if (!signal?.aborted) {
               useGasStationChainStore.getState().clearChains(network)
-              publish(api, network, { chains: null, loading: false, error, updatedAt: 0 })
+              publish(api, network, {
+                advertised: null,
+                chains: null,
+                loading: false,
+                error,
+                updatedAt: 0
+              })
             }
           }
         )
@@ -86,8 +110,17 @@ export function useChains(api: GasStationApi) {
   useEffect(() => {
     const cached = entries(cache, api).get(network)
     if (!cached) void refresh()
-    else if (cached.chains && useGasStationChainStore.getState().chainSnapshot?.network !== network)
-      useGasStationChainStore.getState().setChains(network, cached.chains)
+    else if (
+      cached.advertised &&
+      useGasStationChainStore.getState().chainSnapshot?.network !== network
+    )
+      useGasStationChainStore.getState().setChains(network, cached.advertised)
   }, [api, network, refresh])
-  return { ...snapshot, refresh }
+  return {
+    chains: snapshot.chains,
+    loading: snapshot.loading,
+    error: snapshot.error,
+    updatedAt: snapshot.updatedAt,
+    refresh
+  }
 }

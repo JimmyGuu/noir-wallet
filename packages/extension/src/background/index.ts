@@ -199,7 +199,17 @@ import { AutoLockCoordinator, WALLET_AUTO_LOCK_ALARM } from './auto-lock'
 import { credentialLifecycle } from './credential-lifecycle'
 import { credentialSession } from './credential-session'
 import { handleNoirAccountTokenMessage, clearNoirAccountToken } from './noir-account-token'
-import { handleGasStationBinding, handleGasStationWithdrawal } from './gas-station'
+import {
+  bindActiveGasStationAddress,
+  handleGasStationBinding,
+  handleGasStationWithdrawal,
+  scopedGasStationApiFor
+} from './gas-station'
+import {
+  GAS_STATION_FUNDING_ALARM,
+  GasStationFundingCoordinator,
+  handleGasStationFundingMessage
+} from './gas-station-funding-coordinator'
 import { registerZcashMempool } from './zcash-mempool'
 import {
   selectProjectedAccountForNetworkSwitch,
@@ -298,6 +308,8 @@ import {
   computeEvmSigningPayloadFingerprint,
   createConfiguredEvmRpcClient,
   EvmRpcError,
+  evmStationEstimateOverrideBalance,
+  isEvmStateOverrideUnsupported,
   type EvmSigningPreparePayload,
   ChromeSessionEvmPendingTransferStore,
   type PeaEvmExecutionAccount,
@@ -815,6 +827,53 @@ const combinedEvmSwap = new CombinedEvmSwap({
   schedule: async () => {
     if (!(await chrome.alarms.get(COMBINED_EVM_SWAP_ALARM))) {
       await chrome.alarms.create(COMBINED_EVM_SWAP_ALARM, { delayInMinutes: 0.5 })
+    }
+  }
+})
+const gasStationFundingRepository = new IndexedDbTransactionRepository()
+const gasStationFundingCoordinator = new GasStationFundingCoordinator({
+  network: DEFAULT_NETWORK,
+  repository: gasStationFundingRepository,
+  readActiveScope: readActiveWalletScope,
+  readUnlockEpoch: async keyDomainId =>
+    (await credentialSession.getCredentialBinding(keyDomainId)).globalUnlockEpoch,
+  isUnlocked: () =>
+    walletLockCleanupPending ? Promise.resolve(false) : credentialSession.hasUnlockSession(),
+  isUnavailable: () => networkRestartRequired || walletLockCleanupPending,
+  apiFor: scopedGasStationApiFor,
+  bindAddress: (family, address) =>
+    bindActiveGasStationAddress({
+      network: DEFAULT_NETWORK,
+      family,
+      address,
+      readActiveScope: readActiveWalletScope,
+      isUnavailable: () => networkRestartRequired || walletLockCleanupPending
+    }),
+  continuation: {
+    now: Date.now,
+    isUnlocked: () =>
+      walletLockCleanupPending ? Promise.resolve(false) : credentialSession.hasUnlockSession(),
+    readActiveScope: readActiveWalletScope,
+    router: () => evmTransferRouter,
+    rhea: rheaSwapService,
+    combined: combinedEvmSwap,
+    confidential: () => confidentialFundingCoordinator,
+    openHardwareSignTab: async transactionId => {
+      const request = await evmTransferRouter?.getExternalSigningRequest(transactionId)
+      const vendor = request?.vendor
+      if (vendor !== 'ledger' && vendor !== 'keystone') {
+        throw new Error('Unsupported hardware signing device')
+      }
+      const tx = encodeURIComponent(transactionId)
+      const route = vendor === 'ledger' ? `ledger-sign?family=evm&tx=${tx}` : `evm-sign?tx=${tx}`
+      await chrome.tabs.create({
+        url: chrome.runtime.getURL(`index.html#/hardware/${route}`)
+      })
+    }
+  },
+  scheduleAlarm: async () => {
+    if (!(await chrome.alarms.get(GAS_STATION_FUNDING_ALARM))) {
+      await chrome.alarms.create(GAS_STATION_FUNDING_ALARM, { delayInMinutes: 0.5 })
     }
   }
 })
@@ -2505,6 +2564,9 @@ const backgroundNetworkServicesReady = multichainStartupReady
       await scheduleRheaSwapTransactionMonitorRetry().catch(console.error)
     }
     await nearIntentsTransactionMonitor?.init()
+    await gasStationFundingCoordinator.resume().catch(error => {
+      console.warn('[Gas Station Funding] Resume failed:', error)
+    })
   })
   .catch(error => {
     console.warn('[Background] Network runtime initialization failed:', error)
@@ -2842,6 +2904,12 @@ chrome.alarms.onAlarm.addListener(alarm => {
     void multichainStartupReady.then(() => combinedEvmSwap.poll()).catch(console.error)
     return
   }
+  if (alarm.name === GAS_STATION_FUNDING_ALARM) {
+    void multichainStartupReady
+      .then(() => gasStationFundingCoordinator.resume())
+      .catch(console.error)
+    return
+  }
   if (alarm.name === NETWORK_MODE_RESTART_ALARM) {
     void chrome.alarms.clear(NETWORK_MODE_RESTART_ALARM).finally(() => chrome.runtime.reload())
     return
@@ -3090,6 +3158,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       readActiveScope: readActiveWalletScope,
       isUnavailable: () => networkRestartRequired || walletLockCleanupPending
     })
+    return true
+  }
+
+  if (
+    runtimeMessage.type === 'GAS_STATION_FUNDING_START' ||
+    runtimeMessage.type === 'GAS_STATION_FUNDING_GET'
+  ) {
+    handleGasStationFundingMessage(
+      runtimeMessage,
+      sender,
+      sendResponse,
+      gasStationFundingCoordinator
+    )
     return true
   }
 
@@ -4755,13 +4836,31 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                 data,
                                 valueRaw: value
                               })
-                              return withFetchBatchTimeout(5_000, signal =>
-                                rpc.estimateGasAfterCall(
-                                  toCall(approval.transaction),
-                                  toCall(transaction),
-                                  signal
+                              return withFetchBatchTimeout(5_000, async signal => {
+                                const preceding = toCall(approval.transaction)
+                                const swap = toCall(transaction)
+                                const nativeBalance = BigInt(
+                                  await rpc.getNativeBalance(sender, signal)
                                 )
-                              )
+                                const stateOverride = {
+                                  address: sender,
+                                  balanceRaw: evmStationEstimateOverrideBalance(
+                                    nativeBalance,
+                                    BigInt(transaction.value)
+                                  )
+                                }
+                                try {
+                                  return await rpc.estimateGasAfterCall(
+                                    preceding,
+                                    swap,
+                                    signal,
+                                    stateOverride
+                                  )
+                                } catch (error) {
+                                  if (!isEvmStateOverrideUnsupported(error)) throw error
+                                  return rpc.estimateGasAfterCall(preceding, swap, signal)
+                                }
+                              })
                             }
                           )
                         : rheaSwapService.readEvmTransactionPlan(quoteHandle),
@@ -5025,13 +5124,15 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         ? evmTransferRouter.estimateTransferFee(
             message.intent,
             message.feeSelection,
-            message.executionMode
+            message.executionMode,
+            message.stationPaysGas
           )
         : message.type === 'ESTIMATE_EVM_CONTRACT_CALL_FEE'
           ? evmTransferRouter.estimateContractCallFee(
               message.intent,
               message.feeSelection,
-              message.executionMode
+              message.executionMode,
+              message.stationPaysGas
             )
           : message.type === 'PREPARE_EVM_TRANSFER'
             ? (async () => {
@@ -7960,7 +8061,12 @@ async function handleSwitchWalletAccount(walletId: string, accountId: string) {
       !isZcashHardwareKeySource(wallet.keySource) &&
       backgroundZcashWalletRuntime.needsSyncCredential(walletId)
     ) {
-      await credentialSession.getCredentialBinding(walletId)
+      if (!(await credentialSession.bindZcashCredential(walletId))) {
+        throw new Error('Wallet is locked. Please unlock and try again.')
+      }
+      if (!(await backgroundZcashWalletRuntime.restoreFromCredentialSession(walletId, accountId))) {
+        throw new Error('Wallet credential session could not restore the selected account')
+      }
     }
     const selection = await switchActiveAccountPersistently(walletId, accountId, reuseScan)
     const assertCurrent = captureAccountSwitchCompletion(walletId, accountId)

@@ -16,10 +16,12 @@ import {
 } from '../../../src/background/four-meme/session.ts'
 import { fourMemeGasIdempotencyKey } from '../../../src/background/four-meme/gas-key.ts'
 import {
+  estimateFourMemeReceivingGasFee,
   fourMemeGasShortfall,
   fourMemeTransactionValue,
   isFourMemeInsufficientNativeFunds
 } from '../../../src/background/four-meme/gas-estimate.ts'
+import { EvmRpcError } from '../../../src/infrastructure/chains/evm/evm-rpc-client.ts'
 import { fourMemeBuildDigest } from '../../../src/background/four-meme/digest.ts'
 import { isBlockingFourMemeRequest } from '../../../src/background/four-meme/store.ts'
 import {
@@ -144,6 +146,51 @@ test('Gas Station native cost includes the Omni Bridge relayer fee', () => {
     'insufficient funds for gas * price + value: address 0x8e4 have 0 want 21986236619347'
   assert.equal(isFourMemeInsufficientNativeFunds(error), true)
   assert.equal(isFourMemeInsufficientNativeFunds(new Error('execution reverted')), false)
+})
+
+test('pre-funding gas estimates use a temporary native balance before the fixed fallback', async () => {
+  const from = '0x1111111111111111111111111111111111111111'
+  const estimates = []
+  const rpc = {
+    getGasPrice: async () => '2',
+    getNativeBalance: async () => '0',
+    estimateGas: async (call, _signal, override) => {
+      estimates.push(override)
+      if (!override) {
+        throw new EvmRpcError('rpc-error', 'rpc failed', {
+          code: -32000,
+          message: 'insufficient funds for gas * price + value'
+        })
+      }
+      return '21000'
+    },
+    estimateGasAfterCall: async () => null
+  }
+  const fee = await estimateFourMemeReceivingGasFee(rpc, from, [
+    { to: '0x2222222222222222222222222222222222222222', data: '0x', value: '5' }
+  ])
+  assert.equal(fee, 25200n * 2n)
+  assert.deepEqual(estimates, [
+    { address: from, balanceRaw: (100n * 10n ** 18n + 5n).toString() }
+  ])
+
+  const fallbacks = []
+  const unsupported = {
+    ...rpc,
+    estimateGas: async (_call, _signal, override) => {
+      fallbacks.push(Boolean(override))
+      throw override
+        ? new EvmRpcError('rpc-error', 'rpc failed', { code: -32602, message: 'invalid params' })
+        : Object.assign(new Error('insufficient funds'), {
+            rpcMessage: 'insufficient funds for gas * price + value'
+          })
+    }
+  }
+  const fallbackFee = await estimateFourMemeReceivingGasFee(unsupported, from, [
+    { to: '0x2222222222222222222222222222222222222222', data: '0x', value: '5' }
+  ])
+  assert.deepEqual(fallbacks, [true, false])
+  assert.equal(fallbackFee, ((500_000n * 12n + 9n) / 10n) * 2n)
 })
 
 test('MCA channel parsers accept scoped approval, signing, and funding payloads', () => {

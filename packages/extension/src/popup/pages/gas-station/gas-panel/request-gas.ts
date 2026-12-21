@@ -1,5 +1,6 @@
 import { NoirApiError } from '@/services/noir-api-client'
 import type { GasStationApi } from '../api/endpoints'
+import { GasStationBindingError } from '../ensure-binding'
 
 export const GAS_REQUEST_TERMINAL = new Set(['SETTLED', 'RELEASED', 'REJECTED'])
 
@@ -70,7 +71,8 @@ export async function requestGasThenContinue<T>(input: {
 }
 
 export function gasStationErrorMessage(cause: unknown): string {
-  if (cause instanceof GasRequestStopped) return cause.message
+  if (cause instanceof GasRequestStopped || cause instanceof GasStationBindingError)
+    return cause.message
   if (cause instanceof NoirApiError) {
     switch (cause.code) {
       case 600002:

@@ -125,7 +125,7 @@ interface SettingsStore {
   zeroIndexerEnabled: boolean
   feeTier: FeeTier
   balancesHidden: boolean
-  gasStationPriorityUse: boolean
+  gasStationPriorityUseScopes: Readonly<Record<string, true>>
   portfolioViewMode: 'assets' | 'chains'
   portfolioChainSelectionByAccount: Readonly<Record<string, readonly string[]>>
   expandedPortfolioChainLists: Readonly<Record<string, true>>
@@ -144,7 +144,7 @@ interface SettingsStore {
   setChainEndpointSettings: (settings: ChainEndpointSettings) => void
   setFeeTier: (tier: FeeTier) => void
   setBalancesHidden: (hidden: boolean) => void
-  setGasStationPriorityUse: (enabled: boolean) => void
+  setGasStationPriorityUse: (scopeKey: string, enabled: boolean) => void
   setPortfolioViewMode: (mode: 'assets' | 'chains') => void
   setPortfolioChainSelection: (scopeKey: string, chainIds: readonly string[] | null) => void
   setPortfolioChainListExpanded: (scopeKey: string, expanded: boolean) => void
@@ -168,7 +168,7 @@ export const useSettingsStore = create<SettingsStore>()(
       zeroIndexerEnabled: true,
       feeTier: DEFAULT_FEE_TIER,
       balancesHidden: false,
-      gasStationPriorityUse: false,
+      gasStationPriorityUseScopes: {},
       portfolioViewMode: 'assets',
       portfolioChainSelectionByAccount: {},
       expandedPortfolioChainLists: {},
@@ -217,8 +217,19 @@ export const useSettingsStore = create<SettingsStore>()(
         set({ balancesHidden: hidden })
       },
 
-      setGasStationPriorityUse: enabled => {
-        set({ gasStationPriorityUse: enabled })
+      setGasStationPriorityUse: (scopeKey, enabled) => {
+        if (
+          !scopeKey ||
+          scopeKey.length > 512 ||
+          Boolean(get().gasStationPriorityUseScopes[scopeKey]) === enabled
+        )
+          return
+        set(state => {
+          const next = { ...state.gasStationPriorityUseScopes }
+          if (enabled) next[scopeKey] = true
+          else delete next[scopeKey]
+          return { gasStationPriorityUseScopes: next }
+        })
       },
 
       setPortfolioViewMode: mode => {
@@ -376,7 +387,7 @@ export const useSettingsStore = create<SettingsStore>()(
             typeof value.balancesHidden === 'boolean'
               ? value.balancesHidden
               : current.balancesHidden,
-          gasStationPriorityUse: value.gasStationPriorityUse === true,
+          gasStationPriorityUseScopes: parseEnabledScopes(value.gasStationPriorityUseScopes, 512),
           portfolioViewMode:
             value.portfolioViewMode === 'assets' || value.portfolioViewMode === 'chains'
               ? value.portfolioViewMode
@@ -411,7 +422,7 @@ export const useSettingsStore = create<SettingsStore>()(
         zeroIndexerEnabled: state.zeroIndexerEnabled,
         feeTier: state.feeTier,
         balancesHidden: state.balancesHidden,
-        gasStationPriorityUse: state.gasStationPriorityUse,
+        gasStationPriorityUseScopes: state.gasStationPriorityUseScopes,
         portfolioViewMode: state.portfolioViewMode,
         portfolioChainSelectionByAccount: state.portfolioChainSelectionByAccount,
         expandedPortfolioChainLists: state.expandedPortfolioChainLists,

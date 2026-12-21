@@ -1,5 +1,9 @@
 import { create } from 'zustand'
 import type { GasStationBalance, GasStationChain } from '@/popup/pages/gas-station/api/endpoints'
+import {
+  filterSupportedGasStationChains,
+  gasStationCatalogNetwork
+} from '@/popup/pages/gas-station/supported-chains'
 
 export interface GasStationDepositTarget {
   readonly recipient: string
@@ -50,7 +54,7 @@ export const useGasStationChainStore = create<ChainState>(set => ({
     set({
       chainSnapshot: {
         network,
-        chains,
+        chains: filterSupportedGasStationChains(chains, gasStationCatalogNetwork(network)),
         depositTarget: parseGasStationDepositTarget(chains)
       }
     }),
@@ -63,6 +67,18 @@ export function selectGasStationDepositTarget(
   network: string
 ): GasStationDepositTarget | null {
   return state.chainSnapshot?.network === network ? state.chainSnapshot.depositTarget : null
+}
+
+export function selectGasStationChains(
+  state: ChainState,
+  network: string
+): readonly GasStationChain[] | null {
+  return state.chainSnapshot?.network === network ? state.chainSnapshot.chains : null
+}
+
+/** In-memory catalog for the current extension context. Network switches reload the wallet. */
+export function currentGasStationChains(): readonly GasStationChain[] | null {
+  return useGasStationChainStore.getState().chainSnapshot?.chains ?? null
 }
 
 interface DepositBindingState {
@@ -95,12 +111,17 @@ interface BalanceState {
   clear: (scope: string) => void
 }
 
-/** In-memory only; never persist account balances from an extension page. */
+/** In-memory only; never persist wallet balances from an extension page. */
 export const useGasStationBalanceStore = create<BalanceState>(set => ({
   snapshot: null,
   setBalance: (scope, balance) => set({ snapshot: { scope, balance } }),
   clear: scope => set(state => (state.snapshot?.scope === scope ? { snapshot: null } : state))
 }))
+
+/** Gas Station balance is shared by every HD account in the same wallet. */
+export function gasStationWalletScope(network: string, walletId: string): string {
+  return JSON.stringify([network, walletId])
+}
 
 export function gasStationBalanceScope(
   network: string,

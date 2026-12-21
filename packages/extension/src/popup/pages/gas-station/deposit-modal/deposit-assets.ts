@@ -1,6 +1,8 @@
 import Big from '@/lib/big'
 import { getZcashChainId } from '@/core/chains/registry'
 import { getFundingBalance } from '@/core/wallet/funding-balance'
+import { resolveEvmChainIconAlias } from '@/config/icons'
+import { resolveChainIconAlias } from '@/lib/chain-icon'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import type { PortfolioAssetView, PortfolioReadModel } from '@/core/portfolio'
 import type { Network } from '@/types'
@@ -16,11 +18,22 @@ export interface DepositAsset {
   readonly key: string
   readonly chainId: string
   readonly chainName: string
+  readonly chainIcon: string
   readonly assetId: string
   readonly symbol: string
   readonly iconUrl?: string
   readonly decimals: number
   readonly available: string
+  readonly fundingSource?: FundingSource
+}
+
+function resolveDepositChainIcon(chainId: string, family?: string, displayName?: string): string {
+  if (family) return resolveChainIconAlias(family, displayName ?? chainId, chainId)
+  if (chainId.startsWith('eip155:')) return resolveEvmChainIconAlias(chainId)
+  if (chainId.startsWith('bitcoin:')) return 'btc'
+  if (chainId.startsWith('solana:')) return 'solana'
+  if (chainId.startsWith('near:')) return 'near'
+  return chainId
 }
 
 /**
@@ -52,24 +65,32 @@ export function resolveDepositAssetAvailable(
   return formatBaseUnitDecimalAmount(raw, view.metadata.decimals)
 }
 
-/** The picker lists wallet-held assets, independently of Gas Station deposit availability. */
+/** The picker lists wallet-held assets. Zcash rows are split by funding source in the selector. */
 export function listDepositAssets(
   portfolio: PortfolioReadModel | null,
   context?: DepositAssetBalanceContext
 ): DepositAsset[] {
   if (!portfolio) return []
-  return portfolio.assets.map(view => ({
-    key: view.asset.id,
-    assetId: view.asset.id,
-    chainId: view.asset.chainId,
-    chainName:
-      portfolio.chains.find(item => item.chain.id === view.asset.chainId)?.chain.displayName ??
-      view.asset.chainId,
-    symbol: view.metadata.symbol,
-    iconUrl: view.metadata.iconUrl,
-    decimals: view.metadata.decimals,
-    available: resolveDepositAssetAvailable(view, context)
-  }))
+  return portfolio.assets.map(view => {
+    const chain = portfolio.chains.find(item => item.chain.id === view.asset.chainId)?.chain
+    return {
+      key: view.asset.id,
+      assetId: view.asset.id,
+      chainId: view.asset.chainId,
+      chainName: chain?.displayName ?? view.asset.chainId,
+      chainIcon: resolveDepositChainIcon(view.asset.chainId, chain?.family, chain?.displayName),
+      symbol: view.metadata.symbol,
+      iconUrl: view.metadata.iconUrl,
+      decimals: view.metadata.decimals,
+      available: resolveDepositAssetAvailable(view, context),
+      fundingSource:
+        context &&
+        view.asset.kind === 'native' &&
+        view.asset.chainId === getZcashChainId(context.network)
+          ? (context.source ?? 'transparent')
+          : undefined
+    }
+  })
 }
 
 export function usdToToken(usd: string, price: string | null, decimals = 8): string | null {

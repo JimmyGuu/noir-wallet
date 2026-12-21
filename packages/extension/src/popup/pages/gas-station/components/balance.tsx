@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { formatFiatAmount } from '@/lib/number-format'
 import { Popover, PopoverContent, PopoverTrigger } from '@/popup/components/ui/popover'
 import { useSettingsStore } from '@/store/settings-store'
+import { gasStationBalanceScope } from '@/store/gas-station-store'
+import { useWalletStore } from '@/store/wallet-store'
 import { GasStationIcon } from '../icons/pump'
 import { PriorityInfoIcon } from '../icons/priority-info'
 
@@ -43,7 +45,13 @@ function PriorityUseHelp() {
 }
 
 export function GasStationBalance({ available }: { available: string }) {
-  const priorityUse = useSettingsStore(state => state.gasStationPriorityUse)
+  const network = useWalletStore(state => state.currentNetwork)
+  const walletId = useWalletStore(state => state.currentWalletId)
+  const accountId = useWalletStore(state => state.currentAccountId)
+  const scope = walletId && accountId ? gasStationBalanceScope(network, walletId, accountId) : null
+  const priorityUse = useSettingsStore(state =>
+    Boolean(scope && state.gasStationPriorityUseScopes[scope])
+  )
   const setPriorityUse = useSettingsStore(state => state.setGasStationPriorityUse)
   const [hydrated, setHydrated] = useState(() => useSettingsStore.persist.hasHydrated())
 
@@ -75,8 +83,10 @@ export function GasStationBalance({ available }: { available: string }) {
           role="switch"
           aria-checked={priorityUse}
           aria-label="Priority use"
-          disabled={!hydrated}
-          onClick={() => setPriorityUse(!priorityUse)}
+          disabled={!hydrated || !scope}
+          onClick={() => {
+            if (scope) setPriorityUse(scope, !priorityUse)
+          }}
           className={`ml-1 flex h-5 w-8 items-center rounded-full p-0.5 ${
             priorityUse ? 'justify-end bg-[#00D18A]' : 'justify-start bg-white/10'
           } disabled:opacity-60`}

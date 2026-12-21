@@ -1,7 +1,8 @@
-import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
+import { addEvmL1FeeWei, type EvmFeeSelection } from '@/infrastructure/chains/evm'
 import { formatBaseUnitAmount } from '@/lib/number-format'
 import type { EvmFeeDefaults } from '@/popup/services/network-fee-presentation'
-import { gasStationBalanceScope } from '@/store/gas-station-store'
+import { gasStationWalletScope } from '@/store/gas-station-store'
+import type { GasStationChain } from '../api/endpoints'
 import { calculateGasFunding } from './requirement'
 import { createGasStationOperation, createGasStationQuote } from './operation'
 import type { GasStationFeeView } from './panel'
@@ -22,16 +23,19 @@ export function openEvmGasStationReview(input: {
   readonly nativeBalance: string
   readonly nativePrincipal: string
   readonly maximumNetworkFee: string
+  readonly l1FeeWei?: string | null
   readonly scope: string
   readonly chainId: string
   readonly feeKey: string
+  readonly chains?: readonly GasStationChain[] | null
 }): { ok: true; review: GasStationReview } | { ok: false; error: string } {
-  let funded = input.maximumNetworkFee
+  const maximumNetworkFee = addEvmL1FeeWei(input.maximumNetworkFee, input.l1FeeWei)
+  let funded = maximumNetworkFee
   try {
     funded = calculateGasFunding({
       nativeBalance: input.nativeBalance,
       nativePrincipal: input.nativePrincipal,
-      maximumNetworkFee: input.maximumNetworkFee
+      maximumNetworkFee
     })
   } catch (cause) {
     return {
@@ -39,16 +43,19 @@ export function openEvmGasStationReview(input: {
       error: cause instanceof Error ? cause.message : 'Gas Station is unavailable on this chain'
     }
   }
-  const operation = createGasStationOperation({
-    scope: input.scope,
-    chainId: input.chainId,
-    sourceAddress: input.sourceAddress,
-    nativeBalance: input.nativeBalance,
-    nativePrincipal: input.nativePrincipal,
-    maximumNetworkFee: input.maximumNetworkFee,
-    feeLoading: false,
-    feeKey: input.feeKey
-  })
+  const operation = createGasStationOperation(
+    {
+      scope: input.scope,
+      chainId: input.chainId,
+      sourceAddress: input.sourceAddress,
+      nativeBalance: input.nativeBalance,
+      nativePrincipal: input.nativePrincipal,
+      maximumNetworkFee,
+      feeLoading: false,
+      feeKey: input.feeKey
+    },
+    input.chains
+  )
   if (!operation.supported || funded === '0') {
     return { ok: false, error: 'Gas Station is unavailable on this chain' }
   }
@@ -78,6 +85,7 @@ export function createEvmGasStationPreview(input: {
       | (EvmFeeDefaults & {
           readonly tierMaximumFeeWei?: Partial<Record<'low' | 'standard' | 'fast', string>>
           readonly transactionType?: 'legacy' | 'eip1559'
+          readonly l1FeeWei?: string | null
         })
       | null
   }
@@ -87,20 +95,31 @@ export function createEvmGasStationPreview(input: {
   readonly onPayerChange: GasStationPanelPreviewModel['onPayerChange']
   readonly onSelectSpeed: GasStationFeeView['onSelectSpeed']
   readonly onFeeSelectionChange: (selection: EvmFeeSelection) => void | Promise<void>
+  readonly chains?: readonly GasStationChain[] | null
 }): GasStationPanelPreviewModel {
   const tiers = input.feePreview.details?.tierMaximumFeeWei
+  const l1FeeWei = input.feePreview.details?.l1FeeWei ?? null
   const previewFee = input.feePreview.amountRaw
-    ? formatBaseUnitAmount(input.feePreview.amountRaw, input.nativeDecimals)
+    ? formatBaseUnitAmount(
+        addEvmL1FeeWei(input.feePreview.amountRaw, l1FeeWei),
+        input.nativeDecimals
+      )
     : '—'
   return {
-    operation: createGasStationQuote({
-      chainId: input.chainId,
-      amount: input.feePreview.amountRaw,
-      feeLoading: input.feePreview.loading
-    }),
+    operation: {
+      ...createGasStationQuote({
+        chainId: input.chainId,
+        amount: input.feePreview.amountRaw
+          ? addEvmL1FeeWei(input.feePreview.amountRaw, l1FeeWei)
+          : null,
+        feeLoading: input.feePreview.loading,
+        chains: input.chains
+      }),
+      l1FeeWei
+    },
     balanceScope:
-      input.walletId && input.accountId && input.networkMode === 'mainnet'
-        ? gasStationBalanceScope(input.networkMode, input.walletId, input.accountId)
+      input.walletId && input.networkMode === 'mainnet'
+        ? gasStationWalletScope(input.networkMode, input.walletId)
         : null,
     payer: input.payer,
     onPayerChange: input.onPayerChange,

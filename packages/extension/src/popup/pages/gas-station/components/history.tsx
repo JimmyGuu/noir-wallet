@@ -4,14 +4,14 @@ import { InlineError } from '@/popup/components/common/InlineError'
 import { Skeleton } from '@/popup/components/ui/skeleton'
 import { useWalletStore } from '@/store/wallet-store'
 
-import { gasStationApi } from '../api/endpoints'
+import type { HistoryPage } from '../api/endpoints'
+import { gasStationApi } from '../api/popup-client'
 import { useChains } from '../hooks/use-chains'
-import { useHistory } from '../hooks/use-history'
 import { gasStationHistoryExplorerUrl } from '../history-explorer'
 
 import { GasStationHistoryItem } from './history-item'
 
-function HistorySkeleton() {
+export function HistorySkeleton() {
   return (
     <ul role="status" aria-label="Loading history" className="border-t border-white/[0.08]">
       {Array.from({ length: 3 }, (_, index) => (
@@ -43,8 +43,19 @@ function scrollRoot(element: HTMLElement): Element | null {
   return null
 }
 
-export function GasStationHistory({ scope }: { scope: string }) {
-  const { result, loading, loadingMore, error, loadMore } = useHistory(scope)
+export function GasStationHistory({
+  result,
+  loading,
+  loadingMore,
+  error,
+  loadMore
+}: {
+  result: HistoryPage | null
+  loading: boolean
+  loadingMore: boolean
+  error: unknown
+  loadMore: () => Promise<void>
+}) {
   const { chains } = useChains(gasStationApi)
   const network = useWalletStore(state => state.currentNetwork)
   const sentinelRef = useRef<HTMLDivElement>(null)

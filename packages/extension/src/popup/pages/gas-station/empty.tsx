@@ -12,7 +12,7 @@ const benefits = [
   'Use for all transactions'
 ]
 
-export function GasStationEmpty() {
+export function GasStationEmpty({ onUpdate }: { onUpdate?: () => void }) {
   const [depositOpen, setDepositOpen] = useState(false)
 
   return (
@@ -46,7 +46,11 @@ export function GasStationEmpty() {
           <GasStationDepositButton onClick={() => setDepositOpen(true)} />
         </div>
       </div>
-      <GasStationDepositDialog open={depositOpen} onOpenChange={setDepositOpen} />
+      <GasStationDepositDialog
+        open={depositOpen}
+        onOpenChange={setDepositOpen}
+        onUpdate={onUpdate}
+      />
     </>
   )
 }

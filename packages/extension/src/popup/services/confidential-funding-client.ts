@@ -55,6 +55,7 @@ export interface PrepareConfidentialFundingRequest {
   readonly externalRecipient?: string
   readonly feeTier?: NetworkFeeTier
   readonly feeSelection?: EvmFeeSelection
+  readonly stationPaysGas?: boolean
   readonly dedupKey?: string
   /** Shield send only. Cover fixes the recipient amount; deduct fixes the amount spent. */
   readonly swapType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
@@ -187,6 +188,7 @@ export type ClusterNetworkFee = Readonly<{
   gasPriceWei?: string | null
   transactionType?: 'legacy' | 'eip1559'
   tierMaximumFeeWei?: Partial<Record<NetworkFeeTier, string>>
+  l1FeeWei?: string
 }>
 
 function parseOptionalFeeWei(value: unknown): string | null | undefined {
@@ -249,7 +251,12 @@ function parseClusterNetworkFee(value: unknown): ClusterNetworkFee | null {
       ? {}
       : { gasPriceWei: parseOptionalFeeWei(value.gasPriceWei) }),
     ...(transactionType === undefined ? {} : { transactionType }),
-    ...(tierMaximumFeeWei && Object.keys(tierMaximumFeeWei).length > 0 ? { tierMaximumFeeWei } : {})
+    ...(tierMaximumFeeWei && Object.keys(tierMaximumFeeWei).length > 0
+      ? { tierMaximumFeeWei }
+      : {}),
+    ...(typeof value.l1FeeWei === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(value.l1FeeWei)
+      ? { l1FeeWei: value.l1FeeWei }
+      : {})
   })
 }
 
@@ -261,7 +268,8 @@ export function clusterNetworkFeeDetails(fee: ClusterNetworkFee | null | undefin
     maxPriorityFeePerGasWei: fee.maxPriorityFeePerGasWei ?? null,
     gasPriceWei: fee.gasPriceWei ?? null,
     transactionType: fee.transactionType,
-    ...(fee.tierMaximumFeeWei ? { tierMaximumFeeWei: fee.tierMaximumFeeWei } : {})
+    ...(fee.tierMaximumFeeWei ? { tierMaximumFeeWei: fee.tierMaximumFeeWei } : {}),
+    ...(fee.l1FeeWei ? { l1FeeWei: fee.l1FeeWei } : {})
   }
 }
 
@@ -564,7 +572,8 @@ export const confidentialFundingClient = createConfidentialFundingClient()
 export async function previewReviewedConfidentialDepositFeeTiers(
   review: ConfidentialFundingReview,
   assetId: string,
-  reviewedTier?: NetworkFeeTier
+  reviewedTier?: NetworkFeeTier,
+  stationPaysGas = false
 ): Promise<NetworkFeePreviews> {
   const { depositAddress, sourceAmountRaw, sourceNetworkFee, sourceDomain } = review
   if (
@@ -577,7 +586,11 @@ export async function previewReviewedConfidentialDepositFeeTiers(
   const executionMode = sourceDomain === 'public' ? 'main' : 'private'
   const estimate = await evmWalletClient.estimateTransferFee(
     { assetId, recipient: depositAddress, amountRaw: sourceAmountRaw },
-    { executionMode, feeTier: reviewedTier ?? 'low' }
+    {
+      executionMode,
+      feeTier: reviewedTier ?? 'low',
+      ...(stationPaysGas ? { stationPaysGas: true } : {})
+    }
   )
   return getEvmFeeTierPreviews(estimate, sourceNetworkFee, reviewedTier)
 }

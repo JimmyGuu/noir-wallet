@@ -35,6 +35,26 @@ function validRecord(value: unknown): value is TokenRecord {
   )
 }
 
+async function ensureZcashCredentialBound(
+  walletId: string,
+  binding: Awaited<ReturnType<typeof credentialSession.getCredentialBinding>>
+): Promise<void> {
+  const credentialState = await forwardKeyringRpcToOffscreen<'locked' | 'unlocked'>(
+    'credential.getState',
+    {
+      walletId,
+      keyDomainId: binding.keyDomainId,
+      credentialGenerationId: binding.credentialGenerationId,
+      globalUnlockEpoch: binding.globalUnlockEpoch
+    }
+  )
+  if (credentialState === 'unlocked') return
+  // Worker identity signing is bound to one software wallet at a time.
+  if (!(await credentialSession.bindZcashCredential(walletId))) {
+    throw new Error('Noir identity credential is unavailable')
+  }
+}
+
 export async function getNoirAccountToken(walletId: string, network: Network): Promise<string> {
   const binding = await credentialSession.getCredentialBinding(walletId)
   const generation = invalidation
@@ -53,6 +73,7 @@ export async function getNoirAccountToken(walletId: string, network: Network): P
   if (generation !== invalidation) throw new Error('Wallet session changed during account sign-in')
   if (pending?.scope === scope) return pending.promise
   const task = (async () => {
+    await ensureZcashCredentialBound(walletId, binding)
     const time = Date.now()
     const proof = await forwardKeyringRpcToOffscreen<RPCSchema['noir-identity.sign']['response']>(
       'noir-identity.sign',
@@ -140,10 +161,9 @@ export function handleNoirAccountTokenMessage(
       if (
         isUnavailable() ||
         latest?.network !== active.network ||
-        latest?.keyDomainId !== active.keyDomainId ||
-        latest?.accountId !== active.accountId
+        latest?.keyDomainId !== active.keyDomainId
       ) {
-        throw new Error('Active account changed during sign-in')
+        throw new Error('Active wallet changed during sign-in')
       }
       return result
     })

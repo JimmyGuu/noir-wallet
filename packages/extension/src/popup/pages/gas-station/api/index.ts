@@ -1,5 +1,6 @@
 export { GasStationClient, GasStationApiError } from './client'
-export { GasStationApi, gasStationApi } from './endpoints'
+export { GasStationApi } from './endpoints'
+export { gasStationApi } from './popup-client'
 export type {
   BindRequest,
   Binding,

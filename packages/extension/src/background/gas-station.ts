@@ -495,6 +495,80 @@ async function signAddress(scope: Scope, family: ChainFamily, address: string, m
   throw new Error('NEAR address binding requires the configured 1Click wallet domain')
 }
 
+export async function bindActiveGasStationAddress(input: {
+  readonly network: Network
+  readonly family: 'evm' | 'solana' | 'near'
+  readonly address: string
+  readonly readActiveScope: () => Promise<Scope | null>
+  readonly isUnavailable: () => boolean
+}): Promise<void> {
+  if (input.isUnavailable()) throw new Error('Address binding unavailable')
+  const scope = await input.readActiveScope()
+  if (!scope || scope.network !== input.network) throw new Error('Active account changed')
+  const epoch = (await credentialSession.getCredentialBinding(scope.keyDomainId)).globalUnlockEpoch
+  const assertActive = async () => {
+    const latest = await input.readActiveScope()
+    if (
+      input.isUnavailable() ||
+      latest?.network !== scope.network ||
+      latest.keyDomainId !== scope.keyDomainId ||
+      latest.accountId !== scope.accountId ||
+      (await credentialSession.getCredentialBinding(scope.keyDomainId)).globalUnlockEpoch !== epoch
+    )
+      throw new Error('Active account changed during binding')
+  }
+  const api = scopedGasStationApi(scope)
+  const existing = await api.bindings([`${input.family}:${input.address}`])
+  if (
+    existing.items.some(
+      item => item.chain_family === input.family && item.address === input.address && item.bound
+    )
+  ) {
+    await assertActive()
+    return
+  }
+  await assertActive()
+  const time = Date.now()
+  const itemsHash = bytesToHex(sha256(new TextEncoder().encode(`${input.family}:${input.address}`)))
+  const proof = await forwardKeyringRpcToOffscreen<RPCSchema['noir-identity.sign']['response']>(
+    'noir-identity.sign',
+    {
+      walletId: scope.keyDomainId,
+      network: scope.network,
+      globalUnlockEpoch: epoch,
+      intent: { kind: 'binding', time, itemsHash }
+    }
+  )
+  const base = proof.address.toLowerCase()
+  const ownMessage = `Noir Gas Station Bind\nVersion: 1\nBase: ${base}\nFamily: ${input.family}\nAddress: ${input.address}\nTime: ${time}`
+  const signed = await signAddress(scope, input.family, input.address, ownMessage)
+  await assertActive()
+  await api.bind({
+    time,
+    base_signature: proof.signature,
+    items: [
+      {
+        chain_family: input.family,
+        address: input.address,
+        time,
+        signature: signed.signature
+      }
+    ]
+  })
+  await assertActive()
+  const verified = await api.bindings([`${input.family}:${input.address}`])
+  if (
+    !verified.items.some(
+      item => item.chain_family === input.family && item.address === input.address && item.bound
+    )
+  )
+    throw new Error('Address binding could not be verified')
+}
+
+export function scopedGasStationApiFor(scope: Scope): GasStationApi {
+  return scopedGasStationApi(scope)
+}
+
 export function handleGasStationBinding(
   message: Record<string, unknown>,
   sender: chrome.runtime.MessageSender,

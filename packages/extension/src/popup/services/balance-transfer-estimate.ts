@@ -38,6 +38,7 @@ export interface BalanceTransferEstimate {
     readonly gasPriceWei: string | null
     readonly transactionType?: 'legacy' | 'eip1559'
     readonly tierMaximumFeeWei?: EvmFeeEstimate['tierMaximumFeeWei']
+    readonly l1FeeWei?: string
   }
   readonly time: string
 }
@@ -220,6 +221,9 @@ export async function estimateDirectTransfer(input: {
                 transactionType: fees[fees.length - 1]!.transactionType,
                 ...(fees[fees.length - 1]!.tierMaximumFeeWei
                   ? { tierMaximumFeeWei: fees[fees.length - 1]!.tierMaximumFeeWei }
+                  : {}),
+                ...(fees[fees.length - 1]!.l1FeeWei
+                  ? { l1FeeWei: fees[fees.length - 1]!.l1FeeWei }
                   : {})
               }
             }

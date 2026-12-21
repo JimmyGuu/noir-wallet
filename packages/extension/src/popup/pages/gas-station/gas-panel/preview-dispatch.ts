@@ -10,7 +10,8 @@ export function createGasStationPreview(
     operation: createGasStationQuote({
       chainId: input.chainId,
       amount: input.feePreview.amountRaw,
-      feeLoading: input.feePreview.loading
+      feeLoading: input.feePreview.loading,
+      chains: input.chains
     }),
     balanceScope: null,
     payer: 'token',

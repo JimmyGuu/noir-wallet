@@ -14,7 +14,9 @@ import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeT
 import {
   GasStationFeeControl,
   createGasStationPreview,
-  gasStationSubmissionCopy
+  gasStationSubmissionCopy,
+  useGasStationCatalog,
+  useGasStationSupport
 } from '@/popup/pages/gas-station/gas-panel'
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
 import {
@@ -53,6 +55,11 @@ export function EvmSendAdapter(props: EvmSendAdapterProps) {
   const fields = getEvmSendFields(state, t)
   const actions = getEvmSendActions(state, t('send.sendPrivately'))
   const globalNotice = fields.recipient.invalid ? null : getEvmSendGlobalNotice(state, t)
+  const gasStation = useGasStationCatalog({
+    chainId: state.chain.chain.id,
+    family: state.chain.chain.family,
+    sourceDomain: 'public'
+  })
   return (
     <SendTransferScreen
       form={{
@@ -66,7 +73,9 @@ export function EvmSendAdapter(props: EvmSendAdapterProps) {
             networkFeeNotice={
               !fields.recipient.invalid &&
               state.gasPayer !== 'station' &&
-              state.tokenFeeBalanceError
+              state.tokenFeeBalanceError &&
+              !gasStation.loading &&
+              !gasStation.supported
                 ? { message: state.tokenFeeBalanceError }
                 : null
             }
@@ -75,7 +84,7 @@ export function EvmSendAdapter(props: EvmSendAdapterProps) {
       }}
       review={{
         active: state.active,
-        approving: state.approving,
+        approving: state.approving || state.fundingPhase !== null,
         review: getEvmSendReview(state, t),
         titleId: 'evm-send-review-title',
         description: t('send.reviewEvm'),
@@ -494,6 +503,11 @@ function EvmSendRouteDetails({
     handleFormFeeSelectionChange,
     confirmationTime
   } = state
+  const gasStationSupported = useGasStationSupport({
+    chainId: state.chain.chain.id,
+    family: state.chain.chain.family,
+    sourceDomain: 'public'
+  })
   const coverageAmounts = confidentialFeeCoverageAmounts({
     entered: state.amount,
     quotedReceive: privatePreviewReady && privatePreview ? privatePreview.estimatedReceive : null,
@@ -573,22 +587,43 @@ function EvmSendRouteDetails({
         <SendRouteInfoCard
           networkFeeNotice={networkFeeNotice}
           networkFee={
-            <GasStationFeeControl
-              preview={createGasStationPreview({
-                walletId: state.walletId,
-                accountId: state.accountId,
-                networkMode: state.networkMode,
-                chainId: state.chain.chain.id,
-                feeSelection: state.feeSelection,
-                feePreview: state.feePreview,
-                nativeDecimals: state.nativeDecimals,
-                nativeSymbol,
-                payer: state.gasPayer,
-                onPayerChange: state.setGasPayer,
-                onSelectSpeed: tier => state.handleFormFeeSelectionChange({ kind: 'tier', tier }),
-                onFeeSelectionChange: handleFormFeeSelectionChange
-              })}
-            >
+            gasStationSupported ? (
+              <GasStationFeeControl
+                preview={createGasStationPreview({
+                  walletId: state.walletId,
+                  accountId: state.accountId,
+                  networkMode: state.networkMode,
+                  chainId: state.chain.chain.id,
+                  feeSelection: state.feeSelection,
+                  feePreview: state.feePreview,
+                  nativeDecimals: state.nativeDecimals,
+                  nativeSymbol,
+                  payer: state.gasPayer,
+                  onPayerChange: state.setGasPayer,
+                  onSelectSpeed: tier => state.handleFormFeeSelectionChange({ kind: 'tier', tier }),
+                  onFeeSelectionChange: handleFormFeeSelectionChange
+                })}
+              >
+                <NetworkFeeTierPicker
+                  chainFamily="evm"
+                  tier={feeSelection.kind === 'tier' ? feeSelection.tier : 'standard'}
+                  selection={feeSelection}
+                  customDefaults={feePreview.details}
+                  feeModel={
+                    feePreview.details?.transactionType ??
+                    (feeSelection.kind === 'legacy' ? 'legacy' : 'eip1559')
+                  }
+                  amount={previewFee}
+                  symbol={nativeSymbol}
+                  layout="inline"
+                  presentation="display"
+                  disabled={feePreview.loading}
+                  onTierChange={tier => handleFormFeeSelectionChange({ kind: 'tier', tier })}
+                  onSelectionChange={handleFormFeeSelectionChange}
+                  loadTierPreviews={feePreview.details ? loadTierPreviews : undefined}
+                />
+              </GasStationFeeControl>
+            ) : (
               <NetworkFeeTierPicker
                 chainFamily="evm"
                 tier={feeSelection.kind === 'tier' ? feeSelection.tier : 'standard'}
@@ -601,13 +636,12 @@ function EvmSendRouteDetails({
                 amount={previewFee}
                 symbol={nativeSymbol}
                 layout="inline"
-                presentation="display"
                 disabled={feePreview.loading}
                 onTierChange={tier => handleFormFeeSelectionChange({ kind: 'tier', tier })}
                 onSelectionChange={handleFormFeeSelectionChange}
                 loadTierPreviews={feePreview.details ? loadTierPreviews : undefined}
               />
-            </GasStationFeeControl>
+            )
           }
           time={
             confirmationTime === '—' ? undefined : (

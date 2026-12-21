@@ -343,6 +343,22 @@ export function Home({
   const hardwareWallet =
     storageV2Account?.walletSource.kind === 'hardware' ||
     isZcashHardwareKeySource(currentWallet?.keySource)
+  const selectedNetworkFamilies = currentAccount?.networkSelections?.[currentNetwork]
+  const localZcashOnlyAccount = Boolean(
+    selectedNetworkFamilies?.length && selectedNetworkFamilies.every(family => family === 'zcash')
+  )
+  const catalogZcashOnlyAccount = Boolean(
+    storageV2Account &&
+    storageV2Account.networks.length > 0 &&
+    storageV2Account.networks.every(network => network.chain.family === 'zcash')
+  )
+  const hardwareNetworksPending =
+    !storageV2Account &&
+    isZcashHardwareKeySource(currentWallet?.keySource) &&
+    (accountNetworksLoading || accountContextChanging)
+  const showGasStationEntry = storageV2Account
+    ? !catalogZcashOnlyAccount
+    : !localZcashOnlyAccount && !hardwareNetworksPending
   const modeActionsReady =
     !accountContextChanging &&
     (hardwareWallet || !supportsEvmDAppExecutionMode || dappExecutionMode.ready)
@@ -808,6 +824,7 @@ export function Home({
         className="min-w-0"
         modeActionsReady={modeActionsReady}
         modeSwitchPending={modeSwitchPending}
+        showGasStationEntry={showGasStationEntry}
         onDAppClick={handleDAppClick}
       />
 
