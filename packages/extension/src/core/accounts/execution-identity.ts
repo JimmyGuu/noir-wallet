@@ -1,19 +1,20 @@
 import type { ChainDefinition, ChainFamily } from '@/core/chains/registry'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm/execution-capability'
+import {
+  canSetupEvmPrivateAccount,
+  getEvmExecutionCapabilities,
+  isPrivateEvmAddress,
+  privateIdentityKind
+} from '@/core/chains/evm/execution-capability'
 import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
-import type { HardwareCredentialMetadata, KeyDomainSource } from '@/core/keyring/domain'
+import {
+  hardwareSupportsAddressFamily,
+  type AccountExecutionSource
+} from '@/core/wallet/execution-capability'
 import type { Network } from '@/types'
 
 export interface ExecutionAccount {
   readonly accountIndex: number
-  readonly walletSource:
-    | KeyDomainSource
-    | Readonly<{ kind: 'software' }>
-    | Readonly<{ kind: 'hardware'; hardware?: HardwareCredentialMetadata }>
-    | Readonly<{
-        kind: 'private-key'
-        chainFamily: Extract<KeyDomainSource, { kind: 'private-key' }>['chainFamily']
-      }>
+  readonly walletSource: NonNullable<AccountExecutionSource>
 }
 
 export type ExecutionMode = 'main' | 'private'
@@ -27,13 +28,9 @@ interface PrivateIdentityPolicy {
 const policies: Partial<Record<ChainFamily, PrivateIdentityPolicy>> = {
   evm: {
     transfer: 'direct',
-    kind: ({ walletSource }) =>
-      supportsEvmPrivateExecution(walletSource) ? 'derived' : 'unavailable',
-    canSetup: ({ walletSource }) => supportsEvmPrivateExecution(walletSource),
-    isAddress: (value, addresses): value is string =>
-      typeof value === 'string' &&
-      /^0x[0-9a-fA-F]{40}$/.test(value) &&
-      !addresses.some(item => item.value.toLowerCase() === value.toLowerCase())
+    kind: ({ walletSource }) => privateIdentityKind(walletSource),
+    canSetup: ({ walletSource }, network) => canSetupEvmPrivateAccount(walletSource, network),
+    isAddress: isPrivateEvmAddress
   },
   near: {
     transfer: 'intent',
@@ -91,19 +88,19 @@ export function executionCapabilities(
       (chain.family === 'near' && account.accountIndex !== 0))
   )
     return unavailable
-  const device =
-    source.kind === 'hardware' ? ('vendor' in source ? source : source.hardware) : undefined
-  if (source.kind === 'hardware' && !device?.capabilities.some(family => family === chain.family))
+  if (source.kind === 'hardware' && !hardwareSupportsAddressFamily(source, chain.family))
     return unavailable
-  const personalSign = signing.messageFormats.includes('eip191')
-  const typedData =
-    signing.messageFormats.includes('eip712') && (!device || device.vendor === 'ledger')
+  const evm =
+    chain.family === 'evm' ? getEvmExecutionCapabilities(source, { network, mode, bound }) : null
+  if (evm && !evm.transaction) return unavailable
+  const personalSign = signing.messageFormats.includes('eip191') && (evm?.personalSign ?? true)
+  const typedData = signing.messageFormats.includes('eip712') && (evm?.typedData ?? true)
   return Object.freeze({
     transaction: true,
     personalSign,
     typedData,
-    dapp: typedData,
-    approval: typedData,
-    combinedApproval: typedData && !device
+    dapp: typedData && (evm?.dapp ?? true),
+    approval: typedData && (evm?.approval ?? true),
+    combinedApproval: typedData && (evm?.combinedApproval ?? source.kind !== 'hardware')
   })
 }

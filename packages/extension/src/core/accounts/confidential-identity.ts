@@ -3,14 +3,8 @@ import {
   nearEd25519MessageBlocked,
   type NearMessageKeyFacts
 } from '@/core/chains/near/key-capabilities'
-import {
-  supportsEvmConfidentialShield,
-  supportsEvmPrivateExecution
-} from '@/core/chains/evm/execution-capability'
-import {
-  supportsNearPrivateExecution,
-  type NearPrivateExecutionWalletSource
-} from '@/core/chains/near/execution-capability'
+import { getHardwareShieldCapabilities } from '@/core/wallet/execution-capability'
+import type { NearPrivateExecutionWalletSource } from '@/core/chains/near/execution-capability'
 
 export type LedgerConfidentialPrincipal = 'evm' | 'near'
 
@@ -41,39 +35,8 @@ export interface ConfidentialIdentity {
   readonly kind: ConfidentialIdentityKind
 }
 
-function ledgerCapabilities(source: ConfidentialIdentityWalletSource): readonly string[] | null {
-  if (source.kind !== 'hardware') return null
-  if ('hardware' in source && source.hardware) {
-    return source.hardware.vendor === 'ledger' ? source.hardware.capabilities : null
-  }
-  if ('vendor' in source && 'capabilities' in source && source.vendor === 'ledger') {
-    return source.capabilities
-  }
-  return null
-}
-
-function ledgerVendor(source: ConfidentialIdentityWalletSource): string | null {
-  if (source.kind !== 'hardware') return null
-  if ('hardware' in source && source.hardware) return source.hardware.vendor
-  if ('vendor' in source) return source.vendor
-  return null
-}
-
-function storedLedgerConfidentialPrincipal(
-  source: ConfidentialIdentityWalletSource
-): LedgerConfidentialPrincipal | null {
-  if (source.kind !== 'hardware') return null
-  const vendor = ledgerVendor(source)
-  // A stripped hardware source has no vendor. Funding only builds that shape
-  // for a Ledger NEAR account, so the stored field is the remaining fact.
-  if (vendor !== null && vendor !== 'ledger') return null
-  if (!('confidentialPrincipal' in source)) return null
-  const principal = source.confidentialPrincipal
-  return principal === 'evm' || principal === 'near' ? principal : null
-}
-
 export function isNearLedgerAccount(source: ConfidentialIdentityWalletSource): boolean {
-  return ledgerCapabilities(source)?.includes('near') === true
+  return source.kind === 'hardware' && getHardwareShieldCapabilities(source).near
 }
 
 function principalFromCapabilities(
@@ -114,30 +77,22 @@ export function resolveConfidentialIdentity(
 ): ConfidentialIdentity {
   if (!account) return Object.freeze({ kind: 'unavailable' })
   const { walletSource, accountIndex } = account
-  if (supportsEvmPrivateExecution(walletSource)) {
+  if (
+    walletSource.kind === 'software' ||
+    (walletSource.kind === 'private-key' && walletSource.chainFamily === 'eip155')
+  ) {
     return Object.freeze({ kind: 'evm' })
   }
-  if (
-    supportsNearPrivateExecution(
-      walletSource.kind === 'private-key'
-        ? {
-            kind: 'private-key',
-            chainFamily: walletSource.chainFamily,
-            accountIndex
-          }
-        : walletSource
-    )
-  ) {
-    return Object.freeze({ kind: 'near' })
+  if (walletSource.kind === 'private-key') {
+    return Object.freeze({
+      kind: walletSource.chainFamily === 'near' && accountIndex === 0 ? 'near' : 'unavailable'
+    })
   }
-  const storedPrincipal = storedLedgerConfidentialPrincipal(walletSource)
+  const { storedPrincipal, near } = getHardwareShieldCapabilities(walletSource)
   if (storedPrincipal === 'evm') {
     return Object.freeze({ kind: 'evm' })
   }
-  if (storedPrincipal === 'near') {
-    return Object.freeze({ kind: 'near-ledger' })
-  }
-  if (isNearLedgerAccount(walletSource)) {
+  if (storedPrincipal === 'near' || near) {
     return Object.freeze({ kind: 'near-ledger' })
   }
   return Object.freeze({ kind: 'unavailable' })
@@ -162,7 +117,8 @@ export function resolveShieldLoginKind(
   const resolved =
     kind !== 'unavailable'
       ? kind
-      : evmConfidentialShieldFallback(account.walletSource)
+      : account.walletSource.kind === 'hardware' &&
+          getHardwareShieldCapabilities(account.walletSource).evm
         ? 'evm'
         : 'unavailable'
   if (
@@ -173,19 +129,4 @@ export function resolveShieldLoginKind(
     return 'near-key-unsupported'
   }
   return resolved
-}
-
-function evmConfidentialShieldFallback(source: ConfidentialIdentityWalletSource): boolean {
-  if (source.kind === 'software' || source.kind === 'private-key') {
-    return supportsEvmConfidentialShield(source)
-  }
-  if (source.kind !== 'hardware') return false
-  if ('vendor' in source && 'firmwareProfile' in source && 'capabilities' in source) {
-    return supportsEvmConfidentialShield(source)
-  }
-  if ('hardware' in source && source.hardware && 'capabilities' in source.hardware) {
-    const { vendor, capabilities } = source.hardware
-    return (vendor === 'ledger' || vendor === 'keystone') && capabilities.includes('evm')
-  }
-  return false
 }

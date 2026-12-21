@@ -1592,8 +1592,12 @@ function DepositWithdrawForm({
     selected &&
     (from !== 'private' || privateAddress) &&
     (from !== 'public' ||
-      getNetworkExecutionCapabilities(activeAccount, selected.chain.chain.id, 'main', currentNetwork)
-        .transaction) &&
+      getNetworkExecutionCapabilities(
+        activeAccount,
+        selected.chain.chain.id,
+        'main',
+        currentNetwork
+      ).transaction) &&
     (moveChainIds.includes(selected.chain.chain.id) ||
       ((fixedNearZecWithdraw || fixedSolanaWithdraw) && canLoadShield))
   )
@@ -1740,10 +1744,7 @@ function DepositWithdrawForm({
     : null
   const crossChainPrivateTransfer = supportedPair && destinationAssetId !== null
   const clusterPair =
-    !crossChainPrivateTransfer &&
-    supportedPair &&
-    eligible &&
-    Boolean(source && privateAddress)
+    !crossChainPrivateTransfer && supportedPair && eligible && Boolean(source && privateAddress)
   const clusterSelected = method === 'cluster' && clusterPair
   const fundingRoute = Boolean(shieldPair || clusterSelected)
   const fundingReady =

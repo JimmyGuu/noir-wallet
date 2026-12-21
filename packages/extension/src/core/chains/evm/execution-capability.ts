@@ -1,45 +1,82 @@
-import type { KeyDomainSource } from '@/core/keyring/domain'
-import type { HardwareCredentialMetadata } from '@/core/keyring/domain/hardware-credential'
+import { isDevelopmentBuild } from '@/config/build-channel'
+import {
+  getHardwareSigningCapabilities,
+  supportsNativeZecViewerAuthorization,
+  type AccountExecutionSource
+} from '@/core/wallet/execution-capability'
+import type { Network } from '@/types/wallet'
 
-type EvmExecutionKeySource =
-  | Readonly<{ kind: 'software' | 'hardware' }>
-  | Pick<Extract<KeyDomainSource, { kind: 'private-key' }>, 'kind' | 'chainFamily'>
+export { requiresSigningInteraction } from '@/core/wallet/execution-capability'
 
-export function supportsEvmPrivateExecution(
-  source: EvmExecutionKeySource | null | undefined
-): boolean {
+function hasEvmSoftwareKey(source: AccountExecutionSource): boolean {
   return (
     source?.kind === 'software' ||
     (source?.kind === 'private-key' && source.chainFamily === 'eip155')
   )
 }
 
-type ConfidentialShieldKeySource =
-  | EvmExecutionKeySource
-  | Readonly<{ kind: 'hardware'; hardware: HardwareCredentialMetadata }>
-  | Extract<KeyDomainSource, { kind: 'hardware' }>
+export function supportsEvmPrivateExecution(source: AccountExecutionSource): boolean {
+  return hasEvmSoftwareKey(source)
+}
 
-export function supportsEvmConfidentialShield(
-  source: ConfidentialShieldKeySource | null | undefined
-): boolean {
-  if (source?.kind !== 'hardware') return supportsEvmPrivateExecution(source)
-  const hardware = 'hardware' in source ? source.hardware : source
+export function supportsHardwarePrivateAccount(source: AccountExecutionSource): boolean {
+  return getHardwareSigningCapabilities(source).evm
+}
+
+function hardwarePreviewEnabled(network: Network) {
+  return network === 'mainnet' && isDevelopmentBuild()
+}
+
+export function canSetupEvmPrivateAccount(source: AccountExecutionSource, network: Network) {
   return (
-    'vendor' in hardware &&
-    (hardware.vendor === 'ledger' || hardware.vendor === 'keystone') &&
-    hardware.capabilities.includes('evm')
+    hasEvmSoftwareKey(source) ||
+    (hardwarePreviewEnabled(network) && supportsHardwarePrivateAccount(source))
   )
 }
 
-export function supportsLedgerNativeZecConfidentialSwap(
-  source: ConfidentialShieldKeySource | null | undefined
-): boolean {
-  if (source?.kind !== 'hardware') return false
-  const hardware = 'hardware' in source ? source.hardware : source
+export function getEvmExecutionCapabilities(
+  source: AccountExecutionSource,
+  { network, mode, bound }: { network: Network; mode: 'main' | 'private'; bound: boolean }
+) {
+  const software = hasEvmSoftwareKey(source)
+  const device = getHardwareSigningCapabilities(source)
+  const preview = hardwarePreviewEnabled(network)
+  const available = mode === 'main' || (mode === 'private' && bound && (software || preview))
+  const transaction = available && (software || device.evm)
+  const extended = transaction && (software || device.evmTypedData || preview)
+  return Object.freeze({
+    transaction,
+    dapp: extended,
+    personalSign: transaction,
+    typedData: extended,
+    approval: extended,
+    combinedApproval: available && software
+  })
+}
+
+export type EvmExecutionCapabilities = ReturnType<typeof getEvmExecutionCapabilities>
+
+export function privateIdentityKind(source: AccountExecutionSource) {
+  if (hasEvmSoftwareKey(source)) return 'derived'
+  if (supportsHardwarePrivateAccount(source)) return 'bound'
+  return 'unavailable'
+}
+
+export function supportsEvmConfidentialShield(source: AccountExecutionSource): boolean {
+  return hasEvmSoftwareKey(source) || getHardwareSigningCapabilities(source).evm
+}
+
+export function supportsLedgerNativeZecConfidentialSwap(source: AccountExecutionSource): boolean {
+  return supportsNativeZecViewerAuthorization(source)
+}
+
+export function isPrivateEvmAddress(
+  value: unknown,
+  publicAddresses: readonly { readonly value: string }[]
+): value is string {
   return (
-    'vendor' in hardware &&
-    hardware.vendor === 'ledger' &&
-    hardware.capabilities.includes('zcash') &&
-    (hardware.capabilities.includes('evm') || hardware.capabilities.includes('near'))
+    typeof value === 'string' &&
+    /^0x[0-9a-fA-F]{40}$/.test(value) &&
+    !publicAddresses.some(address => address.value.toLowerCase() === value.toLowerCase())
   )
 }

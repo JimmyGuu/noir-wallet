@@ -50,9 +50,8 @@ export function resolveHomeActionAvailability(input: {
     input.evmOperationsEnabled && getPrivateTransferChainIds(account, input.mainnet).length > 0
   const nearSource = nearExecutionSource(account)
   const network = input.mainnet ? 'mainnet' : 'testnet'
-  const nearNetwork = getIncognito(account, network).transactionNetworks.find(
-    entry => entry.chain.family === 'near'
-  )
+  const { transactionNetworks } = getIncognito(account, network)
+  const nearNetwork = transactionNetworks.find(entry => entry.chain.family === 'near')
   const nearPrivateSwap = nearPrivateSwapExecutionAvailable({
     enabledFlags: input.enabledFlags,
     walletSource: nearSource,
@@ -83,6 +82,8 @@ export function resolveHomeActionAvailability(input: {
     canDepositWithdraw: canMoveEvm || (canMoveNear && !blockNearIntents),
     canDepositWithdrawNear: canMoveNear && !blockNearIntents,
     canSwapPublic,
-    canSwapPrivate: canMoveEvm || (nearPrivateSwap && !blockNearIntents)
+    canSwapPrivate: transactionNetworks.some(entry =>
+      entry === nearNetwork ? nearPrivateSwap && !blockNearIntents : input.evmOperationsEnabled
+    )
   }
 }

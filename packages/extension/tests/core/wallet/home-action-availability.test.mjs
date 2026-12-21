@@ -17,11 +17,11 @@ function nearNetwork({ pea = PEA, receive = 'alice.near', includePea = true } = 
   }
 }
 
-function evmNetwork() {
+function evmNetwork({ bound = true } = {}) {
   return {
     chain: chains.resolve('eip155:1'),
     addresses: [{ value: `0x${'1'.repeat(40)}`, preferredForReceive: true }],
-    privateExecutionAddress: `0x${'2'.repeat(40)}`
+    ...(bound ? { privateExecutionAddress: `0x${'2'.repeat(40)}` } : {})
   }
 }
 
@@ -39,7 +39,7 @@ function availability(accountView, overrides = {}) {
   })
 }
 
-test('keeps EVM private-key and hardware swap availability', () => {
+test('keeps EVM private-key execution and limits unbound hardware to Public swap', () => {
   expect(
     availability(
       account({
@@ -60,7 +60,7 @@ test('keeps EVM private-key and hardware swap availability', () => {
           kind: 'hardware',
           hardware: { vendor: 'ledger', capabilities: ['evm'] }
         },
-        networks: [evmNetwork()]
+        networks: [evmNetwork({ bound: false })]
       })
     )
   ).toEqual({

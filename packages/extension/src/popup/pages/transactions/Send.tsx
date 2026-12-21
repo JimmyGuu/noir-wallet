@@ -1033,6 +1033,21 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     setAssetPickerState(null)
   }, [effectiveWalletId, effectiveAccountId, chainEndpointRuntimeKey])
 
+  const incognito = getIncognito(storageV2Account, currentNetwork)
+  const nearPrivateSource = searchParams.get('source') === 'incognito'
+  const privateSource = nearPrivateSource || requestedSourceMode === 'private'
+  const mainSendChainIds = useMemo(
+    () =>
+      new Set(
+        storageV2Account?.networks.flatMap(({ chain }) =>
+          getNetworkExecutionCapabilities(storageV2Account, chain.id, 'main', currentNetwork)
+            .transaction
+            ? [chain.id]
+            : []
+        )
+      ),
+    [storageV2Account, currentNetwork]
+  )
   const assets = useMemo<readonly SendAsset[]>(() => {
     if (!visibleModel) return []
     const chainById = new Map(visibleModel.chains.map(chain => [chain.chain.id, chain]))
@@ -1044,12 +1059,13 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
           chain.chain.family === 'bitcoin' ||
           chain.chain.family === 'solana' ||
           chain.chain.family === 'near') &&
-        getNetworkExecutionCapabilities(storageV2Account, chain.chain.id, 'main', currentNetwork)
-          .transaction
+        (mainSendChainIds.has(chain.chain.id) ||
+          (privateSource &&
+            incognito.transactionNetworks.some(item => item.chain.id === chain.chain.id)))
         ? [{ asset, chain }]
         : []
     })
-  }, [visibleModel, storageV2Account, currentNetwork])
+  }, [visibleModel, mainSendChainIds, privateSource, incognito])
   const selectedSnapshot =
     selectionSnapshot?.scopeKey === scopeKey &&
     selectionSnapshot.entryKey === location.key &&
@@ -1062,7 +1078,9 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
   const selection = resolveSendAssetSelection(
     assets,
     selectedAssetId,
-    selectedSnapshot?.value ?? null
+    selectedSnapshot?.value && mainSendChainIds.has(selectedSnapshot.value.chain.chain.id)
+      ? selectedSnapshot.value
+      : null
   )
   const zcashNetworkOption =
     zcashEnabled &&
@@ -1081,12 +1099,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     id: chain.id,
     family: chain.family,
     displayName: chain.displayName,
-    transactionAvailable: getNetworkExecutionCapabilities(
-      storageV2Account,
-      chain.id,
-      'main',
-      currentNetwork
-    ).transaction
+    transactionAvailable: mainSendChainIds.has(chain.id)
   }))
   const currentReturnedDraft =
     returnedDraft?.key === sendEntryKey &&
@@ -1151,8 +1164,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
           id: selection.chain.chain.id,
           family: selection.chain.chain.family,
           displayName: selection.chain.chain.displayName,
-          transactionAvailable:
-            selection.chain.chain.capabilities.transaction.status === 'available'
+          transactionAvailable: mainSendChainIds.has(selection.chain.chain.id)
         },
         accountChains: accountSendChains,
         crossChainChains: destinationCandidates.map(item => ({
@@ -1266,7 +1278,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
       !network ||
       (family !== 'evm' && family !== 'solana' && family !== 'near') ||
       !isSelectableChainFamily(family, __ENABLED_CHAIN_FEATURE_FLAGS__) ||
-      !getNetworkExecutionCapabilities(storageV2Account, chainId, 'main', currentNetwork).transaction
+      !mainSendChainIds.has(network.chain.id)
     )
       return
     const isNativeAsset = (entry: SendAsset['asset']) =>
@@ -1393,14 +1405,12 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     })
   }
 
-  const incognito = getIncognito(storageV2Account, currentNetwork)
   const selectedChainId = selection?.chain.chain.id
   const canFundPrivate = incognito.transferNetworks.some(item => item.chain.id === selectedChainId)
   const canSpendPrivate =
     entryScopeValid &&
     !contextChanging &&
     incognito.transactionNetworks.some(item => item.chain.id === selectedChainId)
-  const nearPrivateSource = searchParams.get('source') === 'incognito'
   const privateWithdraw =
     requestedSourceMode === 'private' &&
     !nearPrivateSource &&
@@ -1408,7 +1418,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
   const canWithdrawToShield =
     privateWithdraw &&
     canSpendPrivate &&
-    selectedChainId &&
+    selectedChainId !== undefined &&
     getShieldTransferChainIds(storageV2Account, currentNetwork === 'mainnet').includes(
       selectedChainId
     )
@@ -1662,7 +1672,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
   ) {
     return (
       <PrivateWithdrawStatus
-        loading={loadingSendAssets || Boolean(canWithdrawToShield)}
+        loading={loadingSendAssets || canWithdrawToShield}
         onBack={returnToEntry}
       />
     )

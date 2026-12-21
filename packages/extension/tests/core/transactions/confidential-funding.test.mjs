@@ -535,9 +535,9 @@ test('NEAR private-key Shield Receive lists catalog tokens without a local refun
     nearAccount
   )
   expect(defaultDepositRefundAddress(registry.get('eip155:1'), account.networks)).toBe('')
-  expect(defaultDepositRefundAddress(registry.get(getZcashChainId(network)), account.networks)).toBe(
-    ''
-  )
+  expect(
+    defaultDepositRefundAddress(registry.get(getZcashChainId(network)), account.networks)
+  ).toBe('')
 })
 
 const quoteTokens = { send: 'send-jwt', swap: 'swap-jwt' }
@@ -770,6 +770,7 @@ test.describe('confidential funding safety rules', () => {
             address: signer,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'software' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -971,6 +972,7 @@ test.describe('confidential funding safety rules', () => {
             address: nearAccount,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'private-key', chainFamily: 'near' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -1129,7 +1131,9 @@ test.describe('confidential funding safety rules', () => {
     ]
     const ownedNear = new ConfidentialFundingCoordinator({
       network: 'mainnet',
-      evmNetworks: getEvmNetworkConfigs('mainnet').filter(network => network.chainId === 'eip155:1'),
+      evmNetworks: getEvmNetworkConfigs('mainnet').filter(
+        network => network.chainId === 'eip155:1'
+      ),
       assets: { get: id => assets[id] },
       assetMappings: mappings,
       getProtocolTokens: () => [wrapToken, zecToken, ethToken],
@@ -1162,6 +1166,7 @@ test.describe('confidential funding safety rules', () => {
             address: signer,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'software' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -1245,6 +1250,7 @@ test.describe('confidential funding safety rules', () => {
               address: nearAccount,
               addressIndex: 0,
               context: {
+                keyDomainSource: { kind: 'private-key', chainFamily: 'near' },
                 chainAccount: {
                   scope: {
                     keyDomainId: 'wallet:one',
