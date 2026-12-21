@@ -58,9 +58,9 @@ function NoirBox({ chain, zec }: { chain: PqChain; zec: QuantumSafeZec }) {
         </b>
         <p>
           With Noir 2.2.1 or later you can move ZEC to a Quantum-Safe address
-          {live ? '' : ' once it is switched on for your install'}. It is a transparent address, so
-          its balance and transfers are public. ZEC you move out of Shield stops being private; ZEC
-          in Shield stays private and keeps today’s signatures.
+          {live ? '' : ' once the feature reaches your copy of Noir'}. It is a transparent address,
+          so its balance and transfers are public. ZEC you move out of Shield stops being private;
+          ZEC in Shield stays private and keeps today’s signatures.
         </p>
         <p className="pq-fine">Bonsai’s outside security audit is still in progress.</p>
       </div>

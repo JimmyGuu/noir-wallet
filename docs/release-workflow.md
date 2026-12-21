@@ -271,6 +271,8 @@ The post-quantum tab (`?view=pq`) covers the chains in Noir, those coming to it,
 | Every week, and before a release | Run it with `--sources`. Read the changed sources and those it cannot read. Run `privacy:pq-values`, which refreshes the sizes the list shows and orders the chains by. |
 | Every month                      | Search for news on every chain, most of all those with no public plan. A new announcement is often on a page that is not among the sources yet.                         |
 
+The share of bitcoin whose public keys are visible comes from Project Eleven's list, which changes every Monday. Update the figure and its date in `pq-notes.ts` with it.
+
 For each chain read:
 
 1. Compare its sources with its `status`, `address`, texts and dates, and with `PQ_UPCOMING`. `address` is what the project plans for an address when its owner takes a quantum-safe key; use `stays` only where that works today. The list of all chains takes the next step from `step` in `pq-others.ts`, and for Noir's chains from their timeline: the step marked `main`, or the first still ahead. `STATUS_HINTS` in `pq-status.ts` says what each status means. A card in `pq-others.ts` whose text has a date ahead needs a `recheck` day.

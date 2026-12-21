@@ -298,7 +298,7 @@ function Tips({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
           <h3>Hold transparent ZEC? Move it.</h3>
           <p>
             In Noir 2.2.1 or later, move it to a Quantum-Safe address
-            {zec === 'live' ? '' : ' once it is switched on for your install'}. Shielded ZEC can
+            {zec === 'live' ? '' : ' once the feature reaches your copy of Noir'}. Shielded ZEC can
             move too, but it stops being private. If privacy matters more to you, leave it shielded.
           </p>
           <button type="button" className="pq-link" onClick={() => onOpen('zcash')}>
@@ -497,10 +497,9 @@ function Questions({ onShowBn254 }: { onShowBn254: () => void }) {
           <summary>Where does this information come from?</summary>
           <p>
             From each project’s own announcements, specs, code and releases. Noir reads them and
-            sets each status by the steps at the top of this page, last on{' '}
-            {formatDayFirst(PQ_CHECKED)}. Each chain lists its sources and the day it was checked.
-            What Noir supports comes from its <a href="/changelog">release notes</a> and the live
-            switch for Quantum-Safe ZEC.
+            sets each chain’s status, most recently on {formatDayFirst(PQ_CHECKED)}. Each chain
+            lists its sources and the day it was checked. What Noir supports comes from its{' '}
+            <a href="/changelog">release notes</a> and the live switch for Quantum-Safe ZEC.
           </p>
         </details>
       </div>

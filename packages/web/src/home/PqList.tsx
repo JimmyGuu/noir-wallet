@@ -148,7 +148,8 @@ export function PqList({
         <a href="https://defillama.com" {...EXTERNAL}>
           DefiLlama
         </a>
-        . Your address: what each project plans for it when you take a quantum-safe key.
+        . Your address: whether it stays the same once you take a quantum-safe key, by each
+        project’s own plan.
       </p>
     </div>
   )

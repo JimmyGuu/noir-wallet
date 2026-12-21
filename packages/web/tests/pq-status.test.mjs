@@ -214,3 +214,11 @@ test('a chain’s size is written to three figures', () => {
   assert.equal(formatSize(998_600_000), '$999M')
   assert.equal(formatSize(25_040_000), '$25.0M')
 })
+
+test('dates in the texts have one short form, such as 21 Dec 2026', () => {
+  const months = 'January|February|March|April|June|July|August|September|October|November|December'
+  for (const chain of [...PQ_CHAINS, ...OTHER_PQ]) {
+    const long = JSON.stringify(chain).match(new RegExp(`\\b\\d{1,2} (${months})\\b`))
+    assert.equal(long?.[0], undefined, chain.id)
+  }
+})

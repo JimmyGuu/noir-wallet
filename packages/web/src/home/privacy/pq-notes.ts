@@ -228,7 +228,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     ],
     ahead: [
       {
-        when: 'Around 21 Dec 2026',
+        when: '21 to 23 Dec 2026',
         title: 'Next test network',
         text: 'hegota-devnet-1, with signatures at 160-bit security.',
         until: '2026-12-31'
@@ -243,7 +243,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
         when: 'Q1 2027 target',
         main: true,
         title: 'Hegotá on mainnet',
-        text: 'Opt-in quantum-safe accounts and a new transaction type. The Foundation favours Q1; Ethereum’s draft roadmap puts this same upgrade in mid 2027.'
+        text: 'Opt-in quantum-safe accounts and a new transaction type. Q1 is the Ethereum Foundation’s target.'
       },
       {
         when: 'After Hegotá',
@@ -543,7 +543,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     address: 'changes',
     hint: { text: 'drafts by end Jan', until: '2027-01-31' },
     today:
-      'nothing built into the network. A few third-party locks exist for specialists. About a third of all bitcoin sits at addresses whose public key is already visible on-chain.',
+      'nothing built into the network. A few third-party locks exist for specialists. About 28% of all bitcoin sits at addresses whose public key is already visible on-chain (21 Dec 2026).',
     next: 'developers aim to publish draft proposals by the end of January 2027. No activation date.',
     noir: 'Release date not set yet.',
     meaning:
@@ -551,7 +551,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     facts: [
       ['Keeps your address', 'No. You would move BTC to a new address type'],
       ['Action today', 'Don’t reuse addresses'],
-      ['Keys already visible', 'About a third of all BTC'],
+      ['Keys already visible', 'About 28% of all BTC (21 Dec 2026)'],
       ['Needs', 'A soft fork that users agree to']
     ],
     done: [
@@ -568,7 +568,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       {
         date: '17 Dec 2026',
         title: 'Main design renamed Waystone',
-        text: 'It still adds quantum-safe SHRINCS signatures, but no longer requires them as a backup. The plan to switch off P-521 keys in an emergency is dropped.'
+        text: 'It still adds quantum-safe SHRINCS signatures, but no longer requires them as a backup. The plan to block spending with P-521 keys in an emergency is dropped.'
       },
       {
         date: '10 Dec 2026',
@@ -813,7 +813,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     meaning:
       'Ava Labs is testing quantum-safe signers for smart accounts. Your regular Avalanche account still uses its existing key.',
     facts: [
-      ['Keeps your address', 'Yes, for a Safe account that adds Quill as an owner'],
+      ['Keeps your address', 'Not settled. A Safe account that adds Quill keeps it'],
       ['Action today', 'None'],
       ['Scheme', 'ML-DSA first; SLH-DSA can be added later'],
       ['Regular accounts', 'P-Chain and X-Chain signing is planned as opt-in']

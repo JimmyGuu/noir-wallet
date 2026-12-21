@@ -24,7 +24,7 @@ export const STATUS_LABELS: Readonly<Record<PqStatus, string>> = {
 export const STATUS_HINTS: Readonly<Record<PqStatus, string>> = {
   none: 'none found in its docs',
   research: 'no technical spec yet',
-  planned: 'specs in draft',
+  planned: 'designed, not live yet',
   testing: 'on test networks',
   available: 'usable on the live network'
 }

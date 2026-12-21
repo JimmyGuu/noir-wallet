@@ -27,7 +27,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'SUI',
     status: 'available',
     address: 'stays',
-    text: 'Accounts can switch to a quantum-safe key at the same address since 9 Dec. It is optional and still aimed at developers: the Slush wallet offers it in developer mode, with a public release planned for January 2027.',
+    text: 'Accounts can switch to a quantum-safe key at the same address since 9 Dec. It is optional. The Slush wallet offers it in developer mode, with a public release planned for January 2027. At least one other wallet already lets anyone create a quantum-safe account.',
     recheck: '2027-01-31',
     step: { title: 'Slush wallet release', when: 'Jan 2027' },
     sources: [
@@ -35,6 +35,10 @@ export const OTHER_PQ: readonly OtherChain[] = [
       {
         label: 'Sui: Signatures on mainnet',
         url: 'https://www.sui.io/blog/post-quantum-signatures-mainnet'
+      },
+      {
+        label: 'Zima Wallet: Quantum-safe accounts',
+        url: 'https://x.com/zimawallet/status/2134745518949511449'
       }
     ]
   },
@@ -367,7 +371,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'ABT',
     status: 'available',
     address: 'changes',
-    text: 'The live network accepts quantum-safe accounts, and existing accounts can move, since 5 December. ArcBlock’s own wallet doesn’t support this yet, so most users must wait. No date.',
+    text: 'The live network accepts quantum-safe accounts, and existing accounts can move, since 5 Dec 2026. ArcBlock’s own wallet doesn’t support this yet, so most users must wait. No date.',
     step: { title: 'Support in its own wallet', when: 'No date' },
     sources: [
       {
@@ -498,7 +502,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'XTZ',
     status: 'testing',
     address: 'planned',
-    text: 'Quantum-safe accounts run on a public test network and are switched off on the live one. A proposal now up for vote would add them and let users keep their address, around 25 February 2027.',
+    text: 'Quantum-safe accounts run on a public test network and are switched off on the live one. A proposal now up for vote would add them and let users keep their address, around 25 Feb 2027.',
     recheck: '2027-02-25',
     step: { title: 'Upgrade now up for vote', when: 'Around 25 Feb 2027' },
     sources: [
@@ -538,8 +542,8 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'SEI',
     status: 'planned',
     address: 'planned',
-    text: 'Not available yet. A draft proposal would let users add a quantum-safe key and keep their address. It passed a governance vote on 20 December 2026. No launch date.',
-    step: { title: 'Launch, after the vote passed', when: 'No date' },
+    text: 'Not available yet. A draft proposal would let users add a quantum-safe key and keep their address. It passed a governance vote on 20 Dec 2026. No launch date.',
+    step: { title: 'Launch on mainnet', when: 'No date' },
     sources: [
       {
         label: 'Sei: SIP-5 proposal',
