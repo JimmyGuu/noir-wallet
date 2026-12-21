@@ -11,6 +11,7 @@ import {
   ROUND_DAYS,
   ROUND_POOL,
   changeoverLine,
+  entryRound,
   longMoment,
   payoutDay,
   programState,
@@ -25,6 +26,7 @@ import {
   LetterError,
   PREVIEW_SUFFIX,
   TEST_ROUND,
+  contactOf,
   feedbackApi,
   isPreviewHost,
   letterPayload,
@@ -101,6 +103,18 @@ test('the small print and the sent letter follow the schedule', () => {
   assert.equal(changeoverLine([]), 'Round dates are coming soon.')
   assert.equal(roundDates(rounds[0]), 'Dec 21 – Jan 4')
   assert.equal(roundDates(rounds[5]), 'Mar 1 – Mar 15')
+})
+
+test('the envelope on the other pages shows while a round is open, once per round after a close', () => {
+  const at = (iso, closedIn = null) => entryRound(rounds, new Date(iso), closedIn)
+  assert.equal(at('2026-12-20T23:59:00Z'), null)
+  assert.equal(at('2026-12-21T00:00:00Z'), 1)
+  assert.equal(at('2026-12-25T00:00:00Z', 1), null)
+  // The next round brings it back
+  assert.equal(at('2027-01-04T00:00:00Z', 1), 2)
+  assert.equal(at('2027-03-14T23:59:00Z'), 6)
+  assert.equal(at('2027-03-15T00:00:00Z'), null)
+  assert.equal(entryRound([], new Date(), null), null)
 })
 
 test('a round’s review is to be held while it is open, then in review until it is posted', () => {
@@ -183,6 +197,34 @@ test('a letter is checked before it goes, with a message for each field', () => 
   assert.match(letterProblems({ ...DRAFT, address: '' }).address, /Add the shielded ZEC address/)
   assert.match(letterProblems({ ...DRAFT, address: `${SAPLING.slice(0, -1)}q` }).address, /typos/)
   assert.deepEqual(letterProblems({ ...DRAFT, link: 'docs.google.com/document/d/1' }), {})
+})
+
+test('a contact says whether it is on X or Telegram, or is an email address', () => {
+  for (const [typed, sent] of [
+    ['X-noir_fan', 'X-noir_fan'],
+    ['x: @noir_fan', 'X-noir_fan'],
+    ['Twitter noir_fan', 'X-noir_fan'],
+    ['https://x.com/noir_fan', 'X-noir_fan'],
+    ['TG-noir_fan', 'TG-noir_fan'],
+    ['tg@noir_fan', 'TG-noir_fan'],
+    ['Telegram：@noir_fan', 'TG-noir_fan'],
+    ['t.me/noir_fan', 'TG-noir_fan'],
+    ['fan@example.com', 'fan@example.com'],
+    ['X-noir_fan, TG-fan_noir', 'X-noir_fan, TG-fan_noir'],
+    // Leaving it out is fine
+    ['  ', '']
+  ]) {
+    assert.equal(contactOf(typed), sent, typed)
+    assert.equal(letterProblems({ ...DRAFT, contact: typed }).contact, undefined, typed)
+    assert.equal(letterPayload({ ...DRAFT, contact: typed }, null).contact, sent, typed)
+  }
+  // Nobody could tell where these belong
+  for (const typed of ['@noir_fan', 'noir_fan', 'xavier', 'X-', 'X-noir_fan, @fan_noir']) {
+    assert.equal(contactOf(typed), null, typed)
+    assert.match(letterProblems({ ...DRAFT, contact: typed }).contact, /X-name or TG-name/, typed)
+  }
+  const long = Array.from({ length: 30 }, (_, index) => `X-noir_fan_${index}`).join(', ')
+  assert.match(letterProblems({ ...DRAFT, contact: long }).contact, /under 200 characters/)
 })
 
 test('links get https:// when typed without it, and stray control characters are dropped', () => {

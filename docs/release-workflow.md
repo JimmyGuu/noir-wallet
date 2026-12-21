@@ -221,7 +221,7 @@ Failure logs contain only bounded diagnostic fields and the outcome, never recip
 
 ### Feedback Letters
 
-The feedback page at `https://www.zknoir.com/feedback-rewards` sends its letters to the same Worker, under `/api/feedback`:
+The feedback page at `https://www.zknoir.com/feedback` sends its letters to the same Worker, under `/api/feedback`:
 
 - `POST /api/feedback` stores a letter while a round is open, in the `FeedbackLetters` Durable Object (object name `feedback-letters-v1`, created by migration `v2`). It answers with the round only, never with how many letters there are.
 - `GET /api/feedback/config` tells the page whether Cloudflare Turnstile is on.
@@ -241,7 +241,7 @@ In **Workers & Pages → noir-web-vote → Settings → Variables and Secrets**,
 
 They can also be set from `packages/web-vote` with `pnpm exec wrangler secret put <NAME> --env=""`, which asks for the value. Keep them in Worker Secrets only, like the signup secrets. Anyone with the Slack webhook URL can post to the channel.
 
-A Slack post gives the round (or says it is a test letter), the letter's number, the writer's persona, whether the letter has a link or a contact, and its first 400 characters. The reward address and the contact never go to Slack. After 20 posts in an hour, one note says the rest are in the export. Posts go out after the writer gets their answer, and a Slack failure never fails a letter.
+A Slack post gives the round (or says it is a test letter), the letter's number, the writer's persona, the whole letter and its enclosed link, and says whether the writer left a contact. The reward address and the contact itself never go to Slack. After 20 posts in an hour, one note says the rest are in the export. Posts go out after the writer gets their answer, and a Slack failure never fails a letter.
 
 To read the letters, download the export:
 
@@ -259,9 +259,9 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-`sender` is a salted hash of the sender's IP address, so one value on letters with different reward addresses points to one person. The IP address itself is not stored. Publish each round's public review by adding it to `REVIEWS` in `packages/web/src/home/feedbackProgram.ts`. The letter client lives in `packages/web/src/home/FeedbackRewards.tsx` and `packages/web/src/lib/feedback-letter.ts`.
+`contact` is `X-name`, `TG-name` or an email address: the form asks for that format, and puts profile links and small slips such as `x: @name` into it. `sender` is a salted hash of the sender's IP address, so one value on letters with different reward addresses points to one person. The IP address itself is not stored. Publish each round's public review by adding it to `REVIEWS` in `packages/web/src/home/feedbackProgram.ts`. The letter client lives in `packages/web/src/home/FeedbackRewards.tsx` and `packages/web/src/lib/feedback-letter.ts`.
 
-Merge the website change first, then deploy the Worker from `main` as described below. Nothing links to the page until it is announced, so the page can wait for the Worker. Announce it only after the feedback check below passes.
+Merge the website change first, then deploy the Worker from `main` as described below. The site's footer always links to the page. While a round is open, so does an envelope in the bottom-left corner of the other pages (`FeedbackEntry.tsx`); it follows the round dates and goes away by itself after the last round. So do both on the same day when a change needs both, then run the feedback check below.
 
 ### Deployment and Recovery
 

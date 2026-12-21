@@ -1,5 +1,5 @@
 /**
- * Community Feedback Rewards (/feedback-rewards, FeedbackRewards.tsx): people write to the team
+ * Community Feedback Rewards (/feedback, FeedbackRewards.tsx): people write to the team
  * ("Dear Noir,"), and after each round the team picks the three most useful letters, which share
  * 0.5 ZEC. It runs for six two-week rounds, from Dec 21, 2026 to Mar 15, 2027. Each round's public
  * review opens in a dialog on the page (FeedbackReview.tsx). Security issues go to the HackenProof
@@ -96,6 +96,19 @@ export function programState(rounds: readonly Round[], now: Date): ProgramState 
   return now < rounds[0].start
     ? { phase: 'upcoming', round: rounds[0] }
     : { phase: 'over', round: rounds[rounds.length - 1] }
+}
+
+/**
+ * The round the entry on the other pages (FeedbackEntry.tsx) stands for: the open one, or null when
+ * none is open or the visitor closed the entry in this round.
+ */
+export function entryRound(
+  rounds: readonly Round[],
+  now: Date,
+  closedIn: number | null
+): number | null {
+  const state = programState(rounds, now)
+  return state.phase === 'live' && state.round.number !== closedIn ? state.round.number : null
 }
 
 const longDayFormat = new Intl.DateTimeFormat('en-US', {

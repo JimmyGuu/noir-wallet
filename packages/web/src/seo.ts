@@ -73,13 +73,12 @@ export const CAMPAIGN: SeoPage = {
 }
 
 export const FEEDBACK_REWARDS: SeoPage = {
-  path: '/feedback-rewards',
+  path: '/feedback',
   title: 'Community Feedback Rewards · Noir Wallet',
   description:
     'Tell Noir Wallet what feels confusing, slow or missing. Each round, the three most useful letters share 0.5 ZEC.',
   heading: 'Tell Us What We Can Improve',
-  // Nothing links here until the program is announced
-  listed: false
+  listed: true
 }
 
 export const CHANGELOG: SeoPage = {
