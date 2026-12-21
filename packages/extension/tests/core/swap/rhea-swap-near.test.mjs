@@ -294,6 +294,7 @@ function createHarness(overrides = {}) {
           : {})
       })),
     scheduleMonitoring: async () => calls.push('schedule'),
+    delay: async () => {},
     now: () => now,
     createId: () => `stable-near-${++id}`
   })
@@ -379,10 +380,14 @@ test('recovers a partially broadcast signed batch without signing again after ex
     }
   })
   const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
-  await expect(
-    harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
-  ).rejects.toThrow(/transaction 2 is signed and waiting to broadcast/)
-  expect(harness.calls.filter(call => call.startsWith('record:'))).toHaveLength(0)
+  const pendingResult = await harness.coordinator.confirm(
+    binding().quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(pendingResult.graph.segments.filter(segment => segment.role === 'origin')).toMatchObject([
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[0] } },
+    { status: 'signed', evidence: { transactionHash: sourceHashes[1] } }
+  ])
 
   const [pending] = await harness.store.list()
   expect(pending.signedTransactions).toHaveLength(2)
@@ -557,6 +562,69 @@ test('records an executed NEAR swap when the commit request times out', async ()
     { status: 'broadcast', evidence: { transactionHash: sourceHashes[1] } }
   ])
   expect(harness.store.values.size).toBe(0)
+})
+
+test('records a confirming NEAR swap when the commit request times out', async () => {
+  const harness = createHarness({
+    rpc: {
+      async broadcastSignedTransactionAndWait(transaction) {
+        const index = transaction === 'AQ==' ? 0 : 1
+        harness.calls.push(`broadcast:${index}`)
+        if (index === 1) throw new NearRpcError('timeout', 'NEAR RPC request timed out')
+        return {
+          transaction: { hash: sourceHashes[index] },
+          status: { SuccessValue: '' }
+        }
+      },
+      async getTransactionStatus() {
+        harness.calls.push('status')
+        return { status: 'confirming' }
+      }
+    }
+  })
+  const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
+  const result = await harness.coordinator.confirm(binding().quoteHandle, review.payloadFingerprint)
+
+  expect(result.submission.sourceHash).toBe(sourceHashes[1])
+  expect(harness.calls).toContain(`record:${sourceHashes[1]}`)
+  expect(result.graph.segments.filter(segment => segment.role === 'origin')).toMatchObject([
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[0] } },
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[1] } }
+  ])
+  expect(harness.store.values.size).toBe(0)
+})
+
+test('returns the signed NEAR graph when the chain has not observed the broadcast', async () => {
+  const harness = createHarness({
+    rpc: {
+      async broadcastSignedTransactionAndWait(transaction) {
+        const index = transaction === 'AQ==' ? 0 : 1
+        harness.calls.push(`broadcast:${index}`)
+        if (index === 1) throw new NearRpcError('timeout', 'NEAR RPC request timed out')
+        return {
+          transaction: { hash: sourceHashes[index] },
+          status: { SuccessValue: '' }
+        }
+      },
+      async getTransactionStatus() {
+        harness.calls.push('status')
+        return { status: 'unknown' }
+      }
+    }
+  })
+  const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
+  const result = await harness.client.confirmExecution(
+    binding().quoteHandle,
+    review.payloadFingerprint
+  )
+
+  expect(result.graph.root.id).toBe(`tx:rhea-near:${(await harness.store.list())[0].graphSuffix}`)
+  expect(result.graph.segments.filter(segment => segment.role === 'origin')).toMatchObject([
+    { status: 'broadcast', evidence: { transactionHash: sourceHashes[0] } },
+    { status: 'signed', evidence: { transactionHash: sourceHashes[1] } }
+  ])
+  expect(harness.store.values.size).toBe(1)
+  expect(harness.calls.filter(call => call.startsWith('record:'))).toHaveLength(1)
 })
 
 test('records an executed NEAR swap when a later broadcast is rejected', async () => {
@@ -1705,6 +1773,26 @@ test('refreshes NEAR chain balances after a direct wrap is accepted', async () =
       chainIds: ['near:mainnet']
     }
   ])
+})
+
+test('records a direct wrap when the commit request times out after the chain has seen it', async () => {
+  const harness = createHarness({
+    directPending: createStore(),
+    rpc: {
+      async broadcastSignedTransactionAndWait() {
+        throw new NearRpcError('timeout', 'NEAR RPC request timed out')
+      },
+      async getTransactionStatus() {
+        return { status: 'confirming' }
+      }
+    }
+  })
+  const review = await harness.coordinator.direct.prepare(exchangeId, exchange)
+  const result = await harness.coordinator.direct.confirm(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  expect(result.sourceHash).toBe(sourceHashes[0])
 })
 
 test('refreshes only after recovering a timed-out direct wrap without rebroadcasting', async () => {

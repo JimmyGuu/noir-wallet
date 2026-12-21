@@ -94,6 +94,7 @@ import {
   getCrossChainSendAssetGroup,
   getCrossChainSendDestinationCandidates,
   getCrossChainSendDestinationAssetId,
+  listPublicSendRouteChains,
   type CrossChainSendDraft
 } from '@/popup/services/cross-chain-send-assets'
 import { CrossChainSendAdapter } from '../swap/Swap'
@@ -107,7 +108,6 @@ import {
   resolvePublicSendNetworkAction,
   type PublicSendNetworkChain
 } from '@/popup/services/public-send-networks'
-import { getEnabledSwapChains } from '@/popup/services/swap-catalog-loading'
 import {
   getShieldTransferChainIds,
   getZcashTokenPickerChain,
@@ -1115,18 +1115,28 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
         crossChainCapabilities.solana &&
         getCrossChainSendAssetGroup(selection.asset.asset) === MARKET_ASSETS.usdc))
   )
+  const publicSendRouteChains = useMemo(
+    () => listPublicSendRouteChains(storageV2Account?.networks ?? []),
+    [storageV2Account]
+  )
   const destinationCandidates = useMemo(
     () =>
       selection && supportsCrossChainDestination && currentNetwork === 'mainnet' && storageV2Account
         ? getCrossChainSendDestinationCandidates({
             sourceChainId: selection.chain.chain.id,
-            chains: storageV2Account.networks,
-            enabledChainIds: storageV2Account?.networks.map(network => network.chain.id) ?? [],
+            chains: publicSendRouteChains,
+            enabledChainIds: publicSendRouteChains.map(network => network.chain.id),
             capabilities: crossChainCapabilities,
             enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__
           })
         : [],
-    [currentNetwork, selection, storageV2Account, supportsCrossChainDestination]
+    [
+      currentNetwork,
+      publicSendRouteChains,
+      selection,
+      storageV2Account,
+      supportsCrossChainDestination
+    ]
   )
   useEffect(() => {
     if (
@@ -1219,7 +1229,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
       capabilities: crossChainCapabilities
     })
     if (availability.status === 'unavailable') return
-    const destinationChain = storageV2Account?.networks.find(
+    const destinationChain = publicSendRouteChains.find(
       network => network.chain.id === destinationChainId
     )
     startCrossChainSend({
@@ -1338,9 +1348,21 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
       destinationSupport?.status === 'unavailable'
         ? asset?.chain.chain.id
         : requestedDestinationChainId
-    const destinationChain = storageV2Account?.networks.find(
-      network => network.chain.id === destinationChainId
+    const routeChains = listPublicSendRouteChains(storageV2Account?.networks ?? [])
+    const returnedDestinationCandidates =
+      asset && currentNetwork === 'mainnet'
+        ? getCrossChainSendDestinationCandidates({
+            sourceChainId: asset.chain.chain.id,
+            chains: routeChains,
+            enabledChainIds: routeChains.map(network => network.chain.id),
+            capabilities: crossChainCapabilities,
+            enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__
+          })
+        : []
+    const destinationCandidate = returnedDestinationCandidates.find(
+      item => item.chain.chain.id === destinationChainId
     )
+    const destinationChain = destinationCandidate?.chain ?? null
     const group = asset ? getCrossChainSendAssetGroup(asset.asset.asset) : null
     const matchingDestinationAssetId =
       destinationChainId === requestedDestinationChainId &&
@@ -1349,27 +1371,15 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
         : destinationChainId && group
           ? getCrossChainSendDestinationAssetId(destinationChainId, group)
           : null
-    const destinationDescriptor = destinationChain
-      ? getEnabledSwapChains([destinationChain.chain])[0]
-      : null
-    const enabledDescriptor = (descriptor: typeof destinationDescriptor) =>
-      descriptor &&
-      ((descriptor.walletFamily === 'evm' && crossChainCapabilities.evm) ||
-        (descriptor.walletFamily === 'solana' && crossChainCapabilities.solana) ||
-        (descriptor.walletFamily === 'near' && crossChainCapabilities.near))
     const validDestinationChain =
       currentNetwork === 'mainnet' &&
       asset &&
       destinationChainId &&
       storageV2Account?.networks.some(network => network.chain.id === asset.chain.chain.id) &&
-      storageV2Account?.networks.some(network => network.chain.id === destinationChainId) &&
-      destinationChain &&
-      isSelectableChainFamily(destinationChain.chain.family, __ENABLED_CHAIN_FEATURE_FLAGS__) &&
-      destinationChain?.chain.capabilities.transaction.status === 'available' &&
-      enabledDescriptor(destinationDescriptor)
-        ? destinationChain
+      destinationCandidate
+        ? destinationCandidate.chain
         : null
-    const previousDestination = storageV2Account?.networks.find(
+    const previousDestination = routeChains.find(
       network => network.chain.id === requestedDestinationChainId
     )
     const recipient =

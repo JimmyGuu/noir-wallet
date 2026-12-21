@@ -131,6 +131,7 @@ import {
   createCrossChainSendCapabilities,
   getCrossChainSendRouteCost,
   getCrossChainSendDestinationCandidates,
+  listPublicSendRouteChains,
   getCrossChainSendTokenGroup,
   getCrossChainSendWalletAssetId,
   isCrossChainSendChainEnabled,
@@ -573,6 +574,10 @@ function SwapWorkflow({
     () => storageV2Account?.networks.map(network => network.chain),
     [storageV2Account]
   )
+  const publicSendRouteChains = useMemo(
+    () => listPublicSendRouteChains(storageV2Account?.networks ?? []),
+    [storageV2Account]
+  )
   const accountDisplayName =
     storageV2Account?.accountDisplayName ??
     (currentWalletId && currentAccount
@@ -766,13 +771,21 @@ function SwapWorkflow({
         : defaultShieldZecSource
   const confidentialShieldSwapActive = shieldSwapSelected && shieldZecSource === 'intents'
   const shieldNativeZecSwap = shieldSwapSelected && !confidentialShieldSwapActive
-  const selectionSwapChains = useMemo(
-    () =>
-      shieldNativeZecSwap
-        ? createInitialProductChainRegistry(currentNetwork).list()
-        : enabledSwapChains,
-    [shieldNativeZecSwap, currentNetwork, enabledSwapChains]
-  )
+  const selectionSwapChains = useMemo(() => {
+    if (shieldNativeZecSwap) return createInitialProductChainRegistry(currentNetwork).list()
+    if (!crossChainSendRequested || !enabledSwapChains) return enabledSwapChains
+    const seen = new Set(enabledSwapChains.map(chain => chain.id))
+    return [
+      ...enabledSwapChains,
+      ...publicSendRouteChains.map(network => network.chain).filter(chain => !seen.has(chain.id))
+    ]
+  }, [
+    shieldNativeZecSwap,
+    currentNetwork,
+    enabledSwapChains,
+    crossChainSendRequested,
+    publicSendRouteChains
+  ])
   const useSharedSwapPair =
     ordinarySwapRequested &&
     !(restrictedZecDestinations && shieldNativeZecSwap) &&
@@ -957,13 +970,13 @@ function SwapWorkflow({
       crossChainSendRequested && sendSourceAssetId && storageV2Account
         ? getCrossChainSendDestinationCandidates({
             sourceChainId: sendSourceAssetId.split('/')[0],
-            chains: storageV2Account.networks,
-            enabledChainIds: storageV2Account?.networks.map(network => network.chain.id) ?? [],
+            chains: publicSendRouteChains,
+            enabledChainIds: publicSendRouteChains.map(network => network.chain.id),
             capabilities: CROSS_CHAIN_SEND_CAPABILITIES,
             enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__
           })
         : [],
-    [crossChainSendRequested, sendSourceAssetId, storageV2Account]
+    [crossChainSendRequested, publicSendRouteChains, sendSourceAssetId, storageV2Account]
   )
   const sendDestinationSelectionScope = JSON.stringify([
     walletSourcesScope,
@@ -6302,7 +6315,7 @@ function SwapWorkflow({
           onRefreshQuote={() => void reviewLiveQuote()}
           onRetryFee={() => void reviewLiveQuote()}
           hasSigningReview
-          signingActionLabel={t('swap.signSubmit')}
+          signingActionLabel={t('portfolio.swap')}
           confirmDisabled={isPreparingReview || isSending}
           isLoading={isSending}
           submitting={sendPhase === 'submitting'}
@@ -6769,9 +6782,11 @@ function SwapWorkflow({
                 ? rheaSigningReview?.kind === 'transaction' || rheaSigningReview?.kind === 'batch'
                   ? t('swap.signSubmitSend')
                   : t('swap.signSendOrder')
-                : rheaSigningReview?.kind === 'transaction' || rheaSigningReview?.kind === 'batch'
-                  ? t('swap.signSubmit')
-                  : t('swap.signOrder')
+                : ordinarySwapRequested && rheaSigningReview?.kind === 'batch'
+                  ? t('portfolio.swap')
+                  : rheaSigningReview?.kind === 'transaction' || rheaSigningReview?.kind === 'batch'
+                    ? t('swap.signSubmit')
+                    : t('swap.signOrder')
           }
           insufficient={hasInsufficientFunds || preparedFeeUnaffordable}
           insufficientSymbol={reviewBalanceSymbol}
@@ -6883,15 +6898,9 @@ function SwapWorkflow({
         chain => chain.chain.id === sendSourceAssetId?.split('/')[0]
       )
       const sourceDescriptor = sourceChain ? getEnabledSwapChains([sourceChain.chain])[0] : null
-      const destinationChain = storageV2Account?.networks.find(
-        chain => chain.chain.id === selectedSendDestinationChainId
-      )
-      const selectedDestinationDescriptor = destinationChain
-        ? getEnabledSwapChains([destinationChain.chain])[0]
-        : undefined
-      const requestedDestinationChainId = destinationChain
-        ? selectedDestinationDescriptor?.apiChainId
-        : null
+      const destinationChain = selectedSendDestination?.chain ?? null
+      const selectedDestinationDescriptor = selectedSendDestination?.descriptor
+      const requestedDestinationChainId = selectedDestinationDescriptor?.apiChainId ?? null
       const sourceAsset = portfolio?.assets.find(asset => asset.asset.id === requestedSourceAssetId)
       const destinationCatalogLoading =
         Boolean(selectedSendDestination) &&

@@ -3,16 +3,20 @@ import { expect } from '@playwright/test'
 import {
   getCrossChainSendAssetGroup,
   getCrossChainSendDestinationAssetId,
+  getCrossChainSendDestinationCandidates,
   getCrossChainSendRouteCost,
   getCrossChainSendTokenGroup,
   getCrossChainSendWalletAssetId,
   isCrossChainSendDestination,
   isCrossChainSendRecipientValid,
+  listPublicSendRouteChains,
   resolveCrossChainSendDestinationByWalletAssetId,
   resolveCrossChainSendDestinationSupport,
   resolveCrossChainSendRouteAssetDisplay,
   resolveCrossChainSendDraft
 } from '../../../src/popup/services/cross-chain-send-assets.ts'
+import { ALL_CHAIN_FEATURE_FLAGS } from '../../../src/config/multichain-feature-flags.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
 import { getSwapDestinationTokens } from '../../../src/popup/services/swap-token-selection.ts'
 import { MARKET_ASSETS } from '../../../src/config/asset-market-assets.ts'
 
@@ -690,4 +694,45 @@ test('cross-chain Send resolves verified native and provider identities without 
       enabledChains
     )
   ).toBe(false)
+})
+
+test('Public Send route chains include product destinations a NEAR-only account does not own', () => {
+  const registry = createInitialProductChainRegistry('mainnet')
+  const near = registry.resolve('near:mainnet')
+  const ethereum = registry.resolve('eip155:1')
+  const custom = {
+    ...ethereum,
+    id: 'eip155:31337',
+    displayName: 'Local EVM'
+  }
+  const nearOnlyAccount = [{ chain: near }]
+  const routeChains = listPublicSendRouteChains(nearOnlyAccount)
+  const routeIds = routeChains.map(item => item.chain.id)
+
+  expect(routeIds).toContain(ethereum.id)
+  expect(routeIds).toContain(near.id)
+  expect(routeChains.every(item => item.chain.id && item.chain.displayName)).toBe(true)
+  expect(listPublicSendRouteChains([{ chain: custom }]).map(item => item.chain.id)).toContain(
+    custom.id
+  )
+
+  const capabilities = { evm: true, solana: true, near: true }
+  const destinations = getCrossChainSendDestinationCandidates({
+    sourceChainId: near.id,
+    chains: routeChains,
+    enabledChainIds: routeIds,
+    capabilities,
+    enabledFlags: ALL_CHAIN_FEATURE_FLAGS
+  })
+  expect(destinations.some(item => item.chain.chain.id === ethereum.id)).toBe(true)
+  expect(destinations.some(item => item.chain.chain.id === near.id)).toBe(false)
+
+  const accountOnlyDestinations = getCrossChainSendDestinationCandidates({
+    sourceChainId: near.id,
+    chains: nearOnlyAccount,
+    enabledChainIds: nearOnlyAccount.map(item => item.chain.id),
+    capabilities,
+    enabledFlags: ALL_CHAIN_FEATURE_FLAGS
+  })
+  expect(accountOnlyDestinations.some(item => item.chain.chain.id === ethereum.id)).toBe(false)
 })
