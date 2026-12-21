@@ -23,9 +23,8 @@ import {
   type SessionStorageArea
 } from '../pending-transaction-store'
 import { parsePreparedEvmTransfer, type PreparedEvmTransfer } from './evm-transaction-builder'
-import { serializePreparedEvmUnsignedTransaction } from './evm-signed-transaction'
-import { createKeystoneEthereumSignRequest } from '@/lib/keystone'
-import { bytesToBase64, hexToBytes } from '@/lib/bytes'
+import type { EvmDeviceBinding } from '@/infrastructure/keyring/evm-device-adapter'
+import { encodeHardwareTransaction } from './evm-transfer-hardware'
 
 const STORAGE_KEY_PREFIX = 'evm_pending_transfer:'
 const REVIEW_GRAPH_STORAGE_KEY_PREFIX = 'evm_pending_review_graph:'
@@ -51,12 +50,9 @@ export interface AwaitingApprovalEvmTransfer extends PendingTransferBase {
   readonly expiresAt: number
 }
 
-export interface EvmExternalSignerBinding {
-  readonly vendor?: 'keystone' | 'ledger'
+export interface EvmExternalSignerBinding extends Omit<EvmDeviceBinding, 'publicKey'> {
+  readonly mode?: 'private'
   readonly requestId: string
-  readonly derivationPath: string
-  readonly masterFingerprintHex?: string
-  readonly address: string
 }
 
 export interface AwaitingExternalSignatureEvmTransfer extends Omit<
@@ -64,12 +60,14 @@ export interface AwaitingExternalSignatureEvmTransfer extends Omit<
   'phase' | 'signingExecution' | 'externalSigner'
 > {
   readonly phase: 'awaiting-external-signature'
+  readonly requiresAuthorization?: true
   readonly signingExecution: Extract<SigningExecution, { readonly kind: 'external' }>
   readonly externalSigner: EvmExternalSignerBinding
 }
 
 export interface SignedPendingEvmTransfer extends PendingTransferBase {
   readonly phase: 'signed'
+  readonly externalSigner?: EvmExternalSignerBinding
   readonly rawTransaction: string
   readonly transactionHash: string
   readonly signedAt: number
@@ -128,13 +126,16 @@ function readCanonicalBase64(value: unknown, label: string): string {
 function parseExternalSigner(value: unknown): EvmExternalSignerBinding | null {
   if (value === null) return null
   const record = readRecord(value, 'Pending EVM external signer')
-  const vendor = record.vendor === 'ledger' ? 'ledger' : 'keystone'
+  const vendor = record.vendor === undefined ? 'keystone' : record.vendor
+  if (vendor !== 'ledger' && vendor !== 'keystone')
+    throw new Error('Invalid pending EVM external signer')
+  const mode = record.mode === 'private' ? ['mode'] : []
   assertExactKeys(
     record,
     vendor === 'ledger'
-      ? ['vendor', 'requestId', 'derivationPath', 'address']
+      ? [...mode, 'vendor', 'requestId', 'derivationPath', 'address']
       : record.vendor === 'keystone'
-        ? ['vendor', 'requestId', 'derivationPath', 'masterFingerprintHex', 'address']
+        ? [...mode, 'vendor', 'requestId', 'derivationPath', 'masterFingerprintHex', 'address']
         : ['requestId', 'derivationPath', 'masterFingerprintHex', 'address'],
     'Pending EVM external signer'
   )
@@ -154,7 +155,8 @@ function parseExternalSigner(value: unknown): EvmExternalSignerBinding | null {
     throw new Error('Invalid pending EVM external signer')
   }
   return Object.freeze({
-    ...(record.vendor === undefined ? {} : { vendor }),
+    ...(record.mode === 'private' && { mode: 'private' as const }),
+    vendor,
     requestId: record.requestId,
     derivationPath: record.derivationPath,
     ...(vendor === 'keystone'
@@ -183,18 +185,7 @@ function parseSigningExecution(
   const request = readRecord(record.request, 'Pending EVM external signing request')
   assertExactKeys(request, ['encoding', 'value'], 'Pending EVM external signing request')
   const requestBase64 = readCanonicalBase64(request.value, 'pending EVM signing request')
-  const unsignedTransactionHex = serializePreparedEvmUnsignedTransaction(prepared)
-  const expectedBase64 =
-    externalSigner.vendor === 'ledger'
-      ? bytesToBase64(hexToBytes(unsignedTransactionHex))
-      : createKeystoneEthereumSignRequest({
-          requestId: externalSigner.requestId,
-          unsignedTransactionHex,
-          chainId: Number(prepared.transaction.chainId),
-          derivationPath: externalSigner.derivationPath,
-          masterFingerprintHex: externalSigner.masterFingerprintHex!,
-          address: externalSigner.address
-        }).cborBase64
+  const expectedBase64 = encodeHardwareTransaction(prepared, externalSigner)
   if (
     request.encoding !== 'base64' ||
     requestBase64 !== expectedBase64 ||
@@ -306,6 +297,9 @@ export function parsePendingEvmTransfer(value: unknown): PendingEvmTransfer {
         'signingCommandId',
         'signingExecution',
         'externalSigner',
+        ...(record.phase === 'awaiting-external-signature' && record.requiresAuthorization === true
+          ? ['requiresAuthorization']
+          : []),
         'payloadFingerprint',
         'expiresAt'
       ],
@@ -342,6 +336,7 @@ export function parsePendingEvmTransfer(value: unknown): PendingEvmTransfer {
       ),
       signingExecution,
       externalSigner,
+      ...(record.requiresAuthorization === true && { requiresAuthorization: true as const }),
       payloadFingerprint: fingerprint,
       expiresAt: readTimestamp(record.expiresAt, 'pending EVM signing expiry')
     })
@@ -350,6 +345,8 @@ export function parsePendingEvmTransfer(value: unknown): PendingEvmTransfer {
       : (parsed as AwaitingApprovalEvmTransfer)
   }
   if (record.phase === 'signed') {
+    const externalSigner =
+      record.externalSigner === undefined ? null : parseExternalSigner(record.externalSigner)
     assertExactKeys(
       record,
       [
@@ -358,6 +355,7 @@ export function parsePendingEvmTransfer(value: unknown): PendingEvmTransfer {
         'transactionId',
         'segmentId',
         'scope',
+        ...(externalSigner ? ['externalSigner'] : []),
         'rawTransaction',
         'transactionHash',
         'signedAt'
@@ -367,6 +365,7 @@ export function parsePendingEvmTransfer(value: unknown): PendingEvmTransfer {
     return Object.freeze({
       ...parseCommon(record),
       phase: 'signed',
+      ...(externalSigner && { externalSigner }),
       rawTransaction: readCanonicalHex(record.rawTransaction, 'signed EVM transaction', {
         maximumBytes: 128 * 1024
       }),

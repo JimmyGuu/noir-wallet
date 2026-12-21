@@ -152,7 +152,7 @@ export {
   computeBitcoinSigningPayloadFingerprint,
   createBitcoinSigningSummary,
   createBitcoinSigningPreparePayload,
-  KEYSTONE_BITCOIN_SIGNING_TTL_MS,
+  EXTERNAL_BITCOIN_SIGNING_TTL_MS,
   type BitcoinSigningPreparePayload
 } from './bitcoin-signing-summary-validator'
 export {

@@ -200,11 +200,11 @@ function createHarness({
       }
     },
     transferController: {
-      async prepare(intent, binding, _fee, _mode, account) {
+      async prepare(intent, binding, _fee, mode) {
         calls.exactPrepared += 1
         calls.exactIntent = intent
         calls.exactBinding = binding
-        calls.exactAccount = account
+        calls.exactMode = mode
         return {
           graph: {
             root: {
@@ -218,17 +218,20 @@ function createHarness({
           }
         }
       },
-      async prepareContractCall(intent, _feeTier, binding, account) {
+      async prepareContractCall(intent, _feeTier, binding, _account, mode) {
         calls.events.push(binding ? 'prepare-route' : 'prepare-approval')
         if (binding && calls.prepareRouteError) throw calls.prepareRouteError
-        calls.preparedCalls.push({ intent, binding, account })
+        calls.preparedCalls.push({ intent, binding, mode })
         return prepared(`transaction:${calls.preparedCalls.length}`)
       },
-      async approveForDApp(transactionId, _fingerprint, authorize) {
+      async approveForDApp(transactionId, _fingerprint, authorize, interaction) {
         calls.events.push(`approve:${transactionId}`)
         if (calls.approveError) throw calls.approveError
         await authorize()
-        if (transactionId === 'transaction:evm:exact') calls.exactSubmitted += 1
+        if (transactionId === 'transaction:evm:exact') {
+          calls.exactSubmitted += 1
+          calls.exactInteraction = interaction
+        }
         return {
           graph: {
             root: { id: transactionId },
@@ -291,8 +294,7 @@ function createHarness({
     account: {
       keyDomainId: 'wallet:one',
       accountId: 'account:one',
-      address: PEA,
-      addressIndex: 0
+      address: PEA
     },
     intent: {
       assetId: tokenContract
@@ -390,8 +392,12 @@ test.describe('EVM dApp Private transfer coordinator', () => {
       viewer: { chainFamily: 'evm', walletAddress: PEA, signingMode: 'private' },
       destination: { recipient: RECIPIENT, minimumAmountRaw: '1000' }
     })
-    expect(h.calls.exactAccount).toMatchObject({ kind: 'pea', address: PEA })
-    await expect(prepared.execute()).resolves.toBe(DESTINATION_HASH)
+    expect(h.calls.exactMode).toBe('private')
+    await expect(prepared.execute({ hostDocumentId: 'panel' })).resolves.toBe(DESTINATION_HASH)
+    expect(h.calls.exactInteraction).toMatchObject({
+      origin: h.input.origin,
+      hostDocumentId: 'panel'
+    })
     expect(h.calls.exactSubmitted).toBe(1)
     await expect(h.coordinator.resumePending(h.input)).resolves.toBeNull()
     const nextPayment = await h.coordinator.prepareExactOutput(h.input)
@@ -578,9 +584,7 @@ test.describe('EVM dApp Private transfer coordinator', () => {
       'approve:transaction:2'
     ])
     expect(h.calls.preparedCalls[0].binding).toBeUndefined()
-    expect(h.calls.preparedCalls[0].account).toEqual(
-      expect.objectContaining({ kind: 'pea', address: PEA })
-    )
+    expect(h.calls.preparedCalls.map(call => call.mode)).toEqual(['private', 'private'])
     expect(h.calls.preparedCalls[1].binding).toEqual(
       expect.objectContaining({
         sender: PEA,

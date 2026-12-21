@@ -1,27 +1,24 @@
-import { hashMessage, keccak256, parseTransaction, serializeTransaction, type Hex } from 'viem'
+import {
+  hashMessage,
+  hashTypedData,
+  keccak256,
+  parseTransaction,
+  serializeTransaction,
+  type Hex
+} from 'viem'
 import { parseChainId } from '@/core/chains/registry/caip2'
-import type {
-  LedgerEvmSigningRequest,
-  LedgerEvmSigningResponse
-} from '@/core/keyring/protocol/ledger-signing'
+import type { LedgerEvmSigningResponse } from '@/core/keyring/protocol/ledger-signing'
+import {
+  decodeKeystoneSignature,
+  encodeKeystoneTransaction,
+  type KeystoneEvmSigningRequest as SigningRequest
+} from '@/infrastructure/keyring/evm-device-adapter'
 import {
   createKeystoneEthereumPersonalSignRequest,
-  createKeystoneEthereumLegacySignRequest,
-  createKeystoneEthereumSignRequest,
-  parseKeystoneEthereumSignatureCborBase64
+  createKeystoneEthereumTypedDataSignRequest
 } from '@/lib/keystone/ethereum-ur'
 import { recoverEvmSigner } from '@/lib/ledger/evm-signature'
 import type { LedgerSigningBinding } from './ledger-signing-coordinator'
-
-type KeystoneEvmRequest<Kind extends 'personal-sign' | 'transaction'> = Omit<
-  Extract<LedgerEvmSigningRequest, { kind: Kind }>,
-  'expectedAddress'
-> & {
-  readonly address: string
-  readonly masterFingerprintHex: string
-}
-
-type SigningRequest = KeystoneEvmRequest<'personal-sign'> | KeystoneEvmRequest<'transaction'>
 
 export interface KeystoneEvmSigningView {
   readonly kind: SigningRequest['kind']
@@ -35,7 +32,7 @@ interface PendingSignature {
   readonly view: KeystoneEvmSigningView
   readonly address: string
   readonly hash: Hex
-  readonly legacyRecoveryBase?: bigint
+  readonly legacyChainId?: number
   readonly binding: LedgerSigningBinding
   readonly resolve: (response: LedgerEvmSigningResponse) => void
   readonly reject: (error: Error) => void
@@ -116,10 +113,16 @@ function encodeRequest(request: SigningRequest, chainId: number, requestId: stri
     const { cborBase64 } = createKeystoneEthereumPersonalSignRequest(input)
     return { cborBase64, hash: hashMessage({ raw: input.messageHex as Hex }) }
   }
-  const legacy = !input.unsignedTransactionHex.startsWith('0x02')
-  const { cborBase64 } = legacy
-    ? createKeystoneEthereumLegacySignRequest(input)
-    : createKeystoneEthereumSignRequest(input)
+  if (input.kind === 'typed-data') {
+    const { cborBase64 } = createKeystoneEthereumTypedDataSignRequest(input)
+    const typedData = input.typedData as Parameters<typeof hashTypedData>[0]
+    const domainChainId = typedData.domain?.chainId
+    if (domainChainId === undefined || BigInt(domainChainId) !== BigInt(chainId)) {
+      throw new Error('Keystone typed data does not match the approved chain')
+    }
+    return { cborBase64, hash: hashTypedData(typedData) }
+  }
+  const { cborBase64, legacy } = encodeKeystoneTransaction(input)
   const serialized = input.unsignedTransactionHex as Hex
   const transaction = parseTransaction(serialized)
   if (
@@ -135,11 +138,11 @@ function encodeRequest(request: SigningRequest, chainId: number, requestId: stri
   return {
     cborBase64,
     hash: keccak256(serialized),
-    ...(legacy ? { legacyRecoveryBase: BigInt(chainId) * 2n + 35n } : {})
+    ...(legacy ? { legacyChainId: chainId } : {})
   }
 }
 
-async function requestSignature(
+export async function requestKeystoneEvmSignature(
   request: SigningRequest,
   binding: LedgerSigningBinding
 ): Promise<LedgerEvmSigningResponse> {
@@ -153,7 +156,7 @@ async function requestSignature(
     throw new Error('Keystone signing requires an EVM account')
   }
   const requestId = crypto.randomUUID()
-  const { cborBase64, hash, legacyRecoveryBase } = encodeRequest(
+  const { cborBase64, hash, legacyChainId } = encodeRequest(
     request,
     Number(chain.reference),
     requestId
@@ -181,7 +184,7 @@ async function requestSignature(
       view,
       address,
       hash,
-      legacyRecoveryBase,
+      legacyChainId,
       binding,
       resolve,
       reject,
@@ -195,20 +198,6 @@ async function requestSignature(
       cancelSignature(requestId, 'Unable to open Keystone signing tab')
     )
   })
-}
-
-export function requestKeystoneEvmPersonalSignature(
-  request: KeystoneEvmRequest<'personal-sign'>,
-  binding: LedgerSigningBinding
-): Promise<LedgerEvmSigningResponse> {
-  return requestSignature(request, binding)
-}
-
-export function requestKeystoneEvmTransactionSignature(
-  request: KeystoneEvmRequest<'transaction'>,
-  binding: LedgerSigningBinding
-): Promise<LedgerEvmSigningResponse> {
-  return requestSignature(request, binding)
 }
 
 export async function getKeystoneEvmSigningRequest(
@@ -239,33 +228,20 @@ export async function submitKeystoneEvmSigningResponse(
   item.submitting = true
   try {
     assertLive(item, requestId)
-    const { requestId: signedRequestId, signatureHex } = parseKeystoneEthereumSignatureCborBase64(
+    const signatureHex = decodeKeystoneSignature(
       signatureCborBase64,
-      item.legacyRecoveryBase === undefined ? item.view.kind : 'legacy-transaction'
+      requestId,
+      item.view.kind,
+      item.legacyChainId
     )
-    if (signedRequestId !== requestId)
-      throw new Error('Keystone signature request ID does not match')
-    const signatureBody = signatureHex.slice(0, 130)
-    const recovery = BigInt(`0x${signatureHex.slice(130)}`)
-    const parity =
-      item.legacyRecoveryBase !== undefined
-        ? recovery - item.legacyRecoveryBase
-        : recovery >= 27n
-          ? recovery - 27n
-          : recovery
-    if (parity !== 0n && parity !== 1n)
-      throw new Error('Keystone signature recovery ID does not match')
-    const personalSignature = `${signatureBody}${parity === 0n ? '1b' : '1c'}` as Hex
-    const signer = recoverEvmSigner(item.hash, personalSignature)
+    const signer = recoverEvmSigner(item.hash, signatureHex as Hex)
     if (!signer) throw new Error('Unable to verify the Keystone signature')
     if (signer.toLowerCase() !== item.address.toLowerCase()) {
       throw new Error('Keystone signature does not match the approved payload and account')
     }
     await item.binding.validate()
     assertLive(item, requestId)
-    const normalized =
-      item.view.kind === 'personal-sign' ? personalSignature : `${signatureBody}0${parity}`
-    takeSignature(requestId)?.resolve(Object.freeze({ signatureHex: normalized }))
+    takeSignature(requestId)?.resolve(Object.freeze({ signatureHex }))
   } catch (error) {
     const failure = new Error(
       error instanceof Error && error.message.startsWith('Keystone')

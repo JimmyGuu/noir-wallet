@@ -19,6 +19,7 @@ import {
   type KeystoneHardwareCredential
 } from '@/core/wallet/hardware-wallet-data'
 import { SecureStorage } from '@/core/wallet/secure-storage'
+import { recoverActiveIncognitoCommit } from './active-hardware-credential-inventory'
 import { getEvmNetworkConfig } from '@/config/networks'
 import type { Network } from '@/types'
 import {
@@ -371,6 +372,7 @@ export class KeystoneHardwareProvisioningCoordinator {
   ): Promise<KeystoneHardwareProvisioningResult> {
     validatePassword(input.password)
     const credential = parseKeystoneHardwareCredential(input.credential)
+    if ('incognitoBindings' in credential) throw new Error('Cannot import Incognito bindings')
     const projected = projectPublicAccounts(credential, input.network)
     const defaultEvmChainId = parseChainId(getEvmNetworkConfig(input.network).chainId).id
     const normalizedEvmChainIds = [
@@ -409,20 +411,28 @@ export class KeystoneHardwareProvisioningCoordinator {
     ) {
       throw new Error('Active Storage V2 generation does not match its pointer')
     }
+    if (source) {
+      await recoverActiveIncognitoCommit(this.options.credentialRepository, source, input.password)
+    }
     const existing = source?.keyDomains.find(item => item.id === identity.keyDomainId)
     if (source && existing) {
-      if (existing.credentialRef !== identity.credentialSetRef) {
-        throw new Error('Existing Keystone Wallet identity is inconsistent')
-      }
       const existingSet = await this.options.credentialRepository.getCredentialSet(
-        identity.credentialSetRef
+        existing.credentialRef
       )
-      if (!existingSet) throw new Error('Existing Keystone CredentialSet is missing')
+      if (!existingSet?.manifest.engines.multichain)
+        throw new Error('Existing Keystone CredentialSet is missing')
+      const currentIdentity = {
+        ...identity,
+        credentialSetRef: existing.credentialRef,
+        credentialGenerationId: existingSet.manifest.credentialGenerationId,
+        engineCredentialRef: existingSet.manifest.engines.multichain.credentialRef
+      }
       let existingJournal = await this.options.credentialRepository.getJournal(
         existingSet.transactionId
       )
       if (
-        existingJournal?.phase === 'committing' &&
+        existingJournal?.operation === 'create' &&
+        existingJournal.phase === 'committing' &&
         existingJournal.targetMetadataGenerationId === source.manifest.generationId
       ) {
         const committed = nextJournal(existingJournal, 'committed-pending-cleanup', this.now())
@@ -435,7 +445,10 @@ export class KeystoneHardwareProvisioningCoordinator {
         )
         existingJournal = committed
       }
-      if (existingJournal?.phase === 'committed-pending-cleanup') {
+      if (
+        existingJournal?.operation === 'create' &&
+        existingJournal.phase === 'committed-pending-cleanup'
+      ) {
         const complete = nextJournal(existingJournal, 'complete', this.now())
         assertAdvanced(
           await this.options.credentialRepository.advanceJournal(
@@ -446,7 +459,7 @@ export class KeystoneHardwareProvisioningCoordinator {
         )
       }
       await this.verifyCredential(
-        identity,
+        currentIdentity,
         credential,
         input.network,
         input.password,

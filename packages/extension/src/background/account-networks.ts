@@ -1,3 +1,9 @@
+import {
+  globalPeaReader,
+  createEvmPrivateAddressReader
+} from '@/infrastructure/chains/evm/evm-account-identity'
+import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
+import { readHardwarePrivateAddress } from './hardware-private-account'
 import type { AccountId } from '@/core/accounts/domain'
 import {
   keySourceSupportsAddressFamily,
@@ -26,6 +32,14 @@ import type { StorageV2GenerationId, StorageV2ReadRepository } from '@/ports/rep
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import { isStoredAccountNetworkEnabled } from '@/lib/wallet-metadata-storage'
 import { credentialSession } from './credential-session'
+
+export const accountIdentityReaders = Object.freeze({
+  readHardwarePrivateAddress,
+  resolvePrivateExecutionAddress: globalPeaReader(
+    new EvmMultichainSigningClient({ credentials: credentialSession }),
+    () => credentialSession.hasUnlockSession()
+  )
+})
 
 type AccountNetworksRepository = Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
 
@@ -88,6 +102,7 @@ export interface AccountNetworksCoordinatorOptions {
     readonly chainId: string
   }) => string | null
   readonly bitcoinDerivation?: BitcoinAddressDerivationPort
+  readonly readHardwarePrivateAddress?: typeof readHardwarePrivateAddress
   readonly evmPeaDerivation?: Readonly<{
     deriveGlobalPea(
       keyDomainId: KeyDomainId,
@@ -130,6 +145,13 @@ export class AccountNetworksCoordinator {
 
   canSetupIncognito(account: AccountNetworksSummary | null | undefined) {
     return accountCanCompleteIncognitoSetup(account, DEFAULT_NETWORK, this.options.chains.list())
+  }
+
+  requiresDeviceBinding(account: AccountNetworksSummary) {
+    return account.networks.some(entry => {
+      const chain = this.options.chains.get(entry.chainId as ChainAccount['scope']['chainId'])
+      return chain && privateIdentityPolicy(chain)?.kind(account) === 'bound'
+    })
   }
 
   async readActiveAccount(): Promise<WalletDAppActiveAccount | null> {
@@ -198,6 +220,9 @@ export class AccountNetworksCoordinator {
           walletSource: keyDomain.source,
           accountIndex: account.accountIndex
         }
+        const boundReader = createEvmPrivateAddressReader({
+          readHardwarePrivateAddress: this.options.readHardwarePrivateAddress
+        })
         const privateAddresses = new Map<string, Promise<string>>()
         const readers = privateAddressReaders(this.options, account.keyDomainId)
         const networks = (
@@ -311,7 +336,13 @@ export class AccountNetworksCoordinator {
 
                 let privateExecutionAddress: string | undefined
                 const policy = privateIdentityPolicy(chain)
-                if (deriveMissingAddresses && policy?.kind(identityAccount) === 'derived') {
+                if (deriveMissingAddresses && policy?.kind(identityAccount) === 'bound') {
+                  privateExecutionAddress = await boundReader({
+                    chainAccount,
+                    keyDomainSource: keyDomain.source,
+                    generationId: pointer.generationId
+                  })
+                } else if (deriveMissingAddresses && policy?.kind(identityAccount) === 'derived') {
                   const key = JSON.stringify([
                     chain.family,
                     chainAccount.derivation.path,
@@ -419,6 +450,7 @@ export function createBackgroundAccountNetworksCoordinator(
     ),
     bitcoinDerivation,
     evmPeaDerivation,
+    readHardwarePrivateAddress,
     nearPeaDerivation: new NearMultichainSigningClient({ credentials: credentialSession }),
     getZcashShieldedReceiveAddress,
     isNetworkEnabled: (scope, family, chainId) =>

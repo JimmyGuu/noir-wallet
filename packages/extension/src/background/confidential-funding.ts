@@ -71,11 +71,7 @@ import { loadActiveNearTransferContext } from './near-transfer'
 import { nearLedgerSigningBridge } from './ledger-signing-bridge'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
 import { isTaskPeaLegAddress } from './task-pea'
-import { requestLedgerSignature } from './ledger-signing-coordinator'
-import {
-  requestKeystoneEvmPersonalSignature,
-  requestKeystoneEvmTransactionSignature
-} from './keystone-evm-message-signing'
+import { requestBoundEvmSignature } from './hardware-evm-signing'
 import { authorizeOneClickOrderOwner, queryOneClickOrderStatus } from './one-click-status'
 
 export function createBackgroundConfidentialFundingApi(
@@ -472,20 +468,7 @@ export function createBackgroundConfidentialFundingCoordinator(
       DEFAULT_NETWORK === 'mainnet'
         ? {
             resolve: chainAccount => hardware.resolve(chainAccount),
-            request: (vendor, request, binding, masterFingerprintHex) => {
-              if (vendor === 'ledger') return requestLedgerSignature(request, binding)
-              if (!masterFingerprintHex) throw new Error('Keystone account fingerprint unavailable')
-              if (request.kind === 'personal-sign') {
-                return requestKeystoneEvmPersonalSignature(
-                  { ...request, address: request.expectedAddress, masterFingerprintHex },
-                  binding
-                )
-              }
-              return requestKeystoneEvmTransactionSignature(
-                { ...request, address: request.expectedAddress, masterFingerprintHex },
-                binding
-              )
-            }
+            request: requestBoundEvmSignature
           }
         : undefined
     ),

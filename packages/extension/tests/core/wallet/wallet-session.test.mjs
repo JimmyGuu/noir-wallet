@@ -642,6 +642,7 @@ function lockHarness({
     syncPaused: false,
     mempoolStopped: false,
     syncDrained: false,
+    privateSetupCancelled: false,
     keystoneSigningCancelled: false,
     ledgerSigningCancelled: false,
     zcashLocked: false,
@@ -656,6 +657,9 @@ function lockHarness({
       stop() {
         state.mempoolStopped = true
       }
+    },
+    cancelIncognitoDeviceRequests() {
+      state.privateSetupCancelled = true
     },
     cancelAllKeystoneEvmSigning() {
       state.keystoneSigningCancelled = true
@@ -748,6 +752,7 @@ for (const functionName of lockFunctionNames) {
     assert.equal(state.sessionLocked, true)
     assert.equal(state.workerRecreated, true)
     if (functionName === 'performWalletLockState') {
+      assert.equal(state.privateSetupCancelled, true)
       assert.equal(state.keystoneSigningCancelled, true)
       assert.equal(state.ledgerSigningCancelled, true)
       assert.equal(state.confidentialSessionsCleared, true)

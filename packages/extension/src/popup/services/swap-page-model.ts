@@ -131,14 +131,21 @@ export function resolveSwapResultReturnPaths(input: {
 }
 
 export function resolveSwapPrivateNetworks(
-  networks: ReturnType<typeof getIncognito>['transactionNetworks']
+  networks: ReturnType<typeof getIncognito>['transactionNetworks'],
+  enabledFlags: readonly string[]
 ): ReadonlyMap<string, string> {
-  const eligible = networks.filter(({ chain }) => getSwapDisplayChains([chain]).length > 0)
+  const eligible = networks.filter(
+    ({ chain }) =>
+      (chain.family !== 'near' || enabledFlags.includes('chain.near')) &&
+      getSwapDisplayChains([chain]).length > 0
+  )
   const ordered = sortTokenSelectorNetworks(eligible, ({ chain }) => ({
     id: chain.id,
     name: chain.displayName
   }))
-  return new Map(ordered.map(({ chain, privateExecutionAddress }) => [chain.id, privateExecutionAddress]))
+  return new Map(
+    ordered.map(({ chain, privateExecutionAddress }) => [chain.id, privateExecutionAddress])
+  )
 }
 
 export function resolveSwapRecipientChainId(
@@ -612,7 +619,8 @@ export function resolveWalletSwapSourceAvailableRaw(
       executionMode === 'private' ? 'incognito' : 'main'
     )
   }
-  if (source.family !== 'evm') return executionMode === 'main' ? source.asset.balance.availableRaw : undefined
+  if (source.family !== 'evm')
+    return executionMode === 'main' ? source.asset.balance.availableRaw : undefined
   if (
     executionMode === 'private' &&
     source.asset.balance.privateOnchainRaw === undefined &&
@@ -755,8 +763,10 @@ export function isPrivateSwapDestinationSupported(
   if (!portfolio || !isIncognitoSwapDestinationToken(token)) return false
   if (isZecToken(token)) return Boolean(zcashAddresses?.shielded && zcashAddresses.transparent)
   const target = resolveWalletQuoteReceiveTarget(token, portfolio, receiveTargets)
-  if (!target || target.chain.id !== resolveSwapRecipientChainId(token, DEFAULT_NETWORK)) return false
-  if (mode === 'private') return Boolean(resolvePrivateQuoteAddress(target, privateExecutionAddresses))
+  if (!target || target.chain.id !== resolveSwapRecipientChainId(token, DEFAULT_NETWORK))
+    return false
+  if (mode === 'private')
+    return Boolean(resolvePrivateQuoteAddress(target, privateExecutionAddresses))
   return token.rheaChainId === 'near'
     ? target.kind === 'near' && target.address.length > 0
     : target.kind === 'evm' && /^0x[0-9a-fA-F]{40}$/.test(target.address)

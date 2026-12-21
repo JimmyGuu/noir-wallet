@@ -13,7 +13,13 @@ import {
   type SigningCommandId,
   type SigningResult
 } from '@/core/keyring/ports'
-import type { BitcoinSigningPreparePayload } from '@/infrastructure/chains/bitcoin'
+import type { LedgerBitcoinSigningRequest } from '@/lib/ledger/bitcoin'
+import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
+import type {
+  ActiveBitcoinDiscoveryContext,
+  BitcoinExternalSigningRequest,
+  BitcoinSigningPreparePayload
+} from '@/infrastructure/chains/bitcoin'
 import {
   assertExactKeys,
   readBoolean,
@@ -26,6 +32,83 @@ import {
   BackgroundMultichainTransport,
   type BackgroundMultichainForwarder
 } from './background-transport'
+
+export type BitcoinDeviceIdentityReader = (context: ActiveBitcoinDiscoveryContext) => Promise<{
+  readonly accountPath: string
+  readonly masterFingerprintHex: string
+  readonly expectedAddress: string
+  readonly network: 'mainnet' | 'testnet'
+}>
+
+export function bitcoinTransferSigning(
+  context: ActiveBitcoinDiscoveryContext,
+  addressType?: BitcoinSupportedAddressType
+) {
+  const { keyDomainSource: source } = context
+  if (source.kind !== 'hardware')
+    return {
+      execution: {},
+      preparation: {},
+      interactionRequired: false
+    }
+  if (
+    (source.vendor !== 'ledger' && source.vendor !== 'keystone') ||
+    !source.capabilities.includes('bitcoin')
+  )
+    throw new Error('The active Wallet is not a Bitcoin-capable hardware Wallet')
+  if (addressType !== undefined && addressType !== 'p2wpkh')
+    throw new Error('Hardware Bitcoin transfers support only the Native SegWit account')
+  return {
+    execution:
+      addressType === undefined
+        ? {}
+        : {
+            externalCommandId: parseSigningCommandId(
+              `signing-command:${source.vendor}-bitcoin:${crypto.randomUUID()}`
+            )
+          },
+    preparation: source.vendor === 'ledger' ? { ledgerAccount: true } : {},
+    interactionRequired: true
+  }
+}
+
+export async function bindBitcoinDeviceRequest(
+  context: ActiveBitcoinDiscoveryContext,
+  request: BitcoinExternalSigningRequest | null,
+  readIdentity?: BitcoinDeviceIdentityReader
+): Promise<
+  | (Omit<BitcoinExternalSigningRequest, 'commandId'> & {
+      readonly vendor?: 'ledger'
+      readonly ledgerRequest?: LedgerBitcoinSigningRequest
+    })
+  | null
+> {
+  if (!request) return null
+  const { commandId, ...review } = request
+  const source = context.keyDomainSource
+  if (
+    source.kind !== 'hardware' ||
+    !commandId.startsWith(`signing-command:${source.vendor}-bitcoin:`)
+  )
+    throw new Error('Bitcoin signing account changed')
+  if (source.vendor !== 'ledger') return review
+  if (
+    !readIdentity ||
+    request.request.encoding !== 'base64' ||
+    typeof request.request.value !== 'string'
+  )
+    throw new Error('Bitcoin signing request is unavailable')
+  const identity = await readIdentity(context)
+  return Object.freeze({
+    ...review,
+    vendor: 'ledger' as const,
+    ledgerRequest: Object.freeze({
+      kind: 'psbt' as const,
+      psbtBase64: request.request.value,
+      ...identity
+    })
+  })
+}
 
 export interface BitcoinSigningCredentialBindingProvider {
   readonly getCredentialBinding: (

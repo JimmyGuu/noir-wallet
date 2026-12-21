@@ -1,3 +1,4 @@
+import { closeHardwareSignSurface } from '@/lib/hardware/sign-launcher'
 import type { CombinedEvmSwapInput, CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
 import type {
   SwapApprovalContinuation,
@@ -101,6 +102,14 @@ async function request<T>(type: string, fields: Record<string, unknown>): Promis
 }
 
 export const swapApprovalContinuationClient = {
+  async resume(transactionId: string, navigate: (path: string) => void) {
+    if (!(await swapApprovalContinuationClient.get(transactionId).catch(() => null))) return
+    const response = await chrome.runtime
+      .sendMessage({ type: 'CONTINUE_SWAP_IN_PANEL', transactionId })
+      .catch(() => null)
+    if (response?.result === true) await closeHardwareSignSurface()
+    else navigate(`/swap?resumeApproval=${encodeURIComponent(transactionId)}`)
+  },
   startCombined: (input: CombinedEvmSwapInput) =>
     request<CombinedEvmSwapProgress>('START_COMBINED_EVM_SWAP', { input }),
   getCombined: (transactionId: string) =>

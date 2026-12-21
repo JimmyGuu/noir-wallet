@@ -4,6 +4,11 @@ import {
   keySourceSupportsAddressFamily,
   keySourceSupportsChainFamily
 } from '../../../src/core/accounts/application/key-source-chain-policy.ts'
+import {
+  getAccountExecutionCapabilities,
+  supportsNativeZecViewerAuthorization
+} from '../../../src/core/wallet/execution-capability.ts'
+import { supportsLedgerNativeZecConfidentialSwap } from '../../../src/core/chains/evm/execution-capability.ts'
 
 test('Ledger Zcash credentials can use Zcash accounts without claiming other chains', () => {
   const source = {
@@ -17,5 +22,29 @@ test('Ledger Zcash credentials can use Zcash accounts without claiming other cha
   for (const family of ['evm', 'bitcoin', 'solana', 'tron', 'near']) {
     expect(keySourceSupportsChainFamily(source, family)).toBe(false)
     expect(keySourceSupportsAddressFamily(source, family)).toBe(false)
+  }
+})
+
+test('native ZEC owner authorization requires Ledger Zcash and a Shield principal', () => {
+  const legacy = getAccountExecutionCapabilities(null, 'ledger')
+  expect(legacy.interactionRequired).toBe(true)
+  expect(legacy.zcash.restrictedDestinations).toBe(false)
+  for (const [vendor, capabilities, expected] of [
+    ['ledger', ['evm'], false],
+    ['ledger', ['zcash'], false],
+    ['ledger', ['zcash', 'evm'], true],
+    ['ledger', ['zcash', 'near'], true],
+    ['keystone', ['zcash', 'evm'], false]
+  ]) {
+    const source = { kind: 'hardware', vendor, capabilities }
+    const projected = { kind: 'hardware', hardware: source }
+    expect(supportsNativeZecViewerAuthorization(source)).toBe(expected)
+    expect(supportsLedgerNativeZecConfidentialSwap(projected)).toBe(expected)
+    expect(getAccountExecutionCapabilities(projected, 'software').zcash).toMatchObject({
+      keySource: vendor,
+      restrictedDestinations: expected,
+      messageSigning: false,
+      bonsai: false
+    })
   }
 })

@@ -132,8 +132,9 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
       chrome.alarms.create(NEAR_INTENTS_TRANSACTION_MONITOR_ALARM, { delayInMinutes: 0.1 })
     ])
   }
+  const transactions = new IndexedDbTransactionRepository()
   const orchestrator = new BitcoinTransferOrchestrator({
-    repository: new IndexedDbTransactionRepository(),
+    repository: transactions,
     pendingStore: new ChromeSessionBitcoinPendingTransferStore(),
     signer: new BitcoinMultichainSigningClient({ credentials: credentialSession }),
     rpc,
@@ -157,6 +158,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
     onMonitoringRequired: scheduleMonitor
   })
   const controller = new BackgroundBitcoinTransferController({
+    transactions,
     preparation,
     orchestrator,
     loadActiveContext: async () =>
@@ -166,7 +168,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
       ),
     scanActive: addressType => discovery.scanActive({ addressType }),
     getAddressType,
-    resolveLedgerSigner: async context => {
+    readDeviceIdentity: async context => {
       const derived = await derivation.deriveAddress(context.chainAccount.scope.keyDomainId, {
         chainId: context.chainAccount.scope.chainId,
         addressType: 'p2wpkh',
@@ -175,7 +177,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
         addressIndex: 0
       })
       if (!derived.masterFingerprint || !/^0x[0-9a-f]{8}$/.test(derived.masterFingerprint)) {
-        throw new Error('Ledger Bitcoin fingerprint is unavailable')
+        throw new Error('Bitcoin device fingerprint is unavailable')
       }
       return Object.freeze({
         accountPath: bitcoinAccountRootFromPath(

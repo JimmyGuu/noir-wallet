@@ -23,10 +23,10 @@ import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
 import {
   ChromeSessionEvmPendingTransferStore,
   type EvmPendingTransferStore,
-  type EvmTransferIntent,
-  type PeaEvmExecutionAccount
+  type EvmTransferIntent
 } from '@/infrastructure/chains/evm'
 import type { BackgroundEvmTransferController } from './evm-transfer-controller'
+import type { ledgerInlineHost } from './ledger-signing-coordinator'
 import type { RheaSwapEvmSignatureCoordinator } from './rhea-swap-evm-signature'
 
 const DEFAULT_SLIPPAGE_BPS = 100
@@ -38,12 +38,12 @@ const SUBMISSION_PREFIX = 'evm_dapp_private_transfer:'
 
 export interface EvmDAppPrivateTransferInput {
   readonly origin: string
+  readonly signal?: AbortSignal
   readonly chainId: string
   readonly account: Readonly<{
     keyDomainId: string
     accountId: string
     address: string
-    addressIndex: number
   }>
   readonly intent: EvmTransferIntent
   readonly tokenContract?: string
@@ -61,7 +61,7 @@ export interface EvmDAppPrivateTransferPort {
 
 export interface EvmDAppPrivateTransferPreparation {
   readonly approvalData: Readonly<Record<string, unknown>>
-  execute(): Promise<string>
+  execute(host?: ReturnType<typeof ledgerInlineHost>): Promise<string>
   cancel(): Promise<void>
 }
 
@@ -609,11 +609,6 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
         minimumAmountRaw: input.intent.amountRaw
       }
     })
-    const executionAccount: PeaEvmExecutionAccount = Object.freeze({
-      kind: 'pea',
-      address: input.account.address,
-      addressIndex: input.account.addressIndex
-    })
     await input.ensureIdentity()
     const prepared = await this.options.transferController.prepare(
       {
@@ -623,8 +618,7 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
       },
       binding,
       undefined,
-      'main',
-      executionAccount
+      'private'
     )
     const networkFeeRaw = prepared.graph.root.intent?.feeLimit?.amountRaw
     if (!networkFeeRaw || !/^\d+$/.test(networkFeeRaw)) {
@@ -662,7 +656,7 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
         }),
         ...metadata(input)
       }),
-      execute: () => {
+      execute: host => {
         if (cancelled)
           return Promise.reject(new Eip1193ProviderError(4001, 'Transfer was rejected.'))
         if (executePromise) return executePromise
@@ -699,7 +693,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
                 await input.ensureIdentity()
                 if (cancelled) throw new Eip1193ProviderError(4001, 'Transfer was rejected.')
                 if (this.now() >= reviewExpiresAt) throw new Error('Confidential quote has expired')
-              }
+              },
+              { ...host, origin: input.origin, signal: input.signal }
             )
           } catch (error) {
             await this.clearDefinitelyUnsentExactOutput(stored).catch(() => false)
@@ -958,12 +953,6 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
         minimumAmountRaw: quote.minAmountOut
       }
     })
-    const executionAccount: PeaEvmExecutionAccount = Object.freeze({
-      kind: 'pea',
-      address: input.account.address,
-      addressIndex: input.account.addressIndex
-    })
-
     let approvalPrepared: Awaited<
       ReturnType<BackgroundEvmTransferController['prepareContractCall']>
     > | null = null
@@ -993,7 +982,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
           },
           undefined,
           undefined,
-          executionAccount
+          undefined,
+          'private'
         )
       }
       if (plan && !approvalCall) {
@@ -1006,7 +996,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
           },
           undefined,
           binding,
-          executionAccount
+          undefined,
+          'private'
         )
       }
       if (signaturePlan && !approvalCall) {
@@ -1043,7 +1034,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
         await this.options.transferController.approveForDApp(
           approvalPrepared.graph.root.id,
           approvalPrepared.review.payloadFingerprint.digestHex,
-          async () => input.ensureIdentity()
+          input.ensureIdentity,
+          { origin: input.origin, signal: input.signal }
         )
         approvalPrepared = null
         await input.ensureIdentity()
@@ -1057,7 +1049,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
             },
             undefined,
             binding,
-            executionAccount
+            undefined,
+            'private'
           )
         } else if (signaturePlan) {
           signatureReview = await this.options.signatureCoordinator.prepare(
@@ -1094,7 +1087,8 @@ export class EvmDAppPrivateTransferCoordinator implements EvmDAppPrivateTransfer
         const result = await this.options.transferController.approveForDApp(
           routePrepared.graph.root.id,
           routePrepared.review.payloadFingerprint.digestHex,
-          async () => input.ensureIdentity()
+          input.ensureIdentity,
+          { origin: input.origin, signal: input.signal }
         )
         routePrepared = null
         const sourceHash = result.graph.segments.find(segment => segment.role === 'origin')

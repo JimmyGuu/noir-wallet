@@ -6,6 +6,7 @@ import {
 import { parseAccountId } from '@/core/accounts/domain'
 import { parseKeyDomainId, parseSigningSummary, type SigningSummary } from '@/core/keyring/domain'
 import { validateLedgerEvmDerivationPath } from '@/core/wallet/ledger-derivation-path'
+import { hardwareIncognitoPath, isIncognitoLegacyPath } from '@/core/wallet/hardware-incognito-path'
 import {
   assertExactKeys,
   readBoundedString,
@@ -113,6 +114,20 @@ function bounded(value: unknown, label: string, maximum = 1_500_000): string {
   return readString(value, label, maximum)
 }
 
+export function validateLedgerEvmSigningPath(path: string): string {
+  if (isIncognitoLegacyPath(path)) return path
+  const parts = path.split('/')
+  if (parts.length === 6 && (parts[4] === '1' || parts[4] === '2')) {
+    if (parts[4] === '2') parts.splice(4, 1)
+    else parts[4] = '0'
+    if (hardwareIncognitoPath(parts.join('/'), 'hardware-incognito-v1') !== path) {
+      throw new Error('Invalid Ledger Incognito signing path')
+    }
+    return path
+  }
+  return validateLedgerEvmDerivationPath(path)
+}
+
 function request(value: unknown, chainId: string): LedgerDeviceSigningRequest {
   const item = readRecord(value, 'Ledger signing request')
   const commonEvm = ['kind', 'derivationPath', 'expectedAddress']
@@ -130,7 +145,7 @@ function request(value: unknown, chainId: string): LedgerDeviceSigningRequest {
     const expectedAddress = bounded(item.expectedAddress, 'Ledger address', 42)
     if (!/^0x[0-9a-fA-F]{40}$/.test(expectedAddress))
       throw new Error('Invalid Ledger EVM account binding')
-    validateLedgerEvmDerivationPath(derivationPath)
+    validateLedgerEvmSigningPath(derivationPath)
     if (item.kind === 'typed-data') {
       const typedData = readRecord(item.typedData, 'Ledger typed data')
       if (JSON.stringify(typedData).length > 1_048_576)

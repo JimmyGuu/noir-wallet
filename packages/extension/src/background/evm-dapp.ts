@@ -1,12 +1,10 @@
 import { SEND_QUEUE_NOTIFICATION_ID } from './activity-notifications'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { getEvmNetworkConfig, type EvmNetworkConfig } from '@/config/networks'
 import {
   createConfiguredEvmRpcClient,
   loadActiveEvmPortfolioContext
 } from '@/infrastructure/chains/evm'
-import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import { dappManager } from '@/core/dapp/dapp-manager'
 import { accountContextTransition } from './account-context-transition'
@@ -29,7 +27,11 @@ import {
 } from './dapp-chain-account-catalog'
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import { PrivateExecutionUnavailableError } from '@/core/dapp/dapp-execution-mode'
-import { dappExecutionModeCoordinator } from './dapp-execution-mode'
+import {
+  dappExecutionModeCoordinator,
+  dappExecutionModeRequestGate,
+  dappMessageExecution
+} from './dapp-execution-mode'
 import { evmDAppOperationStore } from './evm-dapp-operation-store'
 import type { RheaSwapService } from './rhea-swap-service'
 import type { RheaSwapEvmSignatureCoordinator } from './rhea-swap-evm-signature'
@@ -89,7 +91,6 @@ export function createBackgroundEvmDAppHandler(
   }>
 ): BackgroundEvmDAppHandler {
   const storageRepository = new IndexedDbStorageV2Repository()
-  const signer = new EvmMultichainSigningClient({ credentials: credentialSession })
   const privateTransfer =
     transferController && rhea && network.networkMode === 'mainnet'
       ? new EvmDAppPrivateTransferCoordinator({
@@ -155,30 +156,31 @@ export function createBackgroundEvmDAppHandler(
             parseChainId(network.chainId).id
           ).address.toLowerCase()
       }),
-    hasUnlockSession: () => credentialSession.hasUnlockSession(),
+    getUnlockEpoch: () => credentialSession.getUnlockEpoch(),
     runActiveOperation: operation => accountContextTransition.runActiveOperation(operation),
     transferController,
     onTransactionSubmitted: () => notifyTransactionSubmitted(),
     onSendQueueBlocked: notifySendQueueBlocked,
     ...(privateTransfer === undefined ? {} : { privateTransfer }),
     operationStore: evmDAppOperationStore,
-    signer,
+    messageExecution: dappMessageExecution,
     rpc: createConfiguredEvmRpcClient(DEFAULT_NETWORK, network),
-    resolveExecutionIdentity: async ({ context, reference, mainAddress, mainAddressIndex }) => {
-      const state = await dappExecutionModeCoordinator.read({
+    resolveExecutionIdentity: async ({ context, reference, mainAddress }) => {
+      const token = dappExecutionModeRequestGate.capture({
         network: DEFAULT_NETWORK,
         keyDomainId: reference.walletId,
         accountId: reference.accountId
       })
-      if (state.mode === 'main') return Object.freeze({ mode: 'main', address: mainAddress })
-      if (!supportsEvmPrivateExecution(context.keyDomainSource)) {
+      const state = await dappExecutionModeCoordinator.read(token.scope)
+      if (state.mode === 'private' && (!state.privateAvailable || !state.privateSetupCompleted)) {
         throw new PrivateExecutionUnavailableError()
       }
-      const pea = await signer.deriveGlobalPea(
-        context.chainAccount.scope.keyDomainId,
-        mainAddressIndex
-      )
-      return Object.freeze({ mode: 'private', address: pea.address })
+      const address =
+        state.mode === 'main'
+          ? mainAddress
+          : await dappMessageExecution.resolveAddress(context, state.mode)
+      await dappExecutionModeRequestGate.waitForStable(token)
+      return Object.freeze({ mode: state.mode, address, revision: token.revision })
     },
     ...(switchNetwork === undefined ? {} : { switchNetwork })
   })

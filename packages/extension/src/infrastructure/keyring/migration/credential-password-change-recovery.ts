@@ -19,7 +19,7 @@ import {
 import {
   hardwareCredentialEnvelopeEquals,
   hardwareCredentialMatchesMetadata,
-  ledgerMultichainCredentialEquals,
+  ledgerCredentialMatchesRetained,
   readHardwareCredentialEnvelope
 } from './hardware-credential-password-change'
 import {
@@ -281,7 +281,7 @@ export class CredentialPasswordChangeRecovery {
                 readHardwareCredentialEnvelope(sourceEnvelope, input.currentPassword),
                 readHardwareCredentialEnvelope(retainedEnvelope, input.currentPassword)
               ])
-              if (!ledgerMultichainCredentialEquals(activeCredential, retainedCredential)) {
+              if (!ledgerCredentialMatchesRetained(activeCredential, retainedCredential)) {
                 throw new Error('Retained Ledger credential differs from active inventory')
               }
             }

@@ -13,7 +13,8 @@ import {
   projectLegacyUnifiedZecSwapActivityGraph,
   projectShieldDepositSettlement
 } from '@/core/services/confidential-funding'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
+import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
+import { accountIdentityReaders } from './account-networks'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { keySourceSupportsChainFamily, resolveKeyDomain } from '@/core/accounts/application'
 import {
@@ -36,11 +37,14 @@ import {
   loadActiveBitcoinDiscoveryContext,
   type BitcoinDiscoveryState
 } from '@/infrastructure/chains/bitcoin'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm'
+import {
+  findEvmIdentityContext,
+  privateIdentityKind,
+  resolveIdentity
+} from '@/infrastructure/chains/evm/evm-account-identity'
 import { listEvmHistoryCacheByScope } from '@/infrastructure/chains/evm/evm-activity-history-cache'
 import { BASE_ACROSS_CHAIN_ID } from '@/infrastructure/chains/evm/evm-base-across-receipts'
 import { hasObservedEvmReceipt } from '@/infrastructure/chains/evm/evm-indexed-activity'
-import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
 import {
   IndexedDbStorageV2Repository,
@@ -88,74 +92,43 @@ export function filterLocalGraphsForActiveBitcoinAddress(
   )
 }
 
-interface EvmExecutionAddresses {
-  readonly main: string
-  readonly privateAddress: string | null
-}
-
 export async function resolveOptionalEvmPrivateHistoryAddress(input: {
   readonly includePrivate: boolean
   readonly privateAvailable: boolean
-  readonly hasUnlockSession: () => Promise<boolean>
-  readonly deriveAddress: () => Promise<string>
+  readonly hasUnlockSession?: () => Promise<boolean>
+  readonly deriveAddress: () => Promise<string | undefined>
 }): Promise<string | null> {
   if (!input.includePrivate || !input.privateAvailable) return null
   try {
-    if (!(await input.hasUnlockSession())) return null
-    return (await input.deriveAddress()).toLowerCase()
+    if (input.hasUnlockSession && !(await input.hasUnlockSession())) return null
+    return (await input.deriveAddress())?.toLowerCase() ?? null
   } catch {
     return null
   }
-}
-
-async function resolveEvmMainAddress(
-  storageRepository: ActivityStorageRepository,
-  scope: ActivityScope
-): Promise<{ main: string; privateAvailable: boolean; addressIndex: number } | null> {
-  const pointer = await storageRepository.getActivePointer()
-  if (!pointer) return null
-  const snapshot = await storageRepository.getSnapshot(pointer.generationId)
-  if (!snapshot) return null
-  let privateAvailable = false
-  try {
-    const resolved = resolveKeyDomain(snapshot.keyDomains, scope.keyDomainId)
-    if (!keySourceSupportsChainFamily(resolved.source, 'evm')) return null
-    privateAvailable = supportsEvmPrivateExecution(resolved.source)
-  } catch {
-    return null
-  }
-  const evmChainAccount = snapshot.chainAccounts.find(
-    ca =>
-      ca.scope.keyDomainId === scope.keyDomainId &&
-      ca.scope.accountId === scope.accountId &&
-      ca.scope.chainId.startsWith('eip155:') &&
-      ca.identity.kind === 'account-identifier' &&
-      /^0x[0-9a-fA-F]{40}$/.test(ca.identity.value)
-  )
-  if (!evmChainAccount) return null
-  const main = evmChainAccount.identity.value.toLowerCase()
-  const addressIndex = privateAvailable
-    ? parseEvmAccountBinding(evmChainAccount, evmChainAccount.scope.chainId).addressIndex
-    : 0
-  return Object.freeze({ main, privateAvailable, addressIndex })
 }
 
 async function resolveEvmExecutionAddresses(
   storageRepository: ActivityStorageRepository,
-  signer: EvmMultichainSigningClient,
   scope: ActivityScope,
-  needsPrivate: (main: string) => boolean
-): Promise<EvmExecutionAddresses | null> {
-  const account = await resolveEvmMainAddress(storageRepository, scope)
-  if (!account) return null
+  chainIds: ReadonlySet<string>,
+  needsPrivate: (main: string) => boolean,
+  cachedOnly = false
+) {
+  const snapshot = await readActiveStorageV2Snapshot(storageRepository)
+  if (!snapshot) return null
+  const context = findEvmIdentityContext(snapshot, scope, chainIds)
+  if (!context) return null
+  const primary = await resolveIdentity(context, 'main', accountIdentityReaders)
+  if (!primary) return null
+  const main = primary.identity.value.toLowerCase()
+  const kind = privateIdentityKind(context.keyDomainSource)
   const privateAddress = await resolveOptionalEvmPrivateHistoryAddress({
-    includePrivate: needsPrivate(account.main),
-    privateAvailable: account.privateAvailable,
-    hasUnlockSession: () => credentialSession.hasUnlockSession(),
+    includePrivate: needsPrivate(main) && (!cachedOnly || kind === 'bound'),
+    privateAvailable: kind !== 'unavailable',
     deriveAddress: async () =>
-      (await signer.deriveGlobalPea(scope.keyDomainId, account.addressIndex)).address
+      (await resolveIdentity(context, 'private', accountIdentityReaders))?.identity.value
   })
-  return Object.freeze({ main: account.main, privateAddress })
+  return Object.freeze({ main, privateAddress, canInferPrivate: kind === 'derived' })
 }
 
 async function resolveChainAddress(
@@ -303,7 +276,6 @@ export function createBackgroundActivityCoordinator(
   ) => Promise<void>
 ) {
   const storageRepository = new IndexedDbStorageV2Repository()
-  const peaSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
   const historyCache = new ActivityHistoryCache(DEFAULT_NETWORK)
   const accountPreferences = getBitcoinAccountPreferences()
   const {
@@ -354,8 +326,8 @@ export function createBackgroundActivityCoordinator(
         if (delay) await waitForDelayOrAbort(delay)
         const owned = await resolveEvmExecutionAddresses(
           storageRepository,
-          peaSigner,
           scope,
+          evmHistory.chainIds,
           main => address !== main
         )
         if (!owned || (address !== owned.main && address !== owned.privateAddress)) return
@@ -439,8 +411,8 @@ export function createBackgroundActivityCoordinator(
     if (![...evmHistory.chainIds].some(chainId => chainIds.has(chainId))) return Object.freeze([])
     const addresses = await resolveEvmExecutionAddresses(
       storageRepository,
-      peaSigner,
       scope,
+      evmHistory.chainIds,
       () => accountMode !== 'main'
     )
     if (!addresses) {
@@ -624,7 +596,13 @@ export function createBackgroundActivityCoordinator(
       hasMoreKeys: new Set<string>()
     }
     if (evmHistory.chainIds.size === 0) return empty
-    const account = await resolveEvmMainAddress(storageRepository, scope)
+    const account = await resolveEvmExecutionAddresses(
+      storageRepository,
+      scope,
+      evmHistory.chainIds,
+      () => accountMode !== 'main',
+      true
+    )
     if (!account) return empty
     const records = await listEvmHistoryCacheByScope(scope)
     const items: ActivityItem[] = []
@@ -634,7 +612,12 @@ export function createBackgroundActivityCoordinator(
     for (const record of records) {
       if (!evmHistory.chainIds.has(record.chainId)) continue
       const mode = record.address === account.main ? 'main' : 'private'
-      if (mode === 'private' && !account.privateAvailable) continue
+      if (
+        mode === 'private' &&
+        !account.canInferPrivate &&
+        record.address !== account.privateAddress
+      )
+        continue
       if (accountMode !== 'all' && mode !== accountMode) continue
       if (record.successfulSyncAt !== null && !record.baseAcrossCursor) {
         onHistoryRead?.(scope, record.chainId, mode)
@@ -1073,23 +1056,14 @@ export function createBackgroundActivityCoordinator(
             const withNearPrivateAddress = (addresses: readonly string[]) =>
               Object.freeze([...addresses, ...(nearPrivateAddress ? [nearPrivateAddress] : [])])
             if (evmHistory.chainIds.size === 0) return withNearPrivateAddress([])
-            const account = await resolveEvmMainAddress(storageRepository, scope)
-            if (!account?.privateAvailable) return withNearPrivateAddress([])
-            if (await credentialSession.hasUnlockSession()) {
-              try {
-                const derived = await peaSigner.deriveGlobalPea(
-                  scope.keyDomainId,
-                  account.addressIndex
-                )
-                return withNearPrivateAddress([derived.address.toLowerCase()])
-              } catch (error) {
-                logger.warn(
-                  `Activity Private address derivation failed: ${formatLogError(error)}`,
-                  scope.keyDomainId,
-                  scope.accountId
-                )
-              }
-            }
+            const account = await resolveEvmExecutionAddresses(
+              storageRepository,
+              scope,
+              evmHistory.chainIds,
+              () => true
+            )
+            if (account?.privateAddress) return withNearPrivateAddress([account.privateAddress])
+            if (!account?.canInferPrivate) return withNearPrivateAddress([])
             const inferred = inferPrivateExecutionAddressFromLocalGraphs(
               localGraphs,
               scope,

@@ -1,3 +1,8 @@
+import {
+  cancelIncognitoDeviceRequests,
+  registerIncognitoDeviceTabLifecycle,
+  isBoundPrivateMove
+} from './hardware-private-account'
 import '@/lib/buffer-polyfill'
 import { lookupTokenContractIcon } from './token-contract-icon'
 import {
@@ -498,7 +503,8 @@ import {
 import {
   dappExecutionModeCoordinator,
   dappExecutionModeRequestGate,
-  readAccountIncognitoSetup
+  readAccountIncognitoSetup,
+  prepareBoundIncognito
 } from './dapp-execution-mode'
 import {
   rememberAccountIncognitoSetup,
@@ -2415,6 +2421,7 @@ async function switchGlobalNetworkMode(target: Network): Promise<{ restartRequir
   if (!(await credentialSession.hasUnlockSession())) {
     throw new Error('Unlock the wallet before switching networks')
   }
+  cancelIncognitoDeviceRequests('Network mode changed. Review this action again.')
   cancelAllKeystoneEvmSigning('Network mode changed. Review this action again.')
   await cancelAllLedgerSigning('Network mode changed. Review this action again.')
   cancelNearAccessKeyWork()
@@ -2636,6 +2643,7 @@ configureLedgerSigningCoordinator(async scope => {
 })
 registerLedgerSigningTabLifecycle()
 registerKeystoneEvmSigningTabLifecycle()
+registerIncognitoDeviceTabLifecycle()
 
 logger.info(`Background service worker started version=${__APP_VERSION__} build=${__BUILD_TIME__}`)
 
@@ -5328,7 +5336,6 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         ? message.debugRequestId
         : undefined
     const operationStartedAt = performance.now()
-    console.log('message type', message)
     const operation =
       message.type === 'ESTIMATE_EVM_TRANSFER_FEE'
         ? evmTransferRouter.estimateTransferFee(
@@ -5344,29 +5351,20 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             )
           : message.type === 'PREPARE_EVM_TRANSFER'
             ? (async () => {
-                if (
-                  message.executionMode === 'private' &&
-                  !message.nearIntentsBinding &&
-                  !message.rheaSwapBinding
-                ) {
-                  throw new Error('Use Withdraw to transfer from your Incognito account.')
-                }
-                if (
-                  message.executionMode !== 'private' &&
-                  !message.nearIntentsBinding &&
-                  !message.rheaSwapBinding
-                ) {
+                if (!message.nearIntentsBinding && !message.rheaSwapBinding) {
                   const intent = parseEvmTransferIntent(message.intent)
                   const catalog = await accountNetworksCoordinator.readCatalog()
                   if (!catalog) throw new Error('Wallet accounts are unavailable')
-                  if (
-                    resolveEvmAddressRole(
-                      intent.recipient,
-                      parseAssetId(intent.assetId).chainId,
-                      catalog.accounts
-                    ) === 'confidential'
-                  ) {
-                    throw new Error('Use Deposit to transfer to your Incognito account.')
+                  const chainId = parseAssetId(intent.assetId).chainId
+                  const withdraw = message.executionMode === 'private'
+                  if (!isBoundPrivateMove(catalog, chainId, intent.recipient, withdraw)) {
+                    if (withdraw)
+                      throw new Error('Use Withdraw to transfer from your Incognito account.')
+                    if (
+                      resolveEvmAddressRole(intent.recipient, chainId, catalog.accounts) ===
+                      'confidential'
+                    )
+                      throw new Error('Use Deposit to transfer to your Incognito account.')
                   }
                 }
                 return evmTransferRouter.prepare(
@@ -5777,15 +5775,28 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           candidate =>
             candidate.walletId === scope.keyDomainId && candidate.accountId === scope.accountId
         )
-        if (!accountNetworksCoordinator.canSetupIncognito(account)) {
+        if (!account || !accountNetworksCoordinator.canSetupIncognito(account)) {
           throw new Error('Incognito is unavailable for this account.')
         }
         if (walletLockCleanupPending || !(await credentialSession.hasUnlockSession())) {
           throw new Error('Unlock the wallet to manage Incognito addresses.')
         }
+        if (accountNetworksCoordinator.requiresDeviceBinding(account)) {
+          return prepareBoundIncognito(
+            scope,
+            resolveEvmNetworkCatalog(DEFAULT_NETWORK, getActiveChainEndpointSettings()),
+            () => !walletLockCleanupPending && !networkRestartRequired
+          )
+        }
         await dappExecutionModeCoordinator.completePrivateSetup(scope)
         await rememberAccountIncognitoSetup(scope)
         return true
+      })
+      .then(async result => {
+        if (typeof result !== 'function') return result
+        const completed = await result()
+        void balanceStore.refreshActive(undefined, { automatic: true }).catch(() => {})
+        return completed
       })
       .then(setupCompleted => sendResponse({ success: true, setupCompleted }))
       .catch(error =>
@@ -6536,6 +6547,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         }
 
         pendingRequestsManager.cancelContext(walletId, accountId)
+        cancelIncognitoDeviceRequests('Account network changed. Review this action again.')
         cancelAllKeystoneEvmSigning('Account network changed. Review this action again.')
         await cancelAllLedgerSigning('Account network changed. Review this action again.')
         const zcashChanged = disableZcash || enableZcash
@@ -7362,16 +7374,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       )
     return true
   }
-  if (isRuntimeRecord(message) && message.type === 'LEDGER_SWAP_APPROVAL_SIGNED') {
+  if (isRuntimeRecord(message) && message.type === 'SWAP_APPROVAL_SIGNED') {
     if (getOwnExtensionSenderContext(sender, chrome.runtime.id) === 'service-worker') return false
-    sendResponse({ error: 'Unauthorized Ledger continuation sender' })
+    sendResponse({ error: 'Unauthorized Swap continuation sender' })
     return true
   }
-  if (isRuntimeRecord(message) && message.type === 'CONTINUE_LEDGER_SWAP_IN_PANEL') {
+  if (isRuntimeRecord(message) && message.type === 'CONTINUE_SWAP_IN_PANEL') {
     const windowId = sender.tab?.windowId
     if (
       !hasExactRuntimeKeys(message, ['type', 'transactionId']) ||
-      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') ||
+      !(
+        isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') ||
+        isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/evm-sign')
+      ) ||
       typeof windowId !== 'number' ||
       !Number.isInteger(windowId) ||
       typeof message.transactionId !== 'string' ||
@@ -7379,12 +7394,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       message.transactionId.length > 128 ||
       message.transactionId.trim() !== message.transactionId
     ) {
-      sendResponse({ error: 'Unauthorized Ledger continuation sender' })
+      sendResponse({ error: 'Unauthorized Swap continuation sender' })
       return true
     }
     void chrome.runtime
       .sendMessage({
-        type: 'LEDGER_SWAP_APPROVAL_SIGNED',
+        type: 'SWAP_APPROVAL_SIGNED',
         transactionId: message.transactionId,
         windowId
       })
@@ -7943,6 +7958,7 @@ async function beginWalletLockQuiesce(): Promise<
   zcashRecoveryScopeVersion++
   walletLockCleanupPending = true
   mempool.stop()
+  cancelIncognitoDeviceRequests('Wallet was locked. Review this action again.')
   cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
   backgroundZcashWalletRuntime.beginLock()
   void credentialSession.lock().catch(() => {})
@@ -7992,6 +8008,7 @@ async function performWalletLockState(): Promise<void> {
   mempool.stop()
   syncScheduler.pauseForTx()
   try {
+    cancelIncognitoDeviceRequests('Wallet was locked. Review this action again.')
     cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
     await cancelAllLedgerSigning('Wallet was locked. Review this action again.')
     pendingRequestsManager.cancelAll()
@@ -8058,6 +8075,7 @@ async function performKeyringRuntimesResetAfterCredentialChange(): Promise<void>
 async function handleAccountSwitched({
   refreshPortfolio = true
 }: { refreshPortfolio?: boolean } = {}): Promise<void> {
+  cancelIncognitoDeviceRequests('Account changed. Review this action again.')
   cancelAllKeystoneEvmSigning('Account changed. Review this action again.')
   await cancelAllLedgerSigning('Account changed. Review this action again.')
   try {
