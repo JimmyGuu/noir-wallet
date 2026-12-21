@@ -7,6 +7,7 @@ import { encodeSolanaBase58 } from '../../../src/infrastructure/chains/solana/so
 import { OneClickAuthorizationRequired } from '../../../src/background/one-click-status-client.ts'
 import { ConfidentialFundingApiError } from '../../../src/services/confidential/confidential-funding-api.ts'
 import { serializeConfidentialFundingPlan } from '../../../src/background/confidential-funding-store.ts'
+import { dappSiteKey } from '../../../src/core/dapp/site-scope.ts'
 import {
   createConfidentialFundingGraph,
   fingerprintConfidentialValue,
@@ -29,6 +30,8 @@ import {
 } from '../../../src/popup/services/multichain-activity-presentation.ts'
 
 const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
+const shieldSite = 'https://shop.example'
+const shieldScope = { network: 'mainnet', ...scope }
 const SOLANA_CHAIN_ID = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
 const solanaKey = label => encodeSolanaBase58(createHash('sha256').update(label).digest())
 const signerId = '0x1111111111111111111111111111111111111111'
@@ -1617,6 +1620,41 @@ test.describe('confidential funding persisted recovery', () => {
     expect(h.state.signatures).toBe(1)
   })
 
+  test('keeps identical Shield transfers and approvals separate across embedding sites', async () => {
+    const harness = directPreparationHarness([
+      { assetId: 'nep141:eth.omft.near', blockchain: 'eth', symbol: 'ETH', decimals: 18 }
+    ])
+    const request = {
+      origin: dappSiteKey(shieldSite, 'https://host.example'),
+      scope: shieldScope,
+      amount: '0.00000000000000001',
+      token: { chainId: 'eip155:1', assetId: 'eip155:1/slip44:60' },
+      destination: {
+        kind: 'public',
+        chainId: 'eip155:1',
+        address: '0x3333333333333333333333333333333333333333'
+      }
+    }
+    const first = await harness.coordinator.prepareShieldDappTransfer(request)
+    const restarted = harness.restart()
+    const repeated = await restarted.prepareShieldDappTransfer(request)
+    const second = await restarted.prepareShieldDappTransfer({
+      ...request,
+      origin: dappSiteKey(shieldSite, 'https://other.example')
+    })
+    expect(repeated.planId).toBe(first.planId)
+    expect(second.planId).not.toBe(first.planId)
+    expect(second.payloadFingerprint).not.toBe(first.payloadFingerprint)
+    const status = { scope: shieldScope, operationId: first.planId, origin: request.origin }
+    await expect(restarted.readShieldDappStatus(status)).resolves.toMatchObject({
+      status: 'awaiting-approval'
+    })
+    await expect(restarted.confirm(second.planId, first.payloadFingerprint)).rejects.toThrow(
+      'approval does not match the prepared plan'
+    )
+    expect(harness.state.signatures).toBe(0)
+  })
+
   test('binds a direct Shield withdrawal fee to its review before signing', async () => {
     const h = directPreparationHarness()
     const review = await h.coordinator.prepare(h.request('60'))
@@ -2426,11 +2464,11 @@ test.describe('confidential funding persisted recovery', () => {
     const transactionId = `tx:confidential:${planId}`
     const protocolAssetId = 'nep141:eth.omft.near'
     let plan = serializeConfidentialFundingPlan({
+      dappSiteFingerprint: await fingerprintConfidentialValue(shieldSite),
       schemaVersion: 1,
       planId,
       transactionId,
-      network: 'mainnet',
-      ...scope,
+      ...shieldScope,
       operation: 'deposit',
       sourceDomain: 'public',
       destinationDomain: 'shield',
@@ -2532,7 +2570,8 @@ test.describe('confidential funding persisted recovery', () => {
 
     expect(
       await coordinator.readShieldDappStatus({
-        scope: { network: 'mainnet', ...scope },
+        origin: shieldSite,
+        scope: shieldScope,
         operationId: planId
       })
     ).toMatchObject({ status: 'needs-auth', action: 'receive' })
@@ -2549,11 +2588,11 @@ test.describe('confidential funding persisted recovery', () => {
     const depositAddress = '0x3333333333333333333333333333333333333333'
     const transactionHash = `0x${'cd'.repeat(32)}`
     let plan = serializeConfidentialFundingPlan({
+      dappSiteFingerprint: await fingerprintConfidentialValue(shieldSite),
       schemaVersion: 1,
       planId,
       transactionId,
-      network: 'mainnet',
-      ...scope,
+      ...shieldScope,
       operation: 'deposit',
       sourceDomain: 'public',
       destinationDomain: 'shield',
@@ -2682,7 +2721,8 @@ test.describe('confidential funding persisted recovery', () => {
     expect(
       (
         await coordinatorFor(false, 'SUCCESS').readShieldDappStatus({
-          scope: { network: 'mainnet', ...scope },
+          origin: shieldSite,
+          scope: shieldScope,
           operationId: planId
         })
       ).status

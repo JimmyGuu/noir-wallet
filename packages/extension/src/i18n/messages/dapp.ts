@@ -48,6 +48,7 @@ export const dappMessages = {
   notConnected: ['Not connected', '연결 안 됨', '未連線'],
   connect: ['Connect', '연결', '連線'],
   site: ['Site', '사이트', '網站'],
+  embeddedBy: ['Embedded by {host}', '삽입한 사이트: {host}', '嵌入網站：{host}'],
   connection: ['Connection', '연결', '連線'],
   taskConnection: [
     'Connecting lets this site start tasks for this account, each with new task addresses funded from Shield. Funding a task, letting the site trade with it and exporting its keys each need your approval in Noir Wallet.',

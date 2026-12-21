@@ -88,15 +88,14 @@ import {
 } from '@/popup/components/common/CopyToast'
 import { useNavigate } from '@/popup/provider/Router'
 import { finishExtensionPrompt } from '@/popup/services/extension-prompt-surface'
+import { dappSiteLabel, presentDAppSite, type DAppSite } from '@/popup/services/dapp-site'
 import {
-  formatDAppHost,
   parseBitcoinSigningSummary,
   parseEvmAddNetworkApproval,
   parseEvmMessageSummary,
   parseEvmPrivateTransferApproval,
   parseEvmTransactionSummary,
-  parseNativeSigningSummary,
-  resolveDAppFaviconPageUrl
+  parseNativeSigningSummary
 } from '@/popup/services/dapp-approval-summary'
 
 interface BatchAccountOption {
@@ -135,9 +134,11 @@ function ApprovalBackIcon() {
 }
 
 function ViewingKeyShareConfirmation({
+  site,
   isLoading,
   onConfirm
 }: {
+  readonly site: DAppSite
   readonly isLoading: boolean
   readonly onConfirm: () => void
 }) {
@@ -163,6 +164,7 @@ function ViewingKeyShareConfirmation({
             <Icon icon="lucide:triangle-alert" className="size-7" aria-hidden="true" />
           </div>
           <DialogTitle className="leading-snug">{t('dapp.shareKeyTitle')}</DialogTitle>
+          {site.embeddingHost && <p className="wrap-anywhere text-sm">{dappSiteLabel(site, t)}</p>}
           <DialogDescription className="leading-relaxed text-danger">
             {t('dapp.shareKeyWarning')}
           </DialogDescription>
@@ -232,8 +234,7 @@ export function Approval() {
 
   const [loadedRequest, setLoadedRequest] = useState<DAppApprovalRequest | null>(null)
   const request = loadedRequest?.id === requestId ? loadedRequest : null
-  const requestLoaded = request !== null
-  const origin = request?.origin ?? ''
+  const site = presentDAppSite(request?.origin, request?.data)
   const action = request?.action ?? 'unknown'
   const viewingKeyReview = request?.action === 'exportViewingKey' ? request : null
   const [data, setData] = useState<any>({})
@@ -279,8 +280,6 @@ export function Approval() {
   const [selectedScopes, setSelectedScopes] = useState<Record<string, string[]>>({})
   const [editingAccounts, setEditingAccounts] = useState(false)
   const { copyToClipboard, showToast: showCopyToast, isCopied } = useCopyToClipboard()
-  const dappDomain = formatDAppHost(origin)
-  const dappPageUrl = resolveDAppFaviconPageUrl(data, origin)
 
   useEffect(
     () => () => {
@@ -713,7 +712,7 @@ export function Approval() {
 
   const handleDecision = async (approved: boolean, viewingKeyAcknowledged = false) => {
     setCanRetryLoad(false)
-    if (approved && !requestLoaded) return
+    if (approved && !site) return
     if (approved && viewingKeyReview && !viewingKeyAcknowledged) return
     if (
       approved &&
@@ -895,7 +894,7 @@ export function Approval() {
     )
   }
 
-  if (!requestLoaded) {
+  if (!site) {
     return (
       <ApprovalWindowLayout
         footer={
@@ -966,8 +965,7 @@ export function Approval() {
         accountId={storageV2Account?.accountId ?? currentAccount?.id ?? null}
         accountLoading={accountNetworksLoading}
         onRefreshAccount={() => void refreshAccountNetworks()}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        site={site}
         fundingComplete={fundingComplete}
         isLoading={isLoading}
         onDecision={approved => void handleDecision(approved)}
@@ -979,8 +977,7 @@ export function Approval() {
   const renderInvalidSigningRequest = (message: string, messageRequest: boolean) => (
     <div className="space-y-5">
       <DAppRequestHeader
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        {...site}
         action={t(messageRequest ? 'dapp.signMessage' : 'dapp.reviewTransaction')}
         tone="blocked"
       />
@@ -1014,7 +1011,7 @@ export function Approval() {
           : []
         return (
           <div className="space-y-5">
-            <DAppConnectionHeader domain={dappDomain} pageUrl={dappPageUrl} />
+            <DAppConnectionHeader {...site} />
 
             <MultichainConnectionAccounts
               scopes={scopes}
@@ -1051,7 +1048,7 @@ export function Approval() {
         const canEdit = accounts.length > 1
         return (
           <div className="space-y-4">
-            <DAppConnectionHeader domain={dappDomain} pageUrl={dappPageUrl} />
+            <DAppConnectionHeader {...site} />
             {evmConnectionNetwork && (
               <DAppNetworkCard
                 chain={evmConnectionNetwork.icon}
@@ -1183,8 +1180,7 @@ export function Approval() {
         return (
           <div className="space-y-5">
             <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
+              {...site}
               action={t(data.action === 'add' ? 'dapp.addNetwork' : 'dapp.switchNetwork')}
             />
             {evmAddNetwork ? (
@@ -1231,7 +1227,7 @@ export function Approval() {
         )
         return (
           <div className="space-y-4">
-            <DAppConnectionHeader domain={dappDomain} pageUrl={dappPageUrl} />
+            <DAppConnectionHeader {...site} />
 
             {!multi ? (
               <div className="bg-card/50 rounded-xl p-4 border border-border/50 space-y-3 backdrop-blur-sm">
@@ -1363,11 +1359,7 @@ export function Approval() {
       case 'sendTransaction':
         return (
           <div className="space-y-5">
-            <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
-              action={t('dapp.reviewTransaction')}
-            />
+            <DAppRequestHeader {...site} action={t('dapp.reviewTransaction')} />
             <ApprovalDetailCard title={t('dapp.transaction')}>
               <div className="space-y-3">
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
@@ -1423,14 +1415,10 @@ export function Approval() {
         if (!viewingKeyReview) return null
         return (
           <div className="space-y-4">
-            <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
-              action={t('dapp.viewingKey')}
-            />
+            <DAppRequestHeader {...site} action={t('dapp.viewingKey')} />
             <ApprovalContextCard
               rows={[
-                { label: t('dapp.origin'), value: origin },
+                { label: t('dapp.origin'), value: site.origin },
                 { label: t('portfolio.account'), value: viewingKeyReview.data.accountName },
                 { label: t('send.network'), value: NETWORKS[viewingKeyReview.network].name }
               ]}
@@ -1442,11 +1430,7 @@ export function Approval() {
       case 'signMessage':
         return (
           <div className="space-y-5">
-            <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
-              action={t('dapp.signMessage')}
-            />
+            <DAppRequestHeader {...site} action={t('dapp.signMessage')} />
             <CopyToast show={showCopyToast} />
             <ApprovalDetailCard ariaLabel={t('dapp.message')}>
               <div className="flex items-center justify-between gap-3">
@@ -1472,11 +1456,7 @@ export function Approval() {
       case 'shieldFunds':
         return (
           <div className="space-y-5">
-            <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
-              action={t('dapp.reviewTransaction')}
-            />
+            <DAppRequestHeader {...site} action={t('dapp.reviewTransaction')} />
             <ApprovalDetailCard title={t('dapp.transaction')}>
               <div className="space-y-3">
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
@@ -1528,12 +1508,7 @@ export function Approval() {
       default:
         return (
           <div className="space-y-5">
-            <DAppRequestHeader
-              domain={dappDomain}
-              pageUrl={dappPageUrl}
-              action={t('dapp.reviewRequest')}
-              tone="blocked"
-            />
+            <DAppRequestHeader {...site} action={t('dapp.reviewRequest')} tone="blocked" />
             <div className="rounded-xl border border-danger/40 bg-danger/10 p-4 text-center">
               <Icon icon="lucide:help-circle" className="mx-auto mb-3 size-10 text-danger" />
               <p className="text-sm text-foreground/80">{t('dapp.unknownRequest')}</p>
@@ -1561,7 +1536,7 @@ export function Approval() {
         networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={evmMessageSummary.fields.signer}
-        source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
+        source={{ kind: 'dapp', site }}
         accountMode={evmExecutionMode}
         evmPresentation={{
           tokenMetadata: evmTokenMetadata,
@@ -1633,11 +1608,7 @@ export function Approval() {
         }
       >
         <div className="space-y-4">
-          <DAppRequestHeader
-            domain={dappDomain}
-            pageUrl={dappPageUrl}
-            action={t('dapp.confidentialTransfer')}
-          />
+          <DAppRequestHeader {...site} action={t('dapp.confidentialTransfer')} />
           {evmPrivacyControl}
           {transfer?.exactOutput &&
           transfer.nativeCurrency &&
@@ -1738,7 +1709,7 @@ export function Approval() {
         networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={evmTransactionSummary.fields.from}
-        source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
+        source={{ kind: 'dapp', site }}
         accountMode={evmExecutionMode}
         isSubmitting={isLoading}
         confirmDisabled={!!privacyUpdateError || !privacyRevisionReady}
@@ -1806,11 +1777,7 @@ export function Approval() {
         }
       >
         <div className="space-y-4">
-          <DAppRequestHeader
-            domain={dappDomain}
-            pageUrl={dappPageUrl}
-            action={t('dapp.confidentialTransfer')}
-          />
+          <DAppRequestHeader {...site} action={t('dapp.confidentialTransfer')} />
           {evmPrivateTransfer ? (
             <>
               <DAppNetworkCard
@@ -1880,7 +1847,7 @@ export function Approval() {
         networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={address}
-        source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
+        source={{ kind: 'dapp', site }}
         isSubmitting={isLoading}
         feeControl={
           isBitcoinTransaction &&
@@ -1917,7 +1884,7 @@ export function Approval() {
         networkName={typeof data.chainName === 'string' ? data.chainName : t('dapp.unknownNetwork')}
         accountName={accountDisplayName}
         accountAddress={address}
-        source={{ kind: 'dapp', domain: dappDomain, pageUrl: dappPageUrl }}
+        source={{ kind: 'dapp', site }}
         isSubmitting={isLoading}
         onReject={() => void handleDecision(false)}
         onConfirm={() => void handleDecision(true)}
@@ -1929,8 +1896,8 @@ export function Approval() {
     return (
       <TaskAuthorizationApproval
         data={data}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        domain={site.domain}
+        pageUrl={site.pageUrl}
         isLoading={isLoading}
         onDecision={approved => void handleDecision(approved)}
       />
@@ -1941,8 +1908,8 @@ export function Approval() {
     return (
       <TaskFundingApproval
         data={data}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        domain={site.domain}
+        pageUrl={site.pageUrl}
         isLoading={isLoading}
         onDecision={approved => void handleDecision(approved)}
       />
@@ -1953,8 +1920,8 @@ export function Approval() {
     return (
       <TaskKeyExportApproval
         data={data}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        domain={site.domain}
+        pageUrl={site.pageUrl}
         requestId={requestId}
         onCancel={() => void handleDecision(false)}
       />
@@ -1964,10 +1931,10 @@ export function Approval() {
   if (action === 'workbenchConnect') {
     return (
       <WorkbenchConnectApproval
-        origin={origin}
+        origin={site.origin}
         data={data}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        domain={site.domain}
+        pageUrl={site.pageUrl}
         isLoading={isLoading}
         onDecision={approved => void handleDecision(approved)}
       />
@@ -1980,8 +1947,7 @@ export function Approval() {
         action={action}
         data={data}
         showExactNetworkFee={hasShieldDepositFee}
-        domain={dappDomain}
-        pageUrl={dappPageUrl}
+        site={site}
         accountDisplayName={accountDisplayName}
         isLoading={isLoading}
         onDecision={approved => void handleDecision(approved)}
@@ -2030,6 +1996,7 @@ export function Approval() {
           {viewingKeyReview ? (
             <ViewingKeyShareConfirmation
               key={viewingKeyReview.id}
+              site={site}
               isLoading={isLoading}
               onConfirm={() => void handleDecision(true, true)}
             />

@@ -3,6 +3,7 @@ import { waitForDelayOrAbort, withTimeout } from '@/lib/async-utils'
 import { parseDisplayUnitAmount } from '@/lib/number-format'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import type { Network } from '@/types'
+import { presentDAppSite } from './dapp-site'
 
 export function canRetryPendingApprovalLoad(error: string): boolean {
   if (/not found|expired|invalid|unsupported|unauthorized|changed|no longer|locked/i.test(error))
@@ -126,16 +127,6 @@ function isSupportedApprovalAction(value: unknown): value is DAppApprovalAction 
   )
 }
 
-function isWebOrigin(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return false
-  try {
-    const parsed = new URL(value)
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === value
-  } catch {
-    return false
-  }
-}
-
 export function parsePendingApprovalResponse(
   value: unknown,
   expectedRequestId: string
@@ -155,7 +146,8 @@ export function parsePendingApprovalResponse(
   if (
     !isRecord(request) ||
     request.id !== expectedRequestId ||
-    !isWebOrigin(request.origin) ||
+    typeof request.origin !== 'string' ||
+    !presentDAppSite(request.origin) ||
     !isSupportedApprovalAction(request.action) ||
     !isRecord(request.data)
   ) {

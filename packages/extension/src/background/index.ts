@@ -6,6 +6,14 @@ import {
   openWalletActivity
 } from './wallet-surface'
 import { handleEvmWalletChoiceMessage } from './evm-wallet-choice'
+import {
+  bindDappDocument,
+  dappApprovalMetadata,
+  getDappSender,
+  deliverDappEvent,
+  type DAppTabInfo,
+  type DappDocument
+} from './dapp-document'
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { isNativeHardwareWalletId } from '@/core/wallet/native-hardware-identity'
 import {
@@ -205,7 +213,6 @@ import {
 } from './account-switch'
 import type { ZcashWalletCore } from '@/core/zcash/wallet-core'
 import {
-  getContentScriptSenderOrigin,
   getOwnExtensionSenderContext,
   hasExactRuntimeKeys,
   isOwnExtensionRouteSender,
@@ -1109,7 +1116,8 @@ const currentDAppEvmNetworks = new CurrentDAppEvmNetworkCoordinator({
       true,
       context.activeChainId,
       context.authorizationRevision,
-      validate
+      validate,
+      undefined
     )
 })
 
@@ -1208,7 +1216,7 @@ async function dispatchDAppChainRequest(
     readonly params?: readonly unknown[] | Readonly<Record<string, unknown>>
   },
   origin: string,
-  tabInfo: { readonly title?: string; readonly favIconUrl?: string; readonly pageUrl?: string },
+  tabInfo: DAppTabInfo,
   expectedChainId?: string
 ): Promise<unknown> {
   if (chainId === 'evm') {
@@ -1233,9 +1241,6 @@ async function dispatchDAppChainRequest(
       }
     )
     if (previousChainId !== null) await notifyEvmSiteChainChanged(origin, previousChainId)
-    if (isConnect || request.method === 'wallet_revokePermissions') {
-      await multichainSessionDAppHandler?.notifySessionChanged(origin)
-    }
     if (request.method === 'wallet_revokePermissions') evmDAppOrigins.invalidate(origin)
     return result
   }
@@ -1326,7 +1331,7 @@ async function handleEvmDAppNetworkRequest(
   requested: ParsedEip1193ChainRequest,
   origin: string,
   action: 'switch' | 'add',
-  tabInfo: { readonly title?: string; readonly favIconUrl?: string; readonly pageUrl?: string }
+  tabInfo: DAppTabInfo
 ): Promise<void> {
   const runtime = await evmDAppOrigins.get(origin)
   const networkState = await dappManager.getEvmNetworkState(origin)
@@ -1350,6 +1355,7 @@ async function handleEvmDAppNetworkRequest(
   }
   const unlockEpoch = await readEvmDAppNetworkUnlockEpoch(actor?.walletId ?? null)
   const validateRequest = async (): Promise<void> => {
+    await tabInfo.sourceDocument?.check()
     const currentActor = await readEvmDAppNetworkActor()
     if (
       sourceRuntimeKey !== multichainRuntimeKey ||
@@ -1404,7 +1410,8 @@ async function handleEvmDAppNetworkRequest(
           approvedByUser,
           networkState?.activeChainId ?? null,
           authorizationRevision,
-          validateRequest
+          validateRequest,
+          tabInfo
         ),
       requestApproval: async (approvalOrigin, approvalAction, data) => {
         const executionMode = actor
@@ -1420,8 +1427,7 @@ async function handleEvmDAppNetworkRequest(
         return dappHandler.requestExternalApproval(approvalOrigin, approvalAction, {
           ...data,
           executionMode,
-          ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
-          ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
+          ...dappApprovalMetadata(tabInfo)
         })
       }
     }
@@ -1434,7 +1440,8 @@ function commitEvmDAppActiveChain(
   approvedByUser: boolean,
   expectedActiveChainId: string | null,
   expectedRevision: number,
-  validateRequest: () => Promise<void>
+  validateRequest: () => Promise<void>,
+  tabInfo: DAppTabInfo | undefined
 ): Promise<void> {
   return accountContextTransition.runActiveOperation(async () => {
     await validateRequest()
@@ -1448,7 +1455,7 @@ function commitEvmDAppActiveChain(
     const handler = await evmDAppOrigins.get(origin)
     await handler.notifyChainChanged(Number(parseChainId(chainId).reference), origin)
     await handler.notifyAccountsChanged(origin)
-    await multichainSessionDAppHandler?.notifySessionChanged(origin)
+    await multichainSessionDAppHandler?.notifySessionChanged(origin, { request: tabInfo })
   })
 }
 
@@ -3089,8 +3096,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       candidateRequestId.length <= 128
         ? candidateRequestId
         : undefined
-    const origin = getContentScriptSenderOrigin(sender, chrome.runtime.id)
-    if (!origin) {
+    const requester = getDappSender(sender)
+    if (!requester) {
       sendResponse({
         ...(requestId ? { requestId } : {}),
         error: 'Unauthorized dApp request sender'
@@ -3098,6 +3105,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       return true
     }
 
+    const { access, frame } = requester
+    const origin = access.siteKey
     let parsedMessage
     try {
       parsedMessage = parseDAppRuntimeRequestMessage(runtimeMessage)
@@ -3145,6 +3154,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       }
     }
 
+    let sourceDocument: DappDocument | undefined
     const handling = trustedStorageAccessReady.then(async storageRestricted => {
       if (!storageRestricted) {
         respond({ error: 'Wallet security initialization failed' })
@@ -3152,11 +3162,18 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       }
 
       try {
+        sourceDocument = await bindDappDocument(
+          frame,
+          parsedMessage.chainId,
+          parsedMessage.request.method
+        )
         if (viewingKeySource) {
           await ensureDAppHandlerReady()
-          const { signal } = viewingKeySource
+          const signal = sourceDocument
+            ? AbortSignal.any([sourceDocument.signal, viewingKeySource.signal])
+            : viewingKeySource.signal
           assertViewingKeyExportAvailable(signal)
-          const result = await dappHandler.exportViewingKey(origin, signal)
+          const result = await dappHandler.exportViewingKey(origin, signal, sourceDocument)
           assertViewingKeyExportAvailable(signal)
           respond({ result })
           return
@@ -3208,10 +3225,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           })
           return
         }
-        if (
-          isExplicitMultichainConnectRequest(parsedMessage) ||
-          (chainId === 'multichain' && request.method === 'wallet_createSession')
-        ) {
+        const isConnect = isExplicitMultichainConnectRequest(parsedMessage)
+        if (isConnect) {
           const unlockRequired = await needsUnlock({
             hasUnlockSession: () => credentialSession.hasUnlockSession()
           })
@@ -3224,6 +3239,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
               : null
           const activeAccount = await accountNetworksCoordinator.readActiveAccount()
           const automaticSession =
+            access.allowFirstPartyAutoConnect &&
             chainId === 'multichain' &&
             request.method === 'wallet_createSession' &&
             (await dappManager.canAutoConnectSession(origin))
@@ -3249,15 +3265,18 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           : typeof sender.tab?.favIconUrl === 'string' && sender.tab.favIconUrl.length > 0
             ? sender.tab.favIconUrl
             : declaredFaviconUrl
-        const tabInfo = {
-          ...(sender.tab?.title === undefined ? {} : { title: sender.tab.title }),
-          ...(tabFaviconUrl === undefined ? {} : { favIconUrl: tabFaviconUrl }),
-          ...(sender.tab?.url === undefined ? {} : { pageUrl: sender.tab.url }),
-          ...(sender.tab?.windowId === undefined ? {} : { windowId: sender.tab.windowId })
+        sourceDocument?.signal.throwIfAborted()
+        const tabInfo: DAppTabInfo = {
+          access,
+          windowId: sender.tab?.windowId,
+          ...(sourceDocument
+            ? { sourceDocument, pageUrl: sender.url, favIconUrl: declaredFaviconUrl }
+            : { title: sender.tab?.title, favIconUrl: tabFaviconUrl, pageUrl: sender.tab?.url })
         }
         let result: unknown
         if (chainId === 'shield') {
           result = await handleShieldDappChainRequest({
+            checkDocument: sourceDocument?.check,
             method: request.method,
             params: request.params,
             origin,
@@ -3265,10 +3284,13 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             promptUnlock: () => promptUnlock({ sourceWindowId: sender.tab?.windowId }),
             readActiveAccount: () => accountNetworksCoordinator.readActiveAccount(),
             requestExternalApproval: (approvalOrigin, action, summary, options) =>
-              dappHandler.requestExternalApproval(approvalOrigin, action, summary, options)
+              dappHandler.requestExternalApproval(approvalOrigin, action, summary, {
+                ...options,
+                sourceDocument
+              })
           })
         } else if (chainId === 'multichain' && isWorkbenchRuntimeMethod(request.method)) {
-          if (!workbenchDAppHandler) {
+          if (!access.allowWorkbench || !workbenchDAppHandler) {
             throw new Caip25ProviderError(
               4200,
               'The Noir workbench methods are unavailable in this wallet build.'
@@ -3295,19 +3317,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
               ...(request.params === undefined ? {} : { params: request.params })
             },
             origin,
-            { ...tabInfo, windowId: sender.tab?.windowId }
+            tabInfo
           )
           if (previousChainId !== null) await notifyEvmSiteChainChanged(origin, previousChainId)
         } else {
           result = await dispatchDAppChainRequest(chainId, request, origin, tabInfo)
           if (
-            isExplicitMultichainConnectRequest(parsedMessage) ||
+            isConnect ||
             request.method === 'zcash_requestAccounts' ||
             request.method === 'zcash_disconnect' ||
             request.method === 'disconnect' ||
             request.method === 'wallet_revokePermissions'
           ) {
-            await multichainSessionDAppHandler?.notifySessionChanged(origin)
+            await multichainSessionDAppHandler?.notifySessionChanged(origin, { request: tabInfo })
           }
         }
         respond({ result })
@@ -3330,7 +3352,10 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         })
       }
     })
-    void handling.finally(() => viewingKeySource?.dispose())
+    void handling.finally(() => {
+      sourceDocument?.dispose()
+      viewingKeySource?.dispose()
+    })
     return true
   }
 
@@ -6895,6 +6920,13 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (isRuntimeRecord(message) && message.type === 'DAPP_REGISTER_EVENT_DOCUMENT') {
+    void deliverDappEvent(message.id, sender).then(
+      () => sendResponse(null),
+      () => sendResponse(null)
+    )
+    return true
+  }
   if (handleWalletSurfaceReadyMessage(message, sender)) return false
   if (
     isRuntimeRecord(message) &&
@@ -7083,12 +7115,7 @@ function restoreBackgroundZcashRuntimeFromSession(): Promise<boolean> {
 async function handleDAppRequest(
   request: any,
   origin: string,
-  tabInfo: {
-    readonly title?: string
-    readonly favIconUrl?: string
-    readonly pageUrl?: string
-    readonly windowId?: number
-  } = {}
+  tabInfo: DAppTabInfo = {}
 ): Promise<any> {
   try {
     await ensureDAppHandlerReady()
@@ -7103,7 +7130,7 @@ async function handleDAppRequest(
       ) {
         return null
       }
-      return dappHandler.getSilentAccounts(origin)
+      return dappHandler.getSilentAccounts(origin, tabInfo)
     }
 
     // Silent methods never trigger unlock
