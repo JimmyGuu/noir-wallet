@@ -612,6 +612,10 @@
   padding: 70px 0;
   border-bottom: 1px solid var(--line);
 }
+/* A link to a section stops above its heading, with the section's own space */
+.pq-block h2[id] {
+  scroll-margin-top: 90px;
+}
 .pq-block-head {
   align-items: flex-end;
 }
@@ -1620,6 +1624,9 @@
   }
   .pq-block {
     padding: 48px 0;
+  }
+  .pq-block h2[id] {
+    scroll-margin-top: 68px;
   }
   .pq-event {
     grid-template-columns: 1fr 1fr 16px;
