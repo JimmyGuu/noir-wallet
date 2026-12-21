@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer'
 import { HDKey } from '@scure/bip32'
 import { networks, payments } from 'bitcoinjs-lib'
-import { retainLedgerConfidentialPrincipal } from '@/core/accounts/confidential-identity'
+import { retainLedgerConfidentialPrincipal } from '@/core/keyring/domain/hardware-credential'
 import {
   parseAccountId,
   parseAccountIndex,

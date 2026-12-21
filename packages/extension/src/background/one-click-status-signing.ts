@@ -1,3 +1,4 @@
+import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import {
   getEvmNetworkConfigs,
   getNearNetworkConfig,
@@ -134,7 +135,7 @@ export async function resolveZcashOneClickViewer(
   fundingSource: FundingSource
 ): Promise<OneClickViewer | undefined> {
   const owner = await loadOneClickWallet(scope)
-  if (!owner || owner.wallet.keySource === 'ledger' || owner.wallet.keySource === 'keystone') {
+  if (!owner || isZcashHardwareKeySource(owner.wallet.keySource)) {
     return undefined
   }
   if (fundingSource === 'transparent') {
@@ -155,8 +156,7 @@ export async function resolveZcashOneClickViewer(
 
 async function resolveZcashSigningTarget(scope: OneClickTokenScope) {
   const owner = await loadOneClickWallet(scope)
-  if (!owner || owner.wallet.keySource === 'ledger' || owner.wallet.keySource === 'keystone')
-    return null
+  if (!owner || isZcashHardwareKeySource(owner.wallet.keySource)) return null
   const addresses = owner.account.networkAddresses?.[scope.network] ?? owner.account.addresses
   const derived = scope.viewer.signingMode === 'derived'
   if (

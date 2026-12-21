@@ -78,7 +78,7 @@ import {
 } from './evm-rpc-client'
 import {
   assertSignedEvmTransactionMatchesPrepared,
-  createKeystoneSignedEvmTransaction as createSignedEvmTransaction
+  createSignedEvmTransaction
 } from './evm-signed-transaction'
 import {
   decodeHardwareTransactionSignature,
@@ -89,7 +89,10 @@ import {
   prepareEvmTransactionCommand,
   type EvmTransferSigningPort
 } from '@/infrastructure/keyring/evm-transaction-signing'
-import type { EvmDeviceTransaction } from '@/infrastructure/keyring/evm-device-adapter'
+import {
+  assertEvmDeviceUnchanged,
+  type EvmDeviceTransaction
+} from '@/infrastructure/keyring/evm-device-adapter'
 import { keccak256, type Hex } from 'viem'
 
 export type { EvmTransferSigningPort } from '@/infrastructure/keyring/evm-transaction-signing'
@@ -228,13 +231,8 @@ async function validateSigningAccount(
     return
   }
   const active = await input.resolveExternalSigner(signer?.mode ?? 'main')
-  if (
-    active.address.toLowerCase() !== (signer?.address ?? sender?.toLowerCase()) ||
-    (signer &&
-      (active.vendor !== signer.vendor ||
-        active.derivationPath !== signer.derivationPath ||
-        active.masterFingerprintHex !== signer.masterFingerprintHex))
-  )
+  if (signer) assertEvmDeviceUnchanged(signer, active)
+  else if (active.address.toLowerCase() !== sender?.toLowerCase())
     throw new Error('Hardware EVM signer changed after review')
 }
 

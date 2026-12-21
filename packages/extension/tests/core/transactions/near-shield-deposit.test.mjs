@@ -1019,7 +1019,7 @@ test('a direct NEAR Shield deposit uses the EVM confidential principal', async t
           return walletSource.kind === 'private-key' && walletSource.chainFamily === 'near'
             ? 'near'
             : walletSource.kind === 'hardware'
-              ? 'near-ledger'
+              ? 'near'
               : 'evm'
         },
         async resolveIdentity(chainId) {
@@ -1512,7 +1512,7 @@ function depositPrepared() {
 }
 
 test('Shield login keeps a NEAR principal off the legacy EVM session', async () => {
-  let loginKind = 'near-ledger'
+  let loginKind = 'near'
   const chains = []
   const sessionReads = []
   const evmChainId = getEvmNetworkConfig('mainnet').chainId
@@ -1552,7 +1552,7 @@ test('Shield login keeps a NEAR principal off the legacy EVM session', async () 
       async resolveIdentity(chainId) {
         const id = String(chainId)
         chains.push(id)
-        if (!id.startsWith('near:') && (loginKind === 'near' || loginKind === 'near-ledger')) {
+        if (!id.startsWith('near:') && loginKind === 'near') {
           throw new Error('EVM identity was requested for a NEAR principal')
         }
         const near = id.startsWith('near:')
@@ -1582,11 +1582,6 @@ test('Shield login keeps a NEAR principal off the legacy EVM session', async () 
     coordinator.refreshBalances({ network: 'mainnet', ...scope }, false)
   ).rejects.toThrow('Confidential authorization is required')
   expect(sessionReads).toEqual([nearAccount])
-
-  loginKind = 'near'
-  chains.length = 0
-  await expect(coordinator.resolveShieldAccountViewer(scope)).resolves.toEqual(nearViewer)
-  expect(chains).toEqual(['near:mainnet'])
 
   loginKind = 'evm'
   chains.length = 0
@@ -1873,7 +1868,7 @@ test('a rejected hardware NEAR status proof leaves the broadcast deposit confirm
     },
     signer: {
       async nearShieldLoginKind() {
-        return 'near-ledger'
+        return 'near'
       },
       async resolveIdentity() {
         return {
@@ -2197,7 +2192,7 @@ function principalQuoteFields(quotes) {
 
 test('NEAR principal Shield deposits credit the NEAR account from every source chain', async () => {
   const { coordinator, quotes, plans, preparedIdentities, confirmIdentities } =
-    createPrincipalCoordinator('near-ledger')
+    createPrincipalCoordinator('near')
   const evmReview = await coordinator.prepare(
     principalDeposit(
       principalEvmChainId,
@@ -2278,7 +2273,7 @@ test('EVM principal Shield deposits credit the EVM account from every source cha
 })
 
 test('NEAR principal external EVM receive credits the NEAR account and refunds the supplied address', async () => {
-  const { coordinator, quotes } = createPrincipalCoordinator('near-ledger')
+  const { coordinator, quotes } = createPrincipalCoordinator('near')
   const refundAddress = '0x4444444444444444444444444444444444444444'
   const created = await coordinator.createExternalDeposit({
     network: 'mainnet',

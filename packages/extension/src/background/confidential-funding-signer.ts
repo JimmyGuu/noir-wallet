@@ -1,8 +1,5 @@
-import {
-  isNearLedgerAccount,
-  resolveShieldLoginKind,
-  type ShieldLoginKind
-} from '@/core/accounts/confidential-identity'
+import { getHardwareSigningCapabilities } from '@/core/wallet/execution-capability'
+import { resolveShieldLoginKind, type ShieldLoginKind } from '@/core/accounts/confidential-identity'
 import { loadNearMessageKeyFacts } from '@/core/chains/near/near-message-auth'
 import { nearAccessKeyChainId } from '@/core/chains/near/key-capabilities'
 import type { ChainId } from '@/core/chains/domain'
@@ -297,26 +294,22 @@ export class ConfidentialFundingSigner {
     if (loginKind === 'near-key-unsupported') {
       throw new Error('Add an Ed25519 key to use this feature.')
     }
-    // Public NEAR identity is a source-chain signing fact. A Ledger that can
-    // sign NEAR has no PEA, even when the Shield principal stays on EVM.
-    // Keep the near-ledger login path for a stripped hardware source.
-    if (loginKind === 'near-ledger' || isNearLedgerAccount(context.keyDomainSource)) {
+    if (
+      !supportsNearPrivateExecution(
+        nearPrivateExecutionSource(context.keyDomainSource, accountIndex)
+      )
+    ) {
+      if (
+        !getHardwareSigningCapabilities(context.keyDomainSource).nearMessage &&
+        !(loginKind === 'near' && context.keyDomainSource.kind === 'hardware')
+      )
+        throw new Error('NEAR private execution is unavailable')
       return Object.freeze({
         kind: 'near' as const,
         context,
         address,
         addressIndex: accountIndex
       })
-    }
-    // A mnemonic Shield login is the EVM account, but its NEAR account still
-    // derives a PEA. Only an imported NEAR key at index 0 is login kind `near`.
-    if (
-      loginKind !== 'near' &&
-      !supportsNearPrivateExecution(
-        nearPrivateExecutionSource(context.keyDomainSource, accountIndex)
-      )
-    ) {
-      throw new Error('NEAR private execution is unavailable')
     }
     const pea = await near.client.deriveNearPea(
       context.chainAccount.scope.keyDomainId,
@@ -391,7 +384,7 @@ export class ConfidentialFundingSigner {
           input.identity.context.chainAccount.scope.keyDomainId,
           prepared.commandId,
           undefined,
-          undefined,
+          input.hardwareReview ? { validate: input.hardwareReview.validate } : undefined,
           undefined,
           undefined,
           input.hardwareReview?.purpose
@@ -703,7 +696,11 @@ function confidentialPeasMatch(
   requested: ConfidentialSigningIdentity
 ): boolean {
   // Hardware NEAR identities have no PEA. Software identities still require one.
-  if (current.context.keyDomainSource.kind === 'hardware') {
+  if (
+    !supportsNearPrivateExecution(
+      nearPrivateExecutionSource(current.context.keyDomainSource, current.addressIndex)
+    )
+  ) {
     return sameOptionalConfidentialPea(current.peaAddress, requested.peaAddress)
   }
   return sameConfidentialAddress(requireConfidentialPea(current), requireConfidentialPea(requested))

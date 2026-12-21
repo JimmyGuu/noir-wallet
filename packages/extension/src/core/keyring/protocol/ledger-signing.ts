@@ -128,7 +128,10 @@ export function validateLedgerEvmSigningPath(path: string): string {
   return validateLedgerEvmDerivationPath(path)
 }
 
-function request(value: unknown, chainId: string): LedgerDeviceSigningRequest {
+export function parseLedgerSigningRequest(
+  value: unknown,
+  chainId: string
+): LedgerDeviceSigningRequest {
   const item = readRecord(value, 'Ledger signing request')
   const commonEvm = ['kind', 'derivationPath', 'expectedAddress']
   if (item.kind === 'transaction' || item.kind === 'personal-sign' || item.kind === 'typed-data') {
@@ -272,7 +275,7 @@ export function parseLedgerPendingSigning(value: unknown, now = Date.now()): Led
   const scope = readRecord(item.scope, 'Ledger signing scope')
   assertExactKeys(scope, ['keyDomainId', 'accountId', 'chainId'], [], 'Ledger signing scope')
   const chainId = parseChainId(bounded(scope.chainId, 'Ledger chain ID', 64)).id
-  const parsedRequest = request(item.request, chainId)
+  const parsedRequest = parseLedgerSigningRequest(item.request, chainId)
   const purpose = item.purpose
   const confidentialPurpose =
     purpose === 'confidential-session' || purpose === 'confidential-order-status'

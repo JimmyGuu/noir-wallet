@@ -3583,7 +3583,6 @@ test('EVM confidential auth signs ERC-191 and rejects missing or unsupported ide
   expect(isEvmConfidentialDepositIdentity({ kind: 'evm' })).toBe(true)
   expect(isEvmConfidentialDepositIdentity({})).toBe(true)
   expect(isEvmConfidentialDepositIdentity({ kind: 'near' })).toBe(false)
-  expect(isEvmConfidentialDepositIdentity({ kind: 'near-ledger' })).toBe(false)
 
   const account = privateKeyToAccount(`0x${'11'.repeat(32)}`)
   const address = account.address.toLowerCase()

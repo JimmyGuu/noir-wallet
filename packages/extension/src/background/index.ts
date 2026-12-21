@@ -29,11 +29,9 @@ import {
   clearAllSwapApprovalContinuations
 } from './swap-approval-continuation'
 import { resolveWalletUnlockPath } from '@/core/wallet/wallet-unlock-path'
-import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import { retainedWalletSwitchRoute } from '@/core/wallet/retained-wallet-switch-route'
 import { safeBig } from '@/lib/big'
-import { formatBaseUnitDecimalAmount, parseDisplayUnitAmount } from '@/lib/number-format'
-import type { LedgerSigningPayload } from '@/core/worker/types'
+import { parseDisplayUnitAmount } from '@/lib/number-format'
 import { resolveEvmAddressRole } from '@/core/accounts/evm-address-role'
 import { parseEvmTransferIntent } from '@/infrastructure/chains/evm'
 import { isNoirPublicConfidentialTransferReferral } from '@/config/intents'
@@ -87,7 +85,12 @@ import {
   traceDebugStage
 } from '@/lib/logger'
 import { syncJobStore } from '@/lib/sync-job-store'
-import { bindHardwarePcztSubmission, toHardwarePcztError } from '@/core/zcash/hardware-pczt'
+import {
+  buildHardwarePczt,
+  type PcztBuildInput,
+  bindHardwarePcztSubmission,
+  toHardwarePcztError
+} from '@/core/zcash/hardware-pczt'
 import { formatHardwareSigningError } from '@/lib/hardware-signing-error'
 import { hasWalletDb, loadTransactions, observeLegacyTransactionCommits } from '@/lib/indexed-db'
 import { isExternalActivityReceipt } from '@/core/activity/activity-notification'
@@ -128,8 +131,7 @@ import {
   hardwareSignRequestDeadline,
   isHardwareSignRequestFresh,
   readHardwareSignRequest,
-  writePreparedHardwareSignRequest,
-  type HardwareSignKind
+  writePreparedHardwareSignRequest
 } from '@/lib/hardware-tab'
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
 import { WalletCleanupCoordinator } from './wallet-cleanup'
@@ -2404,9 +2406,7 @@ async function switchGlobalNetworkMode(target: Network): Promise<{ restartRequir
     throw new Error('Unlock the wallet before switching networks')
   }
   await swapActions?.invalidate()
-  cancelIncognitoDeviceRequests('Network mode changed. Review this action again.')
-  cancelAllKeystoneEvmSigning('Network mode changed. Review this action again.')
-  await cancelAllLedgerSigning('Network mode changed. Review this action again.')
+  await cancelDeviceInteractions('Network mode changed. Review this action again.')
   cancelNearAccessKeyWork()
   const [evmPending, bitcoinPending, solanaPending, nearPending] = await Promise.all([
     networkSwitchEvmPending.list(),
@@ -2608,6 +2608,11 @@ if (__EXTENSION_UPDATES_ENABLED__) {
 }
 
 logger.configureDiagnostics(appendDiagnosticLog)
+async function cancelDeviceInteractions(reason: string, includeSetup = true) {
+  if (includeSetup) cancelIncognitoDeviceRequests(reason)
+  await Promise.all([cancelAllKeystoneEvmSigning(reason), cancelAllLedgerSigning(reason)])
+}
+
 configureLedgerSigningCoordinator(async scope => {
   if (networkRestartRequired || !(await credentialSession.hasUnlockSession()))
     throw new Error('Wallet is locked or restarting')
@@ -6509,9 +6514,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         }
 
         pendingRequestsManager.cancelContext(walletId, accountId)
-        cancelIncognitoDeviceRequests('Account network changed. Review this action again.')
-        cancelAllKeystoneEvmSigning('Account network changed. Review this action again.')
-        await cancelAllLedgerSigning('Account network changed. Review this action again.')
+        await cancelDeviceInteractions('Account network changed. Review this action again.')
         const zcashChanged = disableZcash || enableZcash
         if (zcashChanged) syncScheduler.pauseForTx()
         try {
@@ -6866,29 +6869,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           const built = await handleHardwarePcztBuild(message, Boolean(request.dappRequestId))
           if (!built.success) return built
           if (request.dappRequestId) await assertHardwareDAppBinding(request)
-          await writePreparedHardwareSignRequest(message.requestId, {
-            request,
-            fullPcztBase64: built.full,
-            vendor: built.vendor,
-            ...(built.vendor === 'ledger' ? { redactedPcztBase64: built.redacted } : {})
-          })
-          return {
-            success: true as const,
-            redacted: built.redacted,
-            feeZats: built.feeZats,
-            amount: built.amount,
-            vendor: built.vendor,
-            ...(built.ledgerDisplayAddress === undefined
-              ? {}
-              : { ledgerDisplayAddress: built.ledgerDisplayAddress }),
-            ...(built.vendor === 'ledger' ? { ledgerPayload: built.ledgerPayload } : {}),
-            ...(built.ledgerDeviceModel === undefined
-              ? {}
-              : { ledgerDeviceModel: built.ledgerDeviceModel }),
-            ...(built.ledgerSigningTransport === undefined
-              ? {}
-              : { ledgerSigningTransport: built.ledgerSigningTransport })
-          }
+          await writePreparedHardwareSignRequest(message.requestId, { request, ...built.prepared })
+          return { success: true as const, ...built.review }
         })
       })
       .then(sendResponse)
@@ -7818,8 +7800,7 @@ async function beginWalletLockQuiesce(): Promise<
   zcashRecoveryScopeVersion++
   walletLockCleanupPending = true
   mempool.stop()
-  cancelIncognitoDeviceRequests('Wallet was locked. Review this action again.')
-  cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
+  void cancelDeviceInteractions('Wallet was locked. Review this action again.').catch(() => {})
   backgroundZcashWalletRuntime.beginLock()
   void credentialSession.lock().catch(() => {})
   syncScheduler.pauseForTx()
@@ -7868,9 +7849,7 @@ async function performWalletLockState(): Promise<void> {
   mempool.stop()
   syncScheduler.pauseForTx()
   try {
-    cancelIncognitoDeviceRequests('Wallet was locked. Review this action again.')
-    cancelAllKeystoneEvmSigning('Wallet was locked. Review this action again.')
-    await cancelAllLedgerSigning('Wallet was locked. Review this action again.')
+    await cancelDeviceInteractions('Wallet was locked. Review this action again.')
     pendingRequestsManager.cancelAll()
     syncScheduler.abortSync()
 
@@ -7936,9 +7915,7 @@ async function performKeyringRuntimesResetAfterCredentialChange(): Promise<void>
 async function handleAccountSwitched({
   refreshPortfolio = true
 }: { refreshPortfolio?: boolean } = {}): Promise<void> {
-  cancelIncognitoDeviceRequests('Account changed. Review this action again.')
-  cancelAllKeystoneEvmSigning('Account changed. Review this action again.')
-  await cancelAllLedgerSigning('Account changed. Review this action again.')
+  await cancelDeviceInteractions('Account changed. Review this action again.')
   try {
     const account = backgroundZcashWalletRuntime.getCurrentAccount()
 
@@ -7977,7 +7954,7 @@ async function handleAccountSwitched({
  */
 async function handleDAppDisconnect(origin: string): Promise<boolean> {
   try {
-    await cancelAllLedgerSigning('dApp authorization changed. Review this action again.')
+    await cancelDeviceInteractions('dApp authorization changed. Review this action again.', false)
     await accountContextTransition.runActiveOperation(() => dappHandler.revokePermission(origin))
     return true
   } catch (error: any) {
@@ -8493,144 +8470,36 @@ async function recordUncertainBroadcast(
  * persists the full PCZT in its trusted session binding and returns signer-only
  * data, so building during sync waits instead of failing with an uninitialized account.
  */
-async function handleHardwarePcztBuild(
-  params: {
-    walletId: string
-    accountId: string
-    kind: HardwareSignKind
-    to?: string
-    amount?: string
-    maxTransfer?: boolean
-    memo?: string
-    fundingSource?: 'shielded' | 'transparent'
-    marginalFeeZats?: number
-    feeQuoteId?: string
-  },
-  siteBound = false
-): Promise<
-  | {
-      success: true
-      full: string
-      redacted: string
-      feeZats: string
-      amount?: string
-      vendor: 'keystone' | 'ledger'
-      ledgerPayload?: LedgerSigningPayload
-      ledgerDisplayAddress?: string
-      ledgerDeviceModel?: string
-      ledgerSigningTransport?: 'usb' | 'bluetooth'
-    }
-  | { success: false; error: string }
-> {
-  const {
-    walletId,
-    accountId,
-    kind,
-    to,
-    amount,
-    maxTransfer,
-    memo,
-    fundingSource,
-    marginalFeeZats,
-    feeQuoteId
-  } = params
+async function handleHardwarePcztBuild(params: PcztBuildInput, siteBound = false) {
+  const { walletId, accountId, kind, amount, maxTransfer, fundingSource } = params
   try {
     if (!siteBound) await assertActiveBackgroundAccountScope(walletId, accountId)
     const wallet = useWalletStore.getState().getWallet(walletId)
     const account = wallet?.accounts.find(item => item.id === accountId)
-    if (!wallet || !account || !isZcashHardwareKeySource(wallet.keySource)) {
+    const source = wallet?.keySource
+    if (!account || !isZcashHardwareKeySource(source))
       throw new Error('Select an active hardware account')
-    }
-    const vendor = wallet.keySource
-    const unavailable = fundingSource && getFundingSourceUnavailableReason(vendor, fundingSource)
-    if (unavailable) throw new Error(unavailable)
-    const ledgerCredential =
-      vendor === 'ledger' ? await readLedgerProvisioningCredential(walletId) : undefined
-    const built = await withTxSyncPause(walletId, async () => {
-      const walletCore = await prepareWalletCoreForTx(walletId, accountId, siteBound)
-      if (kind === 'shield' || fundingSource === 'transparent') {
-        await prepareTransparentSpend(
-          walletCore,
-          kind === 'send' && !maxTransfer ? amount : undefined
-        )
-      }
-      let effectiveAmount = amount
-      if (maxTransfer) {
-        if (kind !== 'send' || !to) throw new Error('Maximum transfer requires a recipient')
-        const estimate = await walletCore.estimateMaxTransfer(
-          to,
-          memo,
-          marginalFeeZats,
-          fundingSource,
-          undefined,
-          feeQuoteId
-        )
-        effectiveAmount = formatBaseUnitDecimalAmount(estimate.maxAmountZats, ZEC_DECIMALS)
-        if (!safeBig(effectiveAmount).gt(0)) {
-          throw new Error('No spendable balance is available for this transaction')
-        }
-      }
-      const pair =
-        kind === 'shield'
-          ? await walletCore.pcztShieldCreate(marginalFeeZats, feeQuoteId)
-          : await walletCore.pcztCreate({
-              to: to!,
-              amount: effectiveAmount!,
-              memo,
-              fundingSource,
-              marginalFeeZats,
-              feeQuoteId,
-              signer: vendor
-            })
-      const ledgerPayload =
-        vendor === 'ledger'
-          ? await walletCore.pcztLedgerPayload(pair.redacted, account.derivationIndex)
-          : undefined
-      // The signing review and transaction record require the quoted proposal fee.
-      const feeEstimate = await (kind === 'shield'
-        ? walletCore.estimateShieldFee(marginalFeeZats, feeQuoteId)
-        : walletCore.estimateTransferFee(
-            to!,
-            effectiveAmount!,
-            memo,
-            marginalFeeZats,
-            fundingSource,
-            undefined,
-            feeQuoteId
-          ))
-      if (!/^[1-9]\d*$/.test(feeEstimate.feeZats)) {
-        throw new Error('Could not prepare the transaction. Review it again.')
-      }
-      return { ...pair, feeZats: feeEstimate.feeZats, ledgerPayload, amount: effectiveAmount }
+    return await withTxSyncPause(walletId, async () => {
+      const core = await prepareWalletCoreForTx(walletId, accountId, siteBound)
+      if (kind === 'shield' || fundingSource === 'transparent')
+        await prepareTransparentSpend(core, kind === 'send' && !maxTransfer ? amount : undefined)
+      const built = await buildHardwarePczt(
+        core,
+        params,
+        source,
+        account.derivationIndex,
+        readLedgerProvisioningCredential
+      )
+      return { success: true as const, ...built }
     })
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : 'Failed to build transaction'
     return {
-      success: true,
-      full: built.full,
-      redacted: built.redacted,
-      feeZats: built.feeZats,
-      amount: built.amount,
-      vendor,
-      ...(ledgerCredential === undefined
-        ? {}
-        : {
-            ledgerDeviceModel: ledgerCredential.deviceModel,
-            ...(ledgerCredential.ledgerSigningTransport === undefined
-              ? {}
-              : { ledgerSigningTransport: ledgerCredential.ledgerSigningTransport })
-          }),
-      ...(built.ledgerDisplayAddress === undefined
-        ? {}
-        : { ledgerDisplayAddress: built.ledgerDisplayAddress }),
-      ...(built.ledgerPayload === undefined ? {} : { ledgerPayload: built.ledgerPayload })
+      success: false as const,
+      error: rawMessage.includes('SAPLING_UNSUPPORTED')
+        ? rawMessage
+        : getRetryableWalletRpcUserMessage(rawMessage)
     }
-  } catch (error: any) {
-    const rawMessage = error?.message || 'Failed to build transaction'
-    // Preserve SAPLING_UNSUPPORTED so the popup can show its dedicated guidance;
-    // map other transient protocol errors to a friendly message.
-    const userMessage = rawMessage.includes('SAPLING_UNSUPPORTED')
-      ? rawMessage
-      : getRetryableWalletRpcUserMessage(rawMessage)
-    return { success: false, error: userMessage }
   }
 }
 

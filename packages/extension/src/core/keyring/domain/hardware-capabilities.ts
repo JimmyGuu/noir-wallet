@@ -6,6 +6,8 @@ type HardwareOperations = Readonly<{
   typedData?: 'released' | 'development'
   contract?: 'released' | 'development'
   privateAccount?: boolean
+  transparent?: boolean
+  legacyProfile?: string
   accountDiscovery?: boolean
 }>
 
@@ -21,7 +23,7 @@ const adapters = {
     near: { transaction: true, message: true },
     solana: { transaction: true },
     bitcoin: { transaction: true, message: true, accountDiscovery: true },
-    zcash: { transaction: true }
+    zcash: { transaction: true, transparent: true, legacyProfile: 'zcash' }
   },
   keystone: {
     evm: {
@@ -35,16 +37,30 @@ const adapters = {
     solana: {},
     tron: {},
     bitcoin: { transaction: true },
-    zcash: { transaction: true }
+    zcash: { transaction: true, transparent: false, legacyProfile: 'cypherpunk' }
   }
 } as const satisfies Record<string, Partial<Record<HardwareChainCapability, HardwareOperations>>>
 
-export type EvmDeviceVendor = {
-  [Vendor in keyof typeof adapters]: (typeof adapters)[Vendor] extends { evm: HardwareOperations }
+type DeviceFor<Family extends HardwareChainCapability> = {
+  [Vendor in keyof typeof adapters]: (typeof adapters)[Vendor] extends Record<
+    Family,
+    HardwareOperations
+  >
     ? Vendor
     : never
 }[keyof typeof adapters]
-
+export type EvmDeviceVendor = DeviceFor<'evm'>
+export type ZcashDeviceVendor = DeviceFor<'zcash'>
+export function zcashDeviceOperations(vendor: ZcashDeviceVendor) {
+  return adapters[vendor].zcash
+}
+export function isZcashHardwareKeySource(value: unknown): value is ZcashDeviceVendor {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(adapters, value) &&
+    Object.prototype.hasOwnProperty.call(adapters[value as keyof typeof adapters], 'zcash')
+  )
+}
 export type DeviceFacts = Readonly<{ vendor: string; capabilities: readonly string[] }>
 
 export function hardwareOperations(device: DeviceFacts | undefined, family: string) {

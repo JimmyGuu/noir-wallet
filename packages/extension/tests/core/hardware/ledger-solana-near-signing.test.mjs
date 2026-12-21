@@ -19,7 +19,7 @@ const accountId = 'account:ledger:test'
 const privateKey = new Uint8Array(32).fill(7)
 const publicKey = ed25519.getPublicKey(privateKey)
 
-it('signs the exact Solana transfer bytes through the external Ledger bridge', async () => {
+it('signs the exact Solana transfer bytes and discards a late device response after cancellation', async () => {
   const chainId = parseChainId('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1').id
   const address = encodeSolanaBase58(publicKey)
   const transfer = buildSolanaNativeTransfer({
@@ -31,13 +31,16 @@ it('signs the exact Solana transfer bytes through the external Ledger bridge', a
   })
   const account = { accountId, path: "m/44'/501'/4'", publicKey: address, address }
   let signingRequest
+  let onRequest
   const client = new SolanaMultichainSigningClient({
     credentials,
-    ledger: {
+    device: {
       resolveAccount: async () => account,
-      requestSignature: async (request, binding) => {
+      requestSignature: async (request, binding, authenticated) => {
+        assert.equal(authenticated.path, account.path)
         signingRequest = request
         await binding.validate()
+        await onRequest?.(binding)
         const transaction = VersionedTransaction.deserialize(
           Buffer.from(request.transactionBase64, 'base64')
         )
@@ -52,22 +55,37 @@ it('signs the exact Solana transfer bytes through the external Ledger bridge', a
       }
     }
   })
-  const prepared = await client.prepare(keyDomainId, {
+  const payload = {
     kind: 'solana-transaction',
     chainId,
     accountIndex: 4,
     transaction: transfer.transactionBase64
-  })
+  }
+  const prepared = await client.prepare(keyDomainId, payload)
   assert.equal(prepared.execution.kind, 'external')
   assert.equal(prepared.summary.schema, 'solana.transaction.v1')
   const signed = await client.confirm(keyDomainId, prepared.commandId)
-  assert.equal(signingRequest.path, account.path)
+  assert.equal('path' in signingRequest, false)
   assert.equal(signed.kind, 'signed-payload')
   assert.equal(
     signed.transactionId,
     encodeSolanaBase58(
       VersionedTransaction.deserialize(Buffer.from(signed.payload.value, 'base64')).signatures[0]
     )
+  )
+  const cancelled = await client.prepare(keyDomainId, payload)
+  onRequest = async binding => {
+    await client.cancel(keyDomainId, cancelled.commandId)
+    assert.equal(binding.signal.aborted, true)
+  }
+  await assert.rejects(client.confirm(keyDomainId, cancelled.commandId), { name: 'AbortError' })
+  await assert.rejects(
+    client.confirm(keyDomainId, cancelled.commandId, undefined, undefined, cancelled.execution, {
+      accountId,
+      prepared: cancelled,
+      payload
+    }),
+    /already consumed/
   )
   await client.destroy()
 })
@@ -81,7 +99,7 @@ it('binds NEAR transaction and NEP-413 signatures to the registered public key',
   const bindings = []
   const client = new NearMultichainSigningClient({
     credentials,
-    ledger: {
+    device: {
       resolveAccount: async () => account,
       requestSignature: async (request, binding) => {
         await binding.validate()
@@ -249,10 +267,18 @@ it('resumes the original Solana Ledger request once with its original expiry and
       }
     }
   }
-  const original = new SolanaMultichainSigningClient({ credentials, ledger, now: () => current })
+  const original = new SolanaMultichainSigningClient({
+    credentials,
+    device: ledger,
+    now: () => current
+  })
   const prepared = await original.prepare(keyDomainId, payload)
   await original.destroy()
-  const resumed = new SolanaMultichainSigningClient({ credentials, ledger, now: () => current })
+  const resumed = new SolanaMultichainSigningClient({
+    credentials,
+    device: ledger,
+    now: () => current
+  })
   const recovery = { accountId, payload, prepared }
   const first = resumed.confirm(
     keyDomainId,
@@ -278,7 +304,7 @@ it('resumes the original Solana Ledger request once with its original expiry and
   assert.equal(seenExpiry, prepared.expiresAt)
   const changedAccount = new SolanaMultichainSigningClient({
     credentials,
-    ledger: {
+    device: {
       ...ledger,
       resolveAccount: async () => ({ ...account, accountId: 'account:other' })
     },
@@ -353,10 +379,18 @@ it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing',
       }
     }
   }
-  const original = new NearMultichainSigningClient({ credentials, ledger, now: () => current })
+  const original = new NearMultichainSigningClient({
+    credentials,
+    device: ledger,
+    now: () => current
+  })
   const prepared = await original.prepare(keyDomainId, payload)
   await original.destroy()
-  const resumed = new NearMultichainSigningClient({ credentials, ledger, now: () => current })
+  const resumed = new NearMultichainSigningClient({
+    credentials,
+    device: ledger,
+    now: () => current
+  })
   const recovery = { accountId, payload, prepared }
   assert.equal(
     (
@@ -381,7 +415,7 @@ it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing',
   )
   const changedAccount = new NearMultichainSigningClient({
     credentials,
-    ledger: {
+    device: {
       ...ledger,
       resolveAccount: async () => ({ ...account, accountId: 'account:other' })
     },

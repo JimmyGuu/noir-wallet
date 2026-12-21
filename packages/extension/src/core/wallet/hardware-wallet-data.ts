@@ -1,3 +1,7 @@
+import {
+  zcashDeviceOperations,
+  type ZcashDeviceVendor
+} from '@/core/keyring/domain/hardware-capabilities'
 import type { HardwareWalletData } from '@/types'
 import {
   deriveKeystoneIncognito,
@@ -55,14 +59,12 @@ export type LedgerHardwareCredential =
 
 export type StoredHardwareCredential = KeystoneHardwareCredential | LedgerHardwareCredential
 
-export function isZcashHardwareKeySource(value: unknown): value is 'keystone' | 'ledger' {
-  return value === 'keystone' || value === 'ledger'
-}
+export { isZcashHardwareKeySource } from '@/core/keyring/domain/hardware-capabilities'
 
-export function zcashHardwareMetadataForKeySource(keySource: 'keystone' | 'ledger') {
+export function zcashHardwareMetadataForKeySource(keySource: ZcashDeviceVendor) {
   return Object.freeze({
     vendor: keySource,
-    firmwareProfile: keySource === 'ledger' ? 'zcash' : 'cypherpunk',
+    firmwareProfile: zcashDeviceOperations(keySource).legacyProfile,
     capabilities: Object.freeze(['zcash'] as const)
   })
 }

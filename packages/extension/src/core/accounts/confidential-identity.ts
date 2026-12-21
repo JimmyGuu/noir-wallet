@@ -6,7 +6,7 @@ import {
 import { getHardwareShieldCapabilities } from '@/core/wallet/execution-capability'
 import type { NearPrivateExecutionWalletSource } from '@/core/chains/near/execution-capability'
 
-export type LedgerConfidentialPrincipal = 'evm' | 'near'
+export type ConfidentialPrincipal = 'evm' | 'near'
 
 export type ConfidentialIdentityWalletSource =
   | KeyDomainSource
@@ -17,14 +17,14 @@ export type ConfidentialIdentityWalletSource =
         vendor: string
         capabilities: readonly string[]
       }>
-      confidentialPrincipal?: LedgerConfidentialPrincipal
+      confidentialPrincipal?: ConfidentialPrincipal
     }>
   | Readonly<{
       kind: 'hardware'
-      confidentialPrincipal?: LedgerConfidentialPrincipal
+      confidentialPrincipal?: ConfidentialPrincipal
     }>
 
-export type ConfidentialIdentityKind = 'evm' | 'near' | 'near-ledger' | 'unavailable'
+export type ConfidentialIdentityKind = 'evm' | 'near' | 'unavailable'
 
 export interface ConfidentialIdentityAccount {
   readonly walletSource: ConfidentialIdentityWalletSource
@@ -33,43 +33,6 @@ export interface ConfidentialIdentityAccount {
 
 export interface ConfidentialIdentity {
   readonly kind: ConfidentialIdentityKind
-}
-
-export function isNearLedgerAccount(source: ConfidentialIdentityWalletSource): boolean {
-  return source.kind === 'hardware' && getHardwareShieldCapabilities(source).near
-}
-
-function principalFromCapabilities(
-  capabilities: readonly string[],
-  preferNear: boolean
-): LedgerConfidentialPrincipal | null {
-  if (preferNear) {
-    if (capabilities.includes('near')) return 'near'
-    if (capabilities.includes('evm')) return 'evm'
-    return null
-  }
-  if (capabilities.includes('evm')) return 'evm'
-  if (capabilities.includes('near')) return 'near'
-  return null
-}
-
-/**
- * Keep a Ledger Confidential principal across create and chain append.
- * `priorCapabilities === null` means create, not append. An already stored
- * principal wins. An append to a wallet that has no stored field freezes
- * today's capability rule before the new chains are written.
- */
-export function retainLedgerConfidentialPrincipal(
-  existing: LedgerConfidentialPrincipal | null | undefined,
-  priorCapabilities: readonly string[] | null,
-  incomingCapabilities: readonly string[]
-): LedgerConfidentialPrincipal | null {
-  if (existing === 'evm' || existing === 'near') return existing
-  if (priorCapabilities !== null) {
-    const legacy = principalFromCapabilities(priorCapabilities, true)
-    if (legacy !== null) return legacy
-  }
-  return principalFromCapabilities(incomingCapabilities, false)
 }
 
 export function resolveConfidentialIdentity(
@@ -93,7 +56,7 @@ export function resolveConfidentialIdentity(
     return Object.freeze({ kind: 'evm' })
   }
   if (storedPrincipal === 'near' || near) {
-    return Object.freeze({ kind: 'near-ledger' })
+    return Object.freeze({ kind: 'near' })
   }
   return Object.freeze({ kind: 'unavailable' })
 }
@@ -121,11 +84,7 @@ export function resolveShieldLoginKind(
           getHardwareShieldCapabilities(account.walletSource).evm
         ? 'evm'
         : 'unavailable'
-  if (
-    (resolved === 'near' || resolved === 'near-ledger') &&
-    facts &&
-    nearEd25519MessageBlocked(facts)
-  ) {
+  if (resolved === 'near' && facts && nearEd25519MessageBlocked(facts)) {
     return 'near-key-unsupported'
   }
   return resolved

@@ -1,6 +1,6 @@
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
+import { reportInlineSigningFailure } from '@/lib/inline-signing'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import {
   connectionAuthorizesAccount,
@@ -167,8 +167,8 @@ interface DAppApprovalDecision {
   selectedIds?: string[]
   selectedScopes?: Readonly<Record<string, readonly string[]>>
   transferPrivacyRevision?: number
-  ledgerHostTabId?: number
-  ledgerHostDocumentId?: string
+  signingHostTabId?: number
+  signingHostDocumentId?: string
 }
 
 const CONNECT_APPROVAL_ACTIONS = new Set([
@@ -2063,7 +2063,7 @@ export class DAppHandler {
     readonly reportSigningFailure?: (error: unknown) => Promise<void>
   }> {
     const result = await this.requestUserApprovalWithId(origin, action, data, options)
-    const { ledgerHostTabId: hostTabId, ledgerHostDocumentId: hostDocumentId } = result
+    const { signingHostTabId: hostTabId, signingHostDocumentId: hostDocumentId } = result
     return Object.freeze({
       approved: result.approved,
       requestId: result.requestId,
@@ -2083,7 +2083,7 @@ export class DAppHandler {
               hostTabId === undefined ? { hostDocumentId } : { hostTabId }
             ),
             reportSigningFailure: (error: unknown) =>
-              reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+              reportInlineSigningFailure(hostTabId, error, hostDocumentId)
           })
     })
   }
@@ -2283,8 +2283,8 @@ export class DAppHandler {
                 selectedIds?: string[]
                 selectedScopes?: Readonly<Record<string, readonly string[]>>
                 transferPrivacyRevision?: number
-                ledgerHostTabId?: number
-                ledgerHostDocumentId?: string
+                signingHostTabId?: number
+                signingHostDocumentId?: string
               },
               failure?: Error
             ) => {
@@ -2313,8 +2313,8 @@ export class DAppHandler {
                 selectedIds: extras?.selectedIds,
                 selectedScopes: extras?.selectedScopes,
                 transferPrivacyRevision: extras?.transferPrivacyRevision,
-                ledgerHostTabId: extras?.ledgerHostTabId,
-                ledgerHostDocumentId: extras?.ledgerHostDocumentId
+                signingHostTabId: extras?.signingHostTabId,
+                signingHostDocumentId: extras?.signingHostDocumentId
               })
             }
 
@@ -2583,18 +2583,18 @@ export class DAppHandler {
                 sendResponse({ success: true })
                 return false
               }
-              const ledgerHostTabId =
-                result.ledgerInline && session.surface === 'popup' ? sender.tab?.id : undefined
-              const ledgerHostDocumentId =
-                result.ledgerInline && session.surface === 'side-panel'
+              const signingHostTabId =
+                result.inlineSigning && session.surface === 'popup' ? sender.tab?.id : undefined
+              const signingHostDocumentId =
+                result.inlineSigning && session.surface === 'side-panel'
                   ? session.documentId
                   : undefined
               if (
-                result.ledgerInline &&
-                ledgerHostTabId === undefined &&
-                ledgerHostDocumentId === undefined
+                result.inlineSigning &&
+                signingHostTabId === undefined &&
+                signingHostDocumentId === undefined
               ) {
-                sendResponse({ error: 'Ledger approval tab is unavailable' })
+                sendResponse({ error: 'Signing approval tab is unavailable' })
                 return false
               }
               if (shieldDeposit && result.feeZats === undefined) {
@@ -2626,8 +2626,8 @@ export class DAppHandler {
                     selectedIds: result.selectedIds ? [...result.selectedIds] : undefined,
                     selectedScopes: result.selectedScopes,
                     transferPrivacyRevision: result.transferPrivacyRevision,
-                    ...(ledgerHostTabId === undefined ? {} : { ledgerHostTabId }),
-                    ...(ledgerHostDocumentId === undefined ? {} : { ledgerHostDocumentId })
+                    ...(signingHostTabId === undefined ? {} : { signingHostTabId }),
+                    ...(signingHostDocumentId === undefined ? {} : { signingHostDocumentId })
                   })
                   sendResponse({ success: true })
                 })

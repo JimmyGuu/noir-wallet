@@ -1,3 +1,4 @@
+import { readHardwarePrincipal } from '@/core/keyring/domain/hardware-credential'
 import {
   globalPeaReader,
   createEvmPrivateAddressReader
@@ -413,9 +414,10 @@ export class AccountNetworksCoordinator {
                       firmwareProfile: keyDomain.source.firmwareProfile,
                       capabilities: keyDomain.source.capabilities
                     }),
-                    ...(keyDomain.source.vendor === 'ledger' &&
-                    (keyDomain.source.confidentialPrincipal === 'evm' ||
-                      keyDomain.source.confidentialPrincipal === 'near')
+                    ...(readHardwarePrincipal(
+                      keyDomain.source,
+                      keyDomain.source.confidentialPrincipal
+                    )
                       ? { confidentialPrincipal: keyDomain.source.confidentialPrincipal }
                       : {})
                   }),

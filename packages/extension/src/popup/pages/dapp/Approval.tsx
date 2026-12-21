@@ -1,3 +1,4 @@
+import { inlineApprovalFor } from '@/popup/components/hardware/inline-approval'
 import { useTranslation, type MessageKey } from '@/i18n'
 import { InlineError } from '@/popup/components/common/InlineError'
 import { LabeledCheckbox } from '@/popup/components/common/LabeledCheckbox'
@@ -7,7 +8,6 @@ import {
   useLayoutEffect,
   useRef,
   useCallback,
-  lazy,
   Suspense,
   type ReactElement
 } from 'react'
@@ -203,12 +203,6 @@ function ViewingKeyShareConfirmation({
   )
 }
 
-const LedgerDappApproval = lazy(() =>
-  import('@/popup/components/hardware/ledger-approval/LedgerDappApproval').then(module => ({
-    default: module.LedgerDappApproval
-  }))
-)
-
 export function Approval() {
   const { t } = useTranslation()
   const { navigate } = useNavigate()
@@ -261,7 +255,7 @@ export function Approval() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [canRetryLoad, setCanRetryLoad] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const [ledgerSigning, setLedgerSigning] = useState(false)
+  const [inlineSigningActive, setInlineSigningActive] = useState(false)
   const [privacyUpdateError, setPrivacyUpdateError] = useState('')
   const [privacyRetryEnabled, setPrivacyRetryEnabled] = useState<boolean | null>(null)
   const [privacyNow, setPrivacyNow] = useState(Date.now())
@@ -734,7 +728,7 @@ export function Approval() {
     approved: boolean,
     viewingKeyAcknowledged = false,
     options?: {
-      readonly ledgerInline?: boolean
+      readonly inlineSigning?: boolean
       readonly onFailure?: (message: string) => void
     }
   ): Promise<boolean> => {
@@ -858,7 +852,7 @@ export function Approval() {
           type: 'DAPP_APPROVAL_RESULT',
           requestId,
           success: true,
-          ...(options?.ledgerInline ? { ledgerInline: true } : {}),
+          ...(options?.inlineSigning ? { inlineSigning: true } : {}),
           ...(hasShieldDepositFee ? { feeZats: readShieldDepositFee(data).feeZats } : {}),
           ...(privacyTransferEligible
             ? { transferPrivacyRevision: data.transferPrivacyRevision }
@@ -875,7 +869,7 @@ export function Approval() {
           throw new Error(
             getResponseErrorMessage(response) || 'The approval could not be completed'
           )
-        } else if (options?.ledgerInline) {
+        } else if (options?.inlineSigning) {
           setIsLoading(false)
           decisionInFlight.current = false
           return true
@@ -1584,7 +1578,7 @@ export function Approval() {
   )
   const evmDisplayTokenMetadata = readDisplayedErc20MetadataList(data.displayTokenMetadata)
 
-  const renderLedgerOrReview = (review: ReactElement<SigningSummaryReviewProps>) => {
+  const renderSigningReview = (review: ReactElement<SigningSummaryReviewProps>) => {
     if (accountNetworksLoading && storageV2Account === null) {
       return (
         <div className="flex h-full items-center p-5">
@@ -1593,13 +1587,8 @@ export function Approval() {
       )
     }
     const account = storageV2Account
-    const source = account?.walletSource
-    if (
-      requestId &&
-      account &&
-      source?.kind === 'hardware' &&
-      source.hardware.vendor === 'ledger'
-    ) {
+    const DeviceApproval = inlineApprovalFor(account?.walletSource)
+    if (requestId && account && DeviceApproval) {
       return (
         <Suspense
           fallback={
@@ -1608,13 +1597,13 @@ export function Approval() {
             </div>
           }
         >
-          <LedgerDappApproval
+          <DeviceApproval
             review={review.props}
             walletId={account.walletId}
             network={currentNetwork === 'testnet' ? 'testnet' : 'mainnet'}
             requestId={requestId}
-            onSigningChange={setLedgerSigning}
-            onApprove={() => handleDecision(true, false, { ledgerInline: true })}
+            onSigningChange={setInlineSigningActive}
+            onApprove={() => handleDecision(true, false, { inlineSigning: true })}
             onApproveExternal={onFailure => handleDecision(true, false, { onFailure })}
             onReject={() => handleDecision(false)}
           />
@@ -1625,7 +1614,7 @@ export function Approval() {
   }
 
   if (isEvmMessage && evmMessageSummary) {
-    return renderLedgerOrReview(
+    return renderSigningReview(
       <SigningSummaryReview
         summary={evmMessageSummary}
         chainName="EVM"
@@ -1802,7 +1791,7 @@ export function Approval() {
       evmTransactionSummary.fields.maximumFeeWei,
       nativeDecimals
     )
-    return renderLedgerOrReview(
+    return renderSigningReview(
       <SigningSummaryReview
         summary={evmTransactionSummary}
         chainName="EVM"
@@ -1825,7 +1814,7 @@ export function Approval() {
           displayTokenMetadata: evmDisplayTokenMetadata
         }}
         siteAmountRaw={typeof data.siteAmountRaw === 'string' ? data.siteAmountRaw : undefined}
-        onEditSpendingCap={ledgerSigning ? undefined : handleEvmApprovalAmountChange}
+        onEditSpendingCap={inlineSigningActive ? undefined : handleEvmApprovalAmountChange}
         feeControl={
           data.feeEditingAvailable ? (
             <NetworkFeeTierPicker
@@ -1841,7 +1830,7 @@ export function Approval() {
               onTierChange={handleNetworkFeeTierChange}
               onSelectionChange={handleEvmFeeSelectionChange}
               loadTierPreviews={loadEvmFeeTierPreviews}
-              disabled={isLoading || ledgerSigning}
+              disabled={isLoading || inlineSigningActive}
             />
           ) : undefined
         }
@@ -1948,7 +1937,7 @@ export function Approval() {
       bitcoinSigningSummary.schema === 'bitcoin.psbt.v1'
         ? bitcoinSigningSummary.fields.signer
         : bitcoinSigningSummary.fields.address
-    return renderLedgerOrReview(
+    return renderSigningReview(
       <SigningSummaryReview
         summary={bitcoinSigningSummary}
         chainName="Bitcoin"
@@ -1967,7 +1956,7 @@ export function Approval() {
               amount={formatBaseUnitDecimalAmount(bitcoinSigningSummary.fields.feeSats, 8)}
               symbol="BTC"
               onTierChange={handleNetworkFeeTierChange}
-              disabled={isLoading || ledgerSigning}
+              disabled={isLoading || inlineSigningActive}
             />
           ) : undefined
         }
@@ -1985,7 +1974,7 @@ export function Approval() {
         : nativeSigningSummary.schema === 'solana.message.v1'
           ? nativeSigningSummary.fields.signer
           : nativeSigningSummary.fields.signerId
-    return renderLedgerOrReview(
+    return renderSigningReview(
       <SigningSummaryReview
         summary={nativeSigningSummary}
         chainName={solana ? 'Solana' : 'NEAR'}

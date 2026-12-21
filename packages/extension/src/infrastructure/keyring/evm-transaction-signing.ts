@@ -9,7 +9,7 @@ import { requiresSigningInteraction } from '@/core/wallet/execution-capability'
 import type { EvmIdentityContext } from '@/infrastructure/chains/evm/evm-account-identity'
 import {
   assertSignedEvmTransactionMatchesPrepared,
-  createKeystoneSignedEvmTransaction as createSignedTransaction,
+  createSignedEvmTransaction as createSignedTransaction,
   serializePreparedEvmUnsignedTransaction
 } from '@/infrastructure/chains/evm/evm-signed-transaction'
 import {

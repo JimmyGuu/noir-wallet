@@ -3937,7 +3937,7 @@ test.describe('confidential funding persisted recovery', () => {
       },
       signer: {
         async nearShieldLoginKind() {
-          return 'near-ledger'
+          return 'near'
         },
         async resolveIdentity() {
           return identity
@@ -4707,7 +4707,7 @@ test.describe('confidential funding persisted recovery', () => {
         },
         signer: {
           async nearShieldLoginKind() {
-            return 'near-ledger'
+            return 'near'
           },
           async resolveIdentity() {
             return identity

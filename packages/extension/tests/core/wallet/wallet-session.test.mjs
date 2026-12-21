@@ -620,9 +620,10 @@ test('a switch cannot report success or schedule sync after reselecting its acco
 
 const lockDeclarations = backgroundSource.statements.filter(
   statement =>
-    ts.isFunctionDeclaration(statement) && lockFunctionNames.includes(statement.name?.text)
+    ts.isFunctionDeclaration(statement) &&
+    [...lockFunctionNames, 'cancelDeviceInteractions'].includes(statement.name?.text)
 )
-assert.equal(lockDeclarations.length, lockFunctionNames.length)
+assert.equal(lockDeclarations.length, lockFunctionNames.length + 1)
 const compiledLockFunctions = lockDeclarations
   .map(
     declaration =>

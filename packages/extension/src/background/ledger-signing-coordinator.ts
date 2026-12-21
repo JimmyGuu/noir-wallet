@@ -14,7 +14,7 @@ import type {
   LedgerDeviceSigningResponse,
   LedgerPendingSigning
 } from '@/core/keyring/protocol/ledger-signing'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
+import { reportInlineSigningFailure } from '@/lib/inline-signing'
 import { sidePanelApprovalDocumentMatches } from './extension-prompt-surface'
 
 type LedgerSigningBinding = DeviceSigningBinding &
@@ -232,9 +232,9 @@ export async function requestLedgerSignature(
       )
     }
     if (hostDocumentId !== undefined && !delivered) {
-      await reportLedgerInlineFailure(undefined, error, hostDocumentId)
+      await reportInlineSigningFailure(undefined, error, hostDocumentId)
     } else if (hostTabId !== undefined && !delivered) {
-      await reportLedgerInlineFailure(hostTabId, error)
+      await reportInlineSigningFailure(hostTabId, error)
     }
     if (!result) throw error
   }

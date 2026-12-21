@@ -118,7 +118,8 @@ export async function bindBitcoinDeviceRequest(
     !commandId.startsWith(`signing-command:${source.vendor}-bitcoin:`)
   )
     throw new Error('Bitcoin signing account changed')
-  if (source.vendor !== 'ledger') return review
+  if (source.vendor === 'keystone') return review
+  if (source.vendor !== 'ledger') throw new Error('Unsupported Bitcoin signing device')
   if (
     !readIdentity ||
     request.request.encoding !== 'base64' ||

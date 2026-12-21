@@ -491,7 +491,7 @@ export function planNearIncognitoCluster(input: {
 function confidentialPrincipalKind(
   walletSource: NearPrivateExecutionWalletSource | null,
   accountIndex: number
-): 'evm' | 'near' | 'near-ledger' | 'unavailable' {
+): 'evm' | 'near' | 'unavailable' {
   if (!walletSource) return 'unavailable'
   return resolveConfidentialIdentity({ walletSource, accountIndex }).kind
 }

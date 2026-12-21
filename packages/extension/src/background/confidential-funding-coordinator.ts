@@ -4103,7 +4103,7 @@ export class ConfidentialFundingCoordinator {
       identity.context.chainAccount.scope.accountId === scope.accountId
     const nearChainId = this.nearShieldChainId()
     const loginKind = await this.options.signer.nearShieldLoginKind(nearChainId)
-    if (loginKind === 'near' || loginKind === 'near-ledger') {
+    if (loginKind === 'near') {
       const near = await this.options.signer.resolveIdentity(nearChainId).catch(() => null)
       if (
         near &&
@@ -7077,7 +7077,7 @@ export class ConfidentialFundingCoordinator {
   private async resolveShieldAccountIdentity(): Promise<ConfidentialSigningIdentity> {
     const nearChainId = this.nearShieldChainId()
     const loginKind = await this.options.signer.nearShieldLoginKind(nearChainId)
-    if (loginKind === 'near' || loginKind === 'near-ledger') {
+    if (loginKind === 'near') {
       return this.options.signer.resolveIdentity(nearChainId)
     }
     let lastError: unknown = new Error('Confidential EVM network is unavailable')

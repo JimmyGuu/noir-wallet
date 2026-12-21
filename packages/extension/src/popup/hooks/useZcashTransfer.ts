@@ -1471,7 +1471,7 @@ export function useZcashTransfer({
       moveUnavailable
         ? {
             message: moveUnavailableReason
-              ? t('send.noKeystoneTransparent')
+              ? t('send.transparentUnavailable')
               : t('send.balanceUnavailable')
           }
         : null,
