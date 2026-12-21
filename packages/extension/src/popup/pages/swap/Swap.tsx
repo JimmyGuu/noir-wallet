@@ -6556,7 +6556,7 @@ function SwapWorkflow({
           onRefreshQuote={() => void reviewLiveQuote()}
           onRetryFee={() => void reviewLiveQuote()}
           hasSigningReview
-          signingActionLabel={t('swap.signSubmit')}
+          signingActionLabel={t('portfolio.swap')}
           confirmDisabled={isPreparingReview || isSending}
           isLoading={isSending}
           submitting={sendPhase === 'submitting'}
@@ -7024,10 +7024,12 @@ function SwapWorkflow({
                   rheaSigningReview?.kind === 'near-transaction-batch'
                   ? t('swap.signSubmitSend')
                   : t('swap.signSendOrder')
-                : rheaSigningReview?.kind === 'solana-transaction' ||
-                    rheaSigningReview?.kind === 'near-transaction-batch'
-                  ? t('swap.signSubmit')
-                  : t('swap.signOrder')
+                : ordinarySwapRequested && rheaSigningReview?.kind === 'near-transaction-batch'
+                  ? t('portfolio.swap')
+                  : rheaSigningReview?.kind === 'solana-transaction' ||
+                      rheaSigningReview?.kind === 'near-transaction-batch'
+                    ? t('swap.signSubmit')
+                    : t('swap.signOrder')
           }
           insufficient={hasInsufficientFunds || preparedFeeUnaffordable}
           insufficientSymbol={reviewBalanceSymbol}
