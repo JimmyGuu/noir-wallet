@@ -695,16 +695,17 @@ export function PqReadiness({
         </div>
       </section>
 
-      <section aria-label="How to read the status">
-        <div className="pq-legend">
-          <span className="pq-lbl">How to read the status</span>
-          {([...PQ_STEPS, 'none'] as const).map(status => (
-            <span key={status}>
+      <section className="pq-card pq-key" aria-labelledby="pq-key">
+        <h2 id="pq-key">What each status means</h2>
+        <ol>
+          {(['none', ...PQ_STEPS] as const).map(status => (
+            <li key={status} className={`is-${status}`}>
               <Bars status={status} />
-              <b>{STATUS_LABELS[status]}</b> {STATUS_HINTS[status]}
-            </span>
+              <b>{STATUS_LABELS[status]}</b>
+              <span>{STATUS_HINTS[status]}</span>
+            </li>
           ))}
-        </div>
+        </ol>
       </section>
 
       <ChainCards now={now} zec={zec} scope={scope} onScope={setScope} onOpen={openChain} />

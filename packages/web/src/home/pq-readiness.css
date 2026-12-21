@@ -349,23 +349,43 @@
   font-family: 'Doto', ui-monospace, monospace;
   font-weight: 700;
 }
-.pq-legend {
+.pq-key {
+  gap: 18px;
+  margin-top: 40px;
+}
+.pq .pq-key h2 {
+  font-size: 18px;
+  letter-spacing: 0;
+}
+.pq-key ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 20px 24px;
+}
+.pq-key li {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 22px;
-  padding-top: 40px;
+  flex-direction: column;
+  gap: 2px;
+}
+.pq-key .pq-bars {
+  display: flex;
+  margin-bottom: 10px;
+}
+.pq-key .pq-bars i {
+  flex: 1;
+  height: 8px;
+}
+.pq-key b {
+  color: var(--c);
+  font-size: 16px;
+  font-weight: 700;
+}
+.pq-key li > span:last-child {
   color: var(--body);
   font-size: 14px;
 }
-.pq-legend > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.pq-legend b {
-  color: #fff;
-  font-weight: 600;
+.pq-key li > span:last-child::first-letter {
+  text-transform: uppercase;
 }
 
 /* ---------- Noir's chains ---------- */
