@@ -1459,15 +1459,17 @@ test.describe('confidential funding persisted recovery', () => {
     expect(h.state.signatures).toBe(0)
   })
 
-  test('previews Cluster from dry deposit and split quotes without preparing or reserving funds', async () => {
+  test('previews Cluster from a live deposit quote and split quotes without preparing or reserving funds', async () => {
     const h = directPreparationHarness()
+    const originDepositAddress = '0x3333333333333333333333333333333333333333'
     h.state.quoteOverride = input =>
       input.depositType === 'ORIGIN_CHAIN'
         ? {
             amountOut: '57',
             minAmountOut: '56',
             deadline: new Date(h.state.now + 30_000).toISOString(),
-            timeEstimate: 8
+            timeEstimate: 8,
+            depositAddress: input.dry ? '' : originDepositAddress
           }
         : {
             amountOut: (BigInt(input.amountRaw) - 1n).toString(),
@@ -1486,23 +1488,49 @@ test.describe('confidential funding persisted recovery', () => {
       amountOutRaw: '54',
       minimumOutputRaw: '51',
       expiresAt: h.state.now + 30_000,
-      timeEstimateSeconds: 25
+      timeEstimateSeconds: 25,
+      depositAddress: originDepositAddress
     })
     expect(h.state.quoteCalls).toHaveLength(4)
-    expect(h.state.quoteCalls.every(quote => quote.dry)).toBe(true)
     expect(h.state.quoteCalls[0]).toMatchObject({
       amountRaw: '60',
       depositType: 'ORIGIN_CHAIN',
       recipientType: 'CONFIDENTIAL_INTENTS',
-      referral: 'noir_receive'
+      referral: 'noir_receive',
+      dry: false
     })
+    expect(h.state.quoteCalls.slice(1).every(quote => quote.dry)).toBe(true)
     expect(h.state.quoteCalls.slice(1)).toHaveLength(3)
     expect(h.state.quoteCalls.slice(1).every(quote => quote.referral === 'noir_send')).toBe(true)
     expect(
       h.state.quoteCalls.slice(1).reduce((sum, quote) => sum + BigInt(quote.amountRaw), 0n)
     ).toBe(57n)
-    expect(h.state.formalQuotes).toBe(0)
+    expect(h.state.formalQuotes).toBe(1)
     expect(h.state.signatures).toBe(0)
+    expect(h.plans.size).toBe(0)
+
+    h.state.quoteCalls.length = 0
+    const deposit = {
+      ...h.request('60'),
+      operation: 'deposit',
+      sourceDomain: 'public',
+      destinationDomain: 'shield'
+    }
+    const depositPreview = await h.coordinator.preview(deposit)
+    expect(depositPreview).toMatchObject({
+      amountOutRaw: '57',
+      minimumOutputRaw: '56',
+      depositAddress: originDepositAddress
+    })
+    expect(h.state.quoteCalls).toHaveLength(1)
+    expect(h.state.quoteCalls[0]).toMatchObject({
+      amountRaw: '60',
+      depositType: 'ORIGIN_CHAIN',
+      recipientType: 'CONFIDENTIAL_INTENTS',
+      referral: 'noir_receive',
+      dry: false
+    })
+    expect(h.state.formalQuotes).toBe(2)
     expect(h.plans.size).toBe(0)
 
     h.state.quoteCalls.length = 0
@@ -1522,7 +1550,7 @@ test.describe('confidential funding persisted recovery', () => {
     h.state.quoteOverride = input => ({
       ...(input.depositType === 'ORIGIN_CHAIN'
         ? {
-            depositAddress: input.dry ? '' : '0x3333333333333333333333333333333333333333',
+            depositAddress: input.dry ? '' : originDepositAddress,
             timeEstimate: 8
           }
         : { timeEstimate: 17 })
@@ -1543,12 +1571,41 @@ test.describe('confidential funding persisted recovery', () => {
       h.coordinator.preview(privateCluster, true),
       h.coordinator.preview(privateCluster, true)
     ])
-    expect(fees[0]).toMatchObject({ symbol: 'ETH', decimals: 18 })
+    expect(fees[0]).toMatchObject({
+      symbol: 'ETH',
+      decimals: 18,
+      gasLimit: '21000',
+      transactionType: 'eip1559'
+    })
     expect(BigInt(fees[0].raw)).toBeGreaterThan(0n)
     expect(fees[1]).toEqual(fees[0])
-    expect(h.state.formalQuotes).toBe(1)
+    expect(h.state.formalQuotes).toBe(3)
     expect(h.state.preparedDeposits).toBe(0)
     expect(h.plans.size).toBe(0)
+    h.state.quoteCalls.length = 0
+    expect(await h.coordinator.preview(privateCluster, true)).toMatchObject({
+      symbol: 'ETH',
+      decimals: 18
+    })
+    expect(h.state.quoteCalls).toHaveLength(0)
+    expect(h.state.formalQuotes).toBe(3)
+
+    const privateDeposit = { ...deposit, sourceDomain: 'private' }
+    h.state.quoteCalls.length = 0
+    expect(await h.coordinator.preview(privateDeposit)).toMatchObject({
+      depositAddress: originDepositAddress
+    })
+    expect(h.state.quoteCalls).toHaveLength(1)
+    expect(h.state.formalQuotes).toBe(4)
+    h.state.quoteCalls.length = 0
+    expect(await h.coordinator.preview(privateDeposit, true)).toMatchObject({
+      symbol: 'ETH',
+      decimals: 18,
+      gasLimit: '21000',
+      transactionType: 'eip1559'
+    })
+    expect(h.state.quoteCalls).toHaveLength(0)
+    expect(h.state.formalQuotes).toBe(4)
 
     h.coordinator.rpcByChain.set('eip155:1', {
       ...rpc,
@@ -1571,20 +1628,26 @@ test.describe('confidential funding persisted recovery', () => {
     }
     const changedReview = await h.coordinator.prepare(changedAmount)
     expect(changedReview.sourceAmountRaw).toBe('63')
-    expect(h.state.formalQuotes).toBe(2)
+    expect(h.state.formalQuotes).toBe(5)
     const review = await h.coordinator.prepare({ ...privateCluster, dedupKey: 'review-cluster' })
-    expect(review.sourceNetworkFee).toEqual(fees[0])
-    expect(h.state.formalQuotes).toBe(2)
+    expect(review.sourceNetworkFee).toEqual({
+      raw: fees[0].raw,
+      symbol: fees[0].symbol,
+      decimals: fees[0].decimals
+    })
+    expect(h.state.formalQuotes).toBe(5)
     await h.coordinator.cancel(changedReview.planId)
     await h.coordinator.cancel(review.planId)
     await h.coordinator.preview(privateCluster, true)
     h.state.now += 60_001
     const freshReview = await h.coordinator.prepare(privateCluster)
-    expect(h.state.formalQuotes).toBe(4)
+    expect(h.state.formalQuotes).toBe(7)
     await h.coordinator.cancel(freshReview.planId)
 
     h.state.quoteOverride = input =>
-      input.depositType === 'ORIGIN_CHAIN' ? { timeEstimate: 8 } : {}
+      input.depositType === 'ORIGIN_CHAIN'
+        ? { timeEstimate: 8, depositAddress: originDepositAddress }
+        : {}
     const missingTimePreview = await h.coordinator.preview(privateCluster)
     expect(missingTimePreview.timeEstimateSeconds).toBeUndefined()
 
@@ -1596,7 +1659,7 @@ test.describe('confidential funding persisted recovery', () => {
           false
         )
       }
-      return {}
+      return input.depositType === 'ORIGIN_CHAIN' ? { depositAddress: originDepositAddress } : {}
     }
     await expect(h.coordinator.preview(cluster)).rejects.toThrow(
       'Amount is too low for bridge, try at least 80'
@@ -1607,7 +1670,7 @@ test.describe('confidential funding persisted recovery', () => {
     )
     h.state.quoteOverride = input => {
       if (input.depositType === 'CONFIDENTIAL_INTENTS') h.state.identityAccount = 'account:other'
-      return {}
+      return input.depositType === 'ORIGIN_CHAIN' ? { depositAddress: originDepositAddress } : {}
     }
     await expect(h.coordinator.preview(cluster)).rejects.toThrow('same Account')
     expect(h.plans.size).toBe(0)
@@ -2002,7 +2065,8 @@ test.describe('confidential funding persisted recovery', () => {
           refundType: input.refundType,
           recipient: input.recipient,
           recipientType: input.recipientType,
-          slippageTolerance: input.slippageBps
+          slippageTolerance: input.slippageBps,
+          dry: input.dry
         },
         quote: {
           amountIn: input.amountRaw,

@@ -197,7 +197,14 @@ export async function handleShieldDappChainRequest(input: {
       walletConnected: async (origin, scope) => {
         await input.checkDocument?.()
         const revision =
-          input.method === 'shield_receive' || input.method === 'shield_transfer'
+          input.method === 'shield_receive' ||
+          input.method === 'shield_transfer' ||
+          input.method === 'shield_approveFourMeme' ||
+          input.method === 'shield_signFourMemeMessage' ||
+          input.method === 'shield_executeFourMemeMcaFunding' ||
+          input.method === 'shield_setFourMemeStatus' ||
+          input.method === 'shield_getFourMemePayer' ||
+          input.method === 'shield_getFourMemeMcaFunding'
             ? await dappManager.getAuthorizationRevision(origin)
             : undefined
         if (authorizationRevision !== undefined && authorizationRevision !== revision) return false

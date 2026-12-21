@@ -17,6 +17,7 @@ import {
   type EvmNonceQueueRpc,
   type EvmRpcBlockTag,
   type EvmRpcCall,
+  type EvmSenderBalanceOverride,
   type EvmSequentialSimulationRpc,
   type EvmTransactionLocation,
   type EvmTransactionReceipt,
@@ -190,19 +191,34 @@ export function createEvmRpcFailoverClient(
       run(state => state.client.getCode(address, signal, purpose), signal),
     callContract: (address: string, data: string, signal?: AbortSignal) =>
       run(state => state.client.callContract(address, data, signal), signal),
-    call: (call: EvmDAppRpcCall, blockTag: EvmRpcBlockTag, signal?: AbortSignal) =>
-      run(state => state.client.call(call, blockTag, signal), signal),
+    call: (
+      call: EvmDAppRpcCall,
+      blockTag: EvmRpcBlockTag,
+      signal?: AbortSignal,
+      stateOverride?: EvmSenderBalanceOverride
+    ) => run(state => state.client.call(call, blockTag, signal, stateOverride), signal),
     getTransactionCount: (address: string, blockTag: EvmRpcBlockTag, signal?: AbortSignal) =>
       run(state => state.client.getTransactionCount(address, blockTag, signal), signal),
     getPendingNonce: (address: string, signal?: AbortSignal) =>
       run(state => state.client.getPendingNonce(address, signal), signal),
-    simulateCall: (call: EvmRpcCall, signal?: AbortSignal) =>
-      run(state => state.client.simulateCall(call, signal), signal),
-    estimateGas: (call: EvmDAppRpcCall, signal?: AbortSignal) =>
-      run(state => state.client.estimateGas(call, signal), signal),
-    estimateGasAfterCall: (preceding: EvmRpcCall, transaction: EvmRpcCall, signal?: AbortSignal) =>
+    simulateCall: (
+      call: EvmRpcCall,
+      signal?: AbortSignal,
+      stateOverride?: EvmSenderBalanceOverride
+    ) => run(state => state.client.simulateCall(call, signal, stateOverride), signal),
+    estimateGas: (
+      call: EvmDAppRpcCall,
+      signal?: AbortSignal,
+      stateOverride?: EvmSenderBalanceOverride
+    ) => run(state => state.client.estimateGas(call, signal, stateOverride), signal),
+    estimateGasAfterCall: (
+      preceding: EvmRpcCall,
+      transaction: EvmRpcCall,
+      signal?: AbortSignal,
+      stateOverride?: EvmSenderBalanceOverride
+    ) =>
       run(
-        state => state.client.estimateGasAfterCall(preceding, transaction, signal),
+        state => state.client.estimateGasAfterCall(preceding, transaction, signal, stateOverride),
         signal,
         true,
         true
@@ -210,6 +226,13 @@ export function createEvmRpcFailoverClient(
     getMaximumPriorityFeePerGas: (signal?: AbortSignal) =>
       run(state => state.client.getMaximumPriorityFeePerGas(signal), signal),
     getGasPrice: (signal?: AbortSignal) => run(state => state.client.getGasPrice(signal), signal),
+    getOpStackL1FeeUpperBound: (unsignedTxSize: number, signal?: AbortSignal) =>
+      run(state => {
+        if (!state.client.getOpStackL1FeeUpperBound) {
+          throw new EvmRpcError('invalid-response', 'OP Stack L1 fee estimation is unavailable')
+        }
+        return state.client.getOpStackL1FeeUpperBound(unsignedTxSize, signal)
+      }, signal),
     getLatestBlockFee: (signal?: AbortSignal): Promise<EvmLatestBlockFee> =>
       run(state => state.client.getLatestBlockFee(signal), signal),
     broadcastRawTransaction: async (rawTransaction: string, signal?: AbortSignal) => {

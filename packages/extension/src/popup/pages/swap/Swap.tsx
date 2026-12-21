@@ -52,6 +52,7 @@ import { Icon } from '@iconify/react'
 import { useNavigate } from '../../provider/Router'
 import { openModal } from '../../provider/ModalManager'
 import { useWalletStore } from '@/store/wallet-store'
+import { currentGasStationChains } from '@/store/gas-station-store'
 import { useAccountDataStore } from '@/store/account-data-store'
 import { buildAccountKey } from '@/core/wallet/account-scope'
 import { useTransactionResultStore } from '@/store/transaction-result-store'
@@ -100,6 +101,11 @@ import {
   type SwapApprovalError
 } from '@/popup/hooks/useSwapApprovalContinuation'
 import { useResumeRheaSwapReview, useRheaSwapQuote } from '@/popup/hooks/useRheaSwapQuote'
+import { useSwapFormNetworkFee } from '@/popup/hooks/useSwapFormNetworkFee'
+import {
+  swapFormEvmTierMaximumFeeWei,
+  swapFormEvmTierPreviews
+} from '@/popup/services/swap-form-network-fee'
 import { takeQuotePreview, useQuoteReview, useQuoteReviewTimer } from '@/popup/hooks/useQuoteReview'
 import { nativeZecQuoteTerms, rheaQuoteTerms } from '@/popup/services/quote-review'
 import {
@@ -275,9 +281,20 @@ import {
   readPublicPrivacySwapType
 } from '@/popup/services/public-private-send-preview'
 import {
+  estimateRheaEvmReview,
   prepareRheaEvmReview,
-  type PendingRheaEvmAfterApproval
+  type PendingRheaEvmAfterApproval,
+  type RheaEvmFeeEstimate
 } from '@/popup/services/rhea-evm-review'
+import {
+  createGasStationPreview,
+  GasStationFeeControl,
+  GasStationFeeDisplay,
+  gasStationSubmissionCopy,
+  supportsGasStation,
+  useGasStationPayment,
+  useGasStationSupport
+} from '@/popup/pages/gas-station/gas-panel'
 import { swapApprovalContinuationClient } from '@/popup/services/swap-approval-continuation-client'
 import type { CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
 import type { SwapApprovalContinuation } from '@/background/swap-approval-continuation'
@@ -881,7 +898,9 @@ function SwapWorkflow({
   const [quoteRetryable, setQuoteRetryable] = useState(false)
   const [crossChainFeeCoverage, setCrossChainFeeCoverage] = useState<'cover' | 'deduct'>('deduct')
   const [isPreparingReview, setIsPreparingReview] = useState(false)
-  const [sendPhase, setSendPhase] = useState<'idle' | 'checking-fee' | 'submitting'>('idle')
+  const [sendPhase, setSendPhase] = useState<'idle' | 'checking-fee' | 'funding' | 'submitting'>(
+    'idle'
+  )
   const isSending = sendPhase !== 'idle'
   const feeConfirmationInFlight = useRef(false)
   const [isPrivateFundingSubmitting, setIsPrivateFundingSubmitting] = useState(false)
@@ -1292,6 +1311,7 @@ function SwapWorkflow({
     receiveTargetsSnapshot.scope !== walletSourcesScope
   const [preparedQuoteTransfer, setPreparedQuoteTransfer] =
     useState<PreparedQuoteDepositTransfer | null>(null)
+  const [stationEvmEstimate, setStationEvmEstimate] = useState<RheaEvmFeeEstimate | null>(null)
   const [rheaSigningReview, setRheaSigningReview] = useState<PendingRheaSigningReview | null>(null)
   const [submittedApproval, setSubmittedApproval] = useState<SubmittedSwapApproval | null>(null)
   const [combinedApprovalContext, setCombinedApprovalContext] = useState<{
@@ -1588,6 +1608,19 @@ function SwapWorkflow({
       : executionSourceMode === 'private'
         ? privateWalletOwnedSource
         : mainWalletOwnedSource
+  const gasStationChainId =
+    walletOwnedSource?.family === 'evm' ? walletOwnedSource.chain.chain.id : ''
+  const gasStationSupported = useGasStationSupport({
+    chainId: gasStationChainId,
+    family: walletOwnedSource?.family
+  })
+  const gas = useGasStationPayment({
+    active:
+      viewStep === 'review' ||
+      (ordinarySwapRequested && !confidentialShieldSwapActive && viewStep === 'input'),
+    intentKey: quoteResult?.quoteHandle ?? liveQuoteKey ?? '',
+    chainId: gasStationChainId
+  })
   const maximumPriceUsd = swap.isZecSource
     ? walletZecPrice
     : walletOwnedSource
@@ -2289,6 +2322,7 @@ function SwapWorkflow({
     pendingQuoteTransfer.current = null
     pendingRheaSigningQuote.current = null
     setPreparedQuoteTransfer(null)
+    setStationEvmEstimate(null)
     setPendingRheaEvmAfterApproval(null)
     setRheaSigningReview(null)
     setPrivateBalanceTransferReview(null)
@@ -3054,7 +3088,8 @@ function SwapWorkflow({
     (publicCrossChainCover
       ? coverAmountRaw === null || BigInt(coverAmountRaw) <= 0n
       : walletAmountRaw === null)
-  const preparedFeeUnaffordable = isPreparedSwapFeeUnaffordable(preparedQuoteTransfer)
+  const preparedFeeUnaffordable =
+    gas.payer !== 'station' && isPreparedSwapFeeUnaffordable(preparedQuoteTransfer)
   const reviewBalanceSymbol =
     !inputAmountInsufficient && preparedFeeUnaffordable && preparedQuoteTransfer?.family === 'evm'
       ? preparedQuoteTransfer.source.networkFeeAsset.metadata.symbol
@@ -3351,6 +3386,41 @@ function SwapWorkflow({
         : Promise.resolve({}),
     [preparedQuoteTransfer, executionSourceMode, reviewedFeeTier]
   )
+  const formNetworkFee = useSwapFormNetworkFee({
+    ordinarySwap: ordinarySwapRequested,
+    shieldConfidentialSwap: confidentialShieldSwapActive,
+    viewStep,
+    recoveringApproval,
+    preparingReview: isPreparingReview,
+    quote: quoteResult,
+    quoteKey: liveQuoteRequest?.key ?? null,
+    liveQuoteKey,
+    swapType: liveQuoteRequest?.request.swapType ?? 'EXACT_INPUT',
+    requestedAmount: liveQuoteRequest?.amount,
+    tokenIn: swap.tokenIn,
+    tokenOut: swap.tokenOut,
+    portfolio,
+    walletOwnedSource,
+    isZecSource: swap.isZecSource,
+    executionMode: executionSourceMode,
+    feeTier: networkFeeTier,
+    customFee: scopedCustomFee,
+    stationPaysGas: gas.payer === 'station' && gasStationSupported,
+    isHardwareWallet,
+    isLedgerWallet,
+    confidentiality: liveQuoteRequest?.request.confidentiality,
+    setDepositAddress: swap.setDepositAddress
+  })
+  const applyFormEvmFeeSelection = (selection: EvmFeeSelection) => {
+    const approval = formNetworkFee.evm?.afterApproval != null
+    if (selection.kind === 'tier') {
+      setCustomReviewFee(null)
+      setNetworkFeeTier(selection.tier)
+      return
+    }
+    if (!rheaReviewScope) return
+    setCustomReviewFee({ scope: rheaReviewScope, approval, selection })
+  }
 
   const nativeIntentsRequest = useMemo(() => {
     if (
@@ -3623,9 +3693,10 @@ function SwapWorkflow({
           if (lockedAssetFlowRequested || feeTierOverride) setTransferPreparationError(message)
           return
         }
-        const review = await measure('rhea-prepare', () =>
-          rheaSwapClient.prepare(result.quoteHandle)
-        )
+        const review =
+          formNetworkFee.review?.quoteHandle === result.quoteHandle
+            ? formNetworkFee.review
+            : await measure('rhea-prepare', () => rheaSwapClient.prepare(result.quoteHandle))
         if (requestSequence !== quoteRequestSequence.current) {
           if (newlyQuoted) await rheaSwapClient.discard(result.quoteHandle).catch(() => {})
           return
@@ -3731,7 +3802,7 @@ function SwapWorkflow({
             (review.execution.kind === 'evm-transaction' ||
               review.execution.kind === 'evm-signature')
           ) {
-            const evmReview = await prepareRheaEvmReview({
+            const evmReviewInput = {
               source: walletOwnedSource,
               execution: review.execution.kind,
               binding,
@@ -3746,27 +3817,83 @@ function SwapWorkflow({
               isCurrent: () => requestSequence === quoteRequestSequence.current,
               measure,
               measureRead
-            })
-            if (evmReview.kind === 'cancelled') return
-            if (evmReview.kind === 'blocked') {
-              preparationNotice = evmReview.notice
-            } else if (evmReview.kind === 'prepared') {
-              prepared = evmReview.transfer
-              pendingEvmAfterApproval = evmReview.afterApproval
+            }
+            const stationPath =
+              gas.payer === 'station' &&
+              supportsGasStation(
+                {
+                  chainId: walletOwnedSource.chain.chain.id,
+                  family: walletOwnedSource.family
+                },
+                currentGasStationChains()
+              ) &&
+              review.execution.kind === 'evm-transaction'
+            const applyEstimate = async (stationPaysGas: boolean) => {
+              const estimated = await estimateRheaEvmReview({
+                ...evmReviewInput,
+                stationPaysGas
+              })
+              if (estimated.kind === 'cancelled') return 'cancelled' as const
+              if (estimated.kind === 'blocked') {
+                preparationNotice = estimated.notice
+                return 'blocked' as const
+              }
+              if (estimated.kind === 'signature-required') return 'signature-required' as const
+              setStationEvmEstimate(estimated.estimate)
+              pendingEvmAfterApproval = estimated.estimate.afterApproval
+              return 'estimated' as const
+            }
+            if (stationPath) {
+              const estimated = await applyEstimate(true)
+              if (estimated === 'cancelled') return
             } else {
-              if (requestSequence !== quoteRequestSequence.current) return
-              const signatureReview = await measure('rhea-prepare-evm-signature', () =>
-                rheaSwapClient.prepareEvmSignature(result.quoteHandle, binding, executionSourceMode)
-              )
-              if (requestSequence !== quoteRequestSequence.current) {
-                await rheaSwapClient.cancelEvmSignature(result.quoteHandle).catch(() => {})
-                return
+              try {
+                const evmReview = await prepareRheaEvmReview(evmReviewInput)
+                if (evmReview.kind === 'cancelled') return
+                if (evmReview.kind === 'blocked') {
+                  preparationNotice = evmReview.notice
+                } else if (evmReview.kind === 'prepared') {
+                  prepared = evmReview.transfer
+                  pendingEvmAfterApproval = evmReview.afterApproval
+                  setStationEvmEstimate(null)
+                } else {
+                  if (requestSequence !== quoteRequestSequence.current) return
+                  const signatureReview = await measure('rhea-prepare-evm-signature', () =>
+                    rheaSwapClient.prepareEvmSignature(
+                      result.quoteHandle,
+                      binding,
+                      executionSourceMode
+                    )
+                  )
+                  if (requestSequence !== quoteRequestSequence.current) {
+                    await rheaSwapClient.cancelEvmSignature(result.quoteHandle).catch(() => {})
+                    return
+                  }
+                  pendingRheaSigningQuote.current = {
+                    kind: 'evm-signature',
+                    quoteHandle: result.quoteHandle
+                  }
+                  setRheaSigningReview({ kind: 'evm-signature', review: signatureReview })
+                }
+              } catch (error) {
+                if (
+                  review.execution.kind === 'evm-transaction' &&
+                  supportsGasStation(
+                    {
+                      chainId: walletOwnedSource.chain.chain.id,
+                      family: walletOwnedSource.family
+                    },
+                    currentGasStationChains()
+                  ) &&
+                  error instanceof EvmWalletClientError &&
+                  error.code === 'insufficient-funds'
+                ) {
+                  const estimated = await applyEstimate(true)
+                  if (estimated === 'cancelled') return
+                } else {
+                  throw error
+                }
               }
-              pendingRheaSigningQuote.current = {
-                kind: 'evm-signature',
-                quoteHandle: result.quoteHandle
-              }
-              setRheaSigningReview({ kind: 'evm-signature', review: signatureReview })
             }
           } else if (
             walletOwnedSource.family === 'solana' &&
@@ -3821,6 +3948,17 @@ function SwapWorkflow({
               prepared.family === 'evm' &&
               evmFeeEdit?.approval === Boolean(pendingEvmAfterApproval)
             ) {
+              const { approval, selection } = evmFeeEdit
+              if (selection.kind === 'tier') {
+                setCustomReviewFee(null)
+                setNetworkFeeTier(selection.tier)
+              } else {
+                setCustomReviewFee({ scope: rheaReviewScope, approval, selection })
+              }
+            }
+          } else if (pendingEvmAfterApproval) {
+            setPendingRheaEvmAfterApproval(pendingEvmAfterApproval)
+            if (evmFeeEdit?.approval === true) {
               const { approval, selection } = evmFeeEdit
               if (selection.kind === 'tier') {
                 setCustomReviewFee(null)
@@ -3981,9 +4119,19 @@ function SwapWorkflow({
       effectiveWalletId,
       effectiveAccountId,
       lockedAssetFlowRequested,
-      zcashFundingBalance.available
+      zcashFundingBalance.available,
+      gas.payer,
+      formNetworkFee.review
     ]
   )
+
+  const previousGasPayer = useRef(gas.payer)
+  useEffect(() => {
+    if (previousGasPayer.current === gas.payer) return
+    previousGasPayer.current = gas.payer
+    if (viewStep !== 'review' || !gasStationSupported) return
+    void reviewLiveQuote()
+  }, [gasStationSupported, gas.payer, reviewLiveQuote, viewStep])
 
   useEffect(() => {
     if (
@@ -4072,7 +4220,17 @@ function SwapWorkflow({
     shieldSelected: shieldSwapSelected,
     shieldSource: shieldZecSource
   })
-  const sourceNetworkFee = getPreparedSwapNetworkFee(preparedQuoteTransfer)
+  const sourceNetworkFee =
+    getPreparedSwapNetworkFee(preparedQuoteTransfer) ??
+    (stationEvmEstimate && walletOwnedSource?.family === 'evm'
+      ? {
+          amount: formatBaseUnitAmount(
+            stationEvmEstimate.feeEstimate.maximumFeeWei,
+            walletOwnedSource.networkFeeAsset.metadata.decimals
+          ),
+          symbol: walletOwnedSource.networkFeeAsset.metadata.symbol
+        }
+      : null)
   const sourceAddress = swap.isZecSource ? zcashSourceAddress : walletOwnedSource?.refundAddress
   const internalDestination = nativeIntentsQuote?.review.recipientType === 'CONFIDENTIAL_INTENTS'
   const reviewDetails =
@@ -4189,6 +4347,7 @@ function SwapWorkflow({
   )
 
   const refreshExpiredReview = useCallback(async () => {
+    if (gas.frozen) return
     if (viewStep === 'review') {
       await reviewLiveQuote()
       return
@@ -4209,6 +4368,7 @@ function SwapWorkflow({
     setQuoteRefreshTick(current => current + 1)
   }, [
     discardPreparedQuoteTransfer,
+    gas.frozen,
     liveQuoteRequest,
     reviewLiveQuote,
     swap.setDepositAddress,
@@ -4259,7 +4419,12 @@ function SwapWorkflow({
         : quoteResult
           ? 0
           : null,
-    active: viewStep === 'review' && !shieldNativeZecSwap && !isPreparingReview && !isSending,
+    active:
+      viewStep === 'review' &&
+      !shieldNativeZecSwap &&
+      !isPreparingReview &&
+      !isSending &&
+      !gas.frozen,
     refresh:
       rheaQuoteAccepted &&
       !transferPreparationError &&
@@ -4479,11 +4644,17 @@ function SwapWorkflow({
       await refreshExpiredReview()
       return
     }
+    const stationEstimateReady =
+      Boolean(stationEvmEstimate) &&
+      !preparedQuoteTransfer &&
+      walletOwnedSource?.family === 'evm' &&
+      rheaReview?.execution.kind === 'evm-transaction'
     const reviewAction = resolveSwapReviewAction({
       isZecSource: swap.isZecSource,
       hasDepositAddress: Boolean(swap.depositAddress),
       hasSigningReview: Boolean(rheaSigningReview),
-      hasPreparedTransfer: Boolean(preparedQuoteTransfer)
+      hasPreparedTransfer: Boolean(preparedQuoteTransfer),
+      stationEstimateReady
     })
     if (reviewAction === 'unavailable') {
       await refreshExpiredReview()
@@ -4747,18 +4918,142 @@ function SwapWorkflow({
         setSendPhase('idle')
         feeConfirmationInFlight.current = false
       }
-    } else if (reviewAction === 'wallet-transfer' && preparedQuoteTransfer) {
+    } else if (
+      reviewAction === 'wallet-transfer' &&
+      (preparedQuoteTransfer || stationEstimateReady)
+    ) {
       if (feeConfirmationInFlight.current) return
       feeConfirmationInFlight.current = true
+      let preparedTransfer = preparedQuoteTransfer
+      let pendingApproval = pendingRheaEvmAfterApproval
+      if (!preparedTransfer && stationEstimateReady && stationEvmEstimate && walletOwnedSource) {
+        const feeKey = `${quoteResult.quoteHandle}:${JSON.stringify(stationEvmEstimate.feeSelection)}:${stationEvmEstimate.maximumNetworkFee}`
+        setSendPhase(gas.payer === 'station' ? 'funding' : 'checking-fee')
+        setTransferPreparationError(null)
+        const funded = await gas.confirm({
+          feeKey,
+          draft: {
+            intentKey: quoteResult.quoteHandle,
+            sourceAddress: walletOwnedSource.refundAddress,
+            nativeBalance: walletOwnedSource.networkFeeAsset.balance.availableRaw,
+            nativePrincipal:
+              walletOwnedSource.asset.asset.kind === 'native' ? (rheaReview?.amountIn ?? '0') : '0',
+            maximumNetworkFee: stationEvmEstimate.maximumNetworkFee,
+            l1FeeWei: stationEvmEstimate.feeEstimate.l1FeeWei,
+            scope: JSON.stringify([
+              currentNetwork,
+              effectiveWalletId,
+              effectiveAccountId,
+              walletOwnedSource.chain.chain.id,
+              walletOwnedSource.refundAddress
+            ]),
+            chainId: walletOwnedSource.chain.chain.id,
+            feeKey
+          },
+          describeError: cause => getSwapSubmissionErrorMessage(cause),
+          expiresAt: getRheaSwapQuoteDeadline(quoteResult),
+          continuation: (() => {
+            const tokenIn = swap.tokenIn
+            const tokenOut = swap.tokenOut
+            if (!tokenIn || !tokenOut || !rheaReview) {
+              throw new Error('Swap review does not match the requested transfer.')
+            }
+            const destination = resolveRheaSwapDestinationIdentity(tokenOut, portfolio)
+            return {
+              kind: 'swap' as const,
+              quoteHandle: quoteResult.quoteHandle,
+              binding: createRheaSwapBinding({
+                source: walletOwnedSource,
+                destinationAssetId: destination.assetId,
+                destinationChainId: destination.chainId,
+                tokenIn,
+                tokenOut,
+                quote: quoteResult,
+                review: rheaReview,
+                ...(isPrivateFunding ||
+                privateTransferRequested ||
+                privateBalanceTransferRequested ||
+                crossChainSendRequested
+                  ? { userAction: 'transfer' as const }
+                  : {}),
+                ...(liveQuoteRequest?.request.confidentiality === undefined
+                  ? {}
+                  : { confidentiality: liveQuoteRequest.request.confidentiality })
+              }),
+              executionMode: executionSourceMode,
+              feeSelection: stationEvmEstimate.feeSelection,
+              allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
+              isHardwareWallet,
+              isLedgerWallet,
+              sourceChainId: walletOwnedSource.chain.chain.id,
+              sourceAssetId: walletOwnedSource.asset.asset.id,
+              sourceAddress: walletOwnedSource.refundAddress,
+              sourceAssetKind: walletOwnedSource.asset.asset.kind === 'native' ? 'native' : 'token',
+              nativeBalanceRaw: walletOwnedSource.networkFeeAsset.balance.availableRaw,
+              amountIn: swap.amountIn,
+              destinationAssetId: destination.assetId,
+              recipientAddress: resolvedRecipientAddress ?? quoteResult.recipient,
+              destinationMode,
+              customRecipient: requiresRecipientAddress,
+              ...(liveQuoteRequest?.key ? { quoteRequestKey: liveQuoteRequest.key } : {}),
+              ...(publicPrivacySendRequested ? { purpose: 'public-private-send' as const } : {})
+            }
+          })(),
+          activity: {
+            kind: 'swap',
+            senderAddress: walletOwnedSource.refundAddress,
+            recipientAddress: resolvedRecipientAddress ?? quoteResult.recipient,
+            recipientChainId: swap.tokenOut
+              ? resolveRheaSwapDestinationIdentity(swap.tokenOut, portfolio).chainId
+              : walletOwnedSource.chain.chain.id,
+            assetId: walletOwnedSource.asset.asset.id,
+            amountRaw: rheaReview?.amountIn ?? '0',
+            feeAssetId: walletOwnedSource.networkFeeAsset.asset.id,
+            feeLimitRaw: stationEvmEstimate.maximumNetworkFee
+          },
+          continue: async task => {
+            setStationEvmEstimate(null)
+            if (task?.result?.kind === 'awaiting-signature') {
+              window.close()
+              return
+            }
+            if (task?.result?.kind === 'swap') {
+              if (task.result.combined || task.result.approvalPending) {
+                setViewStep('approval-pending')
+                return
+              }
+              navigateToSwapResult(
+                task.result.transactionHash,
+                undefined,
+                task.result.transactionId
+              )
+            }
+          }
+        })
+        if (funded.error) {
+          setTransferPreparationError(funded.error)
+          feeConfirmationInFlight.current = false
+          setSendPhase('idle')
+          return
+        }
+        feeConfirmationInFlight.current = false
+        setSendPhase('idle')
+        return
+      }
+      if (!preparedTransfer) {
+        feeConfirmationInFlight.current = false
+        setSendPhase('idle')
+        return
+      }
       setSendPhase('submitting')
       try {
-        const reviewedCombined = pendingRheaEvmAfterApproval?.combined
+        const reviewedCombined = pendingApproval?.combined
         if (
           (ordinarySwapRequested || crossChainSendRequested) &&
           reviewedCombined &&
-          preparedQuoteTransfer.family === 'evm'
+          preparedTransfer.family === 'evm'
         ) {
-          const { graph, review } = preparedQuoteTransfer.review
+          const { graph, review } = preparedTransfer.review
           const input = {
             approvalId: graph.root.id,
             approvalFingerprint: review.payloadFingerprint.digestHex,
@@ -4784,21 +5079,21 @@ function SwapWorkflow({
           setBackgroundCombinedProgress(progress)
           setCombinedApprovalContext({
             network: {
-              chainId: preparedQuoteTransfer.source.chain.chain.id,
-              networkName: preparedQuoteTransfer.source.chain.chain.displayName
+              chainId: preparedTransfer.source.chain.chain.id,
+              networkName: preparedTransfer.source.chain.chain.displayName
             },
             quoteHandle: reviewedCombined.binding.quoteHandle
           })
           setViewStep('approval-pending')
           return
         }
-        const submission = await quoteDepositTransferClient.approve(preparedQuoteTransfer)
+        const submission = await quoteDepositTransferClient.approve(preparedTransfer)
         pendingQuoteTransfer.current = null
         setPreparedQuoteTransfer(null)
         if (submission.value.status === 'external-signature-required') {
           const approvalTransactionId = submission.value.transactionId
           try {
-            if (pendingRheaEvmAfterApproval) {
+            if (pendingApproval) {
               if (
                 submission.family !== 'evm' ||
                 !effectiveWalletId ||
@@ -4815,11 +5110,11 @@ function SwapWorkflow({
                 network: currentNetwork,
                 walletId: effectiveWalletId,
                 accountId: effectiveAccountId,
-                chainId: preparedQuoteTransfer.source.chain.chain.id,
-                token: pendingRheaEvmAfterApproval.approval.token,
-                spender: pendingRheaEvmAfterApproval.approval.spender,
-                owner: preparedQuoteTransfer.source.refundAddress,
-                amountRaw: pendingRheaEvmAfterApproval.approval.amountRaw,
+                chainId: preparedTransfer.source.chain.chain.id,
+                token: pendingApproval.approval.token,
+                spender: pendingApproval.approval.spender,
+                owner: preparedTransfer.source.refundAddress,
+                amountRaw: pendingApproval.approval.amountRaw,
                 sourceAssetId: swap.tokenIn.assetId,
                 destinationAssetId: swap.tokenOut.assetId,
                 amountIn: swap.amountIn,
@@ -4837,24 +5132,24 @@ function SwapWorkflow({
               submission.family === 'bitcoin' ? 'bitcoin' : 'evm'
             )
           } catch (handoffError) {
-            if (pendingRheaEvmAfterApproval) {
+            if (pendingApproval) {
               await swapApprovalContinuationClient.clear(approvalTransactionId).catch(() => {})
             }
-            await quoteDepositTransferClient.reject(preparedQuoteTransfer)
+            await quoteDepositTransferClient.reject(preparedTransfer)
             throw handoffError
           }
           if (
             isLedgerWallet &&
             submission.family === 'evm' &&
-            pendingRheaEvmAfterApproval &&
+            pendingApproval &&
             isSidePanelSurface(window.location.search)
           ) {
             setSubmittedApproval({
               graph: submission.value.graph,
-              owner: preparedQuoteTransfer.source.refundAddress,
+              owner: preparedTransfer.source.refundAddress,
               executionMode: executionSourceMode,
               awaitingHardwareSignature: true,
-              ...pendingRheaEvmAfterApproval.approval
+              ...pendingApproval.approval
             })
             setApprovalError(null)
             setPendingRheaEvmAfterApproval(null)
@@ -4864,7 +5159,7 @@ function SwapWorkflow({
           }
           return
         }
-        if (pendingRheaEvmAfterApproval) {
+        if (pendingApproval) {
           if (submission.value.status !== 'broadcast') {
             setIsPrivateFundingSubmitting(false)
             setPendingRheaEvmAfterApproval(null)
@@ -4877,9 +5172,9 @@ function SwapWorkflow({
           }
           setSubmittedApproval({
             graph: submission.value.graph,
-            owner: preparedQuoteTransfer.source.refundAddress,
+            owner: preparedTransfer.source.refundAddress,
             executionMode: executionSourceMode,
-            ...pendingRheaEvmAfterApproval.approval
+            ...pendingApproval.approval
           })
           setApprovalError(null)
           setPendingRheaEvmAfterApproval(null)
@@ -4898,7 +5193,7 @@ function SwapWorkflow({
           setIsPrivateFundingSubmitting(false)
         }
         if (
-          preparedQuoteTransfer.family === 'evm' &&
+          preparedTransfer.family === 'evm' &&
           error instanceof EvmWalletClientError &&
           error.code === 'expired'
         ) {
@@ -4941,6 +5236,14 @@ function SwapWorkflow({
     hasInsufficientFunds,
     quoteResult,
     rheaReview,
+    stationEvmEstimate,
+    walletOwnedSource,
+    gas,
+    scopedCustomFee,
+    networkFeeTier,
+    executionSourceMode,
+    portfolio,
+    liveQuoteRequest,
     rheaReviewMatchesRequest,
     rheaReviewScope,
     rheaReviewId,
@@ -5739,7 +6042,8 @@ function SwapWorkflow({
   }
 
   const handleReturnToInput = useCallback(() => {
-    if (feeConfirmationInFlight.current) return
+    if (feeConfirmationInFlight.current && gas.fundingPhase === null) return
+    gas.dismiss()
     setRefreshedNativeFeeScope(null)
     setCombinedApprovalContext(null)
     setBackgroundCombinedProgress(null)
@@ -5755,7 +6059,7 @@ function SwapWorkflow({
       return
     }
     setViewStep('input')
-  }, [discardPreparedQuoteTransfer, goBack, privateBalanceTransferRequested, resetQuoteReview])
+  }, [discardPreparedQuoteTransfer, gas, goBack, privateBalanceTransferRequested, resetQuoteReview])
 
   const handleEditAfterApprovalFailure = () => {
     if (
@@ -6126,15 +6430,11 @@ function SwapWorkflow({
               <TransactionNotice message={t('swap.refreshedFee')} tone="muted" className="mb-2" />
             )
           }
-          feeTier={feeTier}
-          onFeeTierChange={setFeeTier}
-          feeByTier={displayedFeeByTier}
-          feeLoadingByTier={displayedFeeLoadingByTier}
-          feeLoading={displayedFeeLoading}
           feeUnavailable={!selectedFee.ready}
           feeError={feeEstimate.error}
           onRetryFee={feeEstimate.retry}
           fundingSource={fundingSource}
+          sourceNetworkFee={{ amount: networkFee, symbol: 'ZEC' }}
           insufficient={hasInsufficientFunds}
           onRefreshQuote={handleNativeIntentsQuoteExpiry}
           quoteExpired={!review && !swap.isQuoting}
@@ -6172,16 +6472,24 @@ function SwapWorkflow({
       const fromFiat = formatSwapReviewFiat(reviewedAmountIn, swap.tokenInPrice)
       const toFiat = formatSwapReviewFiat(reviewedAmountOut, swap.tokenOutPrice)
       const combinedLimit = pendingRheaEvmAfterApproval?.combined?.limit
+      const combinedFeeAsset =
+        preparedQuoteTransfer?.family === 'evm'
+          ? preparedQuoteTransfer.source.networkFeeAsset
+          : walletOwnedSource?.family === 'evm'
+            ? walletOwnedSource.networkFeeAsset
+            : null
       const combinedNetworkFee =
-        combinedLimit && preparedQuoteTransfer?.family === 'evm'
+        combinedLimit && combinedFeeAsset
           ? {
               amount: formatBaseUnitAmount(
                 (combinedLimit.approvalFeeWei + combinedLimit.swapFeeWei).toString(),
-                preparedQuoteTransfer.source.networkFeeAsset.metadata.decimals
+                combinedFeeAsset.metadata.decimals
               ),
-              symbol: preparedQuoteTransfer.source.networkFeeAsset.metadata.symbol
+              symbol: combinedFeeAsset.metadata.symbol
             }
           : undefined
+      const stationSubmission = gasStationSubmissionCopy(gas.fundingPhase, gas.fundingStatus)
+      const reviewSubmitting = sendPhase === 'submitting' || sendPhase === 'funding'
       const refreshingMaximumReview = reviewAfterQuoteRefresh.current !== null
       const minAmountOut = rheaReview.minAmountOut
       const priceImpact = calculateSwapPriceImpact({
@@ -6208,36 +6516,112 @@ function SwapWorkflow({
       const refreshReview = () => void reviewLiveQuote(undefined, true)
       const retryPreparation = () => void reviewLiveQuote(networkFeeTier).catch(() => {})
       const summary = preparedQuoteTransfer?.review.review.summary
-      const evmFeeFields = summary?.schema === 'evm.transaction.v1' ? summary.fields : undefined
-      const sourceFeeControl =
-        sourceNetworkFee &&
-        (preparedQuoteTransfer?.family === 'evm' || preparedQuoteTransfer?.family === 'bitcoin') ? (
-          <NetworkFeeTierPicker
-            chainFamily={preparedQuoteTransfer.family}
-            tier={networkFeeTier}
-            selection={evmFeeFields ? reviewedEvmFeeSelection : undefined}
-            feeModel={evmFeeFields?.transactionType === 'legacy' ? 'legacy' : 'eip1559'}
-            amount={sourceNetworkFee.amount}
-            symbol={sourceNetworkFee.symbol}
-            onTierChange={reviewLiveQuote}
-            loadTierPreviews={evmFeeFields ? loadSourceFeeTierPreviews : undefined}
-            onSelectionChange={
-              evmFeeFields
-                ? selection =>
-                    reviewLiveQuote(undefined, false, { approval: reviewingApproval, selection })
-                : undefined
-            }
-            customDefaults={
-              evmFeeFields && {
-                gasLimit: evmFeeFields.gasLimit,
-                maxFeePerGasWei: evmFeeFields.maxFeePerGasWei ?? null,
-                maxPriorityFeePerGasWei: evmFeeFields.maxPriorityFeePerGasWei ?? null,
-                gasPriceWei: evmFeeFields.gasPriceWei
+      const evmFeeFields =
+        summary?.schema === 'evm.transaction.v1'
+          ? summary.fields
+          : stationEvmEstimate
+            ? {
+                gasLimit: stationEvmEstimate.feeEstimate.gasLimit,
+                maxFeePerGasWei: stationEvmEstimate.feeEstimate.maxFeePerGasWei,
+                maxPriorityFeePerGasWei: stationEvmEstimate.feeEstimate.maxPriorityFeePerGasWei,
+                gasPriceWei: stationEvmEstimate.feeEstimate.gasPriceWei ?? null,
+                transactionType: stationEvmEstimate.feeEstimate.transactionType
               }
+            : undefined
+      const gasStationFee = gasStationSupported && walletOwnedSource?.family === 'evm'
+      const swapFeeSelection = reviewedEvmFeeSelection ??
+        stationEvmEstimate?.feeSelection ?? { kind: 'tier' as const, tier: networkFeeTier }
+      const swapFeeDetails =
+        stationEvmEstimate?.feeEstimate ??
+        (evmFeeFields
+          ? {
+              gasLimit: evmFeeFields.gasLimit,
+              maxFeePerGasWei: evmFeeFields.maxFeePerGasWei ?? null,
+              maxPriorityFeePerGasWei: evmFeeFields.maxPriorityFeePerGasWei ?? null,
+              gasPriceWei: evmFeeFields.gasPriceWei,
+              transactionType: evmFeeFields.transactionType === 'legacy' ? 'legacy' : 'eip1559'
             }
-            disabled={isSending || isPreparingReview || refreshingMaximumReview}
-          />
+          : null)
+      const sourceFeePicker =
+        sourceNetworkFee &&
+        (preparedQuoteTransfer?.family === 'evm' ||
+          preparedQuoteTransfer?.family === 'bitcoin' ||
+          Boolean(stationEvmEstimate)) ? (
+          gasStationFee ? (
+            <GasStationFeeDisplay
+              amount={sourceNetworkFee.amount}
+              symbol={sourceNetworkFee.symbol}
+              feeSelection={swapFeeSelection}
+              details={swapFeeDetails}
+              loading={isSending || isPreparingReview || refreshingMaximumReview}
+              onTierChange={reviewLiveQuote}
+              onSelectionChange={selection =>
+                reviewLiveQuote(undefined, false, { approval: reviewingApproval, selection })
+              }
+              loadTierPreviews={
+                preparedQuoteTransfer?.family === 'evm' ? loadSourceFeeTierPreviews : undefined
+              }
+            />
+          ) : (
+            <NetworkFeeTierPicker
+              chainFamily={preparedQuoteTransfer?.family === 'bitcoin' ? 'bitcoin' : 'evm'}
+              tier={networkFeeTier}
+              selection={evmFeeFields ? reviewedEvmFeeSelection : undefined}
+              feeModel={evmFeeFields?.transactionType === 'legacy' ? 'legacy' : 'eip1559'}
+              amount={sourceNetworkFee.amount}
+              symbol={sourceNetworkFee.symbol}
+              onTierChange={reviewLiveQuote}
+              loadTierPreviews={
+                preparedQuoteTransfer?.family === 'evm' ? loadSourceFeeTierPreviews : undefined
+              }
+              onSelectionChange={
+                evmFeeFields
+                  ? selection =>
+                      reviewLiveQuote(undefined, false, { approval: reviewingApproval, selection })
+                  : undefined
+              }
+              customDefaults={
+                evmFeeFields && {
+                  gasLimit: evmFeeFields.gasLimit,
+                  maxFeePerGasWei: evmFeeFields.maxFeePerGasWei ?? null,
+                  maxPriorityFeePerGasWei: evmFeeFields.maxPriorityFeePerGasWei ?? null,
+                  gasPriceWei: evmFeeFields.gasPriceWei
+                }
+              }
+              disabled={isSending || isPreparingReview || refreshingMaximumReview}
+            />
+          )
         ) : undefined
+      const sourceFeeControl =
+        sourceFeePicker && gasStationFee && walletOwnedSource ? (
+          <GasStationFeeControl
+            preview={createGasStationPreview({
+              walletId: effectiveWalletId,
+              accountId: effectiveAccountId,
+              networkMode: currentNetwork,
+              chainId: walletOwnedSource.chain.chain.id,
+              feeSelection: swapFeeSelection,
+              feePreview: {
+                amountRaw:
+                  stationEvmEstimate?.maximumNetworkFee ??
+                  (summary?.schema === 'evm.transaction.v1' ? summary.fields.maximumFeeWei : null),
+                loading: isPreparingReview,
+                details: swapFeeDetails
+              },
+              nativeDecimals: walletOwnedSource.networkFeeAsset.metadata.decimals,
+              nativeSymbol: walletOwnedSource.networkFeeAsset.metadata.symbol,
+              payer: gas.payer,
+              onPayerChange: gas.setPayer,
+              onSelectSpeed: tier => void reviewLiveQuote(tier),
+              onFeeSelectionChange: selection =>
+                reviewLiveQuote(undefined, false, { approval: reviewingApproval, selection })
+            })}
+          >
+            {sourceFeePicker}
+          </GasStationFeeControl>
+        ) : (
+          sourceFeePicker
+        )
 
       if (privateBalanceTransferRequested && walletOwnedSource) {
         const sourceToken = swap.tokenIn
@@ -6405,7 +6789,10 @@ function SwapWorkflow({
                 : undefined
             })}
             confirming={isSending || isPreparingReview || refreshingMaximumReview}
-            submitting={sendPhase === 'submitting'}
+            submitting={reviewSubmitting}
+            submissionTitle={stationSubmission?.submissionTitle}
+            submissionDescription={stationSubmission?.submissionDescription}
+            cancelDisabled={false}
             onCancel={
               publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput
             }
@@ -6459,6 +6846,10 @@ function SwapWorkflow({
             approval={pendingRheaEvmAfterApproval?.approval}
             isPreparingReview={isPreparingReview || refreshingMaximumReview}
             isSending={isSending}
+            submitting={reviewSubmitting}
+            submissionTitle={stationSubmission?.submissionTitle}
+            submissionDescription={stationSubmission?.submissionDescription}
+            cancelDisabled={false}
             reviewedQuoteReady={reviewedQuoteReady}
             quoteExpired={reviewExpired}
             quoteAcceptanceLabel={quoteAcceptanceLabel}
@@ -6535,7 +6926,9 @@ function SwapWorkflow({
           slippage={swap.slippage}
           onConfirm={handleConfirmSwap}
           isLoading={isSending || isPreparingReview || refreshingMaximumReview}
-          submitting={sendPhase === 'submitting'}
+          submitting={reviewSubmitting}
+          submissionTitle={stationSubmission?.submissionTitle}
+          submissionDescription={stationSubmission?.submissionDescription}
           preparationError={transferPreparationError}
           onRetryPreparation={retryPreparation}
           confirmLabel={
@@ -6547,11 +6940,6 @@ function SwapWorkflow({
                   ? t('common.confirm')
                   : undefined
           }
-          feeTier={swap.isZecSource && feeEstimate.fastAvailable ? feeTier : undefined}
-          onFeeTierChange={swap.isZecSource ? setFeeTier : undefined}
-          feeByTier={swap.isZecSource ? displayedFeeByTier : undefined}
-          feeLoadingByTier={swap.isZecSource ? displayedFeeLoadingByTier : undefined}
-          feeLoading={swap.isZecSource ? displayedFeeLoading : undefined}
           feeUnavailable={swap.isZecSource && !selectedFee.ready}
           feeError={swap.isZecSource && feeEstimate.error}
           onRetryFee={() => {
@@ -6559,12 +6947,12 @@ function SwapWorkflow({
           }}
           fundingSource={swap.isZecSource ? fundingSource : undefined}
           sourceNetworkFee={
-            swap.isZecSource && !feeEstimate.fastAvailable
-              ? { amount: networkFee, symbol: 'ZEC' }
-              : sourceNetworkFee
+            swap.isZecSource ? { amount: networkFee, symbol: 'ZEC' } : sourceNetworkFee
           }
           combinedNetworkFee={combinedNetworkFee}
-          sourceFeeControl={sourceFeeControl}
+          sourceFeeControl={
+            ordinarySwapRequested && !publicPrivacySendRequested ? undefined : sourceFeeControl
+          }
           sourceTransferDetails={
             walletOwnedSource
               ? {
@@ -6617,15 +7005,24 @@ function SwapWorkflow({
       )
     }
 
+    const ordinaryFormFeePending =
+      ordinarySwapRequested &&
+      !confidentialShieldSwapActive &&
+      Boolean(quoteResult) &&
+      (formNetworkFee.loading ||
+        Boolean(formNetworkFee.error) ||
+        (formNetworkFee.required && !formNetworkFee.ready) ||
+        (swap.isZecSource && (!swap.depositAddress || !selectedFee.ready)))
     const canGetQuote = shieldNativeZecSwap
-      ? nativeIntentsQuoteReady && !swap.isQuoting
+      ? nativeIntentsQuoteReady && !swap.isQuoting && selectedFee.ready
       : (swap.isZecSource || Boolean(walletOwnedSource)) &&
         !crossChainPrivateSourceUnavailable &&
         liveQuoteRequest !== null &&
         liveQuoteKey === liveQuoteRequest.key &&
         quoteResult !== null &&
         (!publicCrossChainCover || Boolean(quoteResult.amountIn)) &&
-        !swap.isQuoting
+        !swap.isQuoting &&
+        !ordinaryFormFeePending
     const currentSwapFeeError =
       swapFeeError && canGetQuote && swapFeeError.quoteHandle === quoteResult?.quoteHandle
         ? swapFeeError
@@ -6653,16 +7050,17 @@ function SwapWorkflow({
       Boolean(swap.tokenOut || activeSharedPair || requestedDestinationAssetId) &&
       !(shieldNativeZecSwap ? nativeIntentsRequest : liveQuoteRequest)
     const feeLoading =
-      swap.isZecSource &&
-      !hasInsufficientFunds &&
-      !swap.quoteError &&
-      (shieldNativeZecSwap
-        ? nativeIntentsQuoteReady
-        : liveQuoteRequest !== null &&
-          liveQuoteKey === liveQuoteRequest.key &&
-          quoteResult !== null) &&
-      Boolean(swap.depositAddress) &&
-      displayedFeeLoading
+      (swap.isZecSource &&
+        !hasInsufficientFunds &&
+        !swap.quoteError &&
+        (shieldNativeZecSwap
+          ? nativeIntentsQuoteReady
+          : liveQuoteRequest !== null &&
+            liveQuoteKey === liveQuoteRequest.key &&
+            quoteResult !== null) &&
+        Boolean(swap.depositAddress) &&
+        displayedFeeLoading) ||
+      (ordinarySwapRequested && !confidentialShieldSwapActive && formNetworkFee.loading)
     if (crossChainSendRequested) {
       const activeQuote =
         liveQuoteRequest?.key === liveQuoteKey && quoteResult && isRheaSwapQuoteFresh(quoteResult)
@@ -6910,6 +7308,128 @@ function SwapWorkflow({
       )
     }
     const providerQuote = liveQuoteRequest?.key === liveQuoteKey ? quoteResult : null
+    const ordinarySwapFeeForm = ordinarySwapRequested && !confidentialShieldSwapActive
+    const formEvmFee = formNetworkFee.evm
+    const formBitcoinFee = formNetworkFee.bitcoin
+    const formFeeSelection = formEvmFee?.feeSelection ??
+      reviewedEvmFeeSelection ?? { kind: 'tier' as const, tier: networkFeeTier }
+    const formTierMaximumFeeWei = formEvmFee ? swapFormEvmTierMaximumFeeWei(formEvmFee) : undefined
+    const formFeeDetails = formEvmFee
+      ? {
+          gasLimit: formEvmFee.feeEstimate.gasLimit,
+          maxFeePerGasWei: formEvmFee.feeEstimate.maxFeePerGasWei,
+          maxPriorityFeePerGasWei: formEvmFee.feeEstimate.maxPriorityFeePerGasWei,
+          gasPriceWei: formEvmFee.feeEstimate.gasPriceWei ?? null,
+          transactionType:
+            formEvmFee.feeEstimate.transactionType === 'legacy'
+              ? ('legacy' as const)
+              : ('eip1559' as const),
+          ...(formTierMaximumFeeWei ? { tierMaximumFeeWei: formTierMaximumFeeWei } : {}),
+          ...(formEvmFee.feeEstimate.l1FeeWei ? { l1FeeWei: formEvmFee.feeEstimate.l1FeeWei } : {})
+        }
+      : null
+    const ordinarySwapNetworkFeeControl = !ordinarySwapFeeForm ? undefined : swap.isZecSource ? (
+      feeEstimate.fastAvailable ? (
+        <div className="mt-3 flex items-center justify-between gap-3 text-xs">
+          <span className="text-muted">Network fee</span>
+          <NetworkFeeTierPicker
+            chainFamily="zcash"
+            tier={feeTier}
+            onTierChange={setFeeTier}
+            feeByTier={displayedFeeByTier}
+            loadingByTier={displayedFeeLoadingByTier}
+            loading={displayedFeeLoading || formNetworkFee.loading || !swap.depositAddress}
+            hideLabel
+          />
+        </div>
+      ) : undefined
+    ) : formNetworkFee.loading && !formEvmFee && !formBitcoinFee ? (
+      <div className="mt-3 flex items-center justify-between gap-3 text-xs">
+        <span className="text-muted">Network fee</span>
+        <span className="inline-block h-4 w-24 animate-pulse rounded bg-card" />
+      </div>
+    ) : formEvmFee && walletOwnedSource?.family === 'evm' ? (
+      <div className="mt-3 flex items-center justify-between gap-3 text-xs">
+        <span className="text-muted">Network fee</span>
+        {gasStationSupported ? (
+          <GasStationFeeControl
+            preview={createGasStationPreview({
+              walletId: effectiveWalletId,
+              accountId: effectiveAccountId,
+              networkMode: currentNetwork,
+              chainId: walletOwnedSource.chain.chain.id,
+              feeSelection: formFeeSelection,
+              feePreview: {
+                amountRaw: formEvmFee.amountRaw,
+                loading: formNetworkFee.loading,
+                details: formFeeDetails
+              },
+              nativeDecimals: walletOwnedSource.networkFeeAsset.metadata.decimals,
+              nativeSymbol: walletOwnedSource.networkFeeAsset.metadata.symbol,
+              payer: gas.payer,
+              onPayerChange: gas.setPayer,
+              onSelectSpeed: tier => applyFormEvmFeeSelection({ kind: 'tier', tier }),
+              onFeeSelectionChange: applyFormEvmFeeSelection
+            })}
+          >
+            <GasStationFeeDisplay
+              amount={formEvmFee.amount}
+              symbol={formEvmFee.symbol}
+              feeSelection={formFeeSelection}
+              details={formFeeDetails}
+              loading={formNetworkFee.loading}
+              onTierChange={tier => applyFormEvmFeeSelection({ kind: 'tier', tier })}
+              onSelectionChange={applyFormEvmFeeSelection}
+              loadTierPreviews={() =>
+                Promise.resolve(
+                  swapFormEvmTierPreviews(
+                    formEvmFee,
+                    walletOwnedSource.networkFeeAsset.metadata.decimals,
+                    walletOwnedSource.networkFeeAsset.metadata.symbol,
+                    formFeeSelection.kind === 'tier' ? formFeeSelection.tier : undefined
+                  )
+                )
+              }
+            />
+          </GasStationFeeControl>
+        ) : (
+          <NetworkFeeTierPicker
+            chainFamily="evm"
+            tier={networkFeeTier}
+            selection={formFeeSelection.kind === 'tier' ? undefined : formFeeSelection}
+            feeModel={formFeeDetails?.transactionType ?? 'eip1559'}
+            amount={formEvmFee.amount}
+            symbol={formEvmFee.symbol}
+            customDefaults={formFeeDetails}
+            disabled={formNetworkFee.loading}
+            onTierChange={tier => applyFormEvmFeeSelection({ kind: 'tier', tier })}
+            onSelectionChange={applyFormEvmFeeSelection}
+            loadTierPreviews={() =>
+              Promise.resolve(
+                swapFormEvmTierPreviews(
+                  formEvmFee,
+                  walletOwnedSource.networkFeeAsset.metadata.decimals,
+                  walletOwnedSource.networkFeeAsset.metadata.symbol,
+                  networkFeeTier
+                )
+              )
+            }
+          />
+        )}
+      </div>
+    ) : formBitcoinFee ? (
+      <div className="mt-3 flex items-center justify-between gap-3 text-xs">
+        <span className="text-muted">Network fee</span>
+        <NetworkFeeTierPicker
+          chainFamily="bitcoin"
+          tier={networkFeeTier}
+          amount={formBitcoinFee.amount}
+          symbol={formBitcoinFee.symbol}
+          disabled={formNetworkFee.loading}
+          onTierChange={tier => setNetworkFeeTier(tier)}
+        />
+      </div>
+    ) : undefined
     return (
       <SwapInputView
         tokenIn={displayedSourceToken}
@@ -6976,6 +7496,7 @@ function SwapWorkflow({
         recipientError={recipientError}
         slippage={swap.slippage}
         networkFee={networkFee}
+        networkFeeControl={ordinarySwapNetworkFeeControl}
         quoteFee={
           swap.tokenIn && nativeReview?.appFeeBps ? (
             <QuoteFeeAmount
@@ -7028,7 +7549,10 @@ function SwapWorkflow({
                         /^\d+$/.test(privateFundingMinimumRaw) &&
                         BigInt(quoteResult.minAmountOut) < BigInt(privateFundingMinimumRaw)
                       ? t('swap.increaseAmount', { symbol: swap.tokenOut?.symbol ?? 'Gas' })
-                      : (reverseError ?? currentSwapFeeError?.message ?? inputQuoteError)
+                      : (reverseError ??
+                        currentSwapFeeError?.message ??
+                        (ordinarySwapFeeForm ? formNetworkFee.error : null) ??
+                        inputQuoteError)
         }
         onEnableReceiveNetwork={
           ordinarySwapRequested &&

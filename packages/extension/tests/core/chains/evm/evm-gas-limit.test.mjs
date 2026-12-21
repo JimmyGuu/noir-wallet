@@ -264,6 +264,46 @@ it('reuses a native Max fee only after chain attestation and an empty-code recip
   )
 })
 
+it('includes the OP Stack L1 data fee in Base estimates and funding checks', async () => {
+  const baseChainId = 'eip155:8453'
+  const baseAccount = {
+    ...chainAccount,
+    scope: { ...chainAccount.scope, chainId: baseChainId }
+  }
+  const estimate = await estimateEvmTransferFee({
+    chainId: baseChainId,
+    chainAccount: baseAccount,
+    assets,
+    intent: { assetId: 'eip155:8453/slip44:60', recipient, amountRaw: '1' },
+    rpc: rpc({
+      estimateGas: async () => '21000',
+      getOpStackL1FeeUpperBound: async size => {
+        assert.ok(size > 0)
+        return '7'
+      }
+    })
+  })
+  assert.equal(estimate.l1FeeWei, '7')
+  assert.equal(
+    estimate.maximumFeeWei,
+    (BigInt(estimate.gasLimit) * BigInt(estimate.maxFeePerGasWei)).toString()
+  )
+  await assert.rejects(
+    estimateEvmTransferFee({
+      chainId: baseChainId,
+      chainAccount: baseAccount,
+      assets,
+      intent: { assetId: 'eip155:8453/slip44:60', recipient, amountRaw: '1' },
+      rpc: rpc({
+        getNativeBalance: async () => (BigInt(estimate.maximumFeeWei) + 1n).toString(),
+        estimateGas: async () => '21000',
+        getOpStackL1FeeUpperBound: async () => '7'
+      })
+    }),
+    error => error.code === 'insufficient-funds'
+  )
+})
+
 it('rejects RPC failures and unfunded calls during read-only estimation', async () => {
   await assert.rejects(
     estimateEvmContractCallFee({

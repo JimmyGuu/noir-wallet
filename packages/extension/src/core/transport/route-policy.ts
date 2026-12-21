@@ -255,6 +255,8 @@ export function lightwalletdKind(
 
 const ARBITRUM_NODE_INTERFACE = '0x00000000000000000000000000000000000000c8'
 const GAS_ESTIMATE_L1_COMPONENT_SELECTOR = '0x77d488a2'
+const OP_STACK_GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000f'
+const GET_L1_FEE_UPPER_BOUND_SELECTOR = '0xf1c7a58b'
 
 function evmCallKind(params: unknown): TransportRequestKind | null {
   if (!Array.isArray(params)) return null
@@ -262,10 +264,11 @@ function evmCallKind(params: unknown): TransportRequestKind | null {
   const call = params[0]
   if (!call || typeof call !== 'object' || Array.isArray(call)) return null
   const { to, data } = call as Record<string, unknown>
-  return typeof to === 'string' &&
-    to.toLowerCase() === ARBITRUM_NODE_INTERFACE &&
-    typeof data === 'string' &&
-    data.slice(0, 10).toLowerCase() === GAS_ESTIMATE_L1_COMPONENT_SELECTOR
+  if (typeof to !== 'string' || typeof data !== 'string') return null
+  const target = to.toLowerCase()
+  const selector = data.slice(0, 10).toLowerCase()
+  return (target === ARBITRUM_NODE_INTERFACE && selector === GAS_ESTIMATE_L1_COMPONENT_SELECTOR) ||
+    (target === OP_STACK_GAS_PRICE_ORACLE && selector === GET_L1_FEE_UPPER_BOUND_SELECTOR)
     ? 'evmEstimate'
     : null
 }

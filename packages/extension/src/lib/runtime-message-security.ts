@@ -949,14 +949,16 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     required: { intent: isRecord },
     optional: {
       feeSelection: isEvmFeeSelection,
-      executionMode: value => value === 'main' || value === 'private'
+      executionMode: value => value === 'main' || value === 'private',
+      stationPaysGas: isBoolean
     }
   },
   ESTIMATE_EVM_CONTRACT_CALL_FEE: {
     required: { intent: isRecord },
     optional: {
       feeSelection: isEvmFeeSelection,
-      executionMode: value => value === 'main' || value === 'private'
+      executionMode: value => value === 'main' || value === 'private',
+      stationPaysGas: isBoolean
     }
   },
   PREPARE_EVM_CONTRACT_CALL: {

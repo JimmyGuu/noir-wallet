@@ -69,6 +69,8 @@ export interface CombinedEvmSwapInput {
   readonly executionMode?: EvmTransferExecutionMode
   readonly feeBudgetWei: string
   readonly feeSelection: EvmFeeSelection
+  readonly existingTransactionId?: string
+  readonly existingSegmentId?: string
 }
 
 interface AccountContext {
@@ -520,7 +522,9 @@ export class CombinedEvmSwap {
         {
           maxFeePerGas: BigInt(feeLimit.maxFeePerGasWei),
           maximumFee: BigInt(feeLimit.swapFeeWei)
-        }
+        },
+        input.existingTransactionId,
+        input.existingSegmentId
       )
     } catch (error) {
       if (error instanceof EvmTransactionError) {

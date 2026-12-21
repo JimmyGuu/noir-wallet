@@ -3,6 +3,7 @@ import { resolveRheaPrivateTransferToken, type RheaSwapQuoteMode } from '@/core/
 import { preferWalletEvmQuoteToken, toWalletEvmQuoteToken } from './token-address-discovery'
 import type { ConfidentialFundingPreview } from '@/core/services/confidential-funding'
 import { formatBaseUnitDecimalAmount, formatFeeAmount } from '@/lib/number-format'
+import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
 import { evmWalletClient, type EvmFeeEstimate } from './evm-wallet-client'
 import { rheaSwapClient } from './rhea-swap-client'
 import { requiredRheaEvmApproval } from './rhea-evm-approval'
@@ -29,6 +30,15 @@ export interface BalanceTransferEstimate {
     readonly raw: string
     readonly symbol: string
     readonly decimals: number
+  }
+  readonly sourceEvmFee?: {
+    readonly gasLimit: string
+    readonly maxFeePerGasWei: string | null
+    readonly maxPriorityFeePerGasWei: string | null
+    readonly gasPriceWei: string | null
+    readonly transactionType?: 'legacy' | 'eip1559'
+    readonly tierMaximumFeeWei?: EvmFeeEstimate['tierMaximumFeeWei']
+    readonly l1FeeWei?: string
   }
   readonly time: string
 }
@@ -68,6 +78,7 @@ export async function estimateDirectTransfer(input: {
   readonly executionMode: 'main' | 'private'
   readonly slippageBps: number
   readonly quoteMode: RheaSwapQuoteMode
+  readonly feeSelection?: EvmFeeSelection
   readonly signal: AbortSignal
 }): Promise<BalanceTransferEstimate> {
   const match = /^eip155:([1-9][0-9]*)$/.exec(input.chain.chain.id)
@@ -185,7 +196,10 @@ export async function estimateDirectTransfer(input: {
               valueRaw: call.value,
               calldata: call.data
             },
-            { executionMode: input.executionMode }
+            {
+              executionMode: input.executionMode,
+              ...(input.feeSelection ? { feeSelection: input.feeSelection } : {})
+            }
           )
         )
       }
@@ -198,6 +212,19 @@ export async function estimateDirectTransfer(input: {
                 raw: fees.reduce((sum, item) => sum + BigInt(item.maximumFeeWei), 0n).toString(),
                 symbol: input.nativeFeeAsset.metadata.symbol,
                 decimals: input.nativeFeeAsset.metadata.decimals
+              },
+              sourceEvmFee: {
+                gasLimit: fees[fees.length - 1]!.gasLimit,
+                maxFeePerGasWei: fees[fees.length - 1]!.maxFeePerGasWei,
+                maxPriorityFeePerGasWei: fees[fees.length - 1]!.maxPriorityFeePerGasWei,
+                gasPriceWei: fees[fees.length - 1]!.gasPriceWei ?? null,
+                transactionType: fees[fees.length - 1]!.transactionType,
+                ...(fees[fees.length - 1]!.tierMaximumFeeWei
+                  ? { tierMaximumFeeWei: fees[fees.length - 1]!.tierMaximumFeeWei }
+                  : {}),
+                ...(fees[fees.length - 1]!.l1FeeWei
+                  ? { l1FeeWei: fees[fees.length - 1]!.l1FeeWei }
+                  : {})
               }
             }
           : {})

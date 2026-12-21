@@ -605,6 +605,26 @@ export interface RPCSchema {
     }
   }
 
+  'noir-identity.sign': {
+    request: WalletRouted & {
+      network: Network
+      globalUnlockEpoch: string
+      intent:
+        | { kind: 'login'; time: number }
+        | { kind: 'binding'; time: number; itemsHash: string }
+        | {
+            kind: 'withdrawal'
+            time: number
+            idempotency_key: string
+            chain: string
+            token: 'USDC' | 'USDT'
+            recipient: string
+            amount: string
+          }
+    }
+    response: { address: string; signature: string }
+  }
+
   // Public Key
   'credential.getPublicKey': {
     request: WalletRouted & {

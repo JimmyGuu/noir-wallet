@@ -1,0 +1,27 @@
+export interface GasFundingRequirement {
+  readonly nativeBalance: string
+  readonly nativePrincipal: string
+  readonly maximumNetworkFee: string
+}
+
+/** All amounts are native base units. Gas Station pays the full fee, never transaction principal. */
+export function calculateGasFunding(input: GasFundingRequirement): string {
+  const parse = (value: string): bigint => {
+    if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error('Invalid native asset amount')
+    return BigInt(value)
+  }
+  const balance = parse(input.nativeBalance)
+  const principal = parse(input.nativePrincipal)
+  const fee = parse(input.maximumNetworkFee)
+  if (balance < principal) throw new Error('Insufficient native balance for transaction principal')
+  return fee.toString()
+}
+
+export function validateGasFundingRange(amount: string, minimum: string, maximum: string): boolean {
+  const value = BigInt(amount)
+  return (
+    value > 0n &&
+    (BigInt(minimum) === 0n || value >= BigInt(minimum)) &&
+    (BigInt(maximum) === 0n || value <= BigInt(maximum))
+  )
+}

@@ -1,5 +1,6 @@
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
+import { registerZcashOneClickSync } from './zcash-one-click-access'
 import { credentialSession } from './credential-session'
 import { logger } from '@/lib/logger'
 import { syncJobStore } from '@/lib/sync-job-store'
@@ -1050,4 +1051,12 @@ export async function withSyncPriority<T>(operation: () => Promise<T>): Promise<
   } finally {
     syncScheduler.resumeAfterTx()
   }
+}
+
+// Sync tests transpile this module with unknown imports stubbed as {}.
+if (typeof registerZcashOneClickSync === 'function') {
+  registerZcashOneClickSync({
+    withTxSyncPause,
+    isWalletSyncNotIdleError: error => error instanceof WalletSyncNotIdleError
+  })
 }

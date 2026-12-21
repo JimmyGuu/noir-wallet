@@ -23,7 +23,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Fetches cross-chain swap quote from the API
  */
-export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
+export async function fetchQuote(
+  params: QuoteParams,
+  endpoint?: { readonly apiUrl?: string; readonly accessToken?: string }
+): Promise<QuoteResult> {
   assertMainnetProtocolFeature('Swap')
   try {
     const requestBody = createOneClickQuoteRequest({
@@ -45,7 +48,8 @@ export async function fetchQuote(params: QuoteParams): Promise<QuoteResult> {
       requestBody,
       (url, init) => request(url, { ...init, timeoutMs: 20_000, maxBytes: 1024 * 1024 }),
       { viewer: params.viewer, signal: params.signal },
-      __RHEA_SWAP_ACCESS_TOKEN__
+      endpoint?.accessToken ?? __RHEA_SWAP_ACCESS_TOKEN__,
+      endpoint?.apiUrl
     )
 
     if (isRecord(data) && data.quote) {

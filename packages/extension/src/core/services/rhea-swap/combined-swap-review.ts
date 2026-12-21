@@ -51,8 +51,12 @@ export function assessCombinedSwapFee(
     transaction,
     walletGasLimit
   }: Pick<RheaSwapEvmTransactionPlan, 'transaction' | 'walletGasLimit'>,
-  approval: EvmTransactionSummary['fields'],
-  availableWei: string
+  approval: Pick<
+    EvmTransactionSummary['fields'],
+    'maximumFeeWei' | 'maxFeePerGasWei' | 'gasPriceWei'
+  >,
+  availableWei: string,
+  stationPaysGas = false
 ):
   | { kind: 'combined'; limit: CombinedSwapFeeLimit }
   | { kind: 'separate'; reason: 'swap-gas-unavailable' | 'native-value-required' }
@@ -63,14 +67,15 @@ export function assessCombinedSwapFee(
     return { kind: 'blocked', reason: 'approval-fee-unavailable' }
   }
   const available = BigInt(availableWei)
-  if (approvalFeeWei + BigInt(transaction.value) > available) {
+  const principal = BigInt(transaction.value)
+  if (stationPaysGas ? principal > available : approvalFeeWei + principal > available) {
     return { kind: 'blocked', reason: 'insufficient-funds' }
   }
   if (transaction.value !== '0') return { kind: 'separate', reason: 'native-value-required' }
   const gasLimit = BigInt(walletGasLimit ?? '0')
   if (gasLimit <= 0n) return { kind: 'separate', reason: 'swap-gas-unavailable' }
   const swapFeeWei = gasLimit * maxFeePerGasWei
-  if (approvalFeeWei + swapFeeWei > available) {
+  if (!stationPaysGas && approvalFeeWei + swapFeeWei > available) {
     return { kind: 'blocked', reason: 'insufficient-funds' }
   }
   return { kind: 'combined', limit: { approvalFeeWei, swapFeeWei, maxFeePerGasWei } }
