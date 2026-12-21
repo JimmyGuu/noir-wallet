@@ -2,7 +2,12 @@ import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { isEvmConfidentialDepositIdentity } from '../../../src/background/confidential-funding-adapters.ts'
+import { keccak256, parseSignature } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { EvmMessageExecution } from '../../../src/background/evm-message-execution.ts'
+import { EvmTransactionSigning } from '../../../src/infrastructure/keyring/evm-transaction-signing.ts'
+import { globalPeaReader } from '../../../src/infrastructure/chains/evm/evm-account-identity.ts'
+import { createEvmPersonalMessageSummary } from '../../../src/core/keyring/domain/evm-personal-message-summary.ts'
 import { FetchError } from '../../../src/lib/fetch/errors.ts'
 import {
   ConfidentialFundingApi,
@@ -155,30 +160,34 @@ test('Shield device signatures bind the exact message, account and approval expi
   let accountId = 'account:one'
   let requests = 0
   let respond = request => account.signMessage({ message: { raw: request.messageHex } })
-  const signer = new ConfidentialFundingSigner(
-    {},
-    async () => ({
-      generationId: 'generation:one',
-      keyDomainSource: { kind: 'hardware', vendor: 'ledger', capabilities: ['evm'] },
-      chainAccount: {
-        id: `evm:${accountId}`,
-        scope: { keyDomainId: 'wallet:one', accountId, chainId },
-        derivation: { scheme: 'bip44', path },
-        identity: { kind: 'account-identifier', value: account.address }
-      }
-    }),
-    operation => operation(),
-    {
-      resolve: async () => ({ derivationPath: path, address: account.address.toLowerCase() }),
-      request: async (vendor, request, binding) => {
-        requests += 1
-        expect(vendor).toBe('ledger')
-        expect(request.kind).toBe('personal-sign')
-        expect(request.derivationPath).toBe(path)
-        await binding.validate()
-        return { signatureHex: await respond(request) }
-      }
+  const loadContext = async () => ({
+    generationId: 'generation:one',
+    keyDomainSource: { kind: 'hardware', vendor: 'ledger', capabilities: ['evm'] },
+    chainAccount: {
+      id: `evm:${accountId}`,
+      scope: { keyDomainId: 'wallet:one', accountId, chainId },
+      derivation: { scheme: 'bip44', path },
+      identity: { kind: 'account-identifier', value: account.address }
     }
+  })
+  const hardware = {
+    getUnlockEpoch: async () => 'unlock-epoch',
+    resolve: async () => ({ derivationPath: path, address: account.address.toLowerCase() }),
+    readPrivateAddress: async () => undefined,
+    sign: async (request, binding) => {
+      requests += 1
+      expect(request.kind).toBe('personal-sign')
+      expect(request.mode).toBe('main')
+      await binding.validate()
+      return { signatureHex: await respond(request) }
+    }
+  }
+  const signer = new ConfidentialFundingSigner(
+    {
+      messages: new EvmMessageExecution({ signer: {}, loadContext, hardware }),
+      readers: { readHardwarePrivateAddress: hardware.readPrivateAddress }
+    },
+    loadContext
   )
   const identity = await signer.resolveIdentity(chainId)
   expect(identity.peaAddress).toBeUndefined()
@@ -211,6 +220,117 @@ test('Shield device signatures bind the exact message, account and approval expi
     'expired'
   )
   expect(requests).toBe(5)
+})
+
+test('Shield binds a Private deposit to its source chain, reviewed bytes and unlock session', async t => {
+  const channel = globalThis.__BUILD_CHANNEL__
+  t.after(() => {
+    globalThis.__BUILD_CHANNEL__ = channel
+  })
+  globalThis.__BUILD_CHANNEL__ = 'development'
+  const account = privateKeyToAccount(`0x${'22'.repeat(32)}`)
+  const address = account.address.toLowerCase()
+  const recipient = `0x${'33'.repeat(20)}`
+  const prepared = {
+    kind: 'native-transfer',
+    chainId: 'eip155:1',
+    addressIndex: 0,
+    from: address,
+    assetId: 'eip155:1/slip44:60',
+    recipient,
+    amountRaw: '123',
+    observedBlockNumber: '100',
+    transaction: {
+      type: 'legacy',
+      chainId: '1',
+      nonce: '7',
+      gasPrice: '3000000000',
+      gasLimit: '21000',
+      to: recipient,
+      value: '123',
+      input: '0x'
+    },
+    createdAt: 1000
+  }
+  const loadContext = async chainId => ({
+    generationId: 'generation:one',
+    keyDomainSource: { kind: 'hardware', vendor: 'ledger', capabilities: ['evm'] },
+    chainAccount: {
+      id: `account:${chainId}`,
+      scope: { keyDomainId: 'wallet:one', accountId: 'account:one', chainId },
+      derivation: { scheme: 'bip44', path: "m/44'/60'/0'/0/0" },
+      identity: { kind: 'account-identifier', value: `0x${'11'.repeat(20)}` }
+    }
+  })
+  let epoch = 'first'
+  let derivationPath = "m/44'/60'/1000000'/0/0"
+  let requests = 0
+  const transactions = new EvmTransactionSigning({
+    signer: {},
+    runActiveOperation: operation => operation(),
+    hardware: {
+      getUnlockEpoch: async () => epoch,
+      device: {
+        resolve: async (chainAccount, mode) => {
+          expect(chainAccount.scope.chainId).toBe(prepared.chainId)
+          expect(mode).toBe('private')
+          return { vendor: 'ledger', address, derivationPath }
+        }
+      },
+      async sign(_, serialized, binding) {
+        requests++
+        await binding.validate()
+        expect(binding.payloadFingerprint.digestHex).toBe(
+          createHash('sha256')
+            .update(Buffer.from(serialized.slice(2), 'hex'))
+            .digest('hex')
+        )
+        const { r, s, yParity } = parseSignature(
+          await account.sign({ hash: keccak256(serialized) })
+        )
+        if (requests === 2) epoch = 'relocked'
+        if (requests === 3) derivationPath = "m/44'/60'/1000001'/0/0"
+        return `${r}${s.slice(2)}0${yParity}`
+      }
+    }
+  })
+  const signer = new ConfidentialFundingSigner(
+    { transactions, readers: { readHardwarePrivateAddress: async () => address } },
+    loadContext
+  )
+  const source = {
+    identity: await signer.resolveIdentity(prepared.chainId),
+    prepared,
+    sourceDomain: 'private'
+  }
+  const request = {
+    identity: await signer.resolveIdentity('eip155:56'),
+    preparedTransfer: prepared,
+    sourceDomain: 'private',
+    ...(await signer.prepareTransaction(source))
+  }
+  await expect(signer.confirmTransaction({ ...request, sourceDomain: 'public' })).rejects.toThrow(
+    /selected account/
+  )
+  await expect(
+    signer.confirmTransaction({
+      ...request,
+      preparedTransfer: { ...prepared, transaction: { ...prepared.transaction, gasPrice: '1' } }
+    })
+  ).rejects.toThrow(/changed/)
+  await expect(
+    signer.confirmTransaction({ ...request, payloadFingerprint: '0'.repeat(64) })
+  ).rejects.toThrow(/changed/)
+  expect(requests).toBe(0)
+  await expect(signer.confirmTransaction(request)).resolves.toMatchObject({ prepared })
+  await expect(signer.confirmTransaction(request)).rejects.toThrow(/unavailable/)
+  await expect(
+    signer.confirmTransaction({ ...request, ...(await signer.prepareTransaction(source)) })
+  ).rejects.toThrow(/account changed/)
+  await expect(
+    signer.confirmTransaction({ ...request, ...(await signer.prepareTransaction(source)) })
+  ).rejects.toThrow(/Hardware signing account changed/)
+  expect(requests).toBe(3)
 })
 
 test('minimum deposit display rounds up without changing the exact payment amount', () => {
@@ -535,9 +655,9 @@ test('NEAR private-key Shield Receive lists catalog tokens without a local refun
     nearAccount
   )
   expect(defaultDepositRefundAddress(registry.get('eip155:1'), account.networks)).toBe('')
-  expect(defaultDepositRefundAddress(registry.get(getZcashChainId(network)), account.networks)).toBe(
-    ''
-  )
+  expect(
+    defaultDepositRefundAddress(registry.get(getZcashChainId(network)), account.networks)
+  ).toBe('')
 })
 
 const quoteTokens = { send: 'send-jwt', swap: 'swap-jwt' }
@@ -972,7 +1092,7 @@ test.describe('confidential funding safety rules', () => {
             address: nearAccount,
             addressIndex: 0,
             context: {
-              keyDomainSource: { kind: 'software' },
+              keyDomainSource: { kind: 'private-key', chainFamily: 'near' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -1131,7 +1251,9 @@ test.describe('confidential funding safety rules', () => {
     ]
     const ownedNear = new ConfidentialFundingCoordinator({
       network: 'mainnet',
-      evmNetworks: getEvmNetworkConfigs('mainnet').filter(network => network.chainId === 'eip155:1'),
+      evmNetworks: getEvmNetworkConfigs('mainnet').filter(
+        network => network.chainId === 'eip155:1'
+      ),
       assets: { get: id => assets[id] },
       assetMappings: mappings,
       getProtocolTokens: () => [wrapToken, zecToken, ethToken],
@@ -1248,7 +1370,7 @@ test.describe('confidential funding safety rules', () => {
               address: nearAccount,
               addressIndex: 0,
               context: {
-                keyDomainSource: { kind: 'software' },
+                keyDomainSource: { kind: 'private-key', chainFamily: 'near' },
                 chainAccount: {
                   scope: {
                     keyDomainId: 'wallet:one',
@@ -3449,7 +3571,10 @@ test('EVM confidential auth signs ERC-191 and rejects missing or unsupported ide
     async () => ({ keyDomainSource: { kind: 'private-key', chainFamily: 'near' } })
   ]
   for (const loadContext of missingIdentities) {
-    const signer = new ConfidentialFundingSigner(idleClient, loadContext)
+    const signer = new ConfidentialFundingSigner(
+      { readers: { resolvePrivateExecutionAddress: globalPeaReader(idleClient) } },
+      loadContext
+    )
     await expect(signer.resolveIdentity('eip155:1')).rejects.toThrow(
       'Confidential funding requires a supported active EVM Account'
     )
@@ -3458,44 +3583,57 @@ test('EVM confidential auth signs ERC-191 and rejects missing or unsupported ide
   expect(isEvmConfidentialDepositIdentity({ kind: 'evm' })).toBe(true)
   expect(isEvmConfidentialDepositIdentity({})).toBe(true)
   expect(isEvmConfidentialDepositIdentity({ kind: 'near' })).toBe(false)
-  expect(isEvmConfidentialDepositIdentity({ kind: 'near-ledger' })).toBe(false)
 
-  const address = '0x1111111111111111111111111111111111111111'
+  const account = privateKeyToAccount(`0x${'11'.repeat(32)}`)
+  const address = account.address.toLowerCase()
   const peaAddress = '0x2222222222222222222222222222222222222222'
   const chainId = 'eip155:1'
   let preparedPayload = null
+  const client = {
+    async deriveGlobalPea() {
+      return { address: peaAddress }
+    },
+    async prepare(_keyDomainId, payload) {
+      preparedPayload = payload
+      const digestHex = createHash('sha256').update(payload.message).digest('hex')
+      return {
+        execution: { kind: 'internal' },
+        operation: 'message',
+        expiresAt: Date.now() + 60_000,
+        chainId,
+        payloadFingerprint: { algorithm: 'sha256', digestHex },
+        summary: createEvmPersonalMessageSummary(chainId, address, payload.message, digestHex),
+        commandId: 'command-erc191'
+      }
+    },
+    async confirm() {
+      return {
+        kind: 'signature',
+        signature: {
+          encoding: 'hex',
+          value: await account.signMessage({ message: { raw: preparedPayload.message } })
+        },
+        address
+      }
+    },
+    async cancel() {}
+  }
+  const loadContext = async () => ({
+    generationId: 'generation:one',
+    keyDomainSource: { kind: 'software' },
+    chainAccount: {
+      id: 'account:evm',
+      scope: { keyDomainId: 'wallet:one', accountId: 'account:one', chainId },
+      derivation: { scheme: 'bip44', path: "m/44'/60'/0'/0/0" },
+      identity: { kind: 'account-identifier', value: address }
+    }
+  })
   const signer = new ConfidentialFundingSigner(
     {
-      async deriveGlobalPea() {
-        return { address: peaAddress }
-      },
-      async prepare(_keyDomainId, payload) {
-        preparedPayload = payload
-        return {
-          execution: { kind: 'internal' },
-          operation: 'message',
-          expiresAt: Date.now() + 60_000,
-          summary: { review: { level: 'review' } },
-          commandId: 'command-erc191'
-        }
-      },
-      async confirm() {
-        return {
-          kind: 'signature',
-          signature: { encoding: 'hex', value: `0x${'11'.repeat(64)}00` },
-          address
-        }
-      },
-      async cancel() {}
+      messages: new EvmMessageExecution({ signer: client, loadContext }),
+      readers: { resolvePrivateExecutionAddress: globalPeaReader(client) }
     },
-    async () => ({
-      keyDomainSource: { kind: 'software' },
-      chainAccount: {
-        scope: { keyDomainId: 'wallet:one', accountId: 'account:one', chainId },
-        derivation: { scheme: 'bip44', path: "m/44'/60'/0'/0/0" },
-        identity: { kind: 'account-identifier', value: address }
-      }
-    })
+    loadContext
   )
   const identity = await signer.resolveIdentity(chainId)
   expect(identity.kind).toBe('evm')

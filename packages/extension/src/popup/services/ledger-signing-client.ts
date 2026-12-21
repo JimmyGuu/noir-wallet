@@ -39,7 +39,7 @@ export function signLedgerDeviceRequest(
 export async function submitLedgerSigningView(
   view: LedgerSigningView,
   response: LedgerDeviceSigningResponse
-): Promise<void> {
+) {
   if (view.requestId) {
     await send({ type: 'SUBMIT_LEDGER_SIGNING_RESPONSE', requestId: view.requestId, response })
     return
@@ -47,20 +47,18 @@ export async function submitLedgerSigningView(
   if (!view.transactionId) throw new Error('Ledger request unavailable')
   const transactionId = parseTransactionId(view.transactionId)
   if (view.family === 'evm' && 'signatureHex' in response) {
-    await evmWalletClient.submitExternalSignature(
+    return evmWalletClient.submitExternalSignature(
       transactionId,
       view.payloadFingerprint.digestHex,
       response.signatureHex
     )
-    return
   }
   if (view.family === 'bitcoin' && 'signedPsbtBase64' in response) {
-    await bitcoinWalletClient.submitExternalSignature(
+    return bitcoinWalletClient.submitExternalSignature(
       transactionId,
       view.payloadFingerprint.digestHex,
       response.signedPsbtBase64
     )
-    return
   }
   throw new Error('Ledger response does not match chain')
 }

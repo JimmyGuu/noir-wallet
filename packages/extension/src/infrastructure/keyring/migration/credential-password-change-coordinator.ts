@@ -31,6 +31,7 @@ import {
   unwrapPrivateKeyCredentialEnvelope
 } from '@/infrastructure/keyring/credential-envelope-authentication'
 import { rewrapPrivateKeyVault } from '@/infrastructure/keyring/private-key-vault-rewrap'
+import { recoverActiveIncognitoCommit } from '../active-hardware-credential-inventory'
 import { CompatibilityWorkerHost } from './compatibility-worker-host'
 import { buildPasswordChangeSnapshot } from './password-change-snapshot'
 import {
@@ -63,7 +64,7 @@ import { CredentialPasswordChangeRecovery } from './credential-password-change-r
 import {
   hardwareCredentialEnvelopeEquals,
   hardwareCredentialMatchesMetadata,
-  ledgerMultichainCredentialEquals,
+  ledgerCredentialMatchesRetained,
   readHardwareCredentialEnvelope,
   rewrapHardwareCredentialEnvelope
 } from './hardware-credential-password-change'
@@ -122,6 +123,11 @@ export class CredentialPasswordChangeCoordinator {
     const wasRecovery = pending !== null
 
     if (!journal) {
+      await recoverActiveIncognitoCommit(
+        this.credentialRepository,
+        activeSnapshot,
+        input.currentPassword
+      )
       const transactionFingerprint = await sha256(
         JSON.stringify({
           schema: 'credential-password-change-v1',
@@ -185,14 +191,14 @@ export class CredentialPasswordChangeCoordinator {
               readHardwareCredentialEnvelope(retainedSource, input.currentPassword),
               readHardwareCredentialEnvelope(liveEnvelope, input.currentPassword)
             ])
-            if (!ledgerMultichainCredentialEquals(activeCredential, retainedCredential)) {
+            if (!ledgerCredentialMatchesRetained(activeCredential, retainedCredential)) {
               throw new Error('Hardware source credential differs from retained V1')
             }
           }
           let rewrapped
           if (liveEnvelope) {
             rewrapped = await rewrapHardwareCredentialEnvelope(
-              liveEnvelope,
+              retainedSource,
               input.currentPassword,
               input.newPassword
             )

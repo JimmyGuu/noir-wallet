@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { mapTransactionGraphToActivityItem, type ActivityItem } from '@/core/activity'
 import { getBitcoinNetworkConfig } from '@/config/networks'
+import { requiresSigningInteraction } from '@/core/chains/evm/execution-capability'
 import { getZcashChainId } from '@/core/chains/registry'
 import { displayedTransactionNetworkFee, parseTransactionId } from '@/core/transactions/domain'
 import { loadTransactions } from '@/lib/indexed-db'
@@ -22,10 +23,7 @@ import { useActivityEvmAssets } from '@/popup/hooks/useActivityEvmAssets'
 import { buildActivityPresentationCatalog } from '@/popup/services/activity-presentation-catalog'
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
-import {
-  isLedgerWalletSource,
-  runInternalLedgerConfirm
-} from '@/popup/services/ledger-internal-signing'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import {
   confidentialFundingClient,
   getConfidentialFundingPlanId
@@ -45,6 +43,7 @@ import {
   getActivityInteractionPresentation
 } from '@/popup/services/activity-interaction-adapters'
 import { resolveActivityChainId } from '@/core/activity/activity-chain'
+import { rheaSwapClient } from '@/popup/services/rhea-swap-client'
 import {
   getActivityDetailTitle,
   getActivityRouteTitle,
@@ -97,6 +96,8 @@ export function MultichainActivityDetail({
   const [retrying, setRetrying] = useState(false)
   const [retryFailed, setRetryFailed] = useState(false)
   const [privateFundingNeedsAuth, setPrivateFundingNeedsAuth] = useState(false)
+  const [orderToAuthorize, setOrderToAuthorize] = useState<string | null>(null)
+  const [authorizingOrder, setAuthorizingOrder] = useState(false)
   const [confidentialPlan, setConfidentialPlan] = useState<ConfidentialFundingPlan | null>(null)
   const [resumingPrivateFunding, setResumingPrivateFunding] = useState(false)
   const [checkingPrivateFunding, setCheckingPrivateFunding] = useState(false)
@@ -285,6 +286,17 @@ export function MultichainActivityDetail({
     visibleItem.status !== 'final' &&
     visibleItem.status !== 'failed'
   const protocol = visibleItem.snapshot?.protocol
+  const pendingOrder =
+    visibleItem.source === 'wallet-v2' &&
+    (visibleItem.status === 'broadcast' || visibleItem.status === 'confirming') &&
+    protocol?.provider === 'rhea-cross-chain-dex' &&
+    protocol.origin.chainId.startsWith('eip155:') &&
+    requiresSigningInteraction(activeSwapAccount?.walletSource) &&
+    activeSwapAccount?.walletId === visibleItem.scope.keyDomainId &&
+    activeSwapAccount.accountId === visibleItem.scope.accountId &&
+    currentNetwork === network
+      ? visibleItem.id
+      : null
   const pendingSameChainSwap =
     visibleItem.kind === 'swap' &&
     visibleItem.status !== 'final' &&
@@ -301,6 +313,7 @@ export function MultichainActivityDetail({
   useEffect(() => {
     if (
       (!pendingEvmOrigin &&
+        !pendingOrder &&
         !pendingSameChainSwap &&
         !pendingConfidentialActivity &&
         !pendingZcashReceive) ||
@@ -313,6 +326,7 @@ export function MultichainActivityDetail({
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let recheckInFlight = false
+    let nextAuthorizationCheck = 0
     const refreshActivity = async () => {
       try {
         const model = pendingZcashReceive
@@ -331,6 +345,13 @@ export function MultichainActivityDetail({
           next.scope.accountId === item.scope.accountId
         ) {
           setVisibleItem(current => selectActivityObservation(current, next))
+          if (pendingOrder && !authorizingOrder && Date.now() >= nextAuthorizationCheck) {
+            nextAuthorizationCheck = Date.now() + 15_000
+            const required = await rheaSwapClient
+              .getOrderAuthorization(pendingOrder)
+              .catch(() => false)
+            if (active) setOrderToAuthorize(required ? pendingOrder : null)
+          }
         }
       } catch {
         // Retry while the transaction is still pending.
@@ -363,6 +384,8 @@ export function MultichainActivityDetail({
     item.source,
     network,
     pendingEvmOrigin,
+    pendingOrder,
+    authorizingOrder,
     pendingSameChainSwap,
     pendingConfidentialActivity,
     pendingZcashReceive
@@ -549,6 +572,21 @@ export function MultichainActivityDetail({
     }
   }
 
+  const handleAuthorizeOrder = async () => {
+    if (!pendingOrder || pendingOrder !== orderToAuthorize || authorizingOrder) return
+    setAuthorizingOrder(true)
+    try {
+      if ((await rheaSwapClient.authorizeOrderStatus(pendingOrder)) !== false) {
+        throw new Error('1Click authorization unavailable')
+      }
+      setOrderToAuthorize(null)
+    } catch {
+      toast.error(t('activity.unavailable'))
+    } finally {
+      setAuthorizingOrder(false)
+    }
+  }
+
   const handleResumePrivateFunding = async () => {
     if (!privateFundingPlanId || resumingPrivateFunding) return
     setResumingPrivateFunding(true)
@@ -565,8 +603,8 @@ export function MultichainActivityDetail({
         await openShieldHardwareTab(homeActivityPath('shield', plan.transactionId))
         return
       }
-      const resumed = await runInternalLedgerConfirm(
-        isLedgerWalletSource(activeSwapAccount?.walletSource),
+      const resumed = await runWalletConfirm(
+        usesWalletSigning(activeSwapAccount?.walletSource),
         () => confidentialFundingClient.confirm(plan.planId, plan.approvalFingerprint)
       )
       setConfidentialPlan(resumed)
@@ -735,6 +773,15 @@ export function MultichainActivityDetail({
             : undefined
         }
       />
+      {pendingOrder && orderToAuthorize === pendingOrder && (
+        <Button
+          className="mt-4 h-[45px] w-full"
+          isLoading={authorizingOrder}
+          onClick={handleAuthorizeOrder}
+        >
+          {t('activity.check')}
+        </Button>
+      )}
       {privateFundingNeedsAuth && (
         <Button
           className="mt-4 h-[45px] w-full"

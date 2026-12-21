@@ -1,10 +1,10 @@
+import { retainLedgerConfidentialPrincipal } from '../../../src/core/keyring/domain/hardware-credential.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
   resolveConfidentialIdentity,
-  resolveShieldLoginKind,
-  retainLedgerConfidentialPrincipal
+  resolveShieldLoginKind
 } from '../../../src/core/accounts/confidential-identity.ts'
 
 function identity(walletSource, accountIndex = 0) {
@@ -29,7 +29,7 @@ describe('Confidential identity dispatch', () => {
         firmwareProfile: 'multi-app',
         capabilities: ['evm', 'near']
       }),
-      'near-ledger'
+      'near'
     )
     assert.equal(
       identity(
@@ -39,7 +39,7 @@ describe('Confidential identity dispatch', () => {
         },
         2
       ),
-      'near-ledger'
+      'near'
     )
     assert.equal(
       identity({
@@ -78,7 +78,7 @@ describe('Confidential identity dispatch', () => {
         firmwareProfile: 'multi-app',
         capabilities: ['evm', 'near']
       }),
-      'near-ledger'
+      'near'
     )
     assert.equal(
       login({
@@ -133,15 +133,12 @@ describe('Confidential identity dispatch', () => {
     }
     assert.equal(identity(frozenEvm), 'evm')
     assert.equal(resolveShieldLoginKind({ walletSource: frozenEvm, accountIndex: 0 }), 'evm')
-    assert.equal(identity(frozenNear), 'near-ledger')
-    assert.equal(
-      resolveShieldLoginKind({ walletSource: frozenNear, accountIndex: 0 }),
-      'near-ledger'
-    )
+    assert.equal(identity(frozenNear), 'near')
+    assert.equal(resolveShieldLoginKind({ walletSource: frozenNear, accountIndex: 0 }), 'near')
     assert.equal(identity(wrappedEvm), 'evm')
     assert.equal(resolveShieldLoginKind({ walletSource: wrappedEvm, accountIndex: 0 }), 'evm')
     assert.equal(identity({ kind: 'hardware', confidentialPrincipal: 'evm' }), 'evm')
-    assert.equal(identity({ kind: 'hardware', confidentialPrincipal: 'near' }), 'near-ledger')
+    assert.equal(identity({ kind: 'hardware', confidentialPrincipal: 'near' }), 'near')
     const keystone = {
       kind: 'hardware',
       vendor: 'keystone',

@@ -29,7 +29,7 @@ const challenge = {
   signingInput: { message }
 }
 
-test('ready Zcash 1Click authorization leaves sync running and rejects a changed transparent signer', async t => {
+function setupWallet(t, addresses = {}) {
   const previousLocation = globalThis.location
   const previousChrome = globalThis.chrome
   const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
@@ -43,8 +43,6 @@ test('ready Zcash 1Click authorization leaves sync running and rejects a changed
     configurable: true,
     value: { request: async (_name, operation) => operation() }
   })
-  const walletAddress = 't1Ku2KLyndDPsR32jwnrTMd3yvi9tfFP8ML'
-  const addresses = { transparent: walletAddress, transparentAddressIndex: 0 }
   const account = { id: scope.accountId, derivationIndex: 0, addresses }
   const wallets = [{ id: scope.walletId, accounts: [account] }]
   const state = { currentNetwork: scope.network, wallets }
@@ -57,6 +55,12 @@ test('ready Zcash 1Click authorization leaves sync running and rejects a changed
     },
     runtime: {}
   }
+}
+
+test('ready Zcash 1Click authorization leaves sync running and rejects a changed transparent signer', async t => {
+  const walletAddress = 't1Ku2KLyndDPsR32jwnrTMd3yvi9tfFP8ML'
+  const addresses = { transparent: walletAddress, transparentAddressIndex: 0 }
+  setupWallet(t, addresses)
   const { resolveOneClickSigner, resolveZcashOneClickViewer } =
     await import('../../../src/background/one-click-status-signing.ts')
   const { credentialSession } = await import('../../../src/background/credential-session.ts')
@@ -91,6 +95,261 @@ test('ready Zcash 1Click authorization leaves sync running and rejects a changed
   addresses.transparent = 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F'
   await assert.rejects(signTransparent(proofInput), /1Click order wallet is unavailable/)
   assert.equal(core.signMessage.mock.callCount(), 1)
+})
+
+test('automatic 1Click signing keeps the original Public or Private owner and unlock session', async t => {
+  setupWallet(t)
+  const { privateKeyToAccount } = await import('viem/accounts')
+  const { sha256, verifyMessage } = await import('viem')
+  const { resolveOneClickSigner } =
+    await import('../../../src/background/one-click-status-signing.ts')
+  const { credentialSession } = await import('../../../src/background/credential-session.ts')
+  const { ChromeTaskPeaStore } = await import('../../../src/background/task-pea.ts')
+  const { IndexedDbStorageV2Repository } =
+    await import('../../../src/infrastructure/persistence/repositories/index.ts')
+  const { EvmMultichainSigningClient } =
+    await import('../../../src/infrastructure/keyring/multichain/evm-signing-client.ts')
+  const { createEvmPersonalMessageSummary } =
+    await import('../../../src/core/keyring/domain/evm-personal-message-summary.ts')
+  const main = privateKeyToAccount(`0x${'11'.repeat(32)}`)
+  const incognito = privateKeyToAccount(`0x${'22'.repeat(32)}`)
+  const chainId = 'eip155:1'
+  const owner = { keyDomainId: scope.walletId, accountId: scope.accountId }
+  const pointer = { generationId: 'generation', sourceFingerprint: 'fingerprint' }
+  const chainAccount = {
+    scope: { ...owner, chainId },
+    derivation: { scheme: 'bip44', path: "m/44'/60'/0'/0/0" },
+    identity: { kind: 'account-identifier', value: main.address }
+  }
+  t.mock.method(IndexedDbStorageV2Repository.prototype, 'getActivePointer', async () => pointer)
+  t.mock.method(IndexedDbStorageV2Repository.prototype, 'getSnapshot', async () => ({
+    manifest: { ...pointer, status: 'verified', activeAccount: null },
+    keyDomains: [{ id: scope.walletId, source: { kind: 'software' } }],
+    accounts: [{ id: scope.accountId, keyDomainId: scope.walletId, accountIndex: 0 }],
+    chainAccounts: [chainAccount]
+  }))
+  let epoch = 'session'
+  t.mock.method(credentialSession, 'getCredentialBinding', async () => ({}))
+  t.mock.method(credentialSession, 'getUnlockEpoch', async () => epoch)
+  t.mock.method(ChromeTaskPeaStore.prototype, 'listTasks', async () => [])
+  const signer = EvmMultichainSigningClient.prototype
+  t.mock.method(signer, 'deriveGlobalPea', async () => ({ address: incognito.address }))
+  const expiresAt = Date.now() + 60_000
+  const prepare = t.mock.method(signer, 'prepare', async (_, payload) => {
+    const account = payload.kind === 'pea-evm-personal-message' ? incognito : main
+    const digestHex = sha256(payload.message).slice(2)
+    return {
+      commandId: account.address,
+      chainId,
+      operation: 'message',
+      summary: createEvmPersonalMessageSummary(
+        chainId,
+        account.address,
+        payload.message,
+        digestHex
+      ),
+      payloadFingerprint: { algorithm: 'sha256', digestHex },
+      execution: { kind: 'internal' },
+      expiresAt
+    }
+  })
+  t.mock.method(signer, 'confirm', async (_, address) => {
+    const account = address === main.address ? main : incognito
+    return {
+      kind: 'signature',
+      address,
+      signature: { encoding: 'hex', value: await account.signMessage({ message }) }
+    }
+  })
+  for (const [signingMode, account] of [
+    ['public', main],
+    ['private', incognito]
+  ]) {
+    const viewer = { chainFamily: 'evm', signingMode, walletAddress: account.address }
+    const sign = await resolveOneClickSigner({ ...scope, viewer })
+    const { signature } = await sign({ message, expiresAt })
+    assert.ok(await verifyMessage({ address: account.address, message, signature }))
+  }
+  const sign = await resolveOneClickSigner({
+    ...scope,
+    viewer: { ...scope.viewer, walletAddress: main.address }
+  })
+  epoch = 'relocked'
+  await assert.rejects(sign({ message, expiresAt }), /session changed/)
+  assert.equal(prepare.mock.callCount(), 2)
+})
+
+test('only an explicit 1Click review can authorize the bound sender or Shield refund owner', async t => {
+  setupWallet(t)
+  const { rheaOrderStatusAuthorization, ChromeRheaSwapQuoteStore } =
+    await import('../../../src/background/rhea-swap.ts')
+  const { resolveOneClickSigner } =
+    await import('../../../src/background/one-click-status-signing.ts')
+  const { credentialSession } = await import('../../../src/background/credential-session.ts')
+  const { EvmMessageExecution } = await import('../../../src/background/evm-message-execution.ts')
+  const { oneClickStatusTokens } =
+    await import('../../../src/background/one-click-status-tokens.ts')
+  const { OneClickStatusApi } = await import('../../../src/services/swap/one-click-status-api.ts')
+  const { IndexedDbStorageV2Repository, IndexedDbTransactionRepository } =
+    await import('../../../src/infrastructure/persistence/repositories/index.ts')
+  const active = { keyDomainId: scope.walletId, accountId: scope.accountId }
+  const pointer = { generationId: 'generation', sourceFingerprint: 'fingerprint' }
+  const chainId = 'eip155:1'
+  const source = { kind: 'hardware', vendor: 'ledger', capabilities: ['evm'] }
+  t.mock.method(IndexedDbStorageV2Repository.prototype, 'getActivePointer', async () => pointer)
+  t.mock.method(IndexedDbStorageV2Repository.prototype, 'getSnapshot', async () => ({
+    manifest: { ...pointer, status: 'verified', activeAccount: active },
+    keyDomains: [{ id: scope.walletId, source }],
+    chainAccounts: [{ scope: { ...active, chainId } }]
+  }))
+  t.mock.method(credentialSession, 'getCredentialBinding', async () => ({}))
+  t.mock.method(credentialSession, 'getUnlockEpoch', async () => 'unlocked')
+  const sender = `0x${'b'.repeat(40)}`
+  const recipient = `0x${'c'.repeat(40)}`
+  const depositAddress = `0x${'d'.repeat(40)}`
+  const viewer = { chainFamily: 'evm', walletAddress: sender, signingMode: 'private' }
+  const id = 'tx:status'
+  const hash = `0x${'ef'.repeat(32)}`
+  const protocol = {
+    provider: 'rhea-cross-chain-dex',
+    router: 'nearintents',
+    quoteHandle: 'rhea-quote:test',
+    executionId: 'execution',
+    sender,
+    originAmountRaw: '1000',
+    sourceTarget: depositAddress,
+    origin: { chainId, protocolChainId: '1' },
+    destination: { chainId, protocolChainId: '1', recipient }
+  }
+  const root = {
+    id,
+    scope: active,
+    status: 'confirming',
+    intent: { protocol, sender: { address: sender } }
+  }
+  t.mock.method(IndexedDbTransactionRepository.prototype, 'get', async () => ({
+    root,
+    segments: [
+      {
+        role: 'origin',
+        target: { kind: 'onchain', chainId },
+        status: 'final',
+        evidence: { transactionHash: hash }
+      }
+    ]
+  }))
+  const token = { address: 'native', symbol: 'ETH', decimals: 18 }
+  const request = {
+    fromChain: '1',
+    toChain: '1',
+    sender,
+    recipient,
+    amountIn: '1000',
+    confidentiality: 'basic',
+    referral: 'noir_privately'
+  }
+  const privateSwapScope = {
+    walletId: scope.walletId,
+    accountId: scope.accountId,
+    purpose: 'private-cross-chain-send'
+  }
+  const deposit = { depositAddress, viewer }
+  const submission = { orderId: depositAddress, sourceHash: hash }
+  t.mock.method(ChromeRheaSwapQuoteStore.prototype, 'get', async () => ({
+    quoteHandle: protocol.quoteHandle,
+    request: { ...request, extensions: { referral: request.referral } },
+    quoteRaw: { bestQuote: {} },
+    privateSwapScope,
+    submission,
+    build: {
+      executionId: protocol.executionId,
+      request,
+      raw: {
+        ...request,
+        deposit,
+        router: protocol.router,
+        isCrossChain: false,
+        chainType: 'evm',
+        tokenIn: token,
+        tokenOut: token,
+        estimatedOut: '990',
+        minAmountOut: '980',
+        tx: { chainId: 1, from: sender, to: depositAddress, data: '0x', value: '1000' }
+      }
+    }
+  }))
+  const nearViewer = { chainFamily: 'near', walletAddress: 'shield.near' }
+  let refundViewer = scope.viewer
+  const resolveRefund = async () => refundViewer
+  const authorize = (interactive = true) =>
+    rheaOrderStatusAuthorization(id, interactive, resolveRefund)
+  const expiresAt = Date.now() + 60_000
+  const prompt = t.mock.method(OneClickStatusApi.prototype, 'challenge', async () => ({
+    data: { ...challenge, expiresAt: new Date(expiresAt).toISOString() }
+  }))
+  const verify = t.mock.method(OneClickStatusApi.prototype, 'verify', async () => 'token')
+  let cached = null
+  t.mock.method(oneClickStatusTokens, 'read', async () => cached)
+  const write = t.mock.method(oneClickStatusTokens, 'write', async () => {})
+  const execution = EvmMessageExecution.prototype
+  t.mock.method(execution, 'resolveAddress', async (_, mode) =>
+    mode === 'private' ? sender : scope.viewer.walletAddress
+  )
+  t.mock.method(execution, 'prepare', async () => ({
+    scope: active,
+    generationId: pointer.generationId,
+    summary: { schema: 'evm.personal-message.v1', review: { level: 'standard' } }
+  }))
+  t.mock.method(execution, 'cancel', async () => {})
+  t.mock.method(execution, 'confirm', async (input, _, validate) => {
+    assert.equal(input.mode, deposit.viewer.signingMode === 'private' ? 'private' : 'main')
+    assert.equal(input.address, deposit.viewer.walletAddress)
+    assert.equal(input.purpose, 'confidential-order-status')
+    assert.equal(input.expiresAt, expiresAt)
+    assert.equal(new TextDecoder().decode(input.message), message)
+    if (input.mode === 'private') root.status = 'failed'
+    await validate()
+    return 'signature'
+  })
+  assert.equal(await resolveOneClickSigner({ ...scope, viewer }), null)
+  const channel = globalThis.__BUILD_CHANNEL__
+  t.after(() => {
+    if (channel === undefined) delete globalThis.__BUILD_CHANNEL__
+    else globalThis.__BUILD_CHANNEL__ = channel
+  })
+  globalThis.__BUILD_CHANNEL__ = 'production'
+  assert.equal(await authorize(false), false)
+  globalThis.__BUILD_CHANNEL__ = 'development'
+  assert.equal(await authorize(false), true)
+  cached = 'cached-token'
+  assert.equal(await authorize(false), false)
+  cached = null
+  submission.sourceHash = '0x' + '00'.repeat(32)
+  assert.equal(await authorize(false), false)
+  submission.sourceHash = hash
+  deposit.viewer = scope.viewer
+  await assert.rejects(authorize(), /unavailable/)
+  assert.equal(prompt.mock.callCount(), 0)
+  deposit.viewer = viewer
+  await assert.rejects(authorize(), /order changed/)
+  assert.equal(verify.mock.callCount(), 0)
+  root.status = 'confirming'
+  privateSwapScope.purpose = 'private-transfer'
+  protocol.balanceTransfer = 'withdraw'
+  protocol.refundDomain = 'shield'
+  deposit.viewer = nearViewer
+  refundViewer = nearViewer
+  assert.equal(await authorize(false), false)
+  await assert.rejects(authorize(), /unavailable/)
+  deposit.viewer = scope.viewer
+  await assert.rejects(authorize(), /unavailable/)
+  refundViewer = { ...scope.viewer, signingMode: 'private' }
+  await assert.rejects(authorize(), /unavailable/)
+  assert.equal(prompt.mock.callCount(), 1)
+  refundViewer = scope.viewer
+  assert.equal(await authorize(), false)
+  assert.equal(write.mock.callCount(), 1)
+  assert.deepEqual(write.mock.calls[0].arguments[0].viewer, scope.viewer)
 })
 
 function fixture() {

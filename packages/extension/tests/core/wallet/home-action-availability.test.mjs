@@ -2,24 +2,26 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS } from '../../../src/config/multichain-feature-flags.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
 import { resolveHomeActionAvailability } from '../../../src/popup/services/home-action-availability.ts'
 
 const PEA = 'ab'.repeat(32)
 const FLAGS = DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS
+const chains = createInitialProductChainRegistry('mainnet')
 
 function nearNetwork({ pea = PEA, receive = 'alice.near', includePea = true } = {}) {
   return {
-    chain: { id: 'near:mainnet', family: 'near' },
+    chain: chains.resolve('near:mainnet'),
     addresses: [{ value: receive, preferredForReceive: true }],
     ...(includePea ? { privateExecutionAddress: pea } : {})
   }
 }
 
-function evmNetwork() {
+function evmNetwork({ bound = true } = {}) {
   return {
-    chain: { id: 'eip155:1', family: 'evm' },
+    chain: chains.resolve('eip155:1'),
     addresses: [{ value: `0x${'1'.repeat(40)}`, preferredForReceive: true }],
-    privateExecutionAddress: `0x${'2'.repeat(40)}`
+    ...(bound ? { privateExecutionAddress: `0x${'2'.repeat(40)}` } : {})
   }
 }
 
@@ -37,7 +39,7 @@ function availability(accountView, overrides = {}) {
   })
 }
 
-test('keeps EVM private-key and hardware swap availability', () => {
+test('keeps EVM private-key execution and limits unbound hardware to Public swap', () => {
   expect(
     availability(
       account({
@@ -58,7 +60,7 @@ test('keeps EVM private-key and hardware swap availability', () => {
           kind: 'hardware',
           hardware: { vendor: 'ledger', capabilities: ['evm'] }
         },
-        networks: [evmNetwork()]
+        networks: [evmNetwork({ bound: false })]
       })
     )
   ).toEqual({
@@ -87,7 +89,7 @@ test('opens NEAR imported index 0 actions only when a privacy address exists', (
   })
 })
 
-test('keeps later NEAR key indexes closed and lets hardware enter public swap', () => {
+test('requires a supported signer for Public NEAR independently of Private support', () => {
   expect(
     availability(
       account({
@@ -113,7 +115,7 @@ test('keeps later NEAR key indexes closed and lets hardware enter public swap', 
     ).toEqual({
       canDepositWithdraw: false,
       canDepositWithdrawNear: false,
-      canSwapPublic: true,
+      canSwapPublic: vendor === 'ledger',
       canSwapPrivate: false
     })
   }
@@ -177,4 +179,21 @@ test('blocks incognito deposit and swap when an ML-DSA-only NEAR key cannot sign
   )
   expect(evmAccount.canDepositWithdraw).toBe(true)
   expect(evmAccount.canSwapPrivate).toBe(true)
+})
+
+test('requires a distinct enabled Private identity and keeps Public-only networks executable', () => {
+  const walletSource = { kind: 'software' }
+  const source = network => account({ walletSource, networks: [network] })
+  expect(availability(source(nearNetwork({ receive: PEA }))).canSwapPrivate).toBe(false)
+  expect(availability(source(nearNetwork()), { enabledFlags: [] }).canSwapPrivate).toBe(false)
+  const solana = chains.list().find(chain => chain.family === 'solana')
+  expect(
+    availability(
+      account({
+        walletSource: { kind: 'private-key', chainFamily: 'solana' },
+        networks: [{ chain: solana, addresses: [{ value: '11111111111111111111111111111111' }] }]
+      }),
+      { enabledFlags: ['chain.solana'] }
+    )
+  ).toMatchObject({ canSwapPublic: true, canSwapPrivate: false })
 })

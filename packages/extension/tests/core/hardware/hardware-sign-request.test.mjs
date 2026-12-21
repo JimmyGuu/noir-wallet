@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { proveHardwarePczt } from '../../../src/core/zcash/hardware-pczt.ts'
+import {
+  buildHardwarePczt,
+  bindHardwarePcztSubmission,
+  proveHardwarePczt
+} from '../../../src/core/zcash/hardware-pczt.ts'
 
 import {
   consumePreparedHardwareSignRequest,
-  isHardwareDAppAuthorizationCurrent,
   isHardwareSignRequestFresh,
   openHardwareSignTab,
   parsePreparedHardwareSignRequest,
@@ -14,9 +15,6 @@ import {
   readHardwareSignRequest,
   writePreparedHardwareSignRequest
 } from '../../../src/lib/hardware-tab.ts'
-
-const require = createRequire(import.meta.url)
-const ts = require('typescript')
 
 test('PCZT failures retain their stage and never submit an unparsed or uncombined transaction', async () => {
   for (const [failedStage, code] of [
@@ -74,46 +72,6 @@ test('PCZT failures retain their stage and never submit an unparsed or uncombine
   }
 })
 
-function loadHardwarePcztBuild(walletCore, keySource = 'ledger') {
-  const source = readFileSync(new URL('../../../src/background/index.ts', import.meta.url), 'utf8')
-  const file = ts.createSourceFile('background.ts', source, ts.ScriptTarget.Latest, true)
-  const handler = file.statements.find(
-    statement =>
-      ts.isFunctionDeclaration(statement) && statement.name?.text === 'handleHardwarePcztBuild'
-  )
-  if (!handler) throw new Error('Hardware PCZT handler is unavailable')
-  const { outputText } = ts.transpileModule(handler.getText(file), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 }
-  })
-  const account = { id: 'account-1', derivationIndex: 0 }
-  return new Function(
-    'assertActiveBackgroundAccountScope',
-    'useWalletStore',
-    'isZcashHardwareKeySource',
-    'readLedgerProvisioningCredential',
-    'withTxSyncPause',
-    'prepareWalletCoreForTx',
-    'prepareTransparentSpend',
-    'formatBaseUnitDecimalAmount',
-    'ZEC_DECIMALS',
-    'safeBig',
-    'getRetryableWalletRpcUserMessage',
-    `${outputText}\nreturn handleHardwarePcztBuild;`
-  )(
-    async () => {},
-    { getState: () => ({ getWallet: () => ({ keySource, accounts: [account] }) }) },
-    source => source === 'ledger' || source === 'keystone',
-    async () => ({}),
-    async (_, task) => task(),
-    async () => walletCore,
-    async () => {},
-    value => String(Number(value) / 1e8),
-    8,
-    value => ({ gt: other => Number(value) > other }),
-    message => message
-  )
-}
-
 test('hardware PCZT build requires a real fee before opening signing', async () => {
   const pair = { full: 'full-pczt', redacted: 'redacted-pczt' }
   const base = {
@@ -141,35 +99,35 @@ test('hardware PCZT build requires a real fee before opening signing', async () 
         throw new Error('fee estimate unavailable')
       }
     }
-    const build = loadHardwarePcztBuild(walletCore, scenario.keySource)
-    const result = await build({
-      ...base,
-      kind: scenario.kind,
-      fundingSource: scenario.kind === 'shield' ? 'transparent' : 'shielded',
-      maxTransfer: scenario.maxTransfer
-    })
-    expect(result).toEqual({ success: false, error: 'fee estimate unavailable' })
+    await expect(
+      buildHardwarePczt(
+        walletCore,
+        {
+          ...base,
+          kind: scenario.kind,
+          fundingSource: scenario.kind === 'shield' ? 'transparent' : 'shielded',
+          maxTransfer: scenario.maxTransfer
+        },
+        scenario.keySource,
+        0,
+        async () => ({})
+      )
+    ).rejects.toThrow('fee estimate unavailable')
   }
-
-  const successfulBuild = loadHardwarePcztBuild(
-    {
-      pcztCreate: async () => pair,
-      estimateTransferFee: async () => ({ feeZats: '37500' })
-    },
-    'keystone'
+  const result = await buildHardwarePczt(
+    { pcztCreate: async () => pair, estimateTransferFee: async () => ({ feeZats: '37500' }) },
+    { ...base, kind: 'send', fundingSource: 'shielded' },
+    'keystone',
+    0,
+    async () => ({})
   )
-  await expect(
-    successfulBuild({ ...base, kind: 'send', fundingSource: 'shielded' })
-  ).resolves.toMatchObject({
-    success: true,
-    feeZats: '37500',
-    full: pair.full,
-    redacted: pair.redacted
-  })
+  expect(result.prepared.fullPcztBase64).toBe(pair.full)
+  expect(result.review).toMatchObject({ feeZats: '37500', redacted: pair.redacted })
+  expect(result.review).not.toHaveProperty('fullPcztBase64')
 })
 
 test.describe('Hardware sign request handoff', () => {
-  test('binds Ledger signatures to a redacted PCZT and a transparent funding request', () => {
+  test('binds Ledger signatures to a redacted PCZT and a transparent funding request', async () => {
     const request = parseHardwareSignRequest({
       kind: 'send',
       walletId: 'ledger-wallet',
@@ -189,14 +147,44 @@ test.describe('Hardware sign request handoff', () => {
     expect(request.memo).toBe('Private memo')
     expect(request.feeQuoteId).toBe('quote-1')
     expect(request.feeTier).toBe('fast')
-    expect(
-      parsePreparedHardwareSignRequest({
-        request,
-        fullPcztBase64: 'YWJjZA==',
-        redactedPcztBase64: 'YWJjZA==',
-        vendor: 'ledger'
+    const prepared = parsePreparedHardwareSignRequest({
+      request,
+      fullPcztBase64: 'YWJjZA==',
+      redactedPcztBase64: 'ZWZnaA==',
+      vendor: 'ledger'
+    })
+    expect(prepared).toMatchObject({ vendor: 'ledger', request })
+    const signatures = { orchard: [], transparentInputSigs: [], ironwood: [] }
+    const ledger = { type: 'SUBMIT_LEDGER_SIGNATURES', signatures }
+    const keystone = { type: 'SUBMIT_HARDWARE_PCZT', signedPcztBase64: 'aWprbA==' }
+    const binding = bindHardwarePcztSubmission(ledger, prepared)
+    expect(binding.retryable).toBe(false)
+    const resolveSigned = binding.prepareSignature(7)
+    await expect(
+      resolveSigned({
+        async pcztApplyLedgerSignatures(redacted, index, received) {
+          expect(redacted).toBe(prepared.redactedPcztBase64)
+          expect(index).toBe(7)
+          expect(received).toEqual(signatures)
+          return 'signed-pczt'
+        }
       })
-    ).toMatchObject({ vendor: 'ledger', request })
+    ).resolves.toBe('signed-pczt')
+    expect(bindHardwarePcztSubmission(keystone, prepared)).toMatchObject({
+      error: expect.any(Error),
+      retryable: false
+    })
+    const legacy = {
+      request: { ...request, fundingSource: 'shielded' },
+      fullPcztBase64: 'YWJjZA=='
+    }
+    expect(bindHardwarePcztSubmission(ledger, legacy)).toMatchObject({
+      error: expect.any(Error),
+      retryable: true
+    })
+    const direct = bindHardwarePcztSubmission(keystone, legacy)
+    expect(direct.vendor).toBe('keystone')
+    await expect(direct.prepareSignature(7)({})).resolves.toBe(keystone.signedPcztBase64)
     expect(() =>
       parsePreparedHardwareSignRequest({
         request,
@@ -506,30 +494,6 @@ test.describe('Hardware sign request handoff', () => {
       displayTo: '0xrecipient',
       quoteBinding: { userAction: 'transfer' }
     })
-  })
-
-  test('binds a dApp hardware request to its original authorization revision and account', () => {
-    const request = parseHardwareSignRequest({
-      kind: 'send',
-      walletId: 'wallet-1',
-      accountId: 'account-1',
-      to: 'u1recipient',
-      amount: '1',
-      createdAt: 1_000,
-      dappRequestId: 'dapp-request-1',
-      authorizationRevision: 7,
-      origin: 'https://dapp.example'
-    })
-    const accounts = [{ walletId: 'wallet-1', accountId: 'account-1' }]
-    expect(isHardwareDAppAuthorizationCurrent(request, { revision: 7, accounts })).toBe(true)
-    expect(isHardwareDAppAuthorizationCurrent(request, { revision: 8, accounts })).toBe(false)
-    expect(
-      isHardwareDAppAuthorizationCurrent(request, {
-        revision: 7,
-        accounts: [{ walletId: 'wallet-1', accountId: 'account-2' }]
-      })
-    ).toBe(false)
-    expect(isHardwareDAppAuthorizationCurrent(request, { revision: 7, accounts: [] })).toBe(false)
   })
 
   test('deletes corrupted prepared session state instead of returning it', async () => {

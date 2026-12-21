@@ -13,8 +13,6 @@ import {
 } from '@/core/chains/registry'
 import { EvmPortfolioCoordinator } from '@/infrastructure/chains/evm'
 import { createNearSupplementalAssetRegistry } from '@/infrastructure/chains/near/near-supplemental-asset-registry'
-import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import {
   SingleChainPortfolioCoordinator,
   UnifiedPortfolioCoordinator
@@ -41,7 +39,7 @@ import { useAccountDataStore } from '@/store/account-data-store'
 import { useWalletStore } from '@/store/wallet-store'
 import { notifyBalanceChanged } from '@/store/balance/updates'
 import { createBackgroundBitcoinPortfolioCoordinator } from './bitcoin-transfer'
-import { credentialSession } from './credential-session'
+import { accountIdentityReaders } from './account-networks'
 import { markWalletNeedsCatchUp } from './tx-sync'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import {
@@ -85,7 +83,6 @@ export function createBackgroundPortfolioCoordinator(
     ),
     chains
   )
-  const peaSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
   const isNetworkEnabled = (
     scope: { readonly keyDomainId: string; readonly accountId: string },
     family: Parameters<typeof isStoredAccountNetworkEnabled>[3],
@@ -112,16 +109,7 @@ export function createBackgroundPortfolioCoordinator(
           chains,
           assets,
           ...createEvmBalanceRpc(DEFAULT_NETWORK, evmNetwork, chainId),
-          resolvePrivateExecutionAddress: async context => {
-            if (!credentialSession.hasUnlockSession()) return null
-            const binding = parseEvmAccountBinding(context.chainAccount, chainId)
-            return (
-              await peaSigner.deriveGlobalPea(
-                context.chainAccount.scope.keyDomainId,
-                binding.addressIndex
-              )
-            ).address
-          }
+          ...accountIdentityReaders
         })
       })
     ]

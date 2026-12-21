@@ -1,9 +1,8 @@
+import { evmPathFields } from '@/core/chains/evm/derivation-path'
 import {
   isLedgerDerivationIndex,
-  LEDGER_ACCOUNT_PAGE_SIZE,
-  LEDGER_PAGED_INDEX_COUNT,
+  ledgerPageIndexes,
   ledgerPageForIndex,
-  ledgerPageStart,
   parseLedgerDerivationIndex,
   type LedgerDerivationIndex,
   type LedgerIntegerParseCode,
@@ -58,8 +57,6 @@ export type EvmLedgerEdit =
 const ACCOUNT_DISALLOWED = 'Only the third path field and the index can be changed.'
 const LOCKED_ACCOUNT = 'Only the index can be changed.'
 const LOCKED_INDEX = 'Only the account field can be changed.'
-const FIVE_COMPONENT_PATH = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/(0|[1-9]\d*)$/
-const FOUR_COMPONENT_PATH = /^m\/44'\/60'\/(0|[1-9]\d*)'\/(0|[1-9]\d*)$/
 
 function derivationIndex(value: number): LedgerDerivationIndex {
   if (!isLedgerDerivationIndex(value)) throw new Error('Invalid Ledger derivation index')
@@ -117,15 +114,6 @@ export function evmSelectionPath(selection: EvmLedgerSelection): string {
   return `m/44'/60'/${selection.account}'/0/${selection.addressIndex}`
 }
 
-/** One-field paths used by older callers. The field that is not `index` stays 0. */
-export function evmHistoricalPath(
-  mode: LedgerEvmDerivationMode,
-  index: LedgerDerivationIndex
-): string {
-  const field = evmModeField(mode)
-  return evmSelectionPath(withField(evmDefaultSelection(mode), field, index))
-}
-
 export function evmPagerValues(
   selection: EvmLedgerSelection,
   paging: EvmLedgerPaging
@@ -156,44 +144,9 @@ export function evmCandidatePaths(input: {
   readonly held: LedgerDerivationIndex
   readonly paging: EvmLedgerPaging
 }): readonly string[] {
-  const count = Math.min(LEDGER_ACCOUNT_PAGE_SIZE, LEDGER_PAGED_INDEX_COUNT - input.start)
-  const paths: string[] = []
-  for (let offset = 0; offset < count; offset += 1) {
-    const paged = input.start + offset
-    if (!isLedgerDerivationIndex(paged)) break
-    paths.push(
-      evmSelectionPath(
-        evmSelectionFromPager({
-          mode: input.mode,
-          paged,
-          held: input.held,
-          paging: input.paging
-        })
-      )
-    )
-  }
-  return paths
-}
-
-export function evmPathsForSelection(
-  selection: EvmLedgerSelection,
-  paging: EvmLedgerPaging
-): readonly string[] {
-  const pager = evmPagerValues(selection, paging)
-  return evmCandidatePaths({
-    mode: selection.mode,
-    start: ledgerPageStart(pager.page),
-    held: pager.held,
-    paging
-  })
-}
-
-export function evmSelectionForPage(
-  selection: EvmLedgerSelection,
-  page: LedgerPageNumber,
-  paging: EvmLedgerPaging
-): EvmLedgerSelection {
-  return withField(selection, evmPagingField(selection.mode, paging), ledgerPageStart(page))
+  return ledgerPageIndexes(input.start).map(paged =>
+    evmSelectionPath(evmSelectionFromPager({ ...input, paged }))
+  )
 }
 
 export function evmLedgerEditor(selection: EvmLedgerSelection): EvmLedgerEditor {
@@ -288,30 +241,17 @@ export function evmConfirmControl(input: {
   )
 }
 
-function parsedIndex(value: string): LedgerDerivationIndex | null {
-  if (!/^(0|[1-9]\d*)$/.test(value)) return null
-  const parsed = Number(value)
-  return isLedgerDerivationIndex(parsed) ? parsed : null
-}
-
-export function evmPathFields(path: string): {
-  readonly account: LedgerDerivationIndex
-  readonly addressIndex: LedgerDerivationIndex
-  readonly legacy: boolean
-} | null {
-  const five = FIVE_COMPONENT_PATH.exec(path)
-  if (five?.[1] !== undefined && five[2] !== undefined) {
-    const account = parsedIndex(five[1])
-    const addressIndex = parsedIndex(five[2])
-    if (account === null || addressIndex === null) return null
-    return { account, addressIndex, legacy: false }
+export function evmSelectionFromPath(
+  mode: LedgerEvmDerivationMode,
+  path: string
+): EvmLedgerSelection | null {
+  const fields = evmPathFields(path)
+  if (!fields || fields.legacy !== (mode === 'legacy')) return null
+  return {
+    mode,
+    account: derivationIndex(fields.account),
+    addressIndex: derivationIndex(fields.addressIndex)
   }
-  const four = FOUR_COMPONENT_PATH.exec(path)
-  if (four?.[1] === undefined || four[2] === undefined) return null
-  const account = parsedIndex(four[1])
-  const addressIndex = parsedIndex(four[2])
-  if (account === null || addressIndex === null) return null
-  return { account, addressIndex, legacy: true }
 }
 
 export function evmApplyRow(
@@ -319,28 +259,18 @@ export function evmApplyRow(
   path: string,
   paging: EvmLedgerPaging
 ): EvmLedgerSelection | null {
-  const fields = evmPathFields(path)
+  const fields = evmSelectionFromPath(selection.mode, path)
   if (!fields) return null
-  if ((selection.mode === 'legacy') !== fields.legacy) return null
   if (paging === 'follower') {
     const unlocked = otherField(evmFollowerLockedField(selection.mode))
     const value = unlocked === 'account' ? fields.account : fields.addressIndex
     return withField(selection, unlocked, value)
   }
-  return { mode: selection.mode, account: fields.account, addressIndex: fields.addressIndex }
+  return fields
 }
 
 export function evmFirstChainSharedIndex(selection: EvmLedgerSelection): LedgerDerivationIndex {
   return fieldValue(selection, evmFollowerLockedField(selection.mode))
-}
-
-export function evmSharedIndexForContinue(input: {
-  readonly paging: EvmLedgerPaging
-  readonly selection: EvmLedgerSelection
-  readonly previousSharedIndex: LedgerDerivationIndex
-}): LedgerDerivationIndex {
-  if (input.paging === 'follower') return input.previousSharedIndex
-  return evmFirstChainSharedIndex(input.selection)
 }
 
 export function evmFollowerSelection(

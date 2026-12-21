@@ -3,6 +3,7 @@ import { findLedgerPublicAccount } from '@/core/wallet/ledger-hardware-credentia
 import { isNativeHardwareWalletId } from '@/core/wallet/native-hardware-identity'
 import { getZcashChainId } from '@/core/chains/registry'
 import { SecureStorage } from '@/core/wallet/secure-storage'
+import { recoverActiveIncognitoCommit } from '../active-hardware-credential-inventory'
 import { parseChainAccountVerificationAnchorRef } from '@/core/keyring/application'
 import { unwrapHardwareCredentialEnvelope } from '@/infrastructure/keyring/credential-envelope-authentication'
 import type { V1MetadataDiscovery } from '@/infrastructure/persistence/migrations'
@@ -10,6 +11,7 @@ import type { CredentialRepository, StorageV2Snapshot } from '@/ports/repositori
 import {
   hardwareCredentialMatchesMetadata,
   hardwareCredentialEnvelopeEquals,
+  ledgerCredentialMatchesRetained,
   ledgerMultichainCredentialEquals,
   readHardwareCredentialEnvelope
 } from './hardware-credential-password-change'
@@ -33,6 +35,7 @@ export async function reconcileActiveHardwareCredentials(
     throw new Error('Active hardware credential inventory does not match retained V1')
   }
   const hardwareWallets = discovery.wallets.filter(wallet => wallet.keySource !== 'software')
+  await recoverActiveIncognitoCommit(repository, snapshot, password)
   const hardwareKeyDomains = snapshot.keyDomains.filter(
     keyDomain => keyDomain.source.kind === 'hardware'
   )
@@ -181,11 +184,11 @@ export async function reconcileActiveHardwareCredentials(
           (liveCredential.accountExport.protocol === 'zcash-accounts-v1'
             ? liveCredential.accountExport.ufvk !== zcashAccount.ufvk ||
               liveCredential.accountExport.accountHdIndex !== zcashAccount.accountHdIndex
-            : !ledgerMultichainCredentialEquals(liveCredential, activeCredential))
+            : !ledgerCredentialMatchesRetained(activeCredential, liveCredential))
         ) {
           throw new Error('Active Ledger credential differs from retained Zcash Wallet')
         }
-        if (liveCredential.schemaVersion !== 3) {
+        if (!ledgerMultichainCredentialEquals(liveCredential, activeCredential)) {
           await SecureStorage.saveLedgerHardwareCredential(wallet.id, activeCredential, password)
         }
       } else if (!hardwareCredentialEnvelopeEquals(retainedEnvelope, liveEnvelope)) {

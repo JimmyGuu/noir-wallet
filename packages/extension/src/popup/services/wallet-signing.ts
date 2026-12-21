@@ -9,55 +9,65 @@ import {
 import { loadLedgerSigningView } from '@/popup/services/ledger-signing-view'
 import {
   signDurableLedgerTransfer,
+  signZcashLedgerTransfer,
   withLedgerWalletSession
 } from '@/popup/services/ledger-wallet-session'
-import { useWalletStore } from '@/store/wallet-store'
 import {
   currentWalletRoute,
   needsHardwareWalletTab,
   openHardwareWalletTab
 } from '@/popup/services/shield-hardware-tab'
 
-export function isLedgerWalletSource(
+export function usesWalletSigning(
   source:
+    | string
     | { readonly kind: string; readonly hardware?: { readonly vendor?: string } }
     | null
     | undefined
 ): boolean {
-  return source?.kind === 'hardware' && source.hardware?.vendor === 'ledger'
+  const device =
+    typeof source === 'string'
+      ? source
+      : source?.kind === 'hardware'
+        ? source.hardware?.vendor
+        : undefined
+  return device === 'ledger'
 }
 
-export class LedgerPopupHandoff extends Error {
+export async function signWalletPczt(input: Parameters<typeof signZcashLedgerTransfer>[0]) {
+  const txHash = await signZcashLedgerTransfer(input)
+  if (!txHash) throw new Error('Hardware signing failed')
+  return txHash
+}
+
+class WalletPopupHandoff extends Error {
   constructor() {
     super('Continue this transfer in the hardware wallet tab.')
-    this.name = 'LedgerPopupHandoff'
+    this.name = 'WalletPopupHandoff'
   }
 }
 
-export function isLedgerPopupHandoff(error: unknown): boolean {
-  return error instanceof LedgerPopupHandoff
+export function isWalletPopupHandoff(error: unknown): boolean {
+  return error instanceof WalletPopupHandoff
 }
 
-export async function handoffLedgerPopupConfirm(ledger: boolean): Promise<boolean> {
-  if (!needsHardwareWalletTab(ledger)) return false
+export async function handoffWalletConfirm(hosted: boolean): Promise<boolean> {
+  if (!needsHardwareWalletTab(hosted)) return false
   await openHardwareWalletTab(currentWalletRoute())
   return true
 }
 
-export async function runInternalLedgerConfirm<T>(
-  ledger: boolean,
-  run: () => Promise<T>
-): Promise<T> {
-  if (!ledger) return run()
+export async function runWalletConfirm<T>(hosted: boolean, run: () => Promise<T>): Promise<T> {
+  if (!hosted) return run()
   return withLedgerWalletSession(run)
 }
 
-export async function approveInternalLedgerTransfer<T>(
-  ledger: boolean,
+export async function approveWalletTransfer<T>(
+  hosted: boolean,
   approve: () => Promise<T>
 ): Promise<T> {
-  if (await handoffLedgerPopupConfirm(ledger)) throw new LedgerPopupHandoff()
-  return runInternalLedgerConfirm(ledger, approve)
+  if (await handoffWalletConfirm(hosted)) throw new WalletPopupHandoff()
+  return runWalletConfirm(hosted, approve)
 }
 
 export async function completeHardwareExternalSignature(input: {
@@ -72,7 +82,7 @@ export async function completeHardwareExternalSignature(input: {
     family: input.family
   })
   if (typeof response?.error === 'string') throw new Error(response.error)
-  if (response?.result !== 'ledger') {
+  if (!usesWalletSigning(response?.result)) {
     await openMultichainHardwareSignTab(parseTransactionId(input.transactionId), input.family)
     return 'handed-off'
   }
@@ -84,6 +94,7 @@ export async function completeHardwareExternalSignature(input: {
         transactionId: input.transactionId,
         family: input.family
       })
+      const { useWalletStore } = await import('@/store/wallet-store')
       const networkMode = useWalletStore.getState().currentNetwork
       title = ledgerDurableStepTitle(view.summary, input.title, {
         evmPresentation: ledgerSigningEvmPresentation(

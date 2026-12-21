@@ -1,13 +1,23 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { canCompleteIncognitoSetup } from '../../../src/popup/services/incognito-card-availability.ts'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '../../../src/popup/services/account-networks-client.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
+import {
+  canSetupEvmPrivateAccount,
+  getEvmExecutionCapabilities
+} from '../../../src/core/chains/evm/execution-capability.ts'
+const registry = createInitialProductChainRegistry('mainnet')
+const canCompleteIncognitoSetup = value => getIncognito(value, 'mainnet').canSetup
 
 function account({ walletSource, accountIndex = 0, chainIds }) {
   return {
     accountIndex,
     walletSource,
-    networks: chainIds.map(id => ({ chain: { id } }))
+    networks: chainIds.map(id => ({ chain: registry.get(id), addresses: [] }))
   }
 }
 
@@ -38,7 +48,14 @@ test('allows Incognito setup for EVM and NEAR index-0 private keys', () => {
   ).toBe(true)
 })
 
-test('rejects later NEAR key indexes, hardware wallets, and missing accounts', () => {
+test('allows NEAR-only software setup without suggesting another family', () => {
+  const nearOnly = account({ walletSource: { kind: 'software' }, chainIds: ['near:mainnet'] })
+  const projection = getIncognito(nearOnly, 'mainnet')
+  expect(projection.canSetup).toBe(true)
+  expect(projection.addFamily).toBeUndefined()
+})
+
+test('rejects later NEAR key indexes and missing accounts', () => {
   expect(
     canCompleteIncognitoSetup(
       account({
@@ -48,28 +65,94 @@ test('rejects later NEAR key indexes, hardware wallets, and missing accounts', (
       })
     )
   ).toBe(false)
-  expect(
-    canCompleteIncognitoSetup(
-      account({
-        walletSource: {
-          kind: 'hardware',
-          hardware: { vendor: 'ledger', capabilities: ['evm', 'near'] }
-        },
-        chainIds: ['eip155:1', 'near:mainnet']
-      })
-    )
-  ).toBe(false)
-  expect(
-    canCompleteIncognitoSetup(
-      account({
-        walletSource: {
-          kind: 'hardware',
-          hardware: { vendor: 'keystone', capabilities: ['evm', 'near'] }
-        },
-        chainIds: ['eip155:1', 'near:mainnet']
-      })
-    )
-  ).toBe(false)
   expect(canCompleteIncognitoSetup(null)).toBe(false)
   expect(canCompleteIncognitoSetup(undefined)).toBe(false)
+})
+
+test('requires a distinct EVM binding and development mainnet for hardware Private signing', () => {
+  const previous = globalThis.__BUILD_CHANNEL__
+  try {
+    for (const vendor of ['ledger', 'keystone']) {
+      const device = { kind: 'hardware', vendor, capabilities: ['evm', 'near'] }
+      const projected = account({
+        walletSource: { kind: 'hardware', hardware: device },
+        chainIds: ['eip155:1', 'near:mainnet']
+      })
+      const [evm, near] = projected.networks
+      evm.addresses = [{ value: `0x${'a'.repeat(40)}`, preferredForReceive: true }]
+      near.privateExecutionAddress = 'ab'.repeat(32)
+      globalThis.__BUILD_CHANNEL__ = 'development'
+      expect(getIncognito(projected, 'mainnet')).toMatchObject({
+        canSetup: true,
+        requiresBinding: true,
+        networks: [],
+        transferNetworks: []
+      })
+      expect(
+        getNetworkExecutionCapabilities(projected, evm.chain.id, 'private', 'mainnet').transaction
+      ).toBe(false)
+      expect(canSetupEvmPrivateAccount(device, 'testnet')).toBe(false)
+      expect(
+        getEvmExecutionCapabilities(device, { mode: 'private', network: 'testnet', bound: true })
+          .transaction
+      ).toBe(false)
+      evm.privateExecutionAddress = `0x${'A'.repeat(40)}`
+      expect(getIncognito(projected, 'mainnet').networks).toEqual([])
+      evm.privateExecutionAddress = `0x${'b'.repeat(40)}`
+      expect(getIncognito(projected, 'mainnet').transactionNetworks).toEqual([evm])
+      const enabled = getNetworkExecutionCapabilities(projected, evm.chain.id, 'private', 'mainnet')
+      expect(enabled).toEqual({
+        transaction: true,
+        personalSign: true,
+        typedData: true,
+        dapp: true,
+        approval: true,
+        combinedApproval: false
+      })
+      expect(
+        getEvmExecutionCapabilities(device, { mode: 'private', network: 'mainnet', bound: true })
+      ).toEqual(enabled)
+      for (const channel of ['beta', 'production']) {
+        globalThis.__BUILD_CHANNEL__ = channel
+        const retained = getIncognito(projected, 'mainnet')
+        expect(retained.canSetup).toBe(false)
+        expect(retained.requiresBinding).toBe(true)
+        expect(retained.transferNetworks).toEqual([evm])
+        expect(retained.transactionNetworks).toEqual([])
+        expect(
+          getNetworkExecutionCapabilities(projected, evm.chain.id, 'main', 'mainnet')
+        ).toMatchObject({
+          transaction: true,
+          personalSign: true,
+          typedData: vendor === 'ledger',
+          approval: vendor === 'ledger'
+        })
+      }
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.__BUILD_CHANNEL__
+    else globalThis.__BUILD_CHANNEL__ = previous
+  }
+})
+
+test('selects only the bound identity without disabling unrelated Public networks', () => {
+  const mixed = account({
+    walletSource: { kind: 'software' },
+    chainIds: ['near:mainnet', 'eip155:1']
+  })
+  mixed.networks[0].privateExecutionAddress = 'ab'.repeat(32)
+  const solana = registry.list().find(chain => chain.family === 'solana')
+  mixed.networks.push({ chain: solana, addresses: [] })
+  const projection = getIncognito(mixed, 'mainnet')
+  expect(projection.transactionNetworks.map(entry => entry.chain.id)).toEqual(['near:mainnet'])
+  expect(getNetworkExecutionCapabilities(mixed, solana.id, 'main', 'mainnet').transaction).toBe(
+    true
+  )
+  expect(getNetworkExecutionCapabilities(mixed, solana.id, 'private', 'mainnet').transaction).toBe(
+    false
+  )
+  expect(getNetworkExecutionCapabilities(mixed, 'eip155:1', 'private', 'mainnet').transaction).toBe(
+    false
+  )
+  expect(getIncognito(mixed, 'testnet').available).toBe(false)
 })

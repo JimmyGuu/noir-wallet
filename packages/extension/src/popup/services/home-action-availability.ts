@@ -1,13 +1,15 @@
 import { resolveShieldLoginKind } from '@/core/accounts/confidential-identity'
-import { supportsNearPrivateExecution } from '@/core/chains/near'
-import type { NearPrivateExecutionWalletSource } from '@/core/chains/near/execution-capability'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '@/popup/services/account-networks-client'
+import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
 import type { NearMessageKeyFacts } from '@/core/chains/near/key-capabilities'
 import { getNearMoveChainIds } from '@/core/chains/near/near-incognito-move'
 import type { AccountNetworksView } from '@/popup/services/account-networks-client'
-import { nearPrivateSwapExecutionAvailable } from '@/popup/services/near-quote-asset-execution'
+import { isSwapNetworkEnabled } from './swap-catalog-loading'
 import { getPrivateTransferChainIds } from '@/popup/services/private-balance-transfer'
-
-const PUBLIC_SWAP_FAMILIES = new Set(['zcash', 'evm', 'bitcoin'])
 
 export interface HomeActionAvailability {
   readonly canDepositWithdraw: boolean
@@ -16,37 +18,11 @@ export interface HomeActionAvailability {
   readonly canSwapPrivate: boolean
 }
 
-function nearExecutionSource(account: AccountNetworksView): NearPrivateExecutionWalletSource {
-  if (account.walletSource.kind === 'private-key') {
-    return {
-      kind: 'private-key',
-      chainFamily: account.walletSource.chainFamily,
-      accountIndex: account.accountIndex
-    }
-  }
-  return { kind: account.walletSource.kind }
-}
-
-function canEnterNearPublicSwap(account: AccountNetworksView): boolean {
-  if (!account.networks.some(network => network.chain.family === 'near')) return false
-  const source = account.walletSource
-  if (source.kind === 'private-key') {
-    return source.chainFamily === 'near' && account.accountIndex === 0
-  }
-  return source.kind === 'software' || source.kind === 'hardware'
-}
-
-/**
- * Incognito NEAR actions need a signing key and a separate privacy address.
- * Hardware wallets can open Public Swap and cannot open those Incognito actions.
- * An ML-DSA effective key cannot authorize the confidential session, so Deposit,
- * Withdraw, and private Swap stay closed together.
- */
 export function resolveHomeActionAvailability(input: {
   readonly account: AccountNetworksView | null
   readonly mainnet: boolean
   readonly evmOperationsEnabled: boolean
-  readonly enabledFlags: readonly string[]
+  readonly enabledFlags: readonly ChainFeatureFlagValue[]
   readonly nearMessageKey?: NearMessageKeyFacts | null
 }): HomeActionAvailability {
   const { account } = input
@@ -60,25 +36,19 @@ export function resolveHomeActionAvailability(input: {
   }
   const canMoveEvm =
     input.evmOperationsEnabled && getPrivateTransferChainIds(account, input.mainnet).length > 0
-  const nearSource = nearExecutionSource(account)
-  const nearNetwork = account.networks.find(network => network.chain.family === 'near')
-  const nearPrivateSwap = nearPrivateSwapExecutionAvailable({
-    enabledFlags: input.enabledFlags,
-    walletSource: nearSource,
-    privateExecutionAddress: nearNetwork?.privateExecutionAddress,
-    mainAddresses: nearNetwork?.addresses.map(address => address.value)
+  const network = input.mainnet ? 'mainnet' : 'testnet'
+  const { transactionNetworks } = getIncognito(account, network)
+  const moveChains = getNearMoveChainIds({
+    account,
+    mainnet: input.mainnet,
+    enabledFlags: input.enabledFlags
   })
-  const canMoveNear =
-    supportsNearPrivateExecution(nearSource) &&
-    getNearMoveChainIds({
-      account,
-      mainnet: input.mainnet,
-      enabledFlags: input.enabledFlags
-    }).length > 0 &&
-    nearPrivateSwap
-  const canSwapPublic =
-    account.networks.some(network => PUBLIC_SWAP_FAMILIES.has(network.chain.family)) ||
-    canEnterNearPublicSwap(account)
+  const canMoveNear = transactionNetworks.some(({ chain }) => moveChains.includes(chain.id))
+  const canSwapPublic = account.networks.some(
+    ({ chain }) =>
+      isSwapNetworkEnabled(chain, input.enabledFlags) &&
+      getNetworkExecutionCapabilities(account, chain.id, 'main', network).transaction
+  )
   const blockNearIntents =
     resolveShieldLoginKind(
       { walletSource: account.walletSource, accountIndex: account.accountIndex },
@@ -88,6 +58,10 @@ export function resolveHomeActionAvailability(input: {
     canDepositWithdraw: canMoveEvm || (canMoveNear && !blockNearIntents),
     canDepositWithdrawNear: canMoveNear && !blockNearIntents,
     canSwapPublic,
-    canSwapPrivate: canMoveEvm || (nearPrivateSwap && !blockNearIntents)
+    canSwapPrivate: transactionNetworks.some(
+      ({ chain }) =>
+        isSwapNetworkEnabled(chain, input.enabledFlags) &&
+        !(blockNearIntents && privateIdentityPolicy(chain)?.transfer === 'intent')
+    )
   }
 }

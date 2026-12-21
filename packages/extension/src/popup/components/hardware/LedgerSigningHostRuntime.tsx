@@ -1,3 +1,7 @@
+import { trackHardwareBroadcast } from '@/popup/services/zcash-transaction-completion'
+import { zcashSubmissionFailure } from '@/core/zcash/wallet-rpc-errors'
+import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
+import { ZEC_DECIMALS } from '@/config/wallet'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '@/i18n'
 import { TimeoutError, withTimeout } from '@/lib/async-utils'
@@ -249,20 +253,9 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       device,
       signal: lifetime.current.signal
     })
-    await client.submitLedgerSigningView(view, response)
+    const submission = await client.submitLedgerSigningView(view, response)
     useSettingsStore.getState().setLedgerSigningTransport(walletId, USB)
-    if (work.family === 'evm') {
-      const { evmWalletClient } = await import('@/popup/services/evm-wallet-client')
-      const { parseTransactionId } = await import('@/core/transactions/domain')
-      return originHash(
-        await evmWalletClient.resumeTransfer(parseTransactionId(work.transactionId))
-      )
-    }
-    const { bitcoinWalletClient } = await import('@/popup/services/bitcoin-wallet-client')
-    const { parseTransactionId } = await import('@/core/transactions/domain')
-    return originHash(
-      await bitcoinWalletClient.resumeTransfer(parseTransactionId(work.transactionId))
-    )
+    return submission && originHash(submission)
   }
 
   function pendingCoordinatorWork():
@@ -341,6 +334,9 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     const built = await build
     if (!built?.success) throw new Error(built?.error || 'Failed to build transaction')
     if (built.vendor !== 'ledger') throw new Error('This request requires Ledger signing')
+    if (typeof built.feeZats !== 'string' || !/^[1-9]\d*$/.test(built.feeZats)) {
+      throw new Error('Could not prepare the transaction. Review it again.')
+    }
     rememberExpectedApp('Zcash')
     if (!(await confirmLedgerDevice())) {
       throw Object.assign(new Error('Ledger device is not ready'), { ledgerOutcome: true })
@@ -385,7 +381,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
             ? 'transparent'
             : 'shielded',
         memo: request.kind === 'shield' ? 'Shielding transparent funds' : request.memo || '',
-        fee: String(Number(built.feeZats) / 1e8),
+        fee: formatBaseUnitDecimalAmount(built.feeZats, ZEC_DECIMALS),
         timestamp: Date.now(),
         network,
         notified: false,
@@ -401,8 +397,26 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       signatures
     })
     if (!submission?.success || typeof submission.txHash !== 'string') {
-      throw new Error(submission?.error || 'Hardware transaction failed')
+      const error = new Error(submission?.error || 'Hardware transaction failed')
+      if (!submission?.completionPending) {
+        await chrome.runtime
+          .sendMessage({
+            type: 'UPDATE_TRANSACTION',
+            accountKey,
+            transactionId,
+            updates: zcashSubmissionFailure(error)
+          })
+          .catch(() => {})
+      }
+      throw error
     }
+    await trackHardwareBroadcast(
+      request,
+      accountKey,
+      transactionId,
+      submission.txHash,
+      built.amount ?? request.amount
+    )
     return submission.txHash as string
   }
 
@@ -539,7 +553,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
         void acceptCoordinatorRequest(requestId)
         return
       }
-      if (type === 'LEDGER_INLINE_FAILED') {
+      if (type === 'INLINE_SIGNING_FAILED') {
         const text = Reflect.get(message, 'message')
         setError(
           typeof text === 'string' && text.trim() ? text : t('ledgerApproval.signingCouldNotStart')

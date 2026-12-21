@@ -667,23 +667,17 @@ test.describe('Runtime message security', () => {
     ).toBe(true)
     expect(isTrustedRuntimeMessageSender('QUOTE_RHEA_SWAP', popupSender, extensionId)).toBe(true)
     expect(
-      isTrustedRuntimeMessageSender('PREPARE_RHEA_SWAP_EVM_SIGNATURE', popupSender, extensionId)
+      isTrustedRuntimeMessageSender('PREPARE_RHEA_SWAP_EXECUTION', popupSender, extensionId)
     ).toBe(true)
     expect(
       isTrustedRuntimeMessageSender('GET_RHEA_SWAP_EVM_SIGNATURE_PLAN', popupSender, extensionId)
     ).toBe(true)
     expect(
-      isTrustedRuntimeMessageSender('PREPARE_RHEA_SWAP_SOLANA', popupSender, extensionId)
+      isTrustedRuntimeMessageSender('CANCEL_RHEA_SWAP_EXECUTION', popupSender, extensionId)
     ).toBe(true)
     expect(
-      isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_SOLANA', popupSender, extensionId)
+      isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_EXECUTION', popupSender, extensionId)
     ).toBe(true)
-    expect(isTrustedRuntimeMessageSender('PREPARE_RHEA_SWAP_NEAR', popupSender, extensionId)).toBe(
-      true
-    )
-    expect(isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_NEAR', popupSender, extensionId)).toBe(
-      true
-    )
     expect(
       isTrustedRuntimeMessageSender(
         'GET_BACKGROUND_INITIALIZATION_STATE',
@@ -752,17 +746,10 @@ test.describe('Runtime message security', () => {
       false
     )
     expect(
-      isTrustedRuntimeMessageSender(
-        'CONFIRM_RHEA_SWAP_EVM_SIGNATURE',
-        contentScriptSender,
-        extensionId
-      )
+      isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_EXECUTION', contentScriptSender, extensionId)
     ).toBe(false)
     expect(
-      isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_SOLANA', contentScriptSender, extensionId)
-    ).toBe(false)
-    expect(
-      isTrustedRuntimeMessageSender('CONFIRM_RHEA_SWAP_NEAR', contentScriptSender, extensionId)
+      isTrustedRuntimeMessageSender('CANCEL_RHEA_SWAP_EXECUTION', contentScriptSender, extensionId)
     ).toBe(false)
     expect(isTrustedRuntimeMessageSender('FORWARD_WALLET_LOG', popupSender, extensionId)).toBe(
       false
@@ -2371,46 +2358,45 @@ test.describe('Runtime message security', () => {
     }
     expect(
       parseTrustedExtensionRuntimeMessage({
-        type: 'PREPARE_RHEA_SWAP_EVM_SIGNATURE',
+        type: 'PREPARE_RHEA_SWAP_EXECUTION',
         quoteHandle: 'rhea-quote:session_1',
         binding: rheaSwapBinding
       })
-    ).toMatchObject({ type: 'PREPARE_RHEA_SWAP_EVM_SIGNATURE', binding: rheaSwapBinding })
+    ).toMatchObject({ type: 'PREPARE_RHEA_SWAP_EXECUTION', binding: rheaSwapBinding })
     expect(
       parseTrustedExtensionRuntimeMessage({
-        type: 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE',
+        type: 'CONFIRM_RHEA_SWAP_EXECUTION',
         quoteHandle: 'rhea-quote:session_1',
         payloadFingerprint: 'a'.repeat(64)
       })
-    ).toMatchObject({ type: 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE' })
+    ).toMatchObject({ type: 'CONFIRM_RHEA_SWAP_EXECUTION' })
     expect(
       parseTrustedExtensionRuntimeMessage({
-        type: 'CANCEL_RHEA_SWAP_EVM_SIGNATURE',
+        type: 'CANCEL_RHEA_SWAP_EXECUTION',
         quoteHandle: 'rhea-quote:session_1'
       })
-    ).toMatchObject({ type: 'CANCEL_RHEA_SWAP_EVM_SIGNATURE' })
-    for (const family of ['SOLANA', 'NEAR']) {
-      expect(
-        parseTrustedExtensionRuntimeMessage({
-          type: `PREPARE_RHEA_SWAP_${family}`,
-          quoteHandle: 'rhea-quote:session_1',
-          binding: rheaSwapBinding
-        })
-      ).toMatchObject({ type: `PREPARE_RHEA_SWAP_${family}` })
-      expect(
-        parseTrustedExtensionRuntimeMessage({
-          type: `CONFIRM_RHEA_SWAP_${family}`,
-          quoteHandle: 'rhea-quote:session_1',
-          payloadFingerprint: 'b'.repeat(64)
-        })
-      ).toMatchObject({ type: `CONFIRM_RHEA_SWAP_${family}` })
-      expect(
-        parseTrustedExtensionRuntimeMessage({
-          type: `CANCEL_RHEA_SWAP_${family}`,
-          quoteHandle: 'rhea-quote:session_1'
-        })
-      ).toMatchObject({ type: `CANCEL_RHEA_SWAP_${family}` })
+    ).toMatchObject({ type: 'CANCEL_RHEA_SWAP_EXECUTION' })
+    const exchange = { sender: 'alice.near', kind: 'direct-wrap', amountYocto: '10' }
+    const direct = { type: 'PREPARE_RHEA_SWAP_EXECUTION', exchange }
+    expect(parseTrustedExtensionRuntimeMessage(direct)).toEqual(direct)
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({ ...direct, binding: rheaSwapBinding })
+    ).toThrow(/schema/i)
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({
+        ...direct,
+        exchange: { ...exchange, transaction: 'arbitrary' }
+      })
+    ).toThrow(/schema/i)
+    const confirmation = {
+      type: 'CONFIRM_RHEA_SWAP_EXECUTION',
+      exchangeId: 'near-wrap:test',
+      payloadFingerprint: 'b'.repeat(64)
     }
+    expect(parseTrustedExtensionRuntimeMessage(confirmation)).toEqual(confirmation)
+    expect(() =>
+      parseTrustedExtensionRuntimeMessage({ ...confirmation, quoteHandle: 'rhea-quote:session_1' })
+    ).toThrow(/schema/i)
     expect(() =>
       parseTrustedExtensionRuntimeMessage({
         type: 'SUBMIT_RHEA_SWAP_ORDER',
@@ -2420,7 +2406,7 @@ test.describe('Runtime message security', () => {
     ).toThrow(/unsupported/i)
     expect(() =>
       parseTrustedExtensionRuntimeMessage({
-        type: 'PREPARE_RHEA_SWAP_EVM_SIGNATURE',
+        type: 'PREPARE_RHEA_SWAP_EXECUTION',
         quoteHandle: 'rhea-quote:session_1',
         binding: { ...rheaSwapBinding, sourceTarget: '0x2222222222222222222222222222222222222222' },
         signature: `0x${'ab'.repeat(65)}`

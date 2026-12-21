@@ -36,8 +36,6 @@ function hasPreferredNearMainnetAddress(account: AccountNetworksView): boolean {
 
 /**
  * Whether this account can connect NEAR Confidential Shield.
- * Mnemonic and imported EVM keys, plus EVM-only hardware, use the EVM chain
- * check. An imported NEAR key and a Ledger with NEAR use the NEAR address.
  */
 export function canAuthorizeNearConfidentialShield(
   account: AccountNetworksView | null | undefined,
@@ -46,7 +44,7 @@ export function canAuthorizeNearConfidentialShield(
 ): boolean {
   if (!mainnet || !account) return false
   const kind = accountShieldLoginKind(account, facts)
-  if (kind === 'near' || kind === 'near-ledger') return hasPreferredNearMainnetAddress(account)
+  if (kind === 'near') return hasPreferredNearMainnetAddress(account)
   if (kind === 'evm') return getShieldTransferChainIds(account, true).length > 0
   return false
 }

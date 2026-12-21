@@ -1,8 +1,11 @@
-import type { RheaSwapEvmCallView } from '@/core/services/rhea-swap'
+import { mapTransactionGraphToActivityItem } from '@/core/activity'
+import type { EvmExecutionCapabilities } from '@/core/chains/evm/execution-capability'
+import type { RheaSwapEvmCallView, RheaSwapReviewView } from '@/core/services/rhea-swap'
 import {
   assessCombinedSwapFee,
   type CombinedSwapFeeLimit
 } from '@/core/services/rhea-swap/combined-swap-review'
+import { getNearSwapTransactionLabel } from '@/core/services/rhea-swap/near-swap-transaction-label'
 import type { NetworkFeeTier, RheaSwapTransactionBinding } from '@/core/transactions/domain'
 import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
 import { evmWalletClient } from './evm-wallet-client'
@@ -13,7 +16,8 @@ import {
   type WalletOwnedQuoteAsset
 } from './quote-deposit-transfer-client'
 import { requiredRheaEvmApproval } from './rhea-evm-approval'
-import { rheaSwapClient } from './rhea-swap-client'
+import { rheaSwapClient, type RheaExecutionReview } from './rhea-swap-client'
+import type { TransactionProgressStep } from './transaction-progress'
 
 export interface PendingRheaEvmAfterApproval {
   readonly approval: Readonly<{ token: string; spender: string; amountRaw: string }>
@@ -33,8 +37,7 @@ interface RheaEvmReviewInput {
   readonly execution: 'evm-transaction' | 'evm-signature'
   readonly binding: RheaSwapTransactionBinding
   readonly executionMode: QuoteDepositExecutionMode
-  readonly isHardwareWallet: boolean
-  readonly isLedgerWallet: boolean
+  readonly capabilities: EvmExecutionCapabilities
   readonly allowCombinedApproval: boolean
   readonly feeTier: NetworkFeeTier
   readonly feeEdit: FeeEdit | undefined
@@ -75,9 +78,9 @@ export async function prepareRheaEvmReview(
   const { source, execution, binding, executionMode, debugRequestId, measure, measureRead } = input
   const { quoteHandle } = binding
   const chainId = source.chain.chain.id
-  const isKeystone = input.isHardwareWallet && !input.isLedgerWallet
-  if (execution === 'evm-signature' && isKeystone) {
-    throw new Error('EVM signature Swap routes are not supported with Keystone')
+  const { capabilities } = input
+  if (execution === 'evm-signature' ? !capabilities.typedData : !capabilities.transaction) {
+    return { kind: 'blocked', notice: 'This account cannot sign this route. Choose another route.' }
   }
 
   const plan =
@@ -141,10 +144,10 @@ export async function prepareRheaEvmReview(
     return { kind: 'prepared', transfer: prepared(review), afterApproval: null }
   }
 
-  if (isKeystone) {
-    throw new Error('ERC-20 approval Swap routes are not yet supported with Keystone')
+  if (!capabilities.approval) {
+    return { kind: 'blocked', notice: 'This route requires a token approval that is unavailable.' }
   }
-  let swapPlan = input.allowCombinedApproval && !input.isHardwareWallet ? plan : null
+  let swapPlan = input.allowCombinedApproval && capabilities.combinedApproval ? plan : null
   if (swapPlan?.transaction.value === '0') {
     swapPlan = await measureRead('evm-estimate-swap-gas-after-approval', () =>
       rhea.getEvmTransactionPlan(quoteHandle, { binding, executionMode })
@@ -191,5 +194,89 @@ export async function prepareRheaEvmReview(
       ...afterApproval,
       combined: { limit: fee.limit, binding, feeSelection: feeSelection(false) }
     }
+  }
+}
+
+type WalletReviewInput = Omit<RheaEvmReviewInput, 'source' | 'execution'> & {
+  readonly source: WalletOwnedQuoteAsset
+  readonly review: RheaSwapReviewView
+}
+
+export async function prepareWalletReview(input: WalletReviewInput): Promise<
+  | Exclude<RheaEvmReviewResult, { kind: 'signature-required' | 'prepared' }>
+  | {
+      kind: 'prepared'
+      transfer: PreparedQuoteDepositTransfer
+      afterApproval: PendingRheaEvmAfterApproval | null
+    }
+  | { kind: 'signing'; signing: RheaExecutionReview }
+> {
+  const { source, review, binding, measure, executionMode, isCurrent } = input
+  const { kind, target, amountRaw } = review.execution
+  if (source.family === 'bitcoin' && kind === 'bitcoin-transfer') {
+    if (!target || amountRaw !== review.amountIn) {
+      throw new Error('Bitcoin transaction amount differs from the quote. Get a new quote.')
+    }
+    const transfer = await measure('bitcoin-prepare-deposit', () =>
+      quoteDepositTransferClient.prepare({
+        source,
+        depositAddress: target,
+        amountRaw: review.amountIn,
+        rheaSwapBinding: binding,
+        feeTier: input.feeTier
+      })
+    )
+    return { kind: 'prepared', transfer, afterApproval: null }
+  }
+  if (source.family === 'evm' && (kind === 'evm-transaction' || kind === 'evm-signature')) {
+    const reviewed = await prepareRheaEvmReview({ ...input, source, execution: kind })
+    if (reviewed.kind !== 'signature-required') return reviewed
+  } else if (
+    !(source.family === 'solana' && kind === 'solana-transaction') &&
+    !(source.family === 'near' && kind === 'near-transaction-batch')
+  ) {
+    throw new Error('The source wallet does not support this swap route.')
+  }
+  if (!isCurrent()) return { kind: 'cancelled' }
+  const signing = await measure('rhea-prepare-execution', () =>
+    rheaSwapClient.prepareExecution(binding, executionMode)
+  )
+  return { kind: 'signing', signing }
+}
+
+export function getRheaSubmissionSteps(
+  signing: RheaExecutionReview
+): TransactionProgressStep[] | null {
+  if (signing.kind !== 'batch') return null
+  return signing.review.summaries.map((summary, index) => ({
+    id: `near-swap-origin-${index}`,
+    label:
+      summary.schema === 'near.transaction.v1'
+        ? getNearSwapTransactionLabel(summary)
+        : 'NEAR transaction',
+    detail: 'NEAR',
+    state: index === 0 ? 'active' : 'pending',
+    statusLabel: index === 0 ? 'Submitting' : 'Pending'
+  }))
+}
+
+export async function confirmWalletReview({ kind, review }: RheaExecutionReview) {
+  const result = await rheaSwapClient.confirmExecution(
+    review.quoteHandle,
+    review.payloadFingerprint
+  )
+  if ('exchangeId' in result) {
+    return {
+      sourceHash: result.sourceHash,
+      originChain: 'near',
+      transactionId: result.transactionId
+    }
+  }
+  const origin = result.graph.segments.filter(segment => segment.role === 'origin').at(-1)
+  return {
+    sourceHash: origin?.evidence?.transactionHash,
+    transactionId: result.graph.root.id,
+    signedOrder: kind === 'message',
+    initialActivity: kind === 'batch' ? mapTransactionGraphToActivityItem(result.graph) : undefined
   }
 }

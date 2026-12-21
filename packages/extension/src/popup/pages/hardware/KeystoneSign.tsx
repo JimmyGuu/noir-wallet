@@ -34,8 +34,7 @@ import {
   type HardwareSignRequest
 } from '@/lib/hardware-tab'
 import { base64ToBytes, bytesToBase64 } from '@/lib/bytes'
-import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
-import { rheaSwapClient } from '@/popup/services/rhea-swap-client'
+import { trackHardwareBroadcast } from '@/popup/services/zcash-transaction-completion'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
 import { buildAccountKey, useAccountDataStore } from '@/store/account-data-store'
@@ -404,93 +403,8 @@ export function KeystoneSign() {
       const hash = submission.txHash
       broadcastHash = hash
 
-      if (
-        request.quoteBinding?.provider === 'rhea-cross-chain-dex' &&
-        request.quoteBinding.quoteHandle
-      ) {
-        try {
-          await rheaSwapClient.recordTransactionSubmission(request.quoteBinding.quoteHandle, hash)
-          if (transactionId) {
-            await rheaSwapClient.startMonitoring({
-              quoteHandle: request.quoteBinding.quoteHandle,
-              accountKey,
-              walletId: request.walletId,
-              accountId: request.accountId,
-              transactionId,
-              isCrossChain: request.quoteBinding.isCrossChain === true,
-              destinationAsset: request.quoteBinding.destinationAsset,
-              destinationChain: request.quoteBinding.destinationChain
-            })
-          }
-          await rheaSwapClient.reportSubmission(request.quoteBinding.quoteHandle)
-        } catch (error) {
-          console.warn(
-            '[RHEA Swap] Hardware transaction was broadcast but reporting failed:',
-            error instanceof Error ? error.name : 'UnknownError'
-          )
-        }
-      }
+      await trackHardwareBroadcast(request, accountKey, transactionId, hash, sentAmount)
 
-      try {
-        const updateResponse = await chrome.runtime.sendMessage({
-          type: 'UPDATE_TRANSACTION',
-          accountKey,
-          transactionId,
-          updates: {
-            txHash: hash,
-            status: 'pending',
-            notified: false,
-            ...(request.monitorParams?.depositAddress
-              ? { depositAddress: request.monitorParams.depositAddress }
-              : {})
-          }
-        })
-        if (!updateResponse?.success) {
-          throw new Error(
-            getResponseErrorMessage(updateResponse) || 'Failed to update transaction record'
-          )
-        }
-      } catch (bookkeepingError) {
-        console.error('[HardwareSign] Broadcast record update failed:', bookkeepingError)
-      }
-
-      try {
-        // Swaps are tracked by the cross-chain monitor; plain Zcash txs on-chain
-        if (request.kind === 'swap' && request.monitorParams) {
-          await chrome.runtime.sendMessage({
-            type: 'START_TRANSACTION_MONITOR',
-            swap: {
-              ...request.monitorParams,
-              amountIn: sentAmount,
-              accountKey,
-              walletId: request.walletId,
-              accountId: request.accountId,
-              transactionId
-            }
-          })
-        } else {
-          await chrome.runtime.sendMessage({
-            type: 'START_ZCASH_TX_MONITOR',
-            tx: {
-              txHash: hash,
-              accountKey,
-              walletId: request.walletId,
-              accountId: request.accountId,
-              transactionId,
-              amount: sentAmount,
-              type: request.kind
-            }
-          })
-        }
-      } catch (monitorError) {
-        console.error('[HardwareSign] Broadcast monitor registration failed:', monitorError)
-      }
-
-      try {
-        zcashWalletRuntimeClient.requestSync()
-      } catch (syncError) {
-        console.error('[HardwareSign] Post-broadcast sync request failed:', syncError)
-      }
       let originResultPublished = false
       if (request.reportToOrigin) {
         try {

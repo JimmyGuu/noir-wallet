@@ -16,10 +16,10 @@ import {
 } from '@/lib/number-format'
 import {
   completeHardwareExternalSignature,
-  handoffLedgerPopupConfirm,
-  isLedgerWalletSource,
+  handoffWalletConfirm,
+  usesWalletSigning,
   resumeHardwareExternalSignature
-} from '@/popup/services/ledger-internal-signing'
+} from '@/popup/services/wallet-signing'
 import { openModal } from '@/popup/provider/ModalManager'
 import { useNavigate } from '@/popup/provider/Router'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
@@ -1075,8 +1075,8 @@ export function useEvmSendTransfer({
     setApproving(true)
     setError(null)
     try {
-      const ledger = isLedgerWalletSource(catalogAccount.walletSource)
-      if (await handoffLedgerPopupConfirm(ledger)) {
+      const hostedSigning = usesWalletSigning(catalogAccount.walletSource)
+      if (await handoffWalletConfirm(hostedSigning)) {
         pendingReview.current = null
         setReview(null)
         await evmWalletClient.rejectTransfer(review.value.graph.root.id).catch(() => {})

@@ -1,7 +1,6 @@
 import {
   isLedgerDerivationIndex,
   ledgerPageForIndex,
-  ledgerPageIndexes,
   parseLedgerDerivationIndex,
   type LedgerDerivationIndex,
   type LedgerDerivationIndexParseResult,
@@ -269,11 +268,4 @@ export function stepLedgerPagedIndex(
     page: moved ? nextPage : page,
     reread: moved
   }
-}
-
-export function ledgerTemplatePagePaths(
-  fixed: LedgerPathFixed,
-  page: LedgerPageNumber
-): readonly string[] {
-  return ledgerPageIndexes(page).map(paged => ledgerTemplatePath(fixed, paged))
 }

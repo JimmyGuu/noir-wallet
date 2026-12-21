@@ -146,7 +146,7 @@ export interface DAppApprovalResultMessage {
   readonly selectedIds?: readonly string[]
   readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
   readonly transferPrivacyRevision?: number
-  readonly ledgerInline?: true
+  readonly inlineSigning?: true
 }
 
 export type HardwareSignResultMessage =
@@ -895,46 +895,45 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
       executionMode: value => value === 'main' || value === 'private'
     }
   },
+  GET_RHEA_ORDER_AUTHORIZATION: { required: { transactionId: isShortString } },
+  AUTHORIZE_RHEA_ORDER_STATUS: { required: { transactionId: isShortString } },
   GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_RHEA_SWAP_EVM_SIGNATURE: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding },
-    optional: { executionMode: value => value === 'main' || value === 'private' }
-  },
-  CONFIRM_RHEA_SWAP_EVM_SIGNATURE: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
-  },
-  CANCEL_RHEA_SWAP_EVM_SIGNATURE: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_RHEA_SWAP_SOLANA: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding }
-  },
-  CONFIRM_RHEA_SWAP_SOLANA: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
-  },
-  CANCEL_RHEA_SWAP_SOLANA: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_RHEA_SWAP_NEAR: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding }
-  },
+  PREPARE_RHEA_SWAP_EXECUTION: (value): RuntimeMessageSchema =>
+    'exchange' in value
+      ? {
+          required: {
+            exchange: exchange =>
+              isRuntimeRecord(exchange) &&
+              hasExactRuntimeKeys(exchange, ['sender', 'kind', 'amountYocto']) &&
+              isNearRuntimeAccountId(exchange.sender) &&
+              isNearWrapExchangeKind(exchange.kind) &&
+              isNearWrapAmount(exchange.amountYocto)
+          }
+        }
+      : {
+          required: { quoteHandle: isRheaSwapQuoteHandle, binding: isRheaSwapBinding },
+          optional: { executionMode: mode => mode === 'main' || mode === 'private' }
+        },
+  CONFIRM_RHEA_SWAP_EXECUTION: (value): RuntimeMessageSchema => ({
+    required: {
+      ...('exchangeId' in value
+        ? { exchangeId: isNearWrapExchangeId }
+        : { quoteHandle: isRheaSwapQuoteHandle }),
+      payloadFingerprint: isEvmPayloadFingerprint
+    }
+  }),
+  CANCEL_RHEA_SWAP_EXECUTION: (value): RuntimeMessageSchema => ({
+    required:
+      'exchangeId' in value
+        ? { exchangeId: isNearWrapExchangeId }
+        : { quoteHandle: isRheaSwapQuoteHandle }
+  }),
   READ_RHEA_SWAP_NEAR_NATIVE_HOLD: {
     required: { quoteHandle: isRheaSwapQuoteHandle, sender: isNearRuntimeAccountId }
   },
   READ_RHEA_SWAP_NEAR_NETWORK_FEE: {
     required: { quoteHandle: isRheaSwapQuoteHandle, sender: isNearRuntimeAccountId }
   },
-  CONFIRM_RHEA_SWAP_NEAR: {
-    required: { quoteHandle: isRheaSwapQuoteHandle, payloadFingerprint: isEvmPayloadFingerprint }
-  },
-  CANCEL_RHEA_SWAP_NEAR: { required: { quoteHandle: isRheaSwapQuoteHandle } },
-  PREPARE_NEAR_WRAP_EXCHANGE: {
-    required: {
-      sender: isNearRuntimeAccountId,
-      kind: isNearWrapExchangeKind,
-      amountYocto: isNearWrapAmount
-    }
-  },
-  CONFIRM_NEAR_WRAP_EXCHANGE: {
-    required: { exchangeId: isNearWrapExchangeId, payloadFingerprint: isEvmPayloadFingerprint }
-  },
-  CANCEL_NEAR_WRAP_EXCHANGE: { required: { exchangeId: isNearWrapExchangeId } },
   READ_NEAR_WRAP_EXCHANGE_SPENDABLE: {
     required: { sender: isNearRuntimeAccountId, kind: isNearWrapExchangeKind }
   },
@@ -1584,21 +1583,14 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     SELECT_RHEA_SWAP_ROUTE: ['extension-page'],
     PREPARE_RHEA_SWAP: ['extension-page'],
     GET_RHEA_SWAP_EVM_PLAN: ['extension-page'],
+    GET_RHEA_ORDER_AUTHORIZATION: ['extension-page'],
+    AUTHORIZE_RHEA_ORDER_STATUS: ['extension-page'],
     GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: ['extension-page'],
-    PREPARE_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    CONFIRM_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    CANCEL_RHEA_SWAP_EVM_SIGNATURE: ['extension-page'],
-    PREPARE_RHEA_SWAP_SOLANA: ['extension-page'],
-    CONFIRM_RHEA_SWAP_SOLANA: ['extension-page'],
-    CANCEL_RHEA_SWAP_SOLANA: ['extension-page'],
-    PREPARE_RHEA_SWAP_NEAR: ['extension-page'],
+    PREPARE_RHEA_SWAP_EXECUTION: ['extension-page'],
+    CONFIRM_RHEA_SWAP_EXECUTION: ['extension-page'],
+    CANCEL_RHEA_SWAP_EXECUTION: ['extension-page'],
     READ_RHEA_SWAP_NEAR_NATIVE_HOLD: ['extension-page'],
     READ_RHEA_SWAP_NEAR_NETWORK_FEE: ['extension-page'],
-    CONFIRM_RHEA_SWAP_NEAR: ['extension-page'],
-    CANCEL_RHEA_SWAP_NEAR: ['extension-page'],
-    PREPARE_NEAR_WRAP_EXCHANGE: ['extension-page'],
-    CONFIRM_NEAR_WRAP_EXCHANGE: ['extension-page'],
-    CANCEL_NEAR_WRAP_EXCHANGE: ['extension-page'],
     READ_NEAR_WRAP_EXCHANGE_SPENDABLE: ['extension-page'],
     RECORD_RHEA_SWAP_SUBMISSION: ['extension-page'],
     REPORT_RHEA_SWAP_SUBMISSION: ['extension-page'],
@@ -2248,7 +2240,7 @@ export function parseDAppApprovalResultMessage(
     'selectedIds',
     'selectedScopes',
     'transferPrivacyRevision',
-    'ledgerInline'
+    'inlineSigning'
   ])
   if (
     Object.keys(value).some(key => !allowedKeys.has(key)) ||
@@ -2316,7 +2308,10 @@ export function parseDAppApprovalResultMessage(
     }
     selectedScopes = Object.freeze(parsed)
   }
-  if (value.ledgerInline !== undefined && (value.success !== true || value.ledgerInline !== true)) {
+  if (
+    value.inlineSigning !== undefined &&
+    (value.success !== true || value.inlineSigning !== true)
+  ) {
     throw new Error('Invalid approval result')
   }
   if (
@@ -2328,7 +2323,7 @@ export function parseDAppApprovalResultMessage(
       value.selectedIds !== undefined ||
       value.selectedScopes !== undefined ||
       value.transferPrivacyRevision !== undefined ||
-      value.ledgerInline !== undefined)
+      value.inlineSigning !== undefined)
   ) {
     throw new Error('Rejected approval cannot include approval data')
   }
@@ -2350,7 +2345,7 @@ export function parseDAppApprovalResultMessage(
     ...(value.transferPrivacyRevision === undefined
       ? {}
       : { transferPrivacyRevision: value.transferPrivacyRevision as number }),
-    ...(value.ledgerInline === true ? { ledgerInline: true as const } : {})
+    ...(value.inlineSigning === true ? { inlineSigning: true as const } : {})
   }
 }
 

@@ -21,10 +21,10 @@ export const sendMessages = {
     '이 Quantum-Safe 이체의 견적을 받지 못했습니다.',
     '無法取得這筆 Quantum-Safe 轉帳的報價。'
   ],
-  noKeystoneTransparent: [
-    'Transparent funding is not supported by Keystone.',
-    'Keystone은 투명 잔액 사용을 지원하지 않습니다.',
-    'Keystone 不支援使用透明餘額。'
+  transparentUnavailable: [
+    'Transparent funding is not supported by this account.',
+    '이 계정은 투명 잔액 사용을 지원하지 않습니다.',
+    '此帳戶不支援使用透明餘額。'
   ],
   unsupportedQuantumSafe: [
     'This account cannot send to or from a Quantum-Safe address.',

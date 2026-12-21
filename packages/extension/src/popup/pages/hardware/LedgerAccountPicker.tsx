@@ -450,9 +450,7 @@ export function LedgerAccountPicker(props: {
         >
           {modes.map(mode => (
             <option key={mode.value} value={mode.value}>
-              {mode.value === 'ledger-live' || mode.value === 'noir'
-                ? mode.label
-                : t(`hardware.${mode.value}`)}
+              {mode.value === 'ledger-live' ? mode.label : t(`hardware.${mode.value}`)}
             </option>
           ))}
         </select>

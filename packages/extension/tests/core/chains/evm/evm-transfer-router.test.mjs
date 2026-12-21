@@ -202,6 +202,13 @@ test('restores signed-pending broadcast routing from the durable transaction gra
   })
   expect(calls).toEqual([['resume', base, transactionId]])
 
+  const graph = graphsById.get(transactionId)
+  graph.root.kind = 'approve'
+  delete graph.root.intent.primaryAmount
+  await expect(router.resumeBroadcast(transactionId)).resolves.toMatchObject({
+    status: 'broadcast'
+  })
+
   graphsById.set(transactionId, {
     root: {
       intent: {

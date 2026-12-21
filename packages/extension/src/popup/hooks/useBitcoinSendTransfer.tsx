@@ -12,10 +12,10 @@ import { formatBaseUnitAmount, parseDisplayUnitAmount } from '@/lib/number-forma
 import { formatPortfolioNetworkName } from '@/popup/services/portfolio-format'
 import {
   completeHardwareExternalSignature,
-  handoffLedgerPopupConfirm,
-  isLedgerWalletSource,
+  handoffWalletConfirm,
+  usesWalletSigning,
   resumeHardwareExternalSignature
-} from '@/popup/services/ledger-internal-signing'
+} from '@/popup/services/wallet-signing'
 import {
   formatBitcoinInputAddressType,
   getBitcoinSendApprovalError,
@@ -359,8 +359,8 @@ export function useBitcoinSendTransfer({
     setApproving(true)
     setError(null)
     try {
-      const ledger = isLedgerWalletSource(activeAccount?.walletSource)
-      if (await handoffLedgerPopupConfirm(ledger)) {
+      const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
+      if (await handoffWalletConfirm(hostedSigning)) {
         pendingReview.current = null
         setReview(null)
         await bitcoinWalletClient.rejectTransfer(review.value.graph.root.id).catch(() => {})

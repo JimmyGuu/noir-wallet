@@ -168,10 +168,11 @@ it('keeps a sign-outcome sheet when a USB read arrives', () => {
     cause: 'mount',
     read: { status: 'ready' }
   })
-  const signing = reduceLedgerApproval(
-    reduceLedgerApproval(ready, { type: 'press' }),
-    { type: 'read', cause: 'confirm', read: { status: 'ready' } }
-  )
+  const signing = reduceLedgerApproval(reduceLedgerApproval(ready, { type: 'press' }), {
+    type: 'read',
+    cause: 'confirm',
+    read: { status: 'ready' }
+  })
   const blind = reduceLedgerApproval(signing, {
     type: 'sign',
     outcome: { kind: 'blind-signing-off' }

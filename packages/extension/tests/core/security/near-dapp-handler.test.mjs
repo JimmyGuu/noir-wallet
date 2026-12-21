@@ -32,12 +32,17 @@ function harness({ approved = true } = {}) {
         commandId: `signing-command:near:${message ? 'message' : 'transaction'}:${calls.length}`,
         chainId,
         operation: message ? 'message' : 'transaction',
-        summary: message
-          ? {
-              schema: 'near.nep413-message.v1',
-              fields: { signerId: address }
-            }
-          : { schema: 'near.transaction.v1', fields: { signerId: address } },
+        summary: {
+          chainId,
+          operation: message ? 'message' : 'transaction',
+          review: { level: 'standard', issues: [] },
+          ...(message
+            ? {
+                schema: 'near.nep413-message.v1',
+                fields: { signerId: address }
+              }
+            : { schema: 'near.transaction.v1', fields: { signerId: address } })
+        },
         payloadFingerprint: { algorithm: 'sha256', digestHex: '11'.repeat(32) },
         execution: { kind: 'internal' },
         expiresAt: Date.now() + 60_000
@@ -73,7 +78,7 @@ function harness({ approved = true } = {}) {
     network: { chainId, displayName: 'NEAR Testnet' },
     loadAuthorizedAccount: async () => {
       if (!authorized) throw new Error('Site connection was revoked')
-      return active
+      return { ...active, authorizationRevision: 1 }
     },
     requestApproval: async (_origin, action, data) => {
       calls.push(['approval', action, data])

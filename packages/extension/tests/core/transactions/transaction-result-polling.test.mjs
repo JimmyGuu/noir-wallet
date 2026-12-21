@@ -97,31 +97,25 @@ test('keeps the canonical available balance for non-EVM swap sources', () => {
   expect(resolveWalletSwapSourceAvailableRaw(source, 'private')).toBe('42')
 })
 
-test('applies Private execution only to an EVM source that has a Private account', () => {
+test('keeps the requested funding identity instead of silently switching to Public', () => {
+  const input = {
+    requestedMode: 'private',
+    isPrivateFunding: false,
+    privateTransferRequested: false,
+    publicPrivacySendRequested: false
+  }
+  expect(resolveSwapExecutionSourceMode(input)).toBe('private')
   expect(
     resolveSwapExecutionSourceMode({
-      requestedMode: 'private',
-      isPrivateFunding: false,
-      sourceFamily: 'evm',
-      privateSourceAvailable: true
+      ...input,
+      requestedMode: 'main',
+      privateTransferRequested: true
     })
   ).toBe('private')
-  expect(
-    resolveSwapExecutionSourceMode({
-      requestedMode: 'private',
-      isPrivateFunding: false,
-      sourceFamily: 'solana',
-      privateSourceAvailable: false
-    })
-  ).toBe('main')
-  expect(
-    resolveSwapExecutionSourceMode({
-      requestedMode: 'private',
-      isPrivateFunding: true,
-      sourceFamily: 'evm',
-      privateSourceAvailable: true
-    })
-  ).toBe('main')
+  expect(resolveSwapExecutionSourceMode({ ...input, isPrivateFunding: true })).toBe('main')
+  expect(resolveSwapExecutionSourceMode({ ...input, publicPrivacySendRequested: true })).toBe(
+    'main'
+  )
 })
 
 test('binds Private execution confidentiality into the live quote identity', () => {

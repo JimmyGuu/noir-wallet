@@ -141,7 +141,7 @@ test('derives a NEAR PEA and prepares private transaction and message signing', 
   let ledgerCalls = 0
   const client = new NearMultichainSigningClient({
     credentials: { getCredentialBinding: async () => binding },
-    ledger: {
+    device: {
       resolveAccount: async () => {
         ledgerCalls += 1
         throw new Error('NEAR private execution cannot use a hardware signer')
@@ -399,7 +399,7 @@ test('sends an attached ed25519 key at index 0 and skips the ledger', async () =
     credentials: { getCredentialBinding: async () => binding },
     now: () => 1_000,
     createCommandId: () => 'keyring-command:test:attached',
-    ledger: {
+    device: {
       resolveAccount: async () => {
         ledgerReads += 1
         return null
@@ -474,7 +474,7 @@ test('signs an attached key from the unlocked session when the stored signer has
     },
     now: () => 1_000,
     createCommandId: () => 'keyring-command:test:attached-session',
-    ledger: {
+    device: {
       resolveAccount: async () => null
     },
     resolveSigner: async () => ({

@@ -1,3 +1,5 @@
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
+import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
 import { evaluateIntentsStatusQuoteBinding, type SwapStatus } from '@/core/services/intents-api'
 import { parseSwapStatusResponse } from '@/services/swap/one-click-swap-response'
 import { backgroundSwapTokenCatalog } from './swap-token-catalog'
@@ -240,10 +242,11 @@ export class TransactionMonitor {
     const wallet = useWalletStore
       .getState()
       .wallets.find(candidate => candidate.id === scope.walletId)
-    if (!wallet || wallet.keySource === 'keystone') return false
+    if (!wallet || getFundingSourceUnavailableReason(wallet.keySource, 'transparent')) return false
+    const interactive = isZcashHardwareKeySource(wallet.keySource)
     if (binding.provider !== 'near-intents' || !binding.refundTo) {
       return (
-        wallet.keySource !== 'ledger' &&
+        !interactive &&
         binding.oneClickOrder?.depositAddress === depositAddress &&
         !!binding.oneClickOrder.viewer
       )
@@ -253,7 +256,7 @@ export class TransactionMonitor {
       if (!viewer) return false
       const account = wallet.accounts.find(candidate => candidate.id === scope.accountId)
       const addresses = account?.networkAddresses?.[transaction.network] ?? account?.addresses
-      if (wallet.keySource === 'ledger') {
+      if (interactive) {
         return viewer.chainFamily === 'evm' && addresses?.transparent === binding.refundTo
       }
       if (viewer.signingMode === 'derived') return true

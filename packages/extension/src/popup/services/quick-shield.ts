@@ -2,7 +2,12 @@ import Big from 'big.js'
 import type { PortfolioAssetView, PortfolioReadModel } from '@/core/portfolio'
 import { getZcashChainId, type ChainDefinition } from '@/core/chains/registry'
 import { getNearMoveChainIds } from '@/core/chains/near/near-incognito-move'
-import { NEAR_MAINNET_CHAIN_ID } from '@/core/chains/near/near-portfolio-assets'
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
+import {
+  getAccountExecutionCapabilities,
+  hardwareSupportsChainFamily
+} from '@/core/wallet/execution-capability'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
 import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import { isNewWalletFamilyEnabled } from '@/core/chains/feature-runtime-policy'
 import { findAssetPrice, type AssetPriceReadModel } from '@/core/prices'
@@ -11,7 +16,7 @@ import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import type { Network } from '@/types'
 import { getAssetDomainRaw, type ShieldProvider } from './asset-domains'
 import { resolveManagedIntentsCatalog } from './intents-asset-manager-client'
-import { accountShieldLoginKind, canAuthorizeNearConfidentialShield } from './shield-login'
+import { canAuthorizeNearConfidentialShield } from './shield-login'
 import type { NearMessageKeyFacts } from '@/core/chains/near/key-capabilities'
 import { getShieldTransferChainIds, listShieldFundingAssets } from './shield-transfer'
 import { calculateTokenFiatValue } from './token-balance-format'
@@ -62,45 +67,31 @@ export function getQuickShieldAssets({
   readonly enabledFlags: readonly ChainFeatureFlagValue[]
   readonly nearMessageKey?: NearMessageKeyFacts | null
 }): QuickShieldAsset[] {
-  const shieldLoginKind = accountShieldLoginKind(account, nearMessageKey)
-  const nearAddressShield = shieldLoginKind === 'near' || shieldLoginKind === 'near-ledger'
-  const nearConfidentialChain =
-    nearAddressShield &&
-    canAuthorizeNearConfidentialShield(account, network === 'mainnet', nearMessageKey)
-  // An EVM principal still deposits its own NEAR public balance. The NEAR
-  // account sends the deposit; the confidential recipient stays the EVM session.
-  const nearPublicDepositChains =
-    !nearAddressShield &&
-    canAuthorizeNearConfidentialShield(account, network === 'mainnet', nearMessageKey)
-      ? getNearMoveChainIds({
-          account,
-          mainnet: network === 'mainnet',
-          enabledFlags
-        })
-      : []
-  const evmMainnet = network === 'mainnet' && isNewWalletFamilyEnabled('evm', enabledFlags)
+  const { walletSource } = account
+  const { zcash } = getAccountExecutionCapabilities(walletSource)
+  const mainnet = network === 'mainnet'
+  const canLogin = canAuthorizeNearConfidentialShield(account, mainnet, nearMessageKey)
+  const canFundNear =
+    walletSource.kind === 'hardware'
+      ? hardwareSupportsChainFamily(walletSource, 'near')
+      : keySourceSupportsChainFamily(walletSource, 'near')
   const nearChains = new Set<string>([
-    // A NEAR principal still funds its own Shield account from EVM catalog assets.
-    ...getShieldTransferChainIds(account, evmMainnet),
-    ...(nearConfidentialChain ? [NEAR_MAINNET_CHAIN_ID] : []),
-    ...nearPublicDepositChains
+    ...getShieldTransferChainIds(
+      account,
+      canLogin && isNewWalletFamilyEnabled('evm', enabledFlags)
+    ),
+    ...(canLogin && canFundNear ? getNearMoveChainIds({ account, mainnet, enabledFlags }) : [])
   ])
   const nativeZcashChain = getZcashChainId(network)
-  const { walletSource } = account
   const nativeZcashEnabled =
     isNewWalletFamilyEnabled('zcash', enabledFlags) &&
-    (walletSource.kind === 'software' ||
-      (walletSource.kind === 'hardware' &&
-        walletSource.hardware.vendor === 'ledger' &&
-        walletSource.hardware.capabilities.includes('zcash')))
+    zcash.supported &&
+    !getFundingSourceUnavailableReason(zcash.keySource, 'transparent')
   const nearZcashEnabled = canFundNativeZecConfidential({
     account,
     network,
     enabledFlags,
-    keySource:
-      walletSource.kind === 'hardware' && walletSource.hardware.vendor === 'keystone'
-        ? 'keystone'
-        : undefined,
+    keySource: zcash.keySource,
     fundingSource: 'transparent'
   })
   const nearAssets = new Set(
@@ -130,7 +121,7 @@ export function getQuickShieldAssets({
       const availableRaw = quickShieldSpendableRaw(
         asset,
         nativeZec,
-        canShieldNativeZcash && walletSource.kind === 'software' && bonsaiEnabled
+        canShieldNativeZcash && zcash.bonsai && bonsaiEnabled
       )
       if (availableRaw === null || BigInt(availableRaw) <= 0n) continue
 

@@ -1,8 +1,6 @@
-import { isLedgerDerivationIndex, type LedgerDerivationIndex } from './ledger-account-page'
-import { evmHistoricalPath } from './evm-ledger-selection'
-import { ledgerDefaultDraft, ledgerPathFixed, ledgerTemplatePath } from './ledger-path-template'
+import { evmPathFields } from '@/core/chains/evm/derivation-path'
 
-export type LedgerDerivationMode = 'ledger-live' | 'standard' | 'legacy' | 'root' | 'noir'
+export type LedgerDerivationMode = 'ledger-live' | 'standard' | 'legacy' | 'root'
 export type LedgerEvmDerivationMode = Extract<
   LedgerDerivationMode,
   'ledger-live' | 'standard' | 'legacy'
@@ -11,7 +9,6 @@ export type LedgerSolanaDerivationMode = Extract<
   LedgerDerivationMode,
   'standard' | 'legacy' | 'root'
 >
-export type LedgerNearDerivationMode = Extract<LedgerDerivationMode, 'standard' | 'noir'>
 
 const MAX_INDEX = 0x7fffffff
 
@@ -38,19 +35,6 @@ function components(path: string, family: string): string[] {
   return parts
 }
 
-function pagedIndex(value: number): LedgerDerivationIndex {
-  const checked = index(value)
-  if (!isLedgerDerivationIndex(checked)) throw new Error('Invalid Ledger derivation index')
-  return checked
-}
-
-export function ledgerEvmDerivationPath(
-  mode: LedgerEvmDerivationMode,
-  accountIndex: number
-): string {
-  return evmHistoricalPath(mode, pagedIndex(accountIndex))
-}
-
 export function ledgerSolanaDerivationPath(
   mode: LedgerSolanaDerivationMode,
   accountIndex: number
@@ -67,34 +51,8 @@ export function ledgerSolanaDerivationPath(
   }
 }
 
-export function ledgerNearDerivationPath(
-  mode: LedgerNearDerivationMode,
-  accountIndex: number
-): string {
-  // Noir keeps its historical path. The account picker only offers the standard template.
-  if (mode === 'noir') {
-    const i = index(accountIndex)
-    return `m/44'/397'/${i}'/0'/1'`
-  }
-  const paged = pagedIndex(accountIndex)
-  return ledgerTemplatePath(ledgerPathFixed(ledgerDefaultDraft('near', paged)), paged)
-}
-
 export function validateLedgerEvmDerivationPath(path: string): string {
-  const parts = components(path, 'EVM')
-  if (
-    parts[0] !== "44'" ||
-    parts[1] !== "60'" ||
-    !(
-      (parts.length === 5 &&
-        /^\d+'$/.test(parts[2]) &&
-        parts[3] === '0' &&
-        /^\d+$/.test(parts[4])) ||
-      (parts.length === 4 && /^\d+'$/.test(parts[2]) && /^\d+$/.test(parts[3]))
-    )
-  ) {
-    throw new Error('Unsupported Ledger EVM derivation path')
-  }
+  if (!evmPathFields(path)) throw new Error('Non-canonical Ledger EVM derivation path')
   return path
 }
 

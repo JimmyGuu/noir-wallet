@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { extensionDir, waitForBackgroundWalletInitialization } from '../helpers/extension-fixtures'
 
-const PASSWORD = 'keystone-v1-upgrade-password'
-const NEW_PASSWORD = 'keystone-v2-changed-password'
-const WALLET_ID = 'wallet:keystone-v1-upgrade'
-const ACCOUNT_ID = 'account:keystone-v1-upgrade:0'
+const PASSWORD = 'hardware-v1-upgrade-password'
+const NEW_PASSWORD = 'hardware-v2-changed-password'
+const WALLET_ID = 'wallet:hardware-v1-upgrade'
+const ACCOUNT_ID = 'account:hardware-v1-upgrade:0'
 const ADDRESSES = Object.freeze({
   transparent: 't1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F',
   shielded:

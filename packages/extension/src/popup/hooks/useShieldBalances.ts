@@ -3,10 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { useWalletStore } from '@/store/wallet-store'
 import type { Network } from '@/types/wallet'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
-import {
-  isLedgerWalletSource,
-  runInternalLedgerConfirm
-} from '@/popup/services/ledger-internal-signing'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import { usePortfolioSnapshot } from './usePortfolioSnapshot'
 import { useActiveAccountNetworks } from './useActiveAccountNetworks'
 
@@ -30,7 +27,7 @@ export function useShieldBalances({
   const connectPath = authorizationPath ?? `${pathname}${search}`
   const balanceEnabled = active && enabled && scope?.network === network
   const { activeAccount } = useActiveAccountNetworks()
-  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const { model, settled, scopeKey, confidential, refreshShield } = usePortfolioSnapshot(
     scope?.keyDomainId ?? null,
     scope?.accountId ?? null,
@@ -84,8 +81,8 @@ export function useShieldBalances({
         return false
       }
       setHardwareTab(null)
-      if (authorize && ledger) {
-        return runInternalLedgerConfirm(true, () => refreshShield({ authorize }))
+      if (authorize && hostedSigning) {
+        return runWalletConfirm(true, () => refreshShield({ authorize }))
       }
       return refreshShield({ authorize })
     },
@@ -94,7 +91,7 @@ export function useShieldBalances({
       confidential.failure?.code,
       connectPath,
       hardware,
-      ledger,
+      hostedSigning,
       openingTab,
       refreshShield,
       scopeKey

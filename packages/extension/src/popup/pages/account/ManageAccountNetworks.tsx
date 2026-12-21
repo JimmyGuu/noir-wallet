@@ -14,7 +14,7 @@ import {
 import { useWalletStore, rehydrateWalletStore } from '@/store/wallet-store'
 import { useBonsaiAddress } from '@/popup/hooks/usePortfolioSnapshot'
 import {
-  availableSoftwareAccountFamilies,
+  manageableSoftwareAccountFamilies,
   setAccountNetworkSelection
 } from '../../services/account-network-selection-client'
 import { getFullZcashRecoveryBirthdayHeight } from '@/core/wallet/birthday-height'
@@ -64,16 +64,10 @@ export function ManageAccountNetworks() {
   const loadSettings = useSettingsStore(state => state.loadSettings)
   const account = wallet?.accounts.find(item => item.id === accountId)
   const bonsai = useBonsaiAddress(walletId, accountId)
-  const addEvm = params.get('add') === 'evm'
+  const available = useMemo<readonly AccountNetworkFamily[]>(manageableSoftwareAccountFamilies, [])
+  const addFamily = available.find(family => family === params.get('add'))
   const guideMode =
     params.get('guide') === 'v1' && isRetainedV1UpgradeAccount(wallet, account, currentNetwork)
-  const available = useMemo<readonly AccountNetworkFamily[]>(
-    () =>
-      availableSoftwareAccountFamilies().filter(
-        family => family === 'zcash' || family === 'evm' || family === 'near'
-      ),
-    []
-  )
   const chains = useMemo(
     () =>
       createBuildFeatureGatedChainRegistry(
@@ -96,8 +90,8 @@ export function ManageAccountNetworks() {
     [account, available]
   )
   const suggested = useMemo(
-    () => available.filter(family => initial.includes(family) || (addEvm && family === 'evm')),
-    [addEvm, available, initial]
+    () => available.filter(family => initial.includes(family) || family === addFamily),
+    [addFamily, available, initial]
   )
   const [selected, setSelected] = useState<readonly AccountNetworkFamily[]>(suggested)
   const [history, setHistory] = useState<ZcashHistory>('new')
@@ -170,7 +164,7 @@ export function ManageAccountNetworks() {
       initializedScope.current = null
       return
     }
-    const scope = `${currentNetwork}:${walletId}:${accountId}:${addEvm}`
+    const scope = `${currentNetwork}:${walletId}:${accountId}:${addFamily}`
     if (initializedScope.current === scope) return
     initializedScope.current = scope
     setSelected(suggested)
@@ -181,7 +175,7 @@ export function ManageAccountNetworks() {
     attempts.current.invalidate()
     savingRef.current = false
     setSaving(false)
-  }, [walletId, accountId, currentNetwork, account, addEvm, suggested])
+  }, [walletId, accountId, currentNetwork, account, addFamily, suggested])
 
   if (
     !walletId ||

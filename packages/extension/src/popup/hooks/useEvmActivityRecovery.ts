@@ -9,10 +9,10 @@ import {
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import {
   completeHardwareExternalSignature,
-  handoffLedgerPopupConfirm,
-  isLedgerWalletSource,
+  handoffWalletConfirm,
+  usesWalletSigning,
   resumeHardwareExternalSignature
-} from '@/popup/services/ledger-internal-signing'
+} from '@/popup/services/wallet-signing'
 import {
   getRecoverableEvmActivity,
   readEvmActivityRecoveryReview,
@@ -37,7 +37,7 @@ function rejectReview(review: EvmTransferReview) {
 export function useEvmActivityRecovery(target: EvmActivityRecoveryTarget) {
   const { chainId, executionMode } = target
   const { activeAccount } = useActiveAccountNetworks()
-  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const [queue, setQueue] = useState<QueueCheck | null>(null)
   const [review, setReview] = useState<RecoveryReview | null>(null)
   const [busy, setBusy] = useState<QueueAction | null>(null)
@@ -193,7 +193,7 @@ export function useEvmActivityRecovery(target: EvmActivityRecoveryTarget) {
         return
       }
       try {
-        if (await handoffLedgerPopupConfirm(ledger)) {
+        if (await handoffWalletConfirm(hostedSigning)) {
           await rejectReview(transfer)
           return
         }

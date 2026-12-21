@@ -4,7 +4,10 @@ import { secp256k1 } from '@noble/curves/secp256k1'
 import { ed25519 } from '@noble/curves/ed25519'
 import { utils } from 'near-api-js'
 import { publicKeyToAddress } from 'viem/accounts'
-import { createLedgerMultichainHardwareCredential } from '../../../src/core/wallet/ledger-hardware-credential.ts'
+import {
+  createLedgerMultichainHardwareCredential,
+  parseLedgerMultichainHardwareCredential
+} from '../../../src/core/wallet/ledger-hardware-credential.ts'
 import { getZcashChainId } from '../../../src/core/chains/registry/index.ts'
 import { encodeSolanaBase58 } from '../../../src/infrastructure/chains/solana/solana-rpc-codecs.ts'
 import { LedgerHardwareProvisioningCoordinator } from '../../../src/infrastructure/keyring/ledger-hardware-provisioning-coordinator.ts'
@@ -17,11 +20,16 @@ import {
 } from '../../../src/infrastructure/keyring/migration/hardware-credential-password-change.ts'
 import { InMemoryCredentialRepository } from '../../../src/infrastructure/persistence/repositories/in-memory-credential-repository.ts'
 import { SecureStorage } from '../../../src/core/wallet/secure-storage.ts'
+import {
+  HardwareEvmSigningContextResolver,
+  provisionHardwarePrivateAccount
+} from '../../../src/infrastructure/keyring/hardware-evm-signing-context.ts'
 
 class MemoryStorage {
   pointer = null
   snapshots = new Map()
   failCommit = false
+  interruptAfterCommit = false
   async getActivePointer() {
     return this.pointer
   }
@@ -41,6 +49,10 @@ class MemoryStorage {
     }
     if ((this.pointer?.generationId ?? null) !== expected) return 'active-generation-changed'
     this.pointer = pointer
+    if (this.interruptAfterCommit) {
+      this.interruptAfterCommit = false
+      throw new Error('worker stopped')
+    }
     return 'committed'
   }
   async discardUncommittedGeneration(id) {
@@ -84,6 +96,144 @@ const input = value => ({
   displayName: 'Ledger',
   password: 'test-ledger-password',
   network: 'mainnet'
+})
+
+const legacyEvmAccount = {
+  family: 'evm',
+  accountIndex: 0,
+  alignedIndex: 7,
+  derivationPath: "m/44'/60'/0'/7",
+  publicKey: '0x0332e2bdf0ffcee4fc605593fdda43b3db0fab8226985a3402d6d196c2b91d591a',
+  address: '0xbbc0490d911c118849f2460d80b190af02b3d64d'
+}
+const incognito = {
+  derivationPath: "m/44'/60'/1000000'/7",
+  publicKey: '0x022a8095985089829f6589b16b7711018839065d9a9aa1dad857508f2a8a6aea5c',
+  address: '0xc8b0fb04c3729a6e99845f21995c1865a252e586'
+}
+
+function incognitoOptions(storageRepository, credentialRepository) {
+  return {
+    storageRepository,
+    credentialRepository,
+    network: 'mainnet',
+    credentials: {
+      getUnlockEpoch: async () => 'unlocked',
+      getProvisioningPassword: async () => 'test-ledger-password'
+    }
+  }
+}
+
+function bindPrivate(options, account, confirmed = incognito) {
+  return provisionHardwarePrivateAccount(options, account, {
+    epoch: 'unlocked',
+    enabled: true,
+    available: () => true,
+    withAccountLock: commit => commit(),
+    confirmLedger: async (path, address) => {
+      assert.equal(path, legacyEvmAccount.derivationPath)
+      assert.equal(address, legacyEvmAccount.address)
+      return confirmed
+    }
+  })
+}
+
+it('protects the registered Ledger path and recovers a binding across interruption and account expansion', async () => {
+  const storageRepository = new MemoryStorage()
+  const credentialRepository = new InMemoryCredentialRepository()
+  const options = incognitoOptions(storageRepository, credentialRepository)
+  const resolver = new HardwareEvmSigningContextResolver(options)
+  const coordinator = new LedgerHardwareProvisioningCoordinator(options)
+  await assert.rejects(
+    coordinator.provision(
+      input(credential([{ ...legacyEvmAccount, derivationPath: "m/44'/60'/1000000'/0/7" }]))
+    ),
+    /reserved/
+  )
+  const original = await coordinator.provision(input(credential([legacyEvmAccount])))
+  const snapshot = await storageRepository.getSnapshot(original.generationId)
+  const account = snapshot.chainAccounts[0]
+  await assert.rejects(
+    bindPrivate(options, account, { ...incognito, derivationPath: "m/44'/60'/0'/2/7" }),
+    /Invalid hardware Incognito binding/
+  )
+  for (const invalid of [
+    { ...incognito, publicKey: legacyEvmAccount.publicKey },
+    { ...incognito, publicKey: legacyEvmAccount.publicKey, address: legacyEvmAccount.address }
+  ])
+    await assert.rejects(bindPrivate(options, account, invalid), /conflicts/)
+  const lockedDuringCommit = {
+    ...options,
+    credentials: {
+      ...options.credentials,
+      getUnlockEpoch: async () =>
+        (await credentialRepository.findIncompleteJournal('migrate')) ? null : 'unlocked'
+    }
+  }
+  await assert.rejects(bindPrivate(lockedDuringCommit, account), /session changed/)
+  assert.equal(await credentialRepository.findIncompleteJournal('migrate'), null)
+  assert.equal(await resolver.readPrivateAddress(account), undefined)
+  storageRepository.interruptAfterCommit = true
+  await assert.rejects(bindPrivate(options, account), /worker stopped/)
+  const recovered = await new HardwareEvmSigningContextResolver(options).resolve(account, 'private')
+  assert.equal(recovered.address, incognito.address)
+  assert.equal(recovered.derivationPath, incognito.derivationPath)
+  assert.equal(await credentialRepository.findIncompleteJournal('migrate'), null)
+  assert.ok(await credentialRepository.getRetirement(snapshot.keyDomains[0].credentialRef))
+  const current = await storageRepository.getSnapshot(storageRepository.pointer.generationId)
+  assert.equal(await bindPrivate(options, account, null), false)
+  assert.equal(storageRepository.pointer.generationId, current.manifest.generationId)
+  assert.ok(!JSON.stringify(current).includes(incognito.address))
+  const authenticated = await readActiveLedgerHardwareCredential(
+    credentialRepository,
+    current,
+    original.keyDomainId,
+    'test-ledger-password'
+  )
+  await assert.rejects(coordinator.provision(input(authenticated)), /Cannot import/)
+  const binding = authenticated.incognitoBindings[0]
+  assert.equal(binding.scheme, 'hardware-incognito-v2')
+  const previous = {
+    ...binding,
+    scheme: 'hardware-incognito-v1',
+    derivationPath: "m/44'/60'/0'/2/7"
+  }
+  assert.deepEqual(
+    parseLedgerMultichainHardwareCredential({
+      ...authenticated,
+      incognitoBindings: [previous]
+    }).incognitoBindings,
+    [previous]
+  )
+  const additional = {
+    ...legacyEvmAccount,
+    accountIndex: 1,
+    derivationPath: "m/44'/60'/3'/0/0",
+    address: '0x6258914f17278d4618453529d33556c0d6fe797e',
+    publicKey: '0x02f0e62263b1f3c571b79167cd6a9a1e092abdf166fb8da0b1449b22e18bc2ca6c'
+  }
+  const expanded = await coordinator.provision({
+    ...input(credential([legacyEvmAccount, additional])),
+    existingKeyDomainId: original.keyDomainId,
+    anchorProof: authenticated.accountExport.accounts[0]
+  })
+  const after = await storageRepository.getSnapshot(expanded.generationId)
+  assert.equal(after.keyDomains[0].source.confidentialPrincipal, 'evm')
+  const appended = await readActiveLedgerHardwareCredential(
+    credentialRepository,
+    after,
+    original.keyDomainId,
+    'test-ledger-password'
+  )
+  assert.equal(appended.accountExport.accounts[0].alignedIndex, 7)
+  const inactive = after.chainAccounts.find(item => item.identity.value === additional.address)
+  assert.equal(await resolver.readPrivateAddress(inactive), undefined)
+  await assert.rejects(resolver.resolve(inactive, 'private'), /metadata mismatch/)
+  assert.equal(recovered.vendor, 'ledger')
+  assert.deepEqual(await resolver.resolve(account, 'private'), recovered)
+  const main = await resolver.resolve(account)
+  assert.equal(main.vendor, 'ledger')
+  assert.equal(main.address, legacyEvmAccount.address)
 })
 
 it('adds a chain to the same Ledger KeyDomain and keeps the original account ID', async () => {
@@ -307,7 +457,7 @@ it('rotates an independently encrypted retained Ledger Zcash credential', async 
     ufvk: 'uview1test-only',
     accountHdIndex: 0
   }
-  const expanded = credential([solanaAccount, zcash])
+  const expanded = credential([solanaAccount, zcash, legacyEvmAccount])
   const projected = await coordinator.provision({
     ...input(expanded),
     existingKeyDomainId: original.keyDomainId,
@@ -323,6 +473,15 @@ it('rotates an independently encrypted retained Ledger Zcash credential', async 
     }
   })
   const retainedKey = `hw_${original.keyDomainId}`
+  const evm = (await storageRepository.getSnapshot(projected.generationId)).chainAccounts.find(
+    account => account.scope.chainId === 'eip155:1'
+  )
+  storageRepository.interruptAfterCommit = true
+  await assert.rejects(
+    bindPrivate(incognitoOptions(storageRepository, credentialRepository), evm),
+    /worker stopped/
+  )
+  const beforeRotation = await storageRepository.getActivePointer()
   const retained = {
     [retainedKey]: await SecureStorage.encrypt(JSON.stringify(expanded), 'test-ledger-password')
   }
@@ -367,31 +526,33 @@ it('rotates an independently encrypted retained Ledger Zcash credential', async 
     () => rotationCoordinator.changePassword(rotationInput),
     /injected commit failure/
   )
-  assert.equal((await storageRepository.getActivePointer()).generationId, projected.generationId)
+  assert.equal(
+    (await storageRepository.getActivePointer()).generationId,
+    beforeRotation.generationId
+  )
   const rotation = await rotationCoordinator.changePassword({
     ...rotationInput,
     credentialEnvelopes: { ...retained }
   })
   const rotated = await storageRepository.getSnapshot(rotation.generationId)
+  const rotatedCredential = await readHardwareCredentialEnvelope(
+    retained[retainedKey],
+    'next-ledger-password'
+  )
+  assert.equal(rotatedCredential.incognitoBindings[0].address, incognito.address)
   assert.equal(
     rotated.chainAccounts.length,
     (await storageRepository.getSnapshot(projected.generationId)).chainAccounts.length
   )
+  assert.deepEqual(rotatedCredential.accountExport.accounts, expanded.accountExport.accounts)
   assert.deepEqual(
-    (await readHardwareCredentialEnvelope(retained[retainedKey], 'next-ledger-password'))
-      .accountExport.accounts,
-    expanded.accountExport.accounts
-  )
-  assert.deepEqual(
-    (
-      await readActiveLedgerHardwareCredential(
-        credentialRepository,
-        rotated,
-        original.keyDomainId,
-        'next-ledger-password'
-      )
-    ).accountExport.accounts,
-    expanded.accountExport.accounts
+    await readActiveLedgerHardwareCredential(
+      credentialRepository,
+      rotated,
+      original.keyDomainId,
+      'next-ledger-password'
+    ),
+    rotatedCredential
   )
 })
 

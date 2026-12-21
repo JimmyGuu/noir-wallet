@@ -14,7 +14,7 @@ import {
   createConfiguredEvmRpcClient,
   EvmTransferOrchestrator,
   loadActiveEvmPortfolioContext,
-  parseEvmAccountBinding,
+  serializePreparedEvmUnsignedTransaction,
   type EvmTransferOrchestratorOptions
 } from '@/infrastructure/chains/evm'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
@@ -25,6 +25,7 @@ import {
   IndexedDbTransactionRepository
 } from '@/infrastructure/persistence/repositories'
 import { credentialSession } from './credential-session'
+import { requestHardwareEvmTransactionSignature } from './hardware-evm-signing'
 import { EVM_TRANSACTION_MONITOR_ALARM } from './evm-transaction-monitor'
 import { NEAR_INTENTS_TRANSACTION_MONITOR_ALARM } from './near-intents-transaction-monitor'
 import {
@@ -114,6 +115,18 @@ export function createBackgroundEvmTransferController(
   const allowanceRpc = createConfiguredEvmRpcClient(DEFAULT_NETWORK, network)
   return new BackgroundEvmTransferController({
     validateRheaSwapQuote,
+    requestTransactionSignature: (pending, options) =>
+      requestHardwareEvmTransactionSignature(
+        pending.externalSigner,
+        serializePreparedEvmUnsignedTransaction(pending.prepared),
+        {
+          ...options,
+          scope: { ...pending.scope, chainId: pending.prepared.chainId },
+          payloadFingerprint: { algorithm: 'sha256', digestHex: pending.payloadFingerprint },
+          expiresAt: pending.expiresAt,
+          summary: pending.signingSummary
+        }
+      ),
     orchestrator: createBackgroundEvmTransferOrchestrator(
       network,
       userEvmAssets,
@@ -126,20 +139,16 @@ export function createBackgroundEvmTransferController(
         await loadActiveEvmPortfolioContext(storageRepository, network.chainId),
         'evm'
       ),
-    resolveExternalSigner: chainAccount => externalSigner.resolve(chainAccount),
-    resolvePrivateExecutionAccount: async context => {
-      const binding = parseEvmAccountBinding(
-        context.chainAccount,
-        context.chainAccount.scope.chainId
-      )
+    resolveExternalSigner: (chainAccount, mode) => externalSigner.resolve(chainAccount, mode),
+    resolvePrivateExecutionAccount: async (context, addressIndex) => {
       const pea = await peaSigner.deriveGlobalPea(
         context.chainAccount.scope.keyDomainId,
-        binding.addressIndex
+        addressIndex
       )
       return Object.freeze({
         kind: 'pea' as const,
         address: pea.address,
-        addressIndex: binding.addressIndex
+        addressIndex
       })
     }
   })

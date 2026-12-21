@@ -12,11 +12,12 @@ import {
 } from '../../../src/background/ledger-signing-coordinator.ts'
 import { ed25519 } from '@noble/curves/ed25519'
 import { utils } from 'near-api-js'
-import { ledgerEvmPersonalSummary } from '../../../src/background/ledger-evm-dapp-review.ts'
+import { createEvmPersonalMessageSummary } from '../../../src/core/keyring/domain/evm-personal-message-summary.ts'
+import { sha256 } from '../../../src/infrastructure/keyring/multichain/signing-adapter-common.ts'
 import { ledgerBitcoinMessageSummary } from '../../../src/background/ledger-bitcoin-dapp-review.ts'
 import { getBitcoinChainId } from '../../../src/core/chains/registry/index.ts'
 import { parseLedgerPendingSigning } from '../../../src/core/keyring/protocol/ledger-signing.ts'
-import { buildLedgerNearMessage } from '../../../src/infrastructure/keyring/multichain/ledger-near-summary.ts'
+import { buildNearMessagePayload } from '../../../src/infrastructure/keyring/multichain/near-signing-payload.ts'
 import {
   registerLedgerWalletHost,
   senderIsRegisteredLedgerWalletHost,
@@ -113,15 +114,20 @@ const request = {
   messageHex: '0x6869'
 }
 
-async function begin(overrides = {}) {
-  const summary = await ledgerEvmPersonalSummary(
+async function personalSummary() {
+  const bytes = new TextEncoder().encode('hi')
+  return createEvmPersonalMessageSummary(
     scope.chainId,
     request.expectedAddress,
-    new TextEncoder().encode('hi')
+    bytes,
+    await sha256(bytes)
   )
+}
+
+async function begin(overrides = {}) {
   const binding = {
     scope,
-    summary,
+    summary: await personalSummary(),
     expiresAt: Date.now() + 5_000,
     payloadFingerprint: { algorithm: 'sha256', digestHex: 'a'.repeat(64) },
     validate: async () => {
@@ -268,7 +274,7 @@ it('accepts a confidential purpose on NEAR NEP-413 messages only', async () => {
   const nearKey = `ed25519:${utils.serialize.base_encode(publicKey)}`
   const address = Buffer.from(publicKey).toString('hex')
   const chainId = 'near:mainnet'
-  const built = await buildLedgerNearMessage(
+  const built = await buildNearMessagePayload(
     {
       kind: 'near-nep413-message',
       chainId,
@@ -499,10 +505,12 @@ it('cancels on abort, tab close and expiry without leaving session records', asy
 })
 
 it('does not open a tab when the signal aborts while the request digest is pending', async () => {
-  const summary = await ledgerEvmPersonalSummary(
+  const bytes = new TextEncoder().encode('hi')
+  const summary = createEvmPersonalMessageSummary(
     scope.chainId,
     request.expectedAddress,
-    new TextEncoder().encode('hi')
+    bytes,
+    await sha256(bytes)
   )
   const controller = new AbortController()
   const originalDigest = crypto.subtle.digest
@@ -717,11 +725,7 @@ it('registers a side panel host when Chrome omits documentId', async () => {
   assert.equal(typeof binding.hostDocumentId, 'string')
   assert.equal(senderIsRegisteredLedgerWalletHost(liveSidePanelHostSender), true)
   const started = tabs.length
-  const summary = await ledgerEvmPersonalSummary(
-    scope.chainId,
-    request.expectedAddress,
-    new TextEncoder().encode('hi')
-  )
+  const summary = await personalSummary()
   const promise = requestLedgerSignature(
     { ...request },
     {
@@ -774,11 +778,7 @@ it('registers a side panel host when Chrome omits documentId', async () => {
 it('binds a wallet host document and does not open a signing tab', async () => {
   registerLedgerWalletHost(walletHostSender)
   const started = tabs.length
-  const summary = await ledgerEvmPersonalSummary(
-    scope.chainId,
-    request.expectedAddress,
-    new TextEncoder().encode('hi')
-  )
+  const summary = await personalSummary()
   const promise = requestLedgerSignature(
     { ...request },
     {
@@ -830,18 +830,12 @@ it('binds a wallet host document and does not open a signing tab', async () => {
 it('rejects a mismatched tab sender for a bound host tab', async () => {
   const session = await begin({ hostTabId: 42 })
   await assert.rejects(
-    submitLedgerSigningResponse(
-      session.record.requestId,
-      { signatureHex: 'nope' },
-      7,
-      { id: 'wallet', tab: { id: 7 } }
-    ),
+    submitLedgerSigningResponse(session.record.requestId, { signatureHex: 'nope' }, 7, {
+      id: 'wallet',
+      tab: { id: 7 }
+    }),
     /tab does not match/
   )
-  await submitLedgerSigningResponse(
-    session.record.requestId,
-    { signatureHex: 'hosted' },
-    42
-  )
+  await submitLedgerSigningResponse(session.record.requestId, { signatureHex: 'hosted' }, 42)
   assert.deepEqual(await session.promise, { signatureHex: 'hosted' })
 })

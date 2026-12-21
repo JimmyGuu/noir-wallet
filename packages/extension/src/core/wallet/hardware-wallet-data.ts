@@ -1,4 +1,16 @@
+import {
+  zcashDeviceOperations,
+  type ZcashDeviceVendor
+} from '@/core/keyring/domain/hardware-capabilities'
 import type { HardwareWalletData } from '@/types'
+import {
+  deriveKeystoneIncognito,
+  projectKeystoneMultiCoinAccounts
+} from '@/lib/keystone/public-account-projection'
+import {
+  parseHardwareIncognitoBindings,
+  type HardwareIncognitoBinding
+} from './hardware-incognito-binding'
 import {
   parseLedgerMultichainHardwareCredential,
   findLedgerPublicAccount,
@@ -47,14 +59,12 @@ export type LedgerHardwareCredential =
 
 export type StoredHardwareCredential = KeystoneHardwareCredential | LedgerHardwareCredential
 
-export function isZcashHardwareKeySource(value: unknown): value is 'keystone' | 'ledger' {
-  return value === 'keystone' || value === 'ledger'
-}
+export { isZcashHardwareKeySource } from '@/core/keyring/domain/hardware-capabilities'
 
-export function zcashHardwareMetadataForKeySource(keySource: 'keystone' | 'ledger') {
+export function zcashHardwareMetadataForKeySource(keySource: ZcashDeviceVendor) {
   return Object.freeze({
     vendor: keySource,
-    firmwareProfile: keySource === 'ledger' ? 'zcash' : 'cypherpunk',
+    firmwareProfile: zcashDeviceOperations(keySource).legacyProfile,
     capabilities: Object.freeze(['zcash'] as const)
   })
 }
@@ -100,6 +110,7 @@ export type KeystoneHardwareCredential =
       readonly firmwareProfile: 'multi-coin'
       readonly capabilities: readonly KeystoneProductChain[]
       readonly accountExport: KeystoneMultiAccountsExport
+      readonly incognitoBindings?: readonly HardwareIncognitoBinding[]
     })
   | (KeystoneHardwareCredentialBase & {
       readonly firmwareProfile: KeystoneFirmwareProfile
@@ -247,7 +258,7 @@ function parseZcashExport(value: unknown): KeystoneZcashAccountExport {
   return Object.freeze({ protocol: 'zcash-accounts-v1', ...legacy })
 }
 
-function parseMultiAccountsExport(value: unknown): {
+export function parseMultiAccountsExport(value: unknown): {
   readonly accountExport: KeystoneMultiAccountsExport
   readonly capabilities: readonly KeystoneProductChain[]
 } {
@@ -502,13 +513,13 @@ export function createBitcoinHardwareCredential(
 export function parseKeystoneHardwareCredential(value: unknown): KeystoneHardwareCredential {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [
-      'schemaVersion',
-      'vendor',
-      'firmwareProfile',
-      'capabilities',
-      'accountExport'
-    ]) ||
+    !hasOnlyKeys(
+      value,
+      ['schemaVersion', 'vendor', 'firmwareProfile', 'capabilities', 'accountExport'],
+      isRecord(value.accountExport) && value.accountExport.protocol === 'crypto-multi-accounts-v1'
+        ? ['incognitoBindings']
+        : []
+    ) ||
     value.schemaVersion !== KEYSTONE_HARDWARE_CREDENTIAL_SCHEMA_VERSION ||
     value.vendor !== 'keystone' ||
     !Array.isArray(value.capabilities)
@@ -547,12 +558,44 @@ export function parseKeystoneHardwareCredential(value: unknown): KeystoneHardwar
     ) {
       throw new Error('Invalid Keystone Multi-Coin capability binding')
     }
+    let incognitoBindings: readonly HardwareIncognitoBinding[] | undefined
+    if (value.incognitoBindings !== undefined) {
+      const accounts = projectKeystoneMultiCoinAccounts(
+        {
+          type: 'multi-accounts',
+          masterFingerprintHex: parsed.accountExport.masterFingerprintHex,
+          keys: parsed.accountExport.keys.filter(
+            key => productChainForPath(key.derivationPath) === 'evm'
+          )
+        },
+        'mainnet'
+      )
+      incognitoBindings = parseHardwareIncognitoBindings(
+        value.incognitoBindings,
+        accounts.map(account => ({
+          derivationPath: account.derivationPath,
+          address: account.identity
+        }))
+      )
+      for (const binding of incognitoBindings) {
+        const derived = deriveKeystoneIncognito(
+          parsed.accountExport,
+          binding.publicPath,
+          binding.publicAddress,
+          binding.scheme
+        )
+        if (derived && derived.publicKey !== binding.publicKey) {
+          throw new Error('Incognito binding does not match the Keystone export')
+        }
+      }
+    }
     return Object.freeze({
       schemaVersion: KEYSTONE_HARDWARE_CREDENTIAL_SCHEMA_VERSION,
       vendor: 'keystone',
       firmwareProfile: 'multi-coin',
       capabilities: parsed.capabilities,
-      accountExport: parsed.accountExport
+      accountExport: parsed.accountExport,
+      ...(incognitoBindings ? { incognitoBindings } : {})
     })
   }
 

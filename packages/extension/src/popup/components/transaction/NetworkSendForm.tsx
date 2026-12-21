@@ -17,10 +17,7 @@ import { SendTransferView } from '@/popup/components/transaction/SendTransferVie
 import { useBitcoinSendTransfer } from '@/popup/hooks/useBitcoinSendTransfer'
 import { useSendTransfer, type SendTransferConfig } from '@/popup/hooks/useSendTransfer'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
-import {
-  approveInternalLedgerTransfer,
-  isLedgerWalletSource
-} from '@/popup/services/ledger-internal-signing'
+import { approveWalletTransfer, usesWalletSigning } from '@/popup/services/wallet-signing'
 import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
 import type { AccountNetworksCatalogView } from '@/popup/services/account-networks-client'
 import type { BitcoinTransferSubmission } from '@/popup/services/bitcoin-wallet-client'
@@ -93,7 +90,7 @@ export function NetworkSendForm(
 ) {
   const { t } = useTranslation()
   const { activeAccount } = useActiveAccountNetworks()
-  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   if (props.family === 'evm') return <EvmSendAdapter {...props} />
 
   const { family, selection, initialRecipient, initialAmount, onSubmitted } = props
@@ -126,7 +123,7 @@ export function NetworkSendForm(
             totalLabel: t('portfolio.total'),
             prepare: solanaWalletClient.prepareTransfer,
             approve: (transactionId, payloadFingerprint) =>
-              approveInternalLedgerTransfer(ledger, () =>
+              approveWalletTransfer(hostedSigning, () =>
                 solanaWalletClient.approveTransfer(transactionId, payloadFingerprint)
               ),
             reject: solanaWalletClient.rejectTransfer,
@@ -182,7 +179,7 @@ function NearSendBranch({
   const { t } = useTranslation()
   const { navigate } = useNavigate()
   const { activeAccount } = useActiveAccountNetworks()
-  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const source = params.get('source') === 'incognito' ? 'incognito' : 'main'
   const [sendPrivately, setSendPrivately] = useState(source === 'incognito' || initialSendPrivately)
   const [draft, setDraft] = useState({
@@ -255,7 +252,7 @@ function NearSendBranch({
         totalLabel: t('portfolio.total'),
         prepare: nearWalletClient.prepareTransfer,
         approve: (transactionId, payloadFingerprint) =>
-          approveInternalLedgerTransfer(ledger, () =>
+          approveWalletTransfer(hostedSigning, () =>
             nearWalletClient.approveTransfer(transactionId, payloadFingerprint)
           ),
         reject: nearWalletClient.rejectTransfer,

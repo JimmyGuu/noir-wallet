@@ -5,10 +5,10 @@ import { formatBaseUnitAmount } from '@/lib/number-format'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import {
   completeHardwareExternalSignature,
-  handoffLedgerPopupConfirm,
-  isLedgerWalletSource,
+  handoffWalletConfirm,
+  usesWalletSigning,
   resumeHardwareExternalSignature
-} from '@/popup/services/ledger-internal-signing'
+} from '@/popup/services/wallet-signing'
 import { cn } from '@/lib/utils'
 import { classifyError } from '@/lib/errors'
 import { useTranslation } from '@/i18n'
@@ -210,7 +210,7 @@ export function EvmPendingTransactionActions({
 }) {
   const { t } = useTranslation()
   const { activeAccount } = useActiveAccountNetworks()
-  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const [busy, setBusy] = useState<PendingAction | null>(null)
   const [submittedFor, setSubmittedFor] = useState<{
     id: string
@@ -430,7 +430,7 @@ export function EvmPendingTransactionActions({
         if (confirmed && stillCurrent()) throw new Error('Transaction review expired. Try again.')
         return
       }
-      if (await handoffLedgerPopupConfirm(ledger)) {
+      if (await handoffWalletConfirm(hostedSigning)) {
         await evmWalletClient.rejectTransfer(review.graph.root.id).catch(() => {})
         review = null
         return

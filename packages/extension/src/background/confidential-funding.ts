@@ -36,10 +36,7 @@ import {
   type PreparedNearConfidentialDeposit
 } from '@/infrastructure/chains/near'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
-import {
-  NearMultichainSigningClient,
-  readNearFullAccessKey
-} from '@/infrastructure/keyring/multichain/near-signing-client'
+import type { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
 import { parseChainId } from '@/core/chains/registry'
 import { parseSigningCommandId } from '@/core/keyring/ports/signing'
 import { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
@@ -68,14 +65,17 @@ import {
   NEAR_CONFIDENTIAL_PROTOCOL_ASSET_ID
 } from './confidential-near-quote'
 import { loadActiveNearTransferContext } from './near-transfer'
-import { nearLedgerSigningBridge } from './ledger-signing-bridge'
+import { createNearSigner } from './native-signing'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
 import { isTaskPeaLegAddress } from './task-pea'
-import { requestLedgerSignature } from './ledger-signing-coordinator'
 import {
-  requestKeystoneEvmPersonalSignature,
-  requestKeystoneEvmTransactionSignature
-} from './keystone-evm-message-signing'
+  getHardwareShieldCapabilities,
+  requiresSigningInteraction
+} from '@/core/wallet/execution-capability'
+import { globalPeaReader } from '@/infrastructure/chains/evm/evm-account-identity'
+import { EvmTransactionSigning } from '@/infrastructure/keyring/evm-transaction-signing'
+import { createEvmMessageExecution } from './evm-message-execution'
+import { requestHardwareEvmTransactionSignature } from './hardware-evm-signing'
 import { authorizeOneClickOrderOwner, queryOneClickOrderStatus } from './one-click-status'
 
 export function createBackgroundConfidentialFundingApi(
@@ -100,7 +100,7 @@ export function createNearShieldDepositSigning(
       return accountContextTransition.runActiveOperation(async () => {
         if (
           input.kind === 'pea-near-transaction' &&
-          input.identity.context.keyDomainSource.kind === 'hardware'
+          requiresSigningInteraction(input.identity.context.keyDomainSource)
         ) {
           throw new Error('Private execution cannot use a hardware signer')
         }
@@ -180,15 +180,7 @@ export function createNearShieldDeposit(
   signer?: NearShieldDepositSigner
 ): NonNullable<ConfidentialFundingCoordinatorOptions['nearDeposit']> {
   const rpc = createConfiguredNearRpcClient({ chainId: 'near:mainnet', rpcUrl })
-  const nearSigner =
-    signer ??
-    new NearMultichainSigningClient({
-      credentials: credentialSession,
-      ledger: nearLedgerSigningBridge,
-      readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-        rpc.getAccessKey(accountId, publicKey, signal)
-      )
-    })
+  const nearSigner = signer ?? createNearSigner(rpc)
   const resolveAccount = async (
     identity: ConfidentialSigningIdentity
   ): Promise<NearConfidentialAccount> => {
@@ -196,16 +188,12 @@ export function createNearShieldDeposit(
     const source = context?.keyDomainSource
     const importedNearKey =
       source?.kind === 'private-key' && source.chainFamily === 'near' && context?.accountIndex === 0
-    const ledgerNear =
-      source !== undefined &&
-      source.kind === 'hardware' &&
-      source.vendor === 'ledger' &&
-      source.capabilities.includes('near')
+    const shield = source?.kind === 'hardware' ? getHardwareShieldCapabilities(source) : undefined
     if (
       !context ||
       !source ||
       context.chainAccount.identity.kind !== 'account-identifier' ||
-      (source.kind !== 'software' && !importedNearKey && !ledgerNear) ||
+      (source.kind !== 'software' && !importedNearKey && !shield?.near) ||
       context.chainAccount.scope.keyDomainId !== identity.context.chainAccount.scope.keyDomainId ||
       context.chainAccount.scope.accountId !== identity.context.chainAccount.scope.accountId
     ) {
@@ -213,7 +201,7 @@ export function createNearShieldDeposit(
     }
     // Hardware has no Global PEA. Quote and sign the public NEAR account.
     let peaAccountId: string | null = null
-    if (source.kind !== 'hardware') {
+    if (!requiresSigningInteraction(source)) {
       try {
         peaAccountId = (
           await nearSigner.deriveNearPea(
@@ -234,9 +222,8 @@ export function createNearShieldDeposit(
         source.kind === 'software'
           ? { kind: 'software' }
           : source.kind === 'hardware'
-            ? source.vendor === 'ledger' &&
-              (source.confidentialPrincipal === 'evm' || source.confidentialPrincipal === 'near')
-              ? { kind: 'hardware', confidentialPrincipal: source.confidentialPrincipal }
+            ? shield?.storedPrincipal
+              ? { kind: 'hardware', confidentialPrincipal: shield.storedPrincipal }
               : { kind: 'hardware' }
             : {
                 kind: 'private-key',
@@ -373,6 +360,8 @@ export function createBackgroundConfidentialFundingCoordinator(
   ])
   const storage = new IndexedDbStorageV2Repository()
   const signerClient = new EvmMultichainSigningClient({ credentials: credentialSession })
+  const runActiveOperation = <Result>(operation: () => Promise<Result>) =>
+    accountContextTransition.runActiveOperation(operation)
   const hardware = new HardwareEvmSigningContextResolver({
     storageRepository: storage,
     credentialRepository: new IndexedDbCredentialRepository(),
@@ -443,17 +432,29 @@ export function createBackgroundConfidentialFundingCoordinator(
     store,
     getActiveGenerationId: async () => (await storage.getActivePointer())?.generationId ?? null,
     signer: new ConfidentialFundingSigner(
-      signerClient,
-      chainId => loadActiveEvmPortfolioContext(storage, chainId),
-      operation => accountContextTransition.runActiveOperation(operation),
       {
-        client: new NearMultichainSigningClient({
-          credentials: credentialSession,
-          ledger: nearLedgerSigningBridge,
-          readAccessKey: readNearFullAccessKey((accountId, publicKey, signal) =>
-            nearRpc.getAccessKey(accountId, publicKey, signal)
-          )
-        }),
+        messages: createEvmMessageExecution(signerClient),
+        readers: {
+          readHardwarePrivateAddress: account => hardware.readPrivateAddress(account),
+          resolvePrivateExecutionAddress: globalPeaReader(signerClient)
+        },
+        transactions: new EvmTransactionSigning({
+          signer: signerClient,
+          runActiveOperation,
+          hardware:
+            DEFAULT_NETWORK === 'mainnet'
+              ? {
+                  device: hardware,
+                  getUnlockEpoch: () => credentialSession.getUnlockEpoch(),
+                  sign: requestHardwareEvmTransactionSignature
+                }
+              : undefined
+        })
+      },
+      chainId => loadActiveEvmPortfolioContext(storage, chainId),
+      runActiveOperation,
+      {
+        client: createNearSigner(nearRpc),
         rpc: nearRpc,
         chainId: parseChainId(near.chainId).id,
         loadContext: async chainId => {
@@ -468,26 +469,7 @@ export function createBackgroundConfidentialFundingCoordinator(
             publicKey: context.publicKey
           })
         }
-      },
-      DEFAULT_NETWORK === 'mainnet'
-        ? {
-            resolve: chainAccount => hardware.resolve(chainAccount),
-            request: (vendor, request, binding, masterFingerprintHex) => {
-              if (vendor === 'ledger') return requestLedgerSignature(request, binding)
-              if (!masterFingerprintHex) throw new Error('Keystone account fingerprint unavailable')
-              if (request.kind === 'personal-sign') {
-                return requestKeystoneEvmPersonalSignature(
-                  { ...request, address: request.expectedAddress, masterFingerprintHex },
-                  binding
-                )
-              }
-              return requestKeystoneEvmTransactionSignature(
-                { ...request, address: request.expectedAddress, masterFingerprintHex },
-                binding
-              )
-            }
-          }
-        : undefined
+      }
     ),
     repository: new IndexedDbTransactionRepository(),
     assets,

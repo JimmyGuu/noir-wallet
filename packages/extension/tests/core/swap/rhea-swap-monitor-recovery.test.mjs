@@ -71,6 +71,12 @@ it('recovers existing pending swap records by chain and deletes only the complet
   const evmRecord = { quoteHandle, signature: 'evm-signed' }
   values.set('rhea_swap_near:rhea-quote%3Amonitor', nearRecord)
   values.set('rhea_swap_solana:rhea-quote%3Amonitor', solanaRecord)
+  values.set('rhea_swap_solana:other', solanaRecord)
+  values.set('rhea_swap_solana:ambiguous', {
+    quoteHandle: 'ambiguous',
+    transaction: 'AQ==',
+    ledgerTransaction: 'Ag=='
+  })
   values.set('rhea_swap_signature:rhea-quote%3Amonitor', evmRecord)
 
   const near = new ChromeSessionRheaSwapPendingStore('near', record => record)
@@ -81,6 +87,8 @@ it('recovers existing pending swap records by chain and deletes only the complet
   assert.deepEqual(await solana.list(), [solanaRecord])
   assert.deepEqual(await evm.list(), [evmRecord])
   assert.deepEqual(await solana.get(quoteHandle), solanaRecord)
+  await assert.rejects(solana.get('other'), /handle changed/)
+  await assert.rejects(solana.get('ambiguous'), /Ambiguous/)
 
   const broadcastSolanaRecord = { ...solanaRecord, broadcastAt: 1000 }
   await solana.put(broadcastSolanaRecord)

@@ -1,4 +1,5 @@
 import type { ChainAccount } from '@/core/accounts/domain'
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
 import { parseNearAccountId } from '@/core/chains/near'
 import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
 import { describeNearPrivateSendRoute } from '@/popup/services/near-send-routing'
@@ -276,11 +277,7 @@ export class BackgroundNearTransferController extends BackgroundNativeTransferCo
     const context = await this.nearOptions.loadActiveContext()
     if (!context) throw new Error('The active Account has no NEAR ChainAccount')
     const { keyDomainSource } = context
-    if (
-      (keyDomainSource.kind === 'hardware' &&
-        (keyDomainSource.vendor !== 'ledger' || !keyDomainSource.capabilities.includes('near'))) ||
-      (keyDomainSource.kind === 'private-key' && keyDomainSource.chainFamily !== 'near')
-    ) {
+    if (!keySourceSupportsChainFamily(keyDomainSource, 'near')) {
       throw new Error('The active key domain cannot sign NEAR transactions')
     }
     return context

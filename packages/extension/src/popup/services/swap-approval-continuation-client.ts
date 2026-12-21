@@ -1,3 +1,4 @@
+import { closeHardwareSignSurface } from '@/lib/hardware/sign-launcher'
 import type { CombinedEvmSwapInput, CombinedEvmSwapProgress } from '@/background/combined-evm-swap'
 import type {
   SwapApprovalContinuation,
@@ -38,11 +39,11 @@ export interface SwapApprovalReview {
   readonly reuseApprovedQuote: boolean
 }
 
-type LedgerSwapApprovalState =
+type SwapApprovalState =
   | { readonly kind: 'submitted'; readonly graph: TransactionGraph }
   | { readonly kind: 'waiting' | 'failed' | 'signer-ended' }
 
-function observeLedgerSwapApproval(graph: TransactionGraph | null): LedgerSwapApprovalState {
+function observeSwapApproval(graph: TransactionGraph | null): SwapApprovalState {
   switch (graph?.root.status) {
     case 'signed':
     case 'broadcast':
@@ -56,7 +57,7 @@ function observeLedgerSwapApproval(graph: TransactionGraph | null): LedgerSwapAp
   }
 }
 
-export async function reconcileLedgerSwapApproval({
+export async function reconcileSwapApproval({
   signerEnded,
   signal,
   readGraph,
@@ -68,23 +69,23 @@ export async function reconcileLedgerSwapApproval({
   readonly readGraph: () => Promise<TransactionGraph | null>
   readonly rejectTransfer: () => Promise<TransactionGraph>
   readonly hasUnsignedRequest: () => Promise<boolean>
-}): Promise<LedgerSwapApprovalState> {
+}): Promise<SwapApprovalState> {
   signal.throwIfAborted()
-  const observed = observeLedgerSwapApproval(await readGraph())
+  const observed = observeSwapApproval(await readGraph())
   signal.throwIfAborted()
   if (!signerEnded() || observed.kind !== 'waiting') return observed
 
   try {
-    return observeLedgerSwapApproval(await rejectTransfer())
+    return observeSwapApproval(await rejectTransfer())
   } catch {
     signal.throwIfAborted()
-    const latest = observeLedgerSwapApproval(await readGraph())
+    const latest = observeSwapApproval(await readGraph())
     signal.throwIfAborted()
     if (latest.kind !== 'waiting') return latest
     if (await hasUnsignedRequest()) return latest
 
     signal.throwIfAborted()
-    const settled = observeLedgerSwapApproval(await readGraph())
+    const settled = observeSwapApproval(await readGraph())
     return settled.kind === 'waiting' ? { kind: 'signer-ended' } : settled
   }
 }
@@ -101,6 +102,14 @@ async function request<T>(type: string, fields: Record<string, unknown>): Promis
 }
 
 export const swapApprovalContinuationClient = {
+  async resume(transactionId: string, navigate: (path: string) => void) {
+    if (!(await swapApprovalContinuationClient.get(transactionId).catch(() => null))) return
+    const response = await chrome.runtime
+      .sendMessage({ type: 'CONTINUE_SWAP_IN_PANEL', transactionId })
+      .catch(() => null)
+    if (response?.result === true) await closeHardwareSignSurface()
+    else navigate(`/swap?resumeApproval=${encodeURIComponent(transactionId)}`)
+  },
   startCombined: (input: CombinedEvmSwapInput) =>
     request<CombinedEvmSwapProgress>('START_COMBINED_EVM_SWAP', { input }),
   getCombined: (transactionId: string) =>

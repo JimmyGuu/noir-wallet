@@ -32,7 +32,10 @@ import {
   type NearIncognitoClusterPlan
 } from '@/core/chains/near/near-incognito-move'
 import { getEvmNetworkConfig, getNearNetworkConfig } from '@/config/networks'
-import { supportsLedgerNativeZecConfidentialSwap } from '@/core/chains/evm/execution-capability'
+import {
+  requiresSigningInteraction,
+  supportsNativeZecViewerAuthorization
+} from '@/core/wallet/execution-capability'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { hasTransparentIncludingUnifiedEncoding } from '@/core/zcash/address'
 import { externalRecipientsMatch, isValidExternalRecipient } from './confidential-funding-recipient'
@@ -1098,11 +1101,8 @@ export class ConfidentialFundingCoordinator {
       resolveHardwareConfidentialViewer: async scope => {
         const identity = await nativeIdentity(scope)
         const source = identity.context.keyDomainSource
-        if (source.kind !== 'hardware') return undefined
-        if (
-          !supportsLedgerNativeZecConfidentialSwap(source) ||
-          identity.address !== scope.recipient
-        )
+        if (!requiresSigningInteraction(source)) return undefined
+        if (!supportsNativeZecViewerAuthorization(source) || identity.address !== scope.recipient)
           throw new Error('Native ZEC Confidential account is unavailable')
         return {
           chainFamily: identity.kind,
@@ -1169,12 +1169,9 @@ export class ConfidentialFundingCoordinator {
 
   private depositAdapter(
     identity: ConfidentialSigningIdentity,
-    route: { readonly sourceChainId: string; readonly destinationChainId: string }
+    sourceChainId: string
   ): ConfidentialDepositAdapter {
-    if (
-      parseChainId(route.sourceChainId).namespace === 'near' ||
-      parseChainId(route.destinationChainId).namespace === 'near'
-    ) {
+    if (parseChainId(sourceChainId).namespace === 'near') {
       const adapter = this.options.nearDeposit?.adapter
       if (!adapter || adapter.kind !== 'near') {
         throw new Error('NEAR Shield deposit is unavailable')
@@ -1350,7 +1347,7 @@ export class ConfidentialFundingCoordinator {
     const identity = await this.resolveShieldAccountIdentity()
     const { chainAccount, keyDomainSource } = identity.context
     if (
-      !supportsLedgerNativeZecConfidentialSwap(keyDomainSource) ||
+      !supportsNativeZecViewerAuthorization(keyDomainSource) ||
       chainAccount.scope.keyDomainId !== input.walletId ||
       chainAccount.scope.accountId !== input.accountId ||
       identity.kind !== viewer.chainFamily ||
@@ -1403,7 +1400,7 @@ export class ConfidentialFundingCoordinator {
             validate: validateReview
           })
         }
-        const signature = await this.options.signer.signHardwarePersonalMessage({
+        const signature = await this.options.signer.signPersonalMessage({
           identity,
           chainId: scope.chainId,
           payload: challenge.message,
@@ -1763,7 +1760,7 @@ export class ConfidentialFundingCoordinator {
     setStage('authorization')
     await this.ensureSession(currentIdentity, true, expiresAt)
     if (
-      currentIdentity.context.keyDomainSource.kind === 'hardware' &&
+      requiresSigningInteraction(currentIdentity.context.keyDomainSource) &&
       quote.oneClickOrder?.viewer?.chainFamily === 'evm' &&
       quote.oneClickOrder.viewer.walletAddress.toLowerCase() ===
         currentIdentity.address.toLowerCase()
@@ -2161,7 +2158,7 @@ export class ConfidentialFundingCoordinator {
           identity.address !== record.signerId
         )
           return record
-        if (identity.context.keyDomainSource.kind === 'hardware') return record
+        if (requiresSigningInteraction(identity.context.keyDomainSource)) return record
         session = await this.ensureSession(identity, true)
       }
       if (!session) return record
@@ -2746,10 +2743,7 @@ export class ConfidentialFundingCoordinator {
       plan => plan.phase === 'prepared' && plan.approvalExpiresAt <= this.now()
     )) {
       if (expired.preparedDeposit) {
-        await this.depositAdapter(sourceIdentity, {
-          sourceChainId: expired.source.chainId,
-          destinationChainId: expired.destination.chainId
-        })
+        await this.depositAdapter(sourceIdentity, expired.source.chainId)
           .cancelDeposit({
             identity: sourceIdentity,
             commandId: expired.preparedDeposit.commandId
@@ -2799,10 +2793,7 @@ export class ConfidentialFundingCoordinator {
 
     for (const unsigned of sourcePlans.filter(plan => plan.phase === 'prepared')) {
       if (unsigned.preparedDeposit) {
-        await this.depositAdapter(sourceIdentity, {
-          sourceChainId: unsigned.source.chainId,
-          destinationChainId: unsigned.destination.chainId
-        })
+        await this.depositAdapter(sourceIdentity, unsigned.source.chainId)
           .cancelDeposit({
             identity: sourceIdentity,
             commandId: unsigned.preparedDeposit.commandId
@@ -2891,10 +2882,7 @@ export class ConfidentialFundingCoordinator {
 
     const preparedDeposit: ConfidentialFundingPlan['preparedDeposit'] = await this.depositAdapter(
       sourceIdentity,
-      {
-        sourceChainId: input.source.chainId,
-        destinationChainId: input.destination.chainId
-      }
+      input.source.chainId
     ).prepareDeposit({
       identity: sourceIdentity,
       chainId: input.source.chainId,
@@ -3000,10 +2988,7 @@ export class ConfidentialFundingCoordinator {
         !this.confirmingByPlan.has(plan.planId)
     )) {
       if (expired.preparedDeposit) {
-        await this.depositAdapter(sourceIdentity, {
-          sourceChainId: expired.source.chainId,
-          destinationChainId: expired.destination.chainId
-        })
+        await this.depositAdapter(sourceIdentity, expired.source.chainId)
           .cancelDeposit({
             identity: sourceIdentity,
             commandId: expired.preparedDeposit.commandId
@@ -3059,7 +3044,7 @@ export class ConfidentialFundingCoordinator {
       const canAuthenticate =
         recoverSoftwareAuthorization &&
         input.operation === 'swap' &&
-        sessionIdentity.context.keyDomainSource.kind !== 'hardware'
+        !requiresSigningInteraction(sessionIdentity.context.keyDomainSource)
       const session =
         selected?.session ?? (await this.ensureSession(sessionIdentity, canAuthenticate))
       if (!session) throw new Error(CONFIDENTIAL_SESSION_REQUIRED_ERROR)
@@ -3194,10 +3179,7 @@ export class ConfidentialFundingCoordinator {
     }
 
     const preparedDeposit = isDeposit
-      ? await this.depositAdapter(sourceIdentity, {
-          sourceChainId: input.source.chainId,
-          destinationChainId: input.destination.chainId
-        }).prepareDeposit({
+      ? await this.depositAdapter(sourceIdentity, input.source.chainId).prepareDeposit({
           identity: sourceIdentity,
           chainId: parseChainId(input.source.chainId).id,
           assetId: input.source.assetId,
@@ -3357,10 +3339,7 @@ export class ConfidentialFundingCoordinator {
       settlement: 'cluster'
     })
     const preparedDeposit = depositQuote
-      ? await this.depositAdapter(sourceIdentity, {
-          sourceChainId: input.source.chainId,
-          destinationChainId: input.destination.chainId
-        }).prepareDeposit({
+      ? await this.depositAdapter(sourceIdentity, input.source.chainId).prepareDeposit({
           identity: sourceIdentity,
           chainId: parseChainId(input.source.chainId).id,
           assetId: input.source.assetId,
@@ -3585,9 +3564,9 @@ export class ConfidentialFundingCoordinator {
     const depositIdentity = plan.requiresDeposit
       ? await this.resolveDepositExecutionIdentity(plan)
       : identity
-    const hardware = identity.context.keyDomainSource?.kind === 'hardware'
+    const needsInteraction = requiresSigningInteraction(identity.context.keyDomainSource)
     const resumingUnsigned = plan.phase === 'needs-auth' && isUnsignedDirectWithdraw(plan)
-    if (hardware && resumingUnsigned) {
+    if (needsInteraction && resumingUnsigned) {
       if (plan.approvalExpiresAt <= this.now()) {
         throw new Error('Confidential funding approval expired. Review the transfer again.')
       }
@@ -3637,8 +3616,10 @@ export class ConfidentialFundingCoordinator {
     const approvalExpiresAt =
       plan.phase === 'prepared' || resumingUnsigned ? plan.approvalExpiresAt : undefined
     diagnostic.stage = 'session-authorization'
-    await this.ensureSession(identity, true, hardware ? approvalExpiresAt : undefined)
-    if (hardware && needsOneClickOwnerStatus(plan)) {
+    await this.ensureSession(identity, true, needsInteraction ? approvalExpiresAt : undefined)
+    const authorizeAfterBroadcast =
+      plan.phase === 'prepared' && this.nearHardwareDepositViewer(plan, depositIdentity) !== null
+    if (needsInteraction && needsOneClickOwnerStatus(plan) && !authorizeAfterBroadcast) {
       diagnostic.stage = 'order-status-authorization'
       const reviewed = plan
       const validateReview = async () => {
@@ -3657,13 +3638,13 @@ export class ConfidentialFundingCoordinator {
     diagnostic.stage = 'account-validation'
     await this.requirePlanIdentity(plan)
     diagnostic.stage = 'approval-validation'
-    if (hardware && approvalExpiresAt !== undefined && approvalExpiresAt <= this.now()) {
+    if (needsInteraction && approvalExpiresAt !== undefined && approvalExpiresAt <= this.now()) {
       throw new Error('Confidential funding approval expired. Review the transfer again.')
     }
     if (
       plan.operation === 'cluster' &&
       this.confidentialPlanSignerFamily(plan) === 'evm' &&
-      (plan.phase === 'prepared' || hardware)
+      (plan.phase === 'prepared' || needsInteraction)
     ) {
       diagnostic.stage = 'history-authorization'
       try {
@@ -3671,10 +3652,7 @@ export class ConfidentialFundingCoordinator {
       } catch (error) {
         if (definitiveHistoryAuthRejection(error)) {
           if (plan.preparedDeposit) {
-            await this.depositAdapter(depositIdentity, {
-              sourceChainId: plan.source.chainId,
-              destinationChainId: plan.destination.chainId
-            })
+            await this.depositAdapter(depositIdentity, plan.source.chainId)
               .cancelDeposit({
                 identity: depositIdentity,
                 commandId: plan.preparedDeposit.commandId
@@ -3689,9 +3667,16 @@ export class ConfidentialFundingCoordinator {
     if (plan.phase === 'needs-auth') {
       diagnostic.stage = 'resume-authorization'
       const resumePhase = plan.resumePhase ?? 'authorized'
-      if (hardware && resumePhase === 'signing-withdraws') {
+      if (needsInteraction && resumePhase === 'submitting' && plan.operation !== 'cluster') {
+        await this.validatedFrozenRequest(plan)
+        const recovery = await this.recoverMissingOwnerOrder(plan, true)
+        if (recovery.action === 'stop') return recovery.plan
+        if (recovery.action === 'wait') return plan
+        if (recovery.action === 'retry') plan = recovery.plan
+      }
+      if (needsInteraction && resumePhase === 'signing-withdraws') {
         diagnostic.stage = 'intent-signing'
-        plan = await this.signAndFreezeWithdraws(plan, hardware ? approvalExpiresAt : undefined)
+        plan = await this.signAndFreezeWithdraws(plan, approvalExpiresAt)
         diagnostic.stage = 'monitoring'
         await this.scheduleMonitoring()
         void this.continuePlan(plan.planId)
@@ -3710,7 +3695,7 @@ export class ConfidentialFundingCoordinator {
     diagnostic.stage = 'account-validation'
     await this.requirePlanIdentity(plan)
     diagnostic.stage = 'approval-validation'
-    if (hardware && plan.approvalExpiresAt <= this.now()) {
+    if (needsInteraction && plan.approvalExpiresAt <= this.now()) {
       throw new Error('Confidential funding approval expired. Review the transfer again.')
     }
     diagnostic.stage = 'plan-authorization'
@@ -3721,7 +3706,10 @@ export class ConfidentialFundingCoordinator {
         diagnostic.stage = 'intent-signing'
         plan = await this.updatePlan(plan, { phase: 'signing-withdraws' })
         try {
-          plan = await this.signAndFreezeWithdraws(plan, hardware ? approvalExpiresAt : undefined)
+          plan = await this.signAndFreezeWithdraws(
+            plan,
+            needsInteraction ? approvalExpiresAt : undefined
+          )
         } catch (error) {
           const current = await this.requirePlan(planId)
           if (!current.frozenRequest && !current.withdraws.some(row => row.signedPayload)) {
@@ -3748,19 +3736,20 @@ export class ConfidentialFundingCoordinator {
     if (!plan.preparedDeposit) throw new Error('Confidential funding deposit was not prepared')
     let signed: Awaited<ReturnType<ConfidentialDepositAdapter['confirmDeposit']>>
     try {
-      signed = await this.depositAdapter(depositIdentity, {
-        sourceChainId: plan.source.chainId,
-        destinationChainId: plan.destination.chainId
-      }).confirmDeposit({
+      const confirmation = {
         identity: depositIdentity,
         commandId: plan.preparedDeposit.commandId,
+        payloadFingerprint: plan.preparedDeposit.payloadFingerprint,
         preparedTransfer: plan.preparedDeposit.preparedTransfer,
         expiresAt: plan.approvalExpiresAt,
         ...(plan.operation === 'deposit' || plan.operation === 'cluster'
           ? { sourceDomain: plan.sourceDomain as 'public' | 'private' }
           : {})
-      })
-      if (hardware) {
+      }
+      signed = await this.depositAdapter(depositIdentity, plan.source.chainId).confirmDeposit(
+        confirmation
+      )
+      if (requiresSigningInteraction(depositIdentity.context.keyDomainSource)) {
         await this.requirePlanIdentity(plan)
         if (plan.approvalExpiresAt <= this.now()) {
           throw new Error('Confidential deposit approval expired')
@@ -3829,18 +3818,13 @@ export class ConfidentialFundingCoordinator {
   async ensureDepositOrderStatus(planId: string): Promise<ConfidentialFundingPlan> {
     const plan = await this.requirePlan(planId)
     if (!this.isOpenNearShieldDeposit(plan)) return plan
-    const identity = await this.requirePlanIdentity(plan)
-    const depositIdentity =
-      identity.kind === 'near'
-        ? identity
-        : await this.options.signer.resolveIdentity(
-            confidentialSigningChainId(plan.source.chainId, plan.destination.chainId, plan.network)
-          )
+    await this.requirePlanIdentity(plan)
+    const depositIdentity = await this.resolveDepositExecutionIdentity(plan)
     if (this.nearHardwareDepositViewer(plan, depositIdentity)) {
       await this.authorizeNearHardwareDepositStatus(plan, depositIdentity)
     } else if (
       plan.operation !== 'cluster' ||
-      depositIdentity.context.keyDomainSource.kind === 'hardware' ||
+      requiresSigningInteraction(depositIdentity.context.keyDomainSource) ||
       !this.isNearShieldDepositObservingPhase(plan)
     ) {
       // Software NEAR deposits already poll from the monitor. Hardware cannot
@@ -3998,7 +3982,7 @@ export class ConfidentialFundingCoordinator {
     const preferredSession = await this.ensureSession(
       input.preferred,
       input.allowSoftwareAuthorization === true &&
-        input.preferred.context.keyDomainSource.kind !== 'hardware'
+        !requiresSigningInteraction(input.preferred.context.keyDomainSource)
     )
     if (!preferredSession) throw new Error(CONFIDENTIAL_SESSION_REQUIRED_ERROR)
     const preferredBalances = await this.readAndCacheBalances(
@@ -4104,8 +4088,6 @@ export class ConfidentialFundingCoordinator {
     return routeChain
   }
 
-  // The Shield login kind chooses the balance owner. A NEAR or NEAR Ledger
-  // principal reads only that NEAR identity. An EVM login stays on EVM.
   private async confidentialPortfolioIdentity(scope: {
     readonly keyDomainId: string
     readonly accountId: string
@@ -4119,7 +4101,7 @@ export class ConfidentialFundingCoordinator {
       identity.context.chainAccount.scope.accountId === scope.accountId
     const nearChainId = this.nearShieldChainId()
     const loginKind = await this.options.signer.nearShieldLoginKind(nearChainId)
-    if (loginKind === 'near' || loginKind === 'near-ledger') {
+    if (loginKind === 'near') {
       const near = await this.options.signer.resolveIdentity(nearChainId).catch(() => null)
       if (
         near &&
@@ -4348,13 +4330,13 @@ export class ConfidentialFundingCoordinator {
   private async requireConfidentialSession(
     scope: Readonly<{ network: Network; keyDomainId: string; accountId: string }>,
     authorize: boolean,
-    allowHardware = true
+    allowInteraction = true
   ): Promise<Readonly<{ identity: ConfidentialSigningIdentity; session: ConfidentialSession }>> {
     if (scope.network !== this.options.network) throw new Error('Confidential network changed')
     // A scope-only session read returns the legacy EVM session. Resolve the
     // Shield account first so that session cannot authorize a NEAR principal.
     const identity = await this.resolveShieldAccountIdentity()
-    if (!allowHardware && identity.context.keyDomainSource.kind === 'hardware') {
+    if (!allowInteraction && requiresSigningInteraction(identity.context.keyDomainSource)) {
       throw new Error('Open Shield in Noir Wallet to use this hardware account')
     }
     if (
@@ -4373,12 +4355,12 @@ export class ConfidentialFundingCoordinator {
     scope: Readonly<{ network: Network; keyDomainId: string; accountId: string }>,
     authorize: boolean,
     notifyPortfolio = false,
-    allowHardwareAuthorization = true
+    allowInteraction = true
   ): Promise<readonly Readonly<{ tokenId: string; available: string; source: string }>[]> {
     const { identity, session } = await this.requireConfidentialSession(
       scope,
       authorize,
-      !authorize || allowHardwareAuthorization
+      !authorize || allowInteraction
     )
     try {
       const balances = await this.refreshPortfolioBalances(identity, session.accessToken)
@@ -4655,10 +4637,7 @@ export class ConfidentialFundingCoordinator {
       if (plan.preparedDeposit) {
         await this.requirePlanIdentity(plan)
         const identity = await this.resolveDepositExecutionIdentity(plan)
-        await this.depositAdapter(identity, {
-          sourceChainId: plan.source.chainId,
-          destinationChainId: plan.destination.chainId
-        })
+        await this.depositAdapter(identity, plan.source.chainId)
           .cancelDeposit({ identity, commandId: plan.preparedDeposit.commandId })
           .catch(() => {})
       }
@@ -4776,7 +4755,7 @@ export class ConfidentialFundingCoordinator {
     if (isUnsignedDirectWithdraw(plan) && !this.confirmingByPlan.has(planId)) {
       if (plan.approvalExpiresAt > this.now()) {
         const identity = await this.requirePlanIdentity(plan).catch(() => null)
-        if (identity?.context.keyDomainSource.kind === 'hardware') {
+        if (requiresSigningInteraction(identity?.context.keyDomainSource)) {
           return plan.phase === 'needs-auth' && plan.resumePhase === 'signing-withdraws'
             ? plan
             : this.updatePlan(plan, { phase: 'needs-auth', resumePhase: 'signing-withdraws' })
@@ -4798,10 +4777,7 @@ export class ConfidentialFundingCoordinator {
       if (identity && plan.preparedDeposit) {
         const depositIdentity = await this.resolveDepositExecutionIdentity(plan).catch(() => null)
         if (depositIdentity) {
-          await this.depositAdapter(depositIdentity, {
-            sourceChainId: plan.source.chainId,
-            destinationChainId: plan.destination.chainId
-          })
+          await this.depositAdapter(depositIdentity, plan.source.chainId)
             .cancelDeposit({
               identity: depositIdentity,
               commandId: plan.preparedDeposit.commandId
@@ -5131,7 +5107,7 @@ export class ConfidentialFundingCoordinator {
 
     if (plan.phase === 'signing-withdraws') {
       const identity = await this.requirePlanIdentity(plan)
-      if (identity.context.keyDomainSource.kind === 'hardware') {
+      if (requiresSigningInteraction(identity.context.keyDomainSource)) {
         return this.updatePlan(plan, { phase: 'needs-auth', resumePhase: 'signing-withdraws' })
       }
       plan = await this.signAndFreezeWithdraws(plan)
@@ -5954,7 +5930,8 @@ export class ConfidentialFundingCoordinator {
   }
 
   private async recoverMissingOwnerOrder(
-    plan: ConfidentialFundingPlan
+    plan: ConfidentialFundingPlan,
+    interactive = false
   ): Promise<
     | { readonly action: 'continue' }
     | { readonly action: 'wait' }
@@ -6044,6 +6021,12 @@ export class ConfidentialFundingCoordinator {
         return { action: 'wait' }
       }
       const identity = await this.requirePlanIdentity(plan)
+      if (!interactive && requiresSigningInteraction(identity.context.keyDomainSource)) {
+        return {
+          action: 'stop',
+          plan: await this.updatePlan(plan, { phase: 'needs-auth', resumePhase: 'submitting' })
+        }
+      }
       const signingChainId = this.directSpendSigningChainId(plan, identity)
       const generated = await this.options.api.generateIntent({
         signerId: plan.signerId,
@@ -6117,10 +6100,7 @@ export class ConfidentialFundingCoordinator {
     return { action: 'retry', plan: updated }
   }
 
-  private async recoverOrSubmit(
-    plan: ConfidentialFundingPlan,
-    accessToken: string
-  ): Promise<ConfidentialFundingPlan> {
+  private async validatedFrozenRequest(plan: ConfidentialFundingPlan) {
     if (!plan.frozenRequest || !plan.requestFingerprint) {
       throw new Error('Frozen private withdraw request is unavailable')
     }
@@ -6128,6 +6108,14 @@ export class ConfidentialFundingCoordinator {
     if ((await fingerprintConfidentialValue(frozenRequest)) !== plan.requestFingerprint) {
       throw new Error('Frozen private withdraw request was modified')
     }
+    return frozenRequest
+  }
+
+  private async recoverOrSubmit(
+    plan: ConfidentialFundingPlan,
+    accessToken: string
+  ): Promise<ConfidentialFundingPlan> {
+    const frozenRequest = await this.validatedFrozenRequest(plan)
     const recovered = await this.recoverMissingOwnerOrder(plan)
     if (recovered.action === 'wait') return plan
     if (recovered.action === 'stop') return recovered.plan
@@ -6313,7 +6301,7 @@ export class ConfidentialFundingCoordinator {
       return stored.token
     const identity = await this.requirePlanIdentity(plan)
     const chainId = this.orderHistoryAuthChain(plan, identity)
-    if (!interactive && identity.context.keyDomainSource.kind === 'hardware') {
+    if (!interactive && requiresSigningInteraction(identity.context.keyDomainSource)) {
       throw new Error('Confidential order history authorization is required')
     }
     const challenge = await this.options.api.createOrderAuthChallenge({
@@ -7087,7 +7075,7 @@ export class ConfidentialFundingCoordinator {
   private async resolveShieldAccountIdentity(): Promise<ConfidentialSigningIdentity> {
     const nearChainId = this.nearShieldChainId()
     const loginKind = await this.options.signer.nearShieldLoginKind(nearChainId)
-    if (loginKind === 'near' || loginKind === 'near-ledger') {
+    if (loginKind === 'near') {
       return this.options.signer.resolveIdentity(nearChainId)
     }
     let lastError: unknown = new Error('Confidential EVM network is unavailable')
@@ -7121,9 +7109,10 @@ export class ConfidentialFundingCoordinator {
       }
     }
     const destinationSigningChain = await this.resolveFundingSigningChain(input)
-    const sourceSigningChain = input.source.chainId.startsWith('eip155:')
-      ? parseChainId(input.source.chainId).id
-      : destinationSigningChain
+    const sourceSigningChain =
+      input.source.chainId.startsWith('eip155:') || input.source.chainId.startsWith('near:')
+        ? parseChainId(input.source.chainId).id
+        : destinationSigningChain
     const sourceIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
     const destinationIdentity = await this.options.signer.resolveIdentity(destinationSigningChain)
     return { sourceIdentity, destinationIdentity, sourceSigningChain }
@@ -7192,7 +7181,7 @@ export class ConfidentialFundingCoordinator {
     )
     const sessionReview =
       hardwareReview ??
-      (identity.kind === 'near' && identity.context.keyDomainSource.kind === 'hardware'
+      (identity.kind === 'near' && requiresSigningInteraction(identity.context.keyDomainSource)
         ? {
             purpose: 'confidential-session' as const,
             validate: () => this.assertCurrentHardwareAccount(identity)
@@ -7202,12 +7191,15 @@ export class ConfidentialFundingCoordinator {
       identity,
       chainId: identity.context.chainAccount.scope.chainId,
       payload: unsigned.payload,
-      expiresAt: Math.min(unsigned.expiresAt ?? Infinity, expiresAt ?? Infinity),
+      expiresAt:
+        unsigned.expiresAt === undefined
+          ? expiresAt
+          : Math.min(unsigned.expiresAt, expiresAt ?? Infinity),
       hardwareReview: sessionReview
     })
     const authenticated = await this.options.api.authenticate(signed)
     const scope = identity.context.chainAccount.scope
-    if (identity.context.keyDomainSource.kind === 'hardware') {
+    if (requiresSigningInteraction(identity.context.keyDomainSource)) {
       await this.assertCurrentHardwareAccount(identity)
     }
     await this.options.store.putSession(
@@ -7320,7 +7312,7 @@ export class ConfidentialFundingCoordinator {
     identity: ConfidentialSigningIdentity
   ): OneClickViewer | null {
     if (!this.isOpenNearShieldDeposit(plan)) return null
-    if (identity.kind !== 'near' || identity.context.keyDomainSource?.kind !== 'hardware')
+    if (identity.kind !== 'near' || !requiresSigningInteraction(identity.context.keyDomainSource))
       return null
     if (
       identity.context.chainAccount.scope.keyDomainId !== plan.keyDomainId ||
@@ -7682,10 +7674,18 @@ export class ConfidentialFundingCoordinator {
     )
       return null
     try {
+      const optionalNearProof =
+        stage === 'deposit' &&
+        plan.operation === 'deposit' &&
+        plan.source.chainId.startsWith('near:') &&
+        order.viewer?.chainFamily === 'near' &&
+        order.viewer.walletAddress === plan.source.address &&
+        Boolean(plan.preparedDeposit?.transactionHash)
       const status = await this.readOwnerStatus(
         plan,
         order,
         needsOneClickOwnerStatus(plan) &&
+          !optionalNearProof &&
           plan.phase !== 'needs-auth' &&
           !isTerminalPhase(plan.phase)
       )
@@ -7696,7 +7696,7 @@ export class ConfidentialFundingCoordinator {
     } catch (error) {
       if (error instanceof OneClickAuthorizationRequired) {
         const identity = await this.requirePlanIdentity(plan).catch(() => null)
-        if (identity?.context.keyDomainSource.kind === 'hardware') throw error
+        if (requiresSigningInteraction(identity?.context.keyDomainSource)) throw error
         return null
       }
       console.warn(
@@ -7815,11 +7815,6 @@ export class ConfidentialFundingCoordinator {
     return this.nearClusterPrincipal(sourceIdentity, await this.requireNearAccount(sourceIdentity))
   }
 
-  /**
-   * The confidential account is the EVM address for a mnemonic or an imported
-   * EVM key. An imported NEAR key and a Ledger that can sign NEAR keep the
-   * NEAR account. EVM-only hardware still signs EVM.
-   */
   private async nearClusterPrincipal(
     execution: ConfidentialSigningIdentity,
     account: NearConfidentialAccount

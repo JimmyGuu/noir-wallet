@@ -16,7 +16,7 @@ import {
   getSubmittedSwapApprovalChainId,
   hasSubmittedSwapApprovalAllowance,
   readSubmittedSwapApprovalStatus,
-  reconcileLedgerSwapApproval,
+  reconcileSwapApproval,
   swapApprovalContinuationClient,
   type SubmittedSwapApproval as RecordedSwapApproval,
   type SwapApprovalIntent,
@@ -128,7 +128,7 @@ export function useSwapApprovalContinuation({
       }
       try {
         if (approval.signer) {
-          const state = await reconcileLedgerSwapApproval({
+          const state = await reconcileSwapApproval({
             signerEnded: () => signerEnd !== undefined,
             signal: signerWait.signal,
             readGraph,

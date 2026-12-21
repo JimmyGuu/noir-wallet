@@ -1,16 +1,16 @@
-import { secp256k1 } from '@noble/curves/secp256k1'
 import {
   concat,
-  getAddress,
   getTypesForEIP712Domain,
   hashDomain,
-  hashMessage,
   hashStruct,
   hashTypedData,
-  isAddressEqual,
   keccak256,
   type Hex
 } from 'viem'
+import {
+  evmTypedDataSignatureRecovers,
+  readEip712TypedData
+} from '@/infrastructure/chains/evm/evm-message-signature'
 import type { LedgerEvmSigningRequest } from '@/core/keyring/protocol/ledger-signing'
 
 const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
@@ -59,31 +59,6 @@ export function ledgerErrorHasStatus(error: unknown, status: string): boolean {
   return visit(error)
 }
 
-type Eip712TypedData = {
-  readonly domain: Record<string, unknown>
-  readonly message: Record<string, unknown>
-  readonly primaryType: string
-  readonly types: Record<string, unknown>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function readEip712TypedData(typedData: Readonly<Record<string, unknown>>): Eip712TypedData {
-  const { domain, message, primaryType, types } = typedData
-  if (
-    typeof primaryType !== 'string' ||
-    primaryType.length === 0 ||
-    !isRecord(domain) ||
-    !isRecord(message) ||
-    !isRecord(types)
-  ) {
-    throw new Error('Invalid Ledger EIP-712 typed data')
-  }
-  return { domain, message, primaryType, types }
-}
-
 export function formatLedgerEvmSignature(
   signature: LedgerSignatureParts,
   kind: LedgerEvmSigningRequest['kind']
@@ -128,87 +103,11 @@ export function ledgerEip712SigningHashes(typedData: Readonly<Record<string, unk
     types
   } as Parameters<typeof hashStruct>[0])
   const digest = keccak256(concat(['0x1901', domainHash, structHash]))
-  const approved = hashTypedData({
-    domain: parsed.domain,
-    message: parsed.message,
-    primaryType: parsed.primaryType,
-    types: parsed.types
-  } as Parameters<typeof hashTypedData>[0])
+  const approved = hashTypedData(parsed as Parameters<typeof hashTypedData>[0])
   if (digest !== approved) {
     throw new Error('Ledger EIP-712 hash does not match the approved typed data')
   }
   return { domainHash, structHash }
-}
-
-function recoveryBit(v: number): number | undefined {
-  if (v === 0 || v === 1) return v
-  if (v === 27) return 0
-  if (v === 28) return 1
-  return undefined
-}
-
-// viem recovers a public key through a dynamic import, which Service Workers reject.
-export function recoverEvmSigner(hash: Hex, signature: Hex): Hex | undefined {
-  if (!/^0x[0-9a-fA-F]{64}$/.test(hash) || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return undefined
-  const bit = recoveryBit(Number.parseInt(signature.slice(130), 16))
-  if (bit === undefined) return undefined
-  try {
-    const publicKey = secp256k1.Signature.fromCompact(signature.slice(2, 130))
-      .addRecoveryBit(bit)
-      .recoverPublicKey(hash.slice(2))
-      .toHex(false)
-    return getAddress(`0x${keccak256(`0x${publicKey.slice(2)}`).slice(-40)}`)
-  } catch {
-    return undefined
-  }
-}
-
-function signerMatches(address: string, signer: Hex | undefined): boolean {
-  if (!signer) return false
-  try {
-    return isAddressEqual(getAddress(address), signer)
-  } catch {
-    return false
-  }
-}
-
-export function evmPersonalSignatureRecovers(
-  address: string,
-  messageHex: Hex,
-  signature: Hex
-): boolean {
-  try {
-    return signerMatches(address, recoverEvmSigner(hashMessage({ raw: messageHex }), signature))
-  } catch {
-    return false
-  }
-}
-
-export function evmTypedDataSignatureRecovers(
-  typedData: Readonly<Record<string, unknown>>,
-  address: string,
-  signature: string
-): boolean {
-  try {
-    const parsed = readEip712TypedData(typedData)
-    const hash = hashTypedData({
-      domain: parsed.domain,
-      message: parsed.message,
-      primaryType: parsed.primaryType,
-      types: parsed.types
-    } as Parameters<typeof hashTypedData>[0])
-    return signerMatches(address, recoverEvmSigner(hash, signature as Hex))
-  } catch {
-    return false
-  }
-}
-
-function ledgerTypedDataRecovers(
-  typedData: Readonly<Record<string, unknown>>,
-  address: string,
-  signature: string
-): boolean {
-  return evmTypedDataSignatureRecovers(typedData, address, signature)
 }
 
 export async function recoverLedgerTypedDataSignature(input: {
@@ -218,9 +117,9 @@ export async function recoverLedgerTypedDataSignature(input: {
   readonly signHashes: () => Promise<LedgerSignatureParts>
 }): Promise<string> {
   const first = formatLedgerEvmSignature(input.signature, 'typed-data')
-  if (ledgerTypedDataRecovers(input.typedData, input.address, first)) return first
+  if (evmTypedDataSignatureRecovers(input.typedData, input.address, first)) return first
   const second = formatLedgerEvmSignature(await input.signHashes(), 'typed-data')
-  if (ledgerTypedDataRecovers(input.typedData, input.address, second)) return second
+  if (evmTypedDataSignatureRecovers(input.typedData, input.address, second)) return second
   throw new Error('Ledger EVM signature does not match the approved request')
 }
 
@@ -262,7 +161,7 @@ export async function resolveLedgerTypedDataSignature(input: {
       throw error
     }
     const hashed = formatLedgerEvmSignature(await input.signHashes(), 'typed-data')
-    if (ledgerTypedDataRecovers(input.typedData, input.address, hashed)) return hashed
+    if (evmTypedDataSignatureRecovers(input.typedData, input.address, hashed)) return hashed
     throw new Error('Ledger EVM signature does not match the approved request')
   }
   return recoverLedgerTypedDataSignature({

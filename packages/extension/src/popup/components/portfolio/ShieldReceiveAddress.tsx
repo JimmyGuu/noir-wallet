@@ -58,7 +58,7 @@ import {
 } from '@/popup/services/confidential-funding-client'
 import { buildShieldActionPath } from '@/popup/services/shield-action-selection'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
-import { runInternalLedgerConfirm } from '@/popup/services/ledger-internal-signing'
+import { runWalletConfirm, usesWalletSigning } from '@/popup/services/wallet-signing'
 
 export interface ShieldReceiveAddressProps {
   readonly provider: ShieldProvider
@@ -365,11 +365,10 @@ export function ShieldReceiveAddress({
           slippageBps,
           requestId
         })
-      const created = await (hardwareShield &&
-      account?.walletSource.kind === 'hardware' &&
-      account.walletSource.hardware.vendor === 'ledger'
-        ? runInternalLedgerConfirm(true, createDeposit)
-        : createDeposit())
+      const created = await runWalletConfirm(
+        hardwareShield && usesWalletSigning(account?.walletSource),
+        createDeposit
+      )
       const currentWallet = useWalletStore.getState()
       if (
         !mounted.current ||

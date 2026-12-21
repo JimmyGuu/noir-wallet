@@ -100,7 +100,7 @@ export function LedgerDappApproval({
         void signRequest(signingRequest)
         return
       }
-      if (type === 'LEDGER_INLINE_FAILED') {
+      if (type === 'INLINE_SIGNING_FAILED') {
         const text = Reflect.get(message, 'message')
         setInlineError(
           typeof text === 'string' && text.trim()

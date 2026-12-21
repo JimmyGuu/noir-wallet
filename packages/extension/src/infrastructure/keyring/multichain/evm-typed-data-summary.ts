@@ -1,30 +1,16 @@
-import { hashTypedData, type Hex } from 'viem'
+import { hashTypedData } from 'viem'
 import type { ChainId } from '@/core/chains/domain'
-import { createEvmPersonalMessageSummary } from '@/core/keyring/domain/evm-personal-message-summary'
 import {
   parseSigningSummary,
   type EvmTypedDataValue,
   type SigningSummary
 } from '@/core/keyring/domain'
 
-export async function digestLedgerPayload(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes).buffer)
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export async function ledgerEvmPersonalSummary(
-  chainId: ChainId,
-  address: string,
-  bytes: Uint8Array
-): Promise<SigningSummary> {
-  return createEvmPersonalMessageSummary(chainId, address, bytes, await digestLedgerPayload(bytes))
-}
-
 type TypedField = { readonly name: string; readonly type: string }
 type TypedTypes = Readonly<Record<string, readonly TypedField[]>>
 
 function typedValue(type: string, value: unknown, types: TypedTypes, depth = 0): EvmTypedDataValue {
-  if (depth > 12) throw new Error('Ledger typed data exceeds the maximum depth')
+  if (depth > 12) throw new Error('EIP-712 typed data exceeds the maximum depth')
   const array = /^(.*)\[([0-9]*)\]$/.exec(type)
   if (array) {
     if (
@@ -32,7 +18,7 @@ function typedValue(type: string, value: unknown, types: TypedTypes, depth = 0):
       value.length > 128 ||
       (array[2] && value.length !== Number(array[2]))
     )
-      throw new Error('Invalid Ledger typed data array')
+      throw new Error('Invalid EIP-712 typed data array')
     return Object.freeze({
       kind: 'array',
       itemType: array[1],
@@ -42,13 +28,13 @@ function typedValue(type: string, value: unknown, types: TypedTypes, depth = 0):
   const fields = types[type]
   if (fields) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new Error('Invalid Ledger typed data struct')
+      throw new Error('Invalid EIP-712 typed data struct')
     const record = value as Record<string, unknown>
     if (
       Object.keys(record).length !== fields.length ||
       fields.some(field => !Object.prototype.hasOwnProperty.call(record, field.name))
     ) {
-      throw new Error('Ledger typed data struct fields do not match')
+      throw new Error('EIP-712 typed data struct fields do not match')
     }
     return Object.freeze({
       kind: 'struct',
@@ -68,7 +54,7 @@ function typedValue(type: string, value: unknown, types: TypedTypes, depth = 0):
     typeof value !== 'boolean' &&
     !(typeof value === 'number' && Number.isSafeInteger(value))
   ) {
-    throw new Error('Invalid Ledger typed data scalar')
+    throw new Error('Invalid EIP-712 typed data scalar')
   }
   const normalized =
     /^(?:u?int)(?:[0-9]+)?$/.test(type) &&
@@ -79,7 +65,7 @@ function typedValue(type: string, value: unknown, types: TypedTypes, depth = 0):
   return Object.freeze({ kind: 'scalar', solidityType: type, value: normalized })
 }
 
-export function ledgerEvmTypedDataSummary(
+export function createEvmTypedDataSummary(
   chainId: ChainId,
   address: string,
   typedData: Readonly<Record<string, unknown>>
@@ -93,13 +79,11 @@ export function ledgerEvmTypedDataSummary(
     !Array.isArray(types.EIP712Domain) ||
     !Array.isArray(types[primaryType])
   ) {
-    throw new Error('Invalid Ledger EIP-712 types')
+    throw new Error('Invalid EIP-712 types')
   }
   const domain = typedValue('EIP712Domain', typedData.domain, types)
   const message = typedValue(primaryType, typedData.message, types)
-  const digestHex = hashTypedData(
-    typedData as unknown as Parameters<typeof hashTypedData>[0]
-  ) as Hex
+  const digestHex = hashTypedData(typedData as unknown as Parameters<typeof hashTypedData>[0])
   return parseSigningSummary(
     {
       schema: 'evm.typed-data.v1',

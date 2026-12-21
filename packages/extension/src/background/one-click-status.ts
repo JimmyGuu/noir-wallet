@@ -12,6 +12,15 @@ const client = new OneClickStatusClient({
   resolveSigner: resolveOneClickSigner
 })
 
+export async function needsOneClickOrderAuthorization(
+  scope: OneClickAccount & { readonly viewer: OneClickViewer }
+): Promise<boolean> {
+  const config = getConfidentialFundingNetworkConfig(scope.network)
+  return (
+    !!config && !(await oneClickStatusTokens.read({ ...scope, endpoint: config.oneClickApiUrl }))
+  )
+}
+
 export async function authorizeOneClickOrderOwner(
   scope: OneClickAccount & { readonly viewer: OneClickViewer },
   sign: (challenge: OneClickChallenge) => Promise<Record<string, string>>

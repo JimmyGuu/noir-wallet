@@ -312,9 +312,9 @@ test('implicit NEAR accounts skip add_public_key and named accounts register a m
       depositYocto: '1'
     })
   ])
-  expect(JSON.parse(Buffer.from(registration.transaction.actions[0].args, 'base64').toString())).toEqual(
-    { public_key: 'ed25519:message-key' }
-  )
+  expect(
+    JSON.parse(Buffer.from(registration.transaction.actions[0].args, 'base64').toString())
+  ).toEqual({ public_key: 'ed25519:message-key' })
   expect(named.counts()).toMatchObject({ views: 2, broadcasts: 1 })
   await named.signer.signMessage({
     identity: namedIdentity,
@@ -396,7 +396,7 @@ test('resolves a public NEAR identity for an EVM-principal Ledger that can sign 
     source: { ...LEDGER_NEAR, confidentialPrincipal: 'near' },
     execution: { kind: 'external' }
   })
-  await expect(nearPrincipal.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('near-ledger')
+  await expect(nearPrincipal.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('near')
   await expect(nearPrincipal.signer.resolveIdentity('near:mainnet')).resolves.toMatchObject({
     kind: 'near',
     address: IMPLICIT,
@@ -490,7 +490,7 @@ test('reports the NEAR Shield login kind without deriving a PEA', async () => {
     address: IMPLICIT,
     source: LEDGER_NEAR
   })
-  await expect(ledger.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('near-ledger')
+  await expect(ledger.signer.nearShieldLoginKind('near:mainnet')).resolves.toBe('near')
   expect(ledger.counts().derives).toBe(0)
 
   const missing = createNearSigner({
@@ -611,9 +611,7 @@ function clusterQuote(overrides) {
 }
 
 test('uses the EVM confidential principal for an EVM-capable NEAR cluster', () => {
-  const named = planNearIncognitoCluster(
-    clusterQuote({ confidentialPrincipal: MIXED_EVM })
-  )
+  const named = planNearIncognitoCluster(clusterQuote({ confidentialPrincipal: MIXED_EVM }))
   expect(named.ok).toBe(true)
   if (!named.ok) return
   const evm = MIXED_EVM.toLowerCase()
