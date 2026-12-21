@@ -270,19 +270,25 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     name: 'BNB Chain',
     symbol: 'BNB',
     status: 'testing',
-    hint: { text: 'testnet 21 Dec', until: '2026-12-21' },
-    today: 'a demo wallet has sent BNB with quantum-safe signatures. Nothing is live on mainnet.',
-    next: 'the Hooke upgrade turns on quantum-safe signature checks for smart accounts, set for BSC testnet on 21 Dec 2026. BNB Chain aims for mainnet in mid to late January 2027, with no date scheduled yet. Later phases let existing accounts add quantum-safe keys at the same address.',
+    hint: { text: 'mainnet target Jan 2027', until: '2027-01-31' },
+    today:
+      'smart accounts can check quantum-safe signatures on BSC testnet since the Hooke upgrade on 21 Dec 2026. Nothing is live on mainnet.',
+    next: 'the Hooke upgrade on mainnet. BNB Chain aims for mid to late January 2027, with no date scheduled yet. Later phases let existing accounts add quantum-safe keys at the same address.',
     noir: 'Quantum-safe accounts come to Noir when BSC mainnet supports them.',
     meaning:
       'BNB Chain’s first step lets smart accounts check quantum-safe signatures. Existing BNB Smart Chain accounts keep their current signing method.',
     facts: [
       ['Keeps your address', 'Yes, in a later phase of the plan'],
       ['Action today', 'None'],
-      ['First step', 'Signature checks for smart accounts on testnet'],
+      ['First step', 'Signature checks for smart accounts, live on testnet'],
       ['Mainnet', 'Aimed at mid to late Jan 2027, not scheduled']
     ],
     done: [
+      {
+        date: '21 Dec 2026',
+        title: 'Hooke live on testnet',
+        text: 'Smart accounts on the Chapel testnet can check ML-DSA-65 and SLH-DSA signatures.'
+      },
       {
         date: '17 Dec 2026',
         title: 'Testnet upgrade scheduled',
@@ -310,12 +316,6 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       }
     ],
     ahead: [
-      {
-        when: '21 Dec 2026, 06:30 UTC',
-        title: 'Hooke on the Chapel testnet',
-        text: 'Smart accounts can check ML-DSA and SLH-DSA signatures.',
-        until: '2026-12-21'
-      },
       {
         when: 'Mid to late Jan 2027 target',
         title: 'Hooke on mainnet',
@@ -1185,12 +1185,6 @@ export interface Milestone {
 
 /** The Coming up list, soonest first */
 export const PQ_UPCOMING: readonly Milestone[] = [
-  {
-    when: '21 Dec 2026',
-    chain: 'bnb-chain',
-    text: 'Hooke upgrade brings quantum-safe signature checks to testnet',
-    until: '2026-12-21'
-  },
   {
     when: 'Mid to late Jan 2027',
     chain: 'bnb-chain',

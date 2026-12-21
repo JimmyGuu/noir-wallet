@@ -16,7 +16,7 @@ export const CHECKED_ON: Readonly<Record<string, string>> = {
   bitcoin: '2026-12-20',
   'bitcoin-cash': '2026-12-20',
   bittensor: '2026-12-20',
-  'bnb-chain': '2026-12-20',
+  'bnb-chain': '2026-12-21',
   canton: '2026-12-20',
   cardano: '2026-12-20',
   celestia: '2026-12-20',
