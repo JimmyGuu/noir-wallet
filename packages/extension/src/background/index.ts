@@ -251,6 +251,7 @@ import {
   readBackgroundRheaSwapCatalog,
   getCachedBackgroundRheaSwapTokens,
   readRheaZcashTransferDeadline,
+  rheaOrderStatusAuthorization,
   recoverRheaWithdrawActivity
 } from './rhea-swap'
 import {
@@ -4912,6 +4913,28 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       })
       .then(result => sendResponse({ result }))
       .catch(() => sendResponse({ result: null }))
+    return true
+  }
+
+  if (
+    message.type === 'GET_RHEA_ORDER_AUTHORIZATION' ||
+    message.type === 'AUTHORIZE_RHEA_ORDER_STATUS'
+  ) {
+    const interactive = message.type === 'AUTHORIZE_RHEA_ORDER_STATUS'
+    void accountContextTransition
+      .runActiveOperation(async () => {
+        if (!rheaSwapTransactionMonitor) throw new Error('Swap monitor unavailable')
+        return rheaOrderStatusAuthorization(
+          message.transactionId as string,
+          interactive,
+          resolvePrivateWithdrawViewer
+        )
+      })
+      .then(result => {
+        sendResponse({ result })
+        if (interactive) void rheaSwapTransactionMonitor?.recheckNow().catch(() => {})
+      })
+      .catch(() => sendResponse({ error: 'Order authorization unavailable' }))
     return true
   }
 

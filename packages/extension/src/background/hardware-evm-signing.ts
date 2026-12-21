@@ -23,25 +23,6 @@ const transports = {
   keystone: requestKeystoneEvmSignature
 }
 
-export function requestBoundEvmSignature(
-  vendor: EvmDeviceBinding['vendor'],
-  request: Extract<
-    import('@/core/keyring/protocol/ledger-signing').LedgerEvmSigningRequest,
-    { kind: 'transaction' | 'personal-sign' }
-  >,
-  binding: LedgerSigningBinding,
-  masterFingerprintHex?: string
-) {
-  const { derivationPath, expectedAddress: address } = request
-  return selectEvmDevice({ vendor, derivationPath, address, masterFingerprintHex }).sign(
-    request.kind === 'transaction'
-      ? { kind: request.kind, unsignedTransactionHex: request.unsignedTransactionHex }
-      : { kind: request.kind, messageHex: request.messageHex },
-    binding,
-    transports
-  )
-}
-
 export async function requestHardwareEvmTransactionSignature(
   signer: EvmDeviceBinding,
   unsignedTransactionHex: string,

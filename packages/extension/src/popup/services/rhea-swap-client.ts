@@ -324,6 +324,10 @@ function parseNearDirectNetworkFee(value: unknown): string {
 }
 
 export function createRheaSwapClient(send: RuntimeMessenger) {
+  function parseAuthorization(value: unknown) {
+    if (typeof value !== 'boolean') throw new Error('Invalid swap order authorization')
+    return value
+  }
   type Request = Readonly<{ type: string } & Record<string, unknown>>
   const request = async <T>(message: Request, parse: (input: unknown) => T): Promise<T> => {
     const response = await send(message)
@@ -584,6 +588,10 @@ export function createRheaSwapClient(send: RuntimeMessenger) {
         { type: 'START_RHEA_SWAP_MONITOR', transaction },
         'Could not start tracking the swap.'
       ),
+    getOrderAuthorization: (transactionId: string) =>
+      request({ type: 'GET_RHEA_ORDER_AUTHORIZATION', transactionId }, parseAuthorization),
+    authorizeOrderStatus: (transactionId: string) =>
+      request({ type: 'AUTHORIZE_RHEA_ORDER_STATUS', transactionId }, parseAuthorization),
     discard: (quoteHandle: string): Promise<void> =>
       requireSuccess(
         { type: 'DISCARD_RHEA_SWAP', quoteHandle },

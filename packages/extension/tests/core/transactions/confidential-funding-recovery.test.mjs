@@ -637,7 +637,7 @@ async function harness(
       assets: { list: () => [] },
       evmNetworks: [{ chainId: 'eip155:1', rpcUrl: 'https://rpc.example.test' }],
       assetMappings: [],
-      ...(hooks.nearDeposit ? { nearDeposit: hooks.nearDeposit } : {}),
+      ...hooks,
       now: () => state.now,
       scheduleMonitoring: async () => {
         state.monitoring += 1
@@ -757,7 +757,7 @@ function directPreparationHarness(protocolTokens, getNativeZecActiveAccount, sol
       }
     },
     cancelTransaction: async () => {},
-    signHardwarePersonalMessage: async input => {
+    signPersonalMessage: async input => {
       await input.hardwareReview.validate()
       expect(input.hardwareReview.purpose).toBe('confidential-order-status')
       state.orderSignatures += 1
@@ -1283,7 +1283,7 @@ test.describe('confidential funding persisted recovery', () => {
             chainAccount: { scope: { ...scope, chainId: 'eip155:1' } }
           }
         }),
-        signHardwarePersonalMessage: async input => {
+        signPersonalMessage: async input => {
           await input.hardwareReview.validate()
           expect(input.hardwareReview.purpose).toBe('confidential-order-status')
           state.orderSignatures += 1
@@ -6245,6 +6245,43 @@ test.describe('confidential funding persisted recovery', () => {
 
     return { h, plan, evmSigner, oldPayload, newDeposit, quotes, signs, trace }
   }
+
+  test('waits for confirmation before replacing a missing owner order on a device', async () => {
+    const { h, plan, signs } = await nearUnshieldRecovery(reviewedNearFees)
+    let orderSignatures = 0
+    h.hooks.authorizeOneClickOrderOwner = async (account, sign) => {
+      expect(account.viewer.walletAddress).toBe(plan.signerId)
+      await sign({ message: 'order status', expiresAt: h.state.now + 60_000 })
+    }
+    h.signer.signPersonalMessage = async input => {
+      await input.hardwareReview.validate()
+      orderSignatures++
+      return new Uint8Array(65)
+    }
+    const resolve = h.signer.resolveIdentity
+    h.signer.resolveIdentity = async chainId => {
+      const identity = await resolve(chainId)
+      identity.context.keyDomainSource = {
+        kind: 'hardware',
+        vendor: 'ledger',
+        capabilities: ['evm', 'near'],
+        confidentialPrincipal: 'evm'
+      }
+      return identity
+    }
+    const coordinator = h.restart()
+    await expect(coordinator.continuePlan(plan.planId)).resolves.toMatchObject({
+      phase: 'needs-auth',
+      resumePhase: 'submitting'
+    })
+    await coordinator.continuePlan(plan.planId)
+    expect(orderSignatures).toBe(0)
+    expect(signs).toHaveLength(0)
+    expect(h.state.submissions).toHaveLength(0)
+    await coordinator.confirm(plan.planId, plan.approvalFingerprint)
+    expect(orderSignatures).toBe(1)
+    expect(signs).toHaveLength(1)
+  })
 
   test('requires a new review if NEAR unshield recovery changes a fee or its recipient', async () => {
     for (const [platform, minimum] of [

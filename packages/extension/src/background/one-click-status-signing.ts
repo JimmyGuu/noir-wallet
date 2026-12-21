@@ -6,6 +6,10 @@ import {
 import { SIGNING_ACCOUNT_INDEX } from '@/config/wallet'
 import { parseZcashAddress } from '@/core/address-book/address-book'
 import { supportsEvmPrivateExecution } from '@/core/chains/evm'
+import {
+  getEvmExecutionCapabilities,
+  requiresSigningInteraction
+} from '@/core/chains/evm/execution-capability'
 import { getBitcoinChainId } from '@/core/chains/registry'
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import type { KeyDomainId } from '@/core/keyring/domain'
@@ -14,7 +18,7 @@ import type { OneClickViewer } from '@/core/services/near-intents/one-click-orde
 import { isRetryableWalletRpcError } from '@/core/zcash/wallet-rpc-errors'
 import type { ZcashWalletCore } from '@/core/zcash/wallet-core'
 import { detectBitcoinAddressType } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
-import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
+import { findEvmIdentityContext } from '@/infrastructure/chains/evm/evm-account-identity'
 import { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
 import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
@@ -26,6 +30,7 @@ import {
   withUndeletedWalletAccountMetadata
 } from '@/lib/wallet-metadata-storage'
 import { credentialSession } from './credential-session'
+import { createEvmMessageExecution, EvmMessageExecution } from './evm-message-execution'
 import { ChromeTaskPeaStore } from './task-pea'
 import type { OneClickAccount, OneClickTokenScope } from './one-click-status-client'
 import {
@@ -61,6 +66,7 @@ export function nearOneClickSigningAccount({
 
 const storage = new IndexedDbStorageV2Repository()
 const evmSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
+const messages = createEvmMessageExecution(evmSigner)
 const nearSigner = new NearMultichainSigningClient({ credentials: credentialSession })
 const solanaSigner = new SolanaMultichainSigningClient({ credentials: credentialSession })
 const bitcoinSigner = new BitcoinMultichainSigningClient({ credentials: credentialSession })
@@ -201,84 +207,169 @@ async function resolveZcashSigner(scope: OneClickTokenScope) {
   }
 }
 
+export async function readInteractiveOneClickAccount() {
+  if (DEFAULT_NETWORK !== 'mainnet') return null
+  const snapshot = await readActiveStorageV2Snapshot(storage)
+  const active = snapshot?.manifest.activeAccount
+  if (!snapshot || !active) return null
+  const source = snapshot.keyDomains.find(domain => domain.id === active.keyDomainId)?.source
+  if (!source || !requiresSigningInteraction(source)) return null
+  const generationId = snapshot.manifest.generationId
+  return {
+    active,
+    generationId,
+    async owns(chainId: string, viewer: OneClickViewer) {
+      const mode = viewer.signingMode === 'private' ? 'private' : 'main'
+      const candidates = snapshot.chainAccounts.filter(
+        ({ scope }) =>
+          scope.chainId === chainId &&
+          scope.keyDomainId === active.keyDomainId &&
+          scope.accountId === active.accountId
+      )
+      if (
+        viewer.chainFamily !== 'evm' ||
+        (viewer.signingMode !== 'public' && viewer.signingMode !== 'private') ||
+        candidates.length !== 1
+      )
+        return false
+      const address = await messages.resolveAddress(
+        { generationId, chainAccount: candidates[0], keyDomainSource: source },
+        mode
+      )
+      return (
+        address.toLowerCase() === viewer.walletAddress.toLowerCase() &&
+        getEvmExecutionCapabilities(source, {
+          network: DEFAULT_NETWORK,
+          mode,
+          bound: mode === 'private'
+        }).personalSign
+      )
+    }
+  }
+}
+
+export async function prepareOneClickOrderSigner(
+  owner: OneClickAccount & { chainId: string; generationId: string; viewer: OneClickViewer },
+  validateOrder: () => Promise<void>,
+  execution = messages
+) {
+  if (owner.viewer.chainFamily !== 'evm') throw new Error('Invalid 1Click EVM viewer')
+  const epoch = await credentialSession.getUnlockEpoch()
+  if (!epoch) throw new Error('Wallet is locked')
+  const validate = async () => {
+    await validateOrder()
+    if ((await credentialSession.getUnlockEpoch()) !== epoch)
+      throw new Error('1Click authorization session changed')
+  }
+  return async (challenge: OneClickChallenge) => {
+    await validate()
+    const request = {
+      chainId: owner.chainId,
+      mode: owner.viewer.signingMode === 'private' ? 'private' : 'main',
+      address: owner.viewer.walletAddress,
+      message: new TextEncoder().encode(challenge.message),
+      expiresAt: challenge.expiresAt,
+      purpose: 'confidential-order-status'
+    } as const
+    const review = await execution.prepare(request)
+    try {
+      if (
+        review.scope.keyDomainId !== owner.walletId ||
+        review.scope.accountId !== owner.accountId ||
+        review.generationId !== owner.generationId
+      )
+        throw new Error('1Click order account changed')
+      if (
+        review.summary.schema !== 'evm.personal-message.v1' ||
+        review.summary.review.level === 'blocked'
+      )
+        throw new Error('1Click signing challenge cannot be signed')
+      return { signature: await execution.confirm(request, review, validate) }
+    } catch (error) {
+      await execution.cancel(review).catch(() => {})
+      throw error
+    }
+  }
+}
+
 async function resolveEvmSigner(scope: OneClickTokenScope) {
   const expected = scope.viewer.walletAddress.toLowerCase()
-  if (!/^0x[0-9a-f]{40}$/.test(expected)) return null
+  if (
+    !/^0x[0-9a-f]{40}$/.test(expected) ||
+    (scope.viewer.signingMode !== undefined &&
+      scope.viewer.signingMode !== 'public' &&
+      scope.viewer.signingMode !== 'private')
+  )
+    return null
   const snapshot = await readActiveStorageV2Snapshot(storage)
-  if (!snapshot) return null
+  if (!snapshot || scope.network !== DEFAULT_NETWORK) return null
   const keyDomain = snapshot.keyDomains.find(candidate => candidate.id === scope.walletId)
-  if (!keyDomain || !supportsEvmPrivateExecution(keyDomain.source)) return null
+  if (
+    !keyDomain ||
+    requiresSigningInteraction(keyDomain.source) ||
+    !supportsEvmPrivateExecution(keyDomain.source)
+  )
+    return null
   const networkChains = new Set<string>(
     getEvmNetworkConfigs(scope.network).map(chain => chain.chainId)
   )
-  const candidates = snapshot.chainAccounts.filter(
-    candidate =>
-      candidate.scope.keyDomainId === scope.walletId &&
-      candidate.scope.accountId === scope.accountId &&
-      networkChains.has(candidate.scope.chainId)
+  const account = snapshot.accounts.find(
+    candidate => candidate.id === scope.accountId && candidate.keyDomainId === keyDomain.id
   )
+  if (!account) return null
+  const owner = { keyDomainId: keyDomain.id, accountId: account.id }
+  const context = findEvmIdentityContext(snapshot, owner, networkChains)
+  if (!context) return null
+  const { chainId } = context.chainAccount.scope
   const privateMode = scope.viewer.signingMode === 'private'
   if (privateMode) {
     // A task leg owns the deposits it sweeps into Shield, so it answers their status challenge.
-    const account = snapshot.accounts.find(
-      candidate => candidate.id === scope.accountId && candidate.keyDomainId === scope.walletId
+    const leg = (
+      await new ChromeTaskPeaStore().listTasks({
+        network: scope.network,
+        ...owner,
+        accountIndex: account.accountIndex
+      })
     )
-    const legChain = candidates[0]
-    const leg =
-      account && legChain
-        ? (
-            await new ChromeTaskPeaStore().listTasks({
-              network: scope.network,
-              keyDomainId: scope.walletId,
-              accountId: scope.accountId,
-              accountIndex: account.accountIndex
-            })
-          )
-            .flatMap(task => task.legs)
-            .find(
-              candidate =>
-                candidate.family === 'evm' && candidate.address.toLowerCase() === expected
-            )
-        : undefined
-    if (account && legChain && leg) {
+      .flatMap(task => task.legs)
+      .find(candidate => candidate.family === 'evm' && candidate.address.toLowerCase() === expected)
+    if (leg) {
       return async (challenge: OneClickChallenge) => {
         if (!(await hasOneClickWalletAccount(scope)))
           throw new Error('1Click order wallet is unavailable')
         // EVM task legs derive under the PEA v1 parent at the account index.
         const prepared = await evmSigner.prepare(keyDomain.id, {
           kind: 'pea-evm-personal-message',
-          chainId: legChain.scope.chainId,
+          chainId,
           addressIndex: account.accountIndex,
           appId: leg.appId,
           message: new TextEncoder().encode(challenge.message)
         })
-        return confirmEvmViewerSignature(keyDomain.id, prepared, challenge, expected)
+        return confirmTaskViewerSignature(keyDomain.id, prepared, challenge, expected)
       }
     }
   }
-  for (const candidate of candidates) {
-    const chainId = candidate.scope.chainId
-    const binding = parseEvmAccountBinding(candidate, chainId)
-    const address = privateMode
-      ? (await evmSigner.deriveGlobalPea(keyDomain.id, binding.addressIndex)).address
-      : binding.address
-    if (address.toLowerCase() !== expected) continue
-    return async (challenge: OneClickChallenge) => {
+  const polling = new EvmMessageExecution({
+    signer: evmSigner,
+    loadContext: async () => {
+      const current = await readActiveStorageV2Snapshot(storage)
+      if (current?.manifest.generationId !== context.generationId) return null
+      return findEvmIdentityContext(current, owner, networkChains)
+    }
+  })
+  const address = await polling.resolveAddress(context, privateMode ? 'private' : 'main')
+  if (address.toLowerCase() !== expected) return null
+  return prepareOneClickOrderSigner(
+    { ...scope, chainId, generationId: context.generationId },
+    async () => {
       if (!(await hasOneClickWalletAccount(scope)))
         throw new Error('1Click order wallet is unavailable')
-      const prepared = await evmSigner.prepare(keyDomain.id, {
-        kind: privateMode ? 'pea-evm-personal-message' : 'evm-personal-message',
-        chainId,
-        addressIndex: binding.addressIndex,
-        message: new TextEncoder().encode(challenge.message)
-      })
-      return confirmEvmViewerSignature(keyDomain.id, prepared, challenge, expected)
-    }
-  }
-  return null
+    },
+    polling
+  )
 }
 
-async function confirmEvmViewerSignature(
+async function confirmTaskViewerSignature(
   keyDomainId: KeyDomainId,
   prepared: PreparedSigningCommand,
   challenge: OneClickChallenge,
@@ -352,7 +443,8 @@ async function resolveNativeSigner(scope: OneClickTokenScope) {
       candidate.scope.accountId === scope.accountId &&
       candidate.scope.chainId === chain
   )
-  if (!account || !chainAccount || !keyDomain || keyDomain.source.kind === 'hardware') return null
+  if (!account || !chainAccount || !keyDomain || requiresSigningInteraction(keyDomain.source))
+    return null
 
   const chainId = chainAccount.scope.chainId
   const accountIndex = account.accountIndex

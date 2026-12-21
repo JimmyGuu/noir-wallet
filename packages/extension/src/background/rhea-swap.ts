@@ -1,5 +1,7 @@
 import { writeLocalActivity } from '@/infrastructure/persistence/repositories/local-activity'
+import { encodeFunctionData, erc20Abi, isAddress } from 'viem'
 import {
+  isOneClickConfidentialRoute,
   normalizeBuild,
   normalizeQuote,
   parseStoredSwapBuildRequest,
@@ -18,8 +20,10 @@ import {
 import {
   getPrivateWithdrawAsset,
   isPrivateQuotePurpose,
+  isPrivateWithdrawPurpose,
   isRheaQuoteFundingScopeValid,
   parseRheaSwapQuoteRequest,
+  publicConfidentialRefundViewer,
   rheaSwapQuoteReferral,
   samePrivateWithdrawAsset,
   sameQuotedAccount,
@@ -27,7 +31,7 @@ import {
   type RheaSwapQuoteScope,
   type RheaSwapToken
 } from '@/core/services/rhea-swap'
-import type { TransactionGraph } from '@/core/transactions/domain'
+import { parseTransactionId, type TransactionGraph } from '@/core/transactions/domain'
 import {
   pendingSwapQuoteHandles,
   readRheaSwapStoredString as readStoredString
@@ -43,7 +47,16 @@ import { RHEA_SWAP_TRANSACTION_MONITOR_ALARM } from './rhea-swap-transaction-mon
 import type { FundingSource, QuoteBinding } from '@/types/wallet'
 import { safeBig } from '@/lib/big'
 import { ConfidentialFundingApi } from '@/services/confidential/confidential-funding-api'
-import { queryOneClickOrderStatus, resolveZcashOneClickViewer } from './one-click-status'
+import {
+  authorizeOneClickOrderOwner,
+  needsOneClickOrderAuthorization,
+  queryOneClickOrderStatus,
+  resolveZcashOneClickViewer
+} from './one-click-status'
+import {
+  readInteractiveOneClickAccount,
+  prepareOneClickOrderSigner
+} from './one-click-status-signing'
 import {
   PublicConfidentialTransfer,
   type ResolvePrivateWithdrawViewer
@@ -495,6 +508,172 @@ export async function recoverRheaWithdrawActivity(
       sourceHash
     )) ?? graph
   )
+}
+
+async function readRheaOrderOwner(
+  transactionId: string,
+  resolvePrivateWithdrawViewer: ResolvePrivateWithdrawViewer,
+  checkCache = false
+) {
+  const account = await readInteractiveOneClickAccount()
+  if (!account) return null
+  const { active, generationId } = account
+  const id = parseTransactionId(transactionId)
+  const graph = await new IndexedDbTransactionRepository().get(active, id)
+  const binding = graph?.root.intent?.protocol
+  if (
+    !graph ||
+    graph.root.id !== id ||
+    graph.root.scope.keyDomainId !== active.keyDomainId ||
+    graph.root.scope.accountId !== active.accountId ||
+    (graph.root.status !== 'broadcast' && graph.root.status !== 'confirming') ||
+    binding?.provider !== 'rhea-cross-chain-dex' ||
+    !binding.origin.chainId.startsWith('eip155:')
+  )
+    return null
+  const origins = graph.segments.filter(segment => segment.role === 'origin')
+  const origin = origins[0]
+  const hash = origin?.evidence?.transactionHash
+  if (
+    origins.length !== 1 ||
+    origin.target.kind !== 'onchain' ||
+    origin.target.chainId !== binding.origin.chainId ||
+    !['broadcast', 'confirming', 'final'].includes(origin.status) ||
+    !hash ||
+    !/^0x[0-9a-f]{64}$/i.test(hash)
+  )
+    return null
+  const record = await new ChromeRheaSwapQuoteStore().get(binding.quoteHandle)
+  if (!record?.build || !record.submission || !record.privateSwapScope) return null
+  const { request, build, submission, privateSwapScope: scope } = record
+  const sender = request.sender.toLowerCase()
+  if (
+    !isOneClickConfidentialRoute(
+      request.confidentiality,
+      request.extensions?.referral,
+      record.quoteRaw.bestQuote.bridge
+    ) ||
+    scope.walletId !== active.keyDomainId ||
+    scope.accountId !== active.accountId ||
+    record.quoteHandle !== binding.quoteHandle ||
+    build.executionId !== binding.executionId ||
+    submission.sourceHash.toLowerCase() !== hash.toLowerCase() ||
+    sender !== binding.sender.toLowerCase() ||
+    sender !== graph.root.intent?.sender?.address.toLowerCase() ||
+    request.fromChain !== binding.origin.protocolChainId ||
+    `eip155:${request.fromChain}` !== binding.origin.chainId ||
+    request.toChain !== binding.destination.protocolChainId ||
+    (binding.destination.chainId.startsWith('eip155:')
+      ? request.recipient?.toLowerCase() !== binding.destination.recipient.toLowerCase()
+      : request.recipient !== binding.destination.recipient)
+  )
+    return null
+
+  const { execution, deposit, router, amountIn, estimatedOut, order } = normalizeBuild(
+    build.raw,
+    build.executionId,
+    build.request
+  )
+  if (
+    execution.kind !== 'evm-transaction' ||
+    router !== binding.router ||
+    amountIn !== binding.originAmountRaw ||
+    (request.swapType === 'EXACT_OUTPUT' ? estimatedOut : amountIn) !== request.amountIn ||
+    order?.orderId !== submission.orderId ||
+    execution.chain !== request.fromChain ||
+    execution.tx.from?.toLowerCase() !== sender ||
+    execution.tx.to.toLowerCase() !== binding.sourceTarget.toLowerCase() ||
+    !deposit ||
+    deposit.depositMemo ||
+    deposit.depositAddress !== submission.orderId ||
+    !isAddress(deposit.depositAddress)
+  )
+    return null
+  const { tx } = execution
+  const reviewed = graph.root.intent?.evm?.unsignedTransaction
+  if (
+    reviewed &&
+    (reviewed.to.toLowerCase() !== tx.to.toLowerCase() ||
+      reviewed.value !== tx.value ||
+      reviewed.input.toLowerCase() !== tx.data.toLowerCase())
+  )
+    return null
+  if (
+    tx.data === '0x'
+      ? tx.to.toLowerCase() !== deposit.depositAddress.toLowerCase() || tx.value !== amountIn
+      : tx.value !== '0' ||
+        tx.data.toLowerCase() !==
+          encodeFunctionData({
+            abi: erc20Abi,
+            functionName: 'transfer',
+            args: [deposit.depositAddress, BigInt(amountIn)]
+          })
+  )
+    return null
+
+  const source = publicConfidentialRefundViewer(request.fromChain, sender, scope.purpose)
+  const chainId = binding.origin.chainId
+  if (!source) return null
+  const withdraw = isPrivateWithdrawPurpose(scope.purpose)
+  const viewer = deposit.viewer ?? (withdraw ? undefined : source)
+  if (viewer?.chainFamily !== 'evm') return null
+  const owner = {
+    network: 'mainnet' as const,
+    walletId: scope.walletId,
+    accountId: scope.accountId,
+    viewer
+  }
+  if (checkCache && !(await needsOneClickOrderAuthorization(owner))) return null
+  if (!(await account.owns(chainId, source))) return null
+  if (withdraw) {
+    if (
+      binding.balanceTransfer !== 'withdraw' ||
+      binding.refundDomain !== 'shield' ||
+      viewer.signingMode !== 'public'
+    )
+      return null
+    const expected = await resolvePrivateWithdrawViewer(scope)
+    if (
+      expected.chainFamily !== viewer.chainFamily ||
+      expected.signingMode !== viewer.signingMode ||
+      expected.walletAddress.toLowerCase() !== viewer.walletAddress.toLowerCase() ||
+      !(await account.owns(chainId, viewer))
+    )
+      return null
+  } else if (
+    binding.balanceTransfer !== undefined ||
+    binding.refundDomain !== undefined ||
+    viewer.signingMode !== source.signingMode ||
+    viewer.walletAddress.toLowerCase() !== sender
+  )
+    return null
+  return {
+    ...owner,
+    generationId,
+    chainId,
+    quoteHandle: binding.quoteHandle,
+    executionId: binding.executionId,
+    hash,
+    sender,
+    orderId: submission.orderId,
+    purpose: scope.purpose
+  }
+}
+
+export async function rheaOrderStatusAuthorization(
+  transactionId: string,
+  interactive: boolean,
+  resolvePrivateWithdrawViewer: ResolvePrivateWithdrawViewer
+): Promise<boolean> {
+  const owner = await readRheaOrderOwner(transactionId, resolvePrivateWithdrawViewer, !interactive)
+  if (!interactive) return owner !== null
+  if (!owner) throw new Error('1Click order is unavailable')
+  const validate = async () => {
+    const current = await readRheaOrderOwner(transactionId, resolvePrivateWithdrawViewer)
+    if (JSON.stringify(current) !== JSON.stringify(owner)) throw new Error('1Click order changed')
+  }
+  await authorizeOneClickOrderOwner(owner, await prepareOneClickOrderSigner(owner, validate))
+  return false
 }
 
 let service: RheaSwapService | null | undefined

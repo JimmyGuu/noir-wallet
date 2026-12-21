@@ -893,6 +893,8 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
       executionMode: value => value === 'main' || value === 'private'
     }
   },
+  GET_RHEA_ORDER_AUTHORIZATION: { required: { transactionId: isShortString } },
+  AUTHORIZE_RHEA_ORDER_STATUS: { required: { transactionId: isShortString } },
   GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: { required: { quoteHandle: isRheaSwapQuoteHandle } },
   PREPARE_RHEA_SWAP_EXECUTION: (value): RuntimeMessageSchema =>
     'exchange' in value
@@ -1577,6 +1579,8 @@ const TRUSTED_RUNTIME_CONTEXTS: Readonly<Record<string, readonly OwnExtensionSen
     SELECT_RHEA_SWAP_ROUTE: ['extension-page'],
     PREPARE_RHEA_SWAP: ['extension-page'],
     GET_RHEA_SWAP_EVM_PLAN: ['extension-page'],
+    GET_RHEA_ORDER_AUTHORIZATION: ['extension-page'],
+    AUTHORIZE_RHEA_ORDER_STATUS: ['extension-page'],
     GET_RHEA_SWAP_EVM_SIGNATURE_PLAN: ['extension-page'],
     PREPARE_RHEA_SWAP_EXECUTION: ['extension-page'],
     CONFIRM_RHEA_SWAP_EXECUTION: ['extension-page'],
