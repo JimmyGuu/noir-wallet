@@ -27,7 +27,9 @@ import {
 import {
   getSwapQuoteFailureMessage,
   getSwapQuoteNotice,
-  isSwapRouteUnavailable
+  isSwapRouteUnavailable,
+  presentNearBalanceShortage,
+  readNearBalanceShortage
 } from '@/popup/services/swap-quote-error-message'
 import { useWalletStore } from '@/store/wallet-store'
 import { useSettingsStore } from '@/store/settings-store'
@@ -3075,8 +3077,16 @@ function DepositWithdrawForm({
             shieldError ? (
               <TransactionNotice
                 className="mt-3"
-                message={shieldNotice ?? shieldError}
-                tone={shieldNotice ? 'muted' : feeRefresh ? 'warning' : 'error'}
+                message={presentNearBalanceShortage(shieldNotice ?? shieldError, t)}
+                tone={
+                  readNearBalanceShortage(shieldNotice ?? shieldError)
+                    ? 'warning'
+                    : shieldNotice
+                      ? 'muted'
+                      : feeRefresh
+                        ? 'warning'
+                        : 'error'
+                }
                 retrying={cancellingShield || preparingShield}
                 onRetry={
                   feeRefresh
@@ -3605,10 +3615,16 @@ function DepositWithdrawForm({
                 message={transferNotice ?? transferError}
                 tone={transferNotice ? 'muted' : 'warning'}
               />
-            ) : shieldError && !activeShieldReview && shieldConnection !== 'required' ? (
+            ) : shieldError && !activeShieldReview ? (
               <TransactionNotice
-                message={shieldNotice ?? shieldError}
-                tone={shieldNotice ? 'muted' : 'error'}
+                message={presentNearBalanceShortage(shieldNotice ?? shieldError, t)}
+                tone={
+                  readNearBalanceShortage(shieldNotice ?? shieldError)
+                    ? 'warning'
+                    : shieldNotice
+                      ? 'muted'
+                      : 'error'
+                }
               />
             ) : null}
             <Button
