@@ -125,6 +125,43 @@ test('skips a wrong-chain node before broadcasting but never retries a submitted
   expect(calls).toEqual([endpoints[1].url])
 })
 
+test('a broadcast keeps the full timeout instead of splitting it across endpoints', async () => {
+  const endpoints = [
+    { url: 'https://one.example' },
+    { url: 'https://two.example' },
+    { url: 'https://three.example' }
+  ]
+  const started = Date.now()
+  let answeredAt = 0
+  const rpcFetch = createJsonRpcFailoverFetch(
+    endpoints,
+    async () => {},
+    async (_url, init) => {
+      const signal = init?.signal
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          answeredAt = Date.now()
+          resolve(undefined)
+        }, 500)
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            reject(signal.reason)
+          },
+          { once: true }
+        )
+      })
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { hash: 'ok' } })
+    }
+  )
+
+  await expect(
+    rpcFetch(endpoints[0].url, request('broadcast_tx_commit'), { timeoutMs: 900, maxBytes: 1024 })
+  ).resolves.toHaveProperty('body.result.hash', 'ok')
+  expect(answeredAt - started).toBeGreaterThan(400)
+})
+
 test('a hung endpoint yields before the overall deadline so the next endpoint can answer', async () => {
   const calls = []
   const started = Date.now()

@@ -1,3 +1,4 @@
+import { waitForDelayOrAbort } from '@/lib/async-utils'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { resolveNearRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
@@ -45,7 +46,10 @@ import {
   nearFunctionCallArgBytes,
   nearMlDsaExtraExecutionGas
 } from '@/infrastructure/chains/near/near-network-fee'
-import type { NearNativeTransferCostConfig } from '@/infrastructure/chains/near/near-rpc-types'
+import type {
+  NearNativeTransferCostConfig,
+  NearTransactionStatus
+} from '@/infrastructure/chains/near/near-rpc-types'
 import {
   parseRheaSwapTransactionBinding,
   parseTransactionEventId,
@@ -172,6 +176,25 @@ class NearSwapCommitError extends Error {
 function isRetryableNearBroadcastError(error: unknown): boolean {
   if (error instanceof NearRpcError) return RETRYABLE_NEAR_BROADCAST_CODES.has(error.code)
   return !(error instanceof NearSwapCommitError)
+}
+
+const NEAR_BROADCAST_STATUS_ATTEMPTS = 4
+const NEAR_BROADCAST_STATUS_DELAY_MS = 250
+
+type NearBroadcastObservation = 'accepted' | 'failed' | 'pending'
+
+async function observeNearBroadcast(
+  readStatus: () => Promise<NearTransactionStatus | null>,
+  delay: (ms: number) => Promise<void>,
+  attempts: number
+): Promise<NearBroadcastObservation> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await delay(NEAR_BROADCAST_STATUS_DELAY_MS)
+    const status = (await readStatus().catch(() => null))?.status
+    if (status === 'final' || status === 'executed' || status === 'confirming') return 'accepted'
+    if (status === 'failed') return 'failed'
+  }
+  return 'pending'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -483,6 +506,7 @@ export interface RheaSwapNearCoordinatorOptions {
     accountIndex: number
   ) => Promise<Readonly<{ readonly address: string }>>
   readonly scheduleMonitoring: () => Promise<void>
+  readonly delay?: (ms: number) => Promise<void>
   readonly now?: () => number
   readonly createId?: () => string
 }
@@ -817,6 +841,7 @@ async function applyNearWrapOriginBroadcast(input: {
 export class RheaSwapNearCoordinator {
   private readonly now: () => number
   private readonly createId: () => string
+  private readonly delay: (ms: number) => Promise<void>
   private readonly confirming = new Map<
     string,
     { fingerprint: string; promise: Promise<unknown> }
@@ -825,6 +850,7 @@ export class RheaSwapNearCoordinator {
   constructor(private readonly options: RheaSwapNearCoordinatorOptions) {
     this.now = options.now ?? Date.now
     this.createId = options.createId ?? (() => crypto.randomUUID())
+    this.delay = options.delay ?? (ms => waitForDelayOrAbort(ms))
   }
 
   async prepare(
@@ -1229,19 +1255,18 @@ export class RheaSwapNearCoordinator {
         if (error instanceof NearSwapCommitError) {
           failure = { code: error.failureCode, message: error.message }
         } else {
-          const observed = await this.options.rpc
-            .getTransactionStatus(signed.sourceHash, sender)
-            .catch(() => null)
-          const status = observed?.status
-          if (status === 'final' || status === 'executed') {
+          const observation = await observeNearBroadcast(
+            () => this.options.rpc.getTransactionStatus(signed.sourceHash, sender),
+            this.delay,
+            isRetryableNearBroadcastError(error) ? NEAR_BROADCAST_STATUS_ATTEMPTS : 1
+          )
+          if (observation === 'accepted') {
             accepted = true
-          } else if (status === 'failed') {
+          } else if (observation === 'failed') {
             failure = {
               code: 'reverted',
               message: 'RHEA Swap NEAR transaction failed on chain'
             }
-          } else if (status === 'confirming' && !isRetryableNearBroadcastError(error)) {
-            accepted = true
           } else if (!isRetryableNearBroadcastError(error)) {
             failure = {
               code: 'invalid',
@@ -1269,9 +1294,11 @@ export class RheaSwapNearCoordinator {
       }
       if (!accepted) {
         await this.options.scheduleMonitoring().catch(() => {})
-        throw new Error(
-          `RHEA Swap NEAR transaction ${index + 1} is signed and waiting to broadcast`
+        const submission = await this.options.service.recordTransactionSubmission(
+          quoteHandle,
+          signed.sourceHash
         )
+        return Object.freeze({ submission, graph })
       }
       graph = await applyRheaSwapNativeBroadcast({
         repository: this.options.repository,
@@ -2017,17 +2044,18 @@ export class RheaSwapNearCoordinator {
             await store.delete(exchangeId)
             throw error
           }
-          const observed = await this.options.rpc
-            .getTransactionStatus(signed.sourceHash, sender)
-            .catch(() => null)
-          const status = observed?.status
-          if (status === 'final' || status === 'executed') {
+          const observation = await observeNearBroadcast(
+            () => this.options.rpc.getTransactionStatus(signed.sourceHash, sender),
+            this.delay,
+            isRetryableNearBroadcastError(error) ? NEAR_BROADCAST_STATUS_ATTEMPTS : 1
+          )
+          if (observation === 'accepted') {
             accepted = true
             continue
           }
-          if (status === 'confirming' && !isRetryableNearBroadcastError(error)) {
-            accepted = true
-            continue
+          if (observation === 'failed') {
+            await store.delete(exchangeId)
+            throw new NearSwapCommitError('NEAR wrap exchange failed on chain', 'reverted')
           }
           if (!isRetryableNearBroadcastError(error)) {
             await store.delete(exchangeId)
