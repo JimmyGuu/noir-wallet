@@ -5,7 +5,8 @@ import {
   type NearNep413MessageSummary,
   type NearTransactionSummary
 } from '@/core/keyring/domain'
-import { parseNearAccountId, parseNearBase58, parseNearPublicKey } from '@/core/chains/near'
+import { parseNearAccountId, parseNearPublicKey } from '@/core/chains/near'
+import { encodeNearTransferTransaction } from '@/infrastructure/chains/near/near-transfer-codec'
 import { bytesToBase64, base64ToBytes } from '@/lib/bytes'
 import { canonicalContent } from './signing-adapter-common'
 import type {
@@ -22,13 +23,6 @@ function record(value: unknown, label: string): Record<string, unknown> {
 
 function text(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`Invalid ${label}`)
-  return value
-}
-
-function decimal(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) {
-    throw new Error(`Invalid ${label}`)
-  }
   return value
 }
 
@@ -64,80 +58,31 @@ export async function buildLedgerNearTransaction(
   registeredPublicKey: string,
   registeredAccountId: string
 ): Promise<LedgerNearPreparedPayload> {
-  const transaction = record(payload.transaction, 'NEAR transaction')
-  const signerId = parseNearAccountId(transaction.signerId)
-  if (
-    signerId !== registeredAccountId ||
-    transaction.chainId !== payload.chainId ||
-    transaction.accountIndex !== payload.accountIndex
-  ) {
-    throw new Error('NEAR transaction does not match the registered Ledger account')
-  }
-  const receiverId = parseNearAccountId(transaction.receiverId)
-  const nonce = decimal(transaction.nonce, 'NEAR nonce')
-  const blockHash = parseNearBase58(transaction.blockHash, 32, 'NEAR block hash')
-  const publicKey = parseNearPublicKey(registeredPublicKey)
-  if (
-    !Array.isArray(transaction.actions) ||
-    transaction.actions.length === 0 ||
-    transaction.actions.length > 100
-  ) {
-    throw new Error('Invalid NEAR actions')
-  }
-  const actions: transactions.Action[] = []
-  const actionSummaries: NearTransactionSummary['fields']['actions'][number][] = []
-  for (const value of transaction.actions) {
-    const action = record(value, 'NEAR action')
-    if (action.type === 'transfer') {
-      const depositYocto = decimal(action.depositYocto, 'NEAR transfer deposit')
-      actions.push(transactions.transfer(BigInt(depositYocto)))
-      actionSummaries.push(Object.freeze({ kind: 'transfer', depositYocto }))
-    } else if (action.type === 'functionCall') {
-      const methodName = text(action.methodName, 'NEAR method')
-      const args = base64ToBytes(text(action.args, 'NEAR function args'))
-      const gas = decimal(action.gas, 'NEAR gas')
-      const depositYocto = decimal(action.depositYocto, 'NEAR function deposit')
-      actions.push(transactions.functionCall(methodName, args, BigInt(gas), BigInt(depositYocto)))
-      actionSummaries.push(
-        Object.freeze({
-          kind: 'function-call',
-          methodName,
-          args: await canonicalContent(args, 'base64'),
-          gas,
-          depositYocto
-        })
-      )
-    } else {
-      throw new Error('Ledger NEAR does not support this action')
-    }
-  }
-  const unsigned = transactions.createTransaction(
-    signerId,
-    utils.PublicKey.from(publicKey),
-    receiverId,
-    BigInt(nonce),
-    actions,
-    utils.serialize.base_decode(blockHash)
+  const { payloadBase64, fields } = encodeNearTransferTransaction({
+    chainId: payload.chainId,
+    accountIndex: payload.accountIndex,
+    transaction: payload.transaction,
+    publicKey: registeredPublicKey,
+    signerId: registeredAccountId
+  })
+  const actions = await Promise.all(
+    fields.actions.map(async action =>
+      action.kind === 'transfer'
+        ? action
+        : { ...action, args: await canonicalContent(action.args, 'base64') }
+    )
   )
-  const encoded = transactions.encodeTransaction(unsigned)
   const summary = parseSigningSummary(
     {
       schema: 'near.transaction.v1',
       chainId: payload.chainId,
       operation: 'transaction',
       review: { level: 'standard', issues: [] },
-      fields: {
-        signerId,
-        publicKey,
-        nonce,
-        receiverId,
-        blockHash,
-        actions: actionSummaries
-      }
+      fields: { ...fields, actions }
     },
     { family: 'near', chainId: payload.chainId, operation: 'transaction' }
   ) as NearTransactionSummary
-  return Object.freeze({ payloadBase64: bytesToBase64(encoded), summary })
+  return Object.freeze({ payloadBase64, summary })
 }
 
 const NEP413_SCHEMA = {

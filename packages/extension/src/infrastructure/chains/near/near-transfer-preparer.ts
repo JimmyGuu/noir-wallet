@@ -6,7 +6,7 @@ import {
 } from '@/core/chains/near'
 import { parseChainId } from '@/core/chains/registry'
 import type { PreparedSigningCommand } from '@/core/keyring/ports'
-import { buildLedgerNearTransaction } from '@/infrastructure/keyring/multichain/ledger-near-summary'
+import { encodeNearTransferTransaction } from './near-transfer-codec'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 
 import type { NearGasCostComponents, NearReadRpc } from './near-rpc-types'
@@ -833,18 +833,9 @@ export async function assertNearTransferSigningMatchesPrepared(
   }
   const fields = signing.summary.fields
   if (signing.execution.kind === 'external') {
-    const rebuilt = await buildLedgerNearTransaction(
-      {
-        kind: 'near-transaction',
-        chainId: signing.chainId,
-        accountIndex: prepared.accountIndex,
-        transaction: prepared.transaction as unknown as Record<string, unknown>
-      },
-      prepared.publicKey,
-      prepared.signerId
-    )
-    if (signing.execution.request.value !== rebuilt.payloadBase64) {
-      throw new Error('NEAR Ledger request does not match the prepared transfer')
+    const { payloadBase64 } = encodeNearTransferTransaction(prepared)
+    if (signing.execution.request.value !== payloadBase64) {
+      throw new Error('NEAR external signing request does not match the prepared transfer')
     }
   }
   if (

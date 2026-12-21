@@ -1,4 +1,5 @@
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import {
   connectionAuthorizesAccount,
@@ -2058,10 +2059,11 @@ export class DAppHandler {
     readonly selectedIds?: readonly string[]
     readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
     readonly transferPrivacyRevision?: number
-    readonly ledgerHostTabId?: number
-    readonly ledgerHostDocumentId?: string
+    readonly signingHost?: { readonly hostTabId?: number; readonly hostDocumentId?: string }
+    readonly reportSigningFailure?: (error: unknown) => Promise<void>
   }> {
     const result = await this.requestUserApprovalWithId(origin, action, data, options)
+    const { ledgerHostTabId: hostTabId, ledgerHostDocumentId: hostDocumentId } = result
     return Object.freeze({
       approved: result.approved,
       requestId: result.requestId,
@@ -2074,10 +2076,15 @@ export class DAppHandler {
       ...(result.transferPrivacyRevision === undefined
         ? {}
         : { transferPrivacyRevision: result.transferPrivacyRevision }),
-      ...(result.ledgerHostTabId === undefined ? {} : { ledgerHostTabId: result.ledgerHostTabId }),
-      ...(result.ledgerHostDocumentId === undefined
+      ...(hostTabId === undefined && hostDocumentId === undefined
         ? {}
-        : { ledgerHostDocumentId: result.ledgerHostDocumentId })
+        : {
+            signingHost: Object.freeze(
+              hostTabId === undefined ? { hostDocumentId } : { hostTabId }
+            ),
+            reportSigningFailure: (error: unknown) =>
+              reportLedgerInlineFailure(hostTabId, error, hostDocumentId)
+          })
     })
   }
 

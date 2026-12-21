@@ -91,15 +91,6 @@ export async function cancelAllLedgerSigning(reason: string): Promise<void> {
   await chrome.runtime.sendMessage({ type: 'LEDGER_SIGNING_CANCELLED' }).catch(() => {})
 }
 
-export function ledgerInlineHost(host: {
-  readonly ledgerHostTabId?: number
-  readonly ledgerHostDocumentId?: string
-}): { readonly hostTabId?: number; readonly hostDocumentId?: string } {
-  if (host.ledgerHostTabId !== undefined) return { hostTabId: host.ledgerHostTabId }
-  if (host.ledgerHostDocumentId !== undefined) return { hostDocumentId: host.ledgerHostDocumentId }
-  return {}
-}
-
 export function requestLedgerSignature(
   request: LedgerEvmSigningRequest,
   binding: LedgerSigningBinding

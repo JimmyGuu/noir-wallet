@@ -19,6 +19,11 @@ export interface DeviceSigningBinding extends Pick<
   readonly hostDocumentId?: string
 }
 
+export type SigningInteraction = Pick<
+  DeviceSigningBinding,
+  'origin' | 'hostTabId' | 'hostDocumentId' | 'validate'
+>
+
 export const MAX_SIGNING_ACCOUNT_INDEX = 0x7fffffff
 
 const textEncoder = new TextEncoder()

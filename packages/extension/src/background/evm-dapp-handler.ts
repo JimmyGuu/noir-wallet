@@ -56,8 +56,7 @@ import {
   type DAppSessionAccountProposal,
   type DAppSessionAccountSelection
 } from './dapp-session-accounts'
-import { ledgerInlineHost } from './ledger-signing-coordinator'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
+import type { DAppHandler } from './dapp-handler'
 
 export interface EvmDAppApprovalPort {
   readonly requestExternalApproval: (
@@ -71,14 +70,7 @@ export interface EvmDAppApprovalPort {
       readonly onEvmFeeTierPreviews?: () => Promise<unknown>
       readonly onEvmTransferPrivacyChange?: (enabled: boolean) => Promise<unknown>
     }
-  ) => Promise<{
-    readonly approved: boolean
-    readonly requestId: string
-    readonly selectedIds?: readonly string[]
-    readonly transferPrivacyRevision?: number
-    readonly ledgerHostTabId?: number
-    readonly ledgerHostDocumentId?: string
-  }>
+  ) => ReturnType<DAppHandler['requestExternalApproval']>
   readonly broadcastProviderEvent: (
     origin: string,
     chainId: 'evm',
@@ -1004,9 +996,7 @@ export class BackgroundEvmDAppHandler {
       throw new Error('The dApp transaction could not be persisted for approval')
     }
     let submitted = false
-    let ledgerHostTabId: number | undefined
-    let ledgerHostDocumentId: string | undefined
-    let ledgerSigningStarted = false
+    let reportSigningFailure: ((error: unknown) => Promise<void>) | undefined
     let approvalActive = true
     let sendPrivately = false
     let transferPrivacyRevision = 0
@@ -1277,8 +1267,7 @@ export class BackgroundEvmDAppHandler {
       if (!decision.approved) {
         throw new Eip1193ProviderError(4001, 'User rejected the transaction request.')
       }
-      ledgerHostTabId = decision.ledgerHostTabId
-      ledgerHostDocumentId = decision.ledgerHostDocumentId
+      reportSigningFailure = decision.reportSigningFailure
       if (privateTransferInput && decision.transferPrivacyRevision !== transferPrivacyRevision) {
         throw new Eip1193ProviderError(-32000, 'The transfer review changed. Review it again.')
       }
@@ -1294,14 +1283,14 @@ export class BackgroundEvmDAppHandler {
         }
         await this.requireUnchangedExecutionIdentity(origin, active)
         privateState.prepared = null
-        const destinationHash = await confidential.execute(ledgerInlineHost(decision))
+        const destinationHash = await confidential.execute(decision.signingHost ?? {})
         await this.requireUnchangedExecutionIdentity(origin, active)
         return destinationHash
       }
       if (!directPrepared || privacyError) {
         throw new Eip1193ProviderError(-32000, 'Review the direct transfer again before sending.')
       }
-      ledgerSigningStarted = true
+      reportSigningFailure = undefined
       const submission = await transferController.approveForDApp(
         prepared.graph.root.id,
         prepared.review.payloadFingerprint.digestHex,
@@ -1321,7 +1310,7 @@ export class BackgroundEvmDAppHandler {
           origin,
           displayTokenMetadata,
           signal: this.lifetime.signal,
-          ...ledgerInlineHost(decision)
+          ...decision.signingHost
         }
       )
       submitted = true
@@ -1335,12 +1324,7 @@ export class BackgroundEvmDAppHandler {
       await this.options.onTransactionSubmitted?.().catch(() => {})
       return transactionHash.toLowerCase()
     } catch (error) {
-      if (
-        (ledgerHostTabId !== undefined || ledgerHostDocumentId !== undefined) &&
-        !ledgerSigningStarted
-      ) {
-        await reportLedgerInlineFailure(ledgerHostTabId, error, ledgerHostDocumentId)
-      }
+      await reportSigningFailure?.(error)
       this.notifySendQueueBlock(error)
       throw sendQueueBlock(error) ? mapEvmTransactionPreparationError(error) : error
     } finally {
@@ -1416,15 +1400,11 @@ export class BackgroundEvmDAppHandler {
       try {
         await validate()
       } catch (error) {
-        await reportLedgerInlineFailure(
-          decision.ledgerHostTabId,
-          error,
-          decision.ledgerHostDocumentId
-        )
+        await decision.reportSigningFailure?.(error)
         throw error
       }
       const signature = await execution.confirm(
-        { ...payload, displayTokenMetadata, ...ledgerInlineHost(decision) },
+        { ...payload, displayTokenMetadata, ...decision.signingHost },
         prepared,
         validate
       )

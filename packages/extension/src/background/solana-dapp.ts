@@ -2,7 +2,6 @@ import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { resolveSolanaRuntimeNetworkConfig } from '@/core/chains/solana-near-runtime-config'
 import type { ChainEndpointSettings } from '@/core/chains/chain-endpoint-settings'
 import { dappManager } from '@/core/dapp/dapp-manager'
-import { NativeTransferProviderError } from '@/core/dapp/native-transfer-provider'
 import {
   createConfiguredSolanaRpcClient,
   parseSolanaPublicKey
@@ -65,35 +64,6 @@ export function createBackgroundSolanaDAppHandler(
     requestApproval: (origin, action, data) =>
       dappHandler.requestExternalApproval(origin, action, data),
     runActiveOperation: operation => accountContextTransition.runActiveOperation(operation),
-    loadAuthorizedAccount: async origin => {
-      if (!(await credentialSession.hasUnlockSession())) {
-        throw new NativeTransferProviderError(4100, 'Unlock Noir Wallet before signing.')
-      }
-      const context = await filterEnabledDAppContext(
-        await loadActiveSolanaTransferContext(storageRepository, network.chainId),
-        'solana'
-      )
-      if (!context || context.chainAccount.identity.kind !== 'account-identifier') {
-        throw new NativeTransferProviderError(4100, 'The active wallet has no Solana account.')
-      }
-      const reference = Object.freeze({
-        walletId: context.chainAccount.scope.keyDomainId,
-        accountId: context.chainAccount.scope.accountId
-      })
-      const authorization = await dappManager.getChainAuthorization(origin, network.chainId)
-      if (
-        !authorization?.accounts.some(
-          account =>
-            account.walletId === reference.walletId && account.accountId === reference.accountId
-        )
-      ) {
-        throw new NativeTransferProviderError(4100, 'This site is not authorized for Solana.')
-      }
-      return Object.freeze({
-        context,
-        reference,
-        address: parseSolanaPublicKey(context.chainAccount.identity.value)
-      })
-    }
+    loadAuthorizedAccount: origin => native.loadAuthorizedAccount(origin)
   })
 }

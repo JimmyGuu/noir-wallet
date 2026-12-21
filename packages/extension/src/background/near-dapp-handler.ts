@@ -1,8 +1,6 @@
 import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
 import { supportsNativeMessage } from '@/core/wallet/execution-capability'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { parseNearAnyPublicKey } from '@/core/chains/near'
-import type { KeyDomainId } from '@/core/keyring/domain'
 import {
   NativeTransferProviderError,
   parseNativeTransferNoParams,
@@ -14,9 +12,12 @@ import type {
   NearReadRpc
 } from '@/infrastructure/chains/near/near-rpc-types'
 import type { NearMultichainSigningClient } from '@/infrastructure/keyring/multichain/near-signing-client'
-import type {
-  BackgroundNativeTransferDAppHandler,
-  NativeTransferDAppTabInfo
+import {
+  assertNativeAuthorization,
+  confirmNativeDAppSigning,
+  type NativeDAppSigningOptions,
+  type AuthorizedNativeAccount,
+  type NativeTransferDAppTabInfo
 } from './native-transfer-dapp-handler'
 import type { ActiveNearTransferContext } from './near-transfer-controller'
 import type {
@@ -34,60 +35,17 @@ import {
 
 const MAXIMUM_U64 = 18_446_744_073_709_551_615n
 
-function dappApprovalMetadata(
-  tabInfo: NativeTransferDAppTabInfo
-): Readonly<Record<string, string>> {
-  return Object.freeze({
-    ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
-    ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
-  })
-}
-
 export interface NearDAppRequest {
   readonly method: NearDAppRuntimeMethod
   readonly params?: readonly unknown[]
 }
 
-export interface AuthorizedNearDAppAccount {
-  readonly context: ActiveNearTransferContext
-  readonly reference: { readonly walletId: KeyDomainId; readonly accountId: string }
-  readonly address: string
-}
-
-export interface BackgroundNearDAppHandlerOptions {
-  readonly native: Pick<
-    BackgroundNativeTransferDAppHandler,
-    | 'request'
-    | 'notifyAccountsChanged'
-    | 'prepareSessionAccountSelection'
-    | 'resolveSessionAccountSelection'
-    | 'getSessionAccounts'
-  >
-  readonly network: { readonly chainId: string; readonly displayName: string }
-  readonly loadAuthorizedAccount: (origin: string) => Promise<AuthorizedNearDAppAccount>
-  readonly requestApproval: (
-    origin: string,
-    action: 'nearTransaction' | 'nearMessage',
-    data: unknown
-  ) => Promise<{
-    readonly approved: boolean
-    readonly requestId: string
-    readonly ledgerHostTabId?: number
-    readonly ledgerHostDocumentId?: string
-  }>
-  readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
+export interface BackgroundNearDAppHandlerOptions extends NativeDAppSigningOptions<
+  ActiveNearTransferContext,
+  'nearTransaction' | 'nearMessage'
+> {
   readonly signer: Pick<NearMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
   readonly rpc: Pick<NearReadRpc, 'assertExpectedChain' | 'getAccessKey'> & NearCommitBroadcastRpc
-}
-
-function sameAccount(left: AuthorizedNearDAppAccount, right: AuthorizedNearDAppAccount): boolean {
-  return (
-    left.reference.walletId === right.reference.walletId &&
-    left.reference.accountId === right.reference.accountId &&
-    left.context.chainAccount.id === right.context.chainAccount.id &&
-    left.context.publicKey === right.context.publicKey &&
-    left.address === right.address
-  )
 }
 
 export class BackgroundNearDAppHandler {
@@ -170,7 +128,12 @@ export class BackgroundNearDAppHandler {
     requests: readonly NearTransactionRequest[],
     origin: string,
     tabInfo: NativeTransferDAppTabInfo
-  ): Promise<Readonly<{ signed: readonly string[]; account: AuthorizedNearDAppAccount }>> {
+  ): Promise<
+    Readonly<{
+      signed: readonly string[]
+      account: AuthorizedNativeAccount<ActiveNearTransferContext>
+    }>
+  > {
     return this.options.runActiveOperation(async () => {
       const active = await this.options.loadAuthorizedAccount(origin)
       if (!keySourceSupportsChainFamily(active.context.keyDomainSource, 'near')) {
@@ -230,64 +193,19 @@ export class BackgroundNearDAppHandler {
           accountIndex: active.context.accountIndex,
           transaction
         })
-        let confirmed = false
-        try {
-          if (
-            prepared.summary.schema !== 'near.transaction.v1' ||
-            prepared.summary.fields.signerId !== active.address
-          ) {
-            throw new NativeTransferProviderError(4100, 'The NEAR transaction signer is invalid.')
-          }
-          const decision = await this.options.requestApproval(origin, 'nearTransaction', {
-            chainName: this.options.network.displayName,
-            review: {
-              chainId: prepared.chainId,
-              operation: prepared.operation,
-              summary: prepared.summary,
-              payloadFingerprint: prepared.payloadFingerprint,
-              expiresAt: prepared.expiresAt
-            },
-            ...dappApprovalMetadata(tabInfo)
-          })
-          if (!decision.approved) {
-            throw new NativeTransferProviderError(4001, 'User rejected the transaction request.')
-          }
-          const current = await this.options.loadAuthorizedAccount(origin)
-          if (!sameAccount(current, active)) {
-            const error = new NativeTransferProviderError(
-              4100,
-              'The active NEAR account changed. Review the transaction again.'
-            )
-            await reportLedgerInlineFailure(
-              decision.ledgerHostTabId,
-              error,
-              decision.ledgerHostDocumentId
-            )
-            throw error
-          }
-          const result = await this.options.signer.confirm(
-            active.reference.walletId,
-            prepared.commandId,
-            undefined,
-            origin,
-            undefined,
-            undefined,
-            undefined,
-            decision.ledgerHostTabId,
-            decision.ledgerHostDocumentId
-          )
-          confirmed = true
-          if (result.kind !== 'signed-payload' || result.payload.encoding !== 'base64') {
-            throw new Error('NEAR signer returned an invalid transaction result')
-          }
-          signed.push(result.payload.value)
-        } finally {
-          if (!confirmed) {
-            await this.options.signer
-              .cancel(active.reference.walletId, prepared.commandId)
-              .catch(() => {})
-          }
+        const result = await confirmNativeDAppSigning(this.options, active, prepared, {
+          origin,
+          tabInfo,
+          action: 'nearTransaction',
+          inActiveOperation: true,
+          matchesSigner:
+            prepared.summary.schema === 'near.transaction.v1' &&
+            prepared.summary.fields.signerId === active.address
+        })
+        if (result.kind !== 'signed-payload' || result.payload.encoding !== 'base64') {
+          throw new Error('NEAR signer returned an invalid transaction result')
         }
+        signed.push(result.payload.value)
       }
       return Object.freeze({ signed: Object.freeze(signed), account: active })
     })
@@ -303,12 +221,7 @@ export class BackgroundNearDAppHandler {
     for (const transaction of signed) {
       const result = await this.options.runActiveOperation(async () => {
         const current = await this.options.loadAuthorizedAccount(origin)
-        if (!sameAccount(current, account)) {
-          throw new NativeTransferProviderError(
-            4100,
-            'The active NEAR account changed. Review the transaction again.'
-          )
-        }
+        assertNativeAuthorization(account, current)
         return this.options.rpc.broadcastSignedTransactionAndWait(transaction)
       })
       results.push(result)
@@ -352,74 +265,26 @@ export class BackgroundNearDAppHandler {
         ...request
       })
     })
-    let confirmed = false
-    try {
-      if (
-        prepared.summary.schema !== 'near.nep413-message.v1' ||
-        prepared.summary.fields.signerId !== active.address
-      ) {
-        throw new NativeTransferProviderError(4100, 'The NEAR message signer is invalid.')
-      }
-      const decision = await this.options.requestApproval(origin, 'nearMessage', {
-        chainName: this.options.network.displayName,
-        review: {
-          chainId: prepared.chainId,
-          operation: prepared.operation,
-          summary: prepared.summary,
-          payloadFingerprint: prepared.payloadFingerprint,
-          expiresAt: prepared.expiresAt
-        },
-        ...dappApprovalMetadata(tabInfo)
-      })
-      if (!decision.approved) {
-        throw new NativeTransferProviderError(4001, 'User rejected the message request.')
-      }
-      const result = await this.options.runActiveOperation(async () => {
-        const current = await this.options.loadAuthorizedAccount(origin)
-        if (!sameAccount(current, active)) {
-          const error = new NativeTransferProviderError(
-            4100,
-            'The active NEAR account changed. Review the message again.'
-          )
-          await reportLedgerInlineFailure(
-            decision.ledgerHostTabId,
-            error,
-            decision.ledgerHostDocumentId
-          )
-          throw error
-        }
-        return this.options.signer.confirm(
-          active.reference.walletId,
-          prepared.commandId,
-          undefined,
-          origin,
-          undefined,
-          undefined,
-          undefined,
-          decision.ledgerHostTabId,
-          decision.ledgerHostDocumentId
-        )
-      })
-      confirmed = true
-      if (
-        result.kind !== 'signature' ||
-        result.signature.encoding !== 'base64' ||
-        result.address !== active.address
-      ) {
-        throw new Error('NEAR signer returned an invalid message result')
-      }
-      return Object.freeze({
-        accountId: active.address,
-        publicKey: result.publicKey,
-        signature: result.signature.value,
-        ...(request.state === null ? {} : { state: request.state })
-      })
-    } finally {
-      if (!confirmed) {
-        await this.options.signer
-          .cancel(active.reference.walletId, prepared.commandId)
-          .catch(() => {})
-      }
+    const result = await confirmNativeDAppSigning(this.options, active, prepared, {
+      origin,
+      tabInfo,
+      action: 'nearMessage',
+      matchesSigner:
+        prepared.summary.schema === 'near.nep413-message.v1' &&
+        prepared.summary.fields.signerId === active.address
+    })
+    if (
+      result.kind !== 'signature' ||
+      result.signature.encoding !== 'base64' ||
+      result.address !== active.address
+    ) {
+      throw new Error('NEAR signer returned an invalid message result')
     }
+    return Object.freeze({
+      accountId: active.address,
+      publicKey: result.publicKey,
+      signature: result.signature.value,
+      ...(request.state === null ? {} : { state: request.state })
+    })
   }
 }

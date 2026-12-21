@@ -8,6 +8,7 @@ import {
   type PreparedSigningCommand,
   type SigningExecution,
   type SigningCommandId,
+  type SigningCommandResume,
   type SigningResult
 } from '@/core/keyring/ports'
 import {
@@ -22,12 +23,11 @@ import { PublicKey, VersionedTransaction } from '@solana/web3.js'
 import type { LedgerSolanaSigningRequest, LedgerSolanaSigningResponse } from '@/lib/ledger/solana'
 import { buildLedgerSolanaSummary } from './ledger-solana-summary'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
-import { sha256, decodeBase64 } from './signing-adapter-common'
+import { sha256, decodeBase64, type SigningInteraction } from './signing-adapter-common'
 import {
   sameLedgerAccount,
   type LedgerSigningAccountBinding,
-  type LedgerSigningBridge,
-  type LedgerSigningResume
+  type LedgerSigningBridge
 } from './ledger-signing-bridge'
 import {
   SolanaSimulationError,
@@ -473,12 +473,16 @@ export class SolanaMultichainSigningClient {
     keyDomainId: KeyDomainId,
     commandId: SigningCommandId,
     signal?: AbortSignal,
-    origin?: string,
+    interaction?: string | SigningInteraction,
     execution?: SigningExecution,
-    resume?: LedgerSigningResume<SolanaTransactionSigningPreparePayload>,
-    hostTabId?: number,
-    hostDocumentId?: string
+    resume?: SigningCommandResume<SolanaTransactionSigningPreparePayload>
   ): Promise<SigningResult> {
+    const {
+      origin,
+      hostTabId,
+      hostDocumentId,
+      validate: authorize
+    } = typeof interaction === 'string' ? { origin: interaction } : (interaction ?? {})
     if (this.confirming.has(commandId)) {
       const error = new Error('Solana signing command is already confirming')
       if (hostTabId !== undefined || hostDocumentId !== undefined) {
@@ -543,6 +547,7 @@ export class SolanaMultichainSigningClient {
         if (pending.keyDomainId !== keyDomainId || !this.options.ledger)
           throw new Error('Ledger signing scope changed')
         const validate = async () => {
+          await authorize?.()
           if ((this.options.now?.() ?? Date.now()) >= pending.prepared.expiresAt)
             throw new Error('Ledger signing request expired')
           const current =

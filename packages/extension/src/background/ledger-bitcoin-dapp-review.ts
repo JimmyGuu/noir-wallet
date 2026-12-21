@@ -12,7 +12,6 @@ import {
   sha256,
   type DeviceSigningBinding
 } from '@/infrastructure/keyring/multichain/signing-adapter-common'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import {
   verifyLedgerBitcoinBip322Signature,
   verifyLedgerBitcoinPsbtResponse
@@ -22,7 +21,7 @@ import type {
   BitcoinSigningAccount,
   BitcoinSigningOptions
 } from './bitcoin-signing'
-import { ledgerInlineHost, requestLedgerSignature } from './ledger-signing-coordinator'
+import { requestLedgerSignature } from './ledger-signing-coordinator'
 
 export async function ledgerBitcoinMessageSummary(
   chainId: ChainId,
@@ -231,7 +230,7 @@ export function ledgerBitcoinSigner(
             ...review,
             scope,
             origin,
-            ...ledgerInlineHost(decision),
+            ...decision.signingHost,
             validate: check
           })
           await check()
@@ -288,7 +287,7 @@ export function ledgerBitcoinSigner(
         ...review,
         scope,
         origin,
-        ...ledgerInlineHost(decision),
+        ...decision.signingHost,
         validate
       })
       if (response.kind !== 'psbt')
@@ -296,12 +295,7 @@ export function ledgerBitcoinSigner(
       return response.signedPsbtBase64
     },
     async reportFailure(decision, error) {
-      if (!started)
-        await reportLedgerInlineFailure(
-          decision.ledgerHostTabId,
-          error,
-          decision.ledgerHostDocumentId
-        )
+      if (!started) await decision.reportSigningFailure?.(error)
     }
   }
 }

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
+import { transactions, utils } from 'near-api-js'
 
 import {
   createAssetRegistry,
@@ -76,8 +77,8 @@ function signer(calls) {
         expiresAt: 5_000
       }
     },
-    confirm: async (keyDomainId, commandId) => {
-      calls.push(['confirm', keyDomainId, commandId])
+    confirm: async (keyDomainId, commandId, _signal, _origin, execution, resume) => {
+      calls.push(['confirm', keyDomainId, commandId, execution, resume])
       return {
         kind: 'signed-payload',
         payload: { encoding: 'base64', value: 'AQ==' },
@@ -308,6 +309,50 @@ test('keeps signed NEAR recovery pending while its account network is disabled',
   expect(broadcastCalls).toBe(2)
   expect(checkedScopes).toEqual([scope, scope, scope])
   await expect(pendingStore.get(approval.graph.root.id)).resolves.toBeNull()
+})
+
+test('resumes only the exact NEAR transaction bytes bound to the pending review', async () => {
+  for (const nonce of [42n, 43n]) {
+    const { orchestrator, pendingStore, calls } = harness()
+    const approval = await prepare(orchestrator)
+    const transactionId = approval.graph.root.id
+    const pending = await pendingStore.get(transactionId)
+    const unsigned = transactions.createTransaction(
+      signerId,
+      utils.PublicKey.from(publicKey),
+      receiverId,
+      nonce,
+      [transactions.transfer(BigInt(pending.prepared.depositYocto))],
+      utils.serialize.base_decode(blockHash)
+    )
+    const signingExecution = {
+      kind: 'external',
+      request: {
+        encoding: 'base64',
+        value: Buffer.from(transactions.encodeTransaction(unsigned)).toString('base64')
+      }
+    }
+    await pendingStore.put({ ...pending, signingExecution })
+    const result = orchestrator.approve({
+      scope,
+      transactionId,
+      payloadFingerprint: approval.signing.payloadFingerprint.digestHex
+    })
+    if (nonce === 43n) {
+      await expect(result).rejects.toThrow(/integrity check/)
+      expect(calls.map(call => call[0])).toEqual(['prepare', 'cancel'])
+    } else {
+      await expect(result).resolves.toMatchObject({ status: 'broadcast' })
+      expect(calls[1].slice(3)).toEqual([
+        signingExecution,
+        {
+          accountId: scope.accountId,
+          payload: calls[0][2],
+          prepared: { ...approval.signing, execution: signingExecution }
+        }
+      ])
+    }
+  }
 })
 
 test('rejects a tampered persisted approval before consuming the signing command', async () => {

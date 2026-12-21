@@ -1,7 +1,5 @@
 import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
 import { supportsNativeMessage } from '@/core/wallet/execution-capability'
-import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
-import type { KeyDomainId } from '@/core/keyring/domain'
 import {
   NativeTransferProviderError,
   type NativeTransferDAppRuntimeMethod,
@@ -15,10 +13,13 @@ import type {
   SolanaRpcCommitment
 } from '@/infrastructure/chains/solana/solana-rpc-types'
 import type { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
-import type {
-  ActiveNativeTransferContext,
-  BackgroundNativeTransferDAppHandler,
-  NativeTransferDAppTabInfo
+import {
+  assertNativeAuthorization,
+  confirmNativeDAppSigning,
+  type AuthorizedNativeAccount,
+  type NativeDAppSigningOptions,
+  type ActiveNativeTransferContext,
+  type NativeTransferDAppTabInfo
 } from './native-transfer-dapp-handler'
 import type {
   DAppSessionAccountProposal,
@@ -29,15 +30,6 @@ const MAXIMUM_TRANSACTION_BYTES = 1_232
 const CONFIRMATION_TIMEOUT_MS = 60_000
 const CONFIRMATION_POLL_MS = 500
 
-function dappApprovalMetadata(
-  tabInfo: NativeTransferDAppTabInfo
-): Readonly<Record<string, string>> {
-  return Object.freeze({
-    ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
-    ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
-  })
-}
-
 interface SolanaDAppTransactionOptions extends SolanaBroadcastOptions {
   readonly commitment?: SolanaRpcCommitment
 }
@@ -47,34 +39,10 @@ export interface SolanaDAppRequest {
   readonly params?: readonly unknown[]
 }
 
-export interface AuthorizedSolanaDAppAccount {
-  readonly context: ActiveNativeTransferContext
-  readonly reference: { readonly walletId: KeyDomainId; readonly accountId: string }
-  readonly address: string
-}
-
-export interface BackgroundSolanaDAppHandlerOptions {
-  readonly native: Pick<
-    BackgroundNativeTransferDAppHandler,
-    | 'request'
-    | 'notifyAccountsChanged'
-    | 'prepareSessionAccountSelection'
-    | 'resolveSessionAccountSelection'
-    | 'getSessionAccounts'
-  >
-  readonly network: { readonly chainId: string; readonly displayName: string }
-  readonly loadAuthorizedAccount: (origin: string) => Promise<AuthorizedSolanaDAppAccount>
-  readonly requestApproval: (
-    origin: string,
-    action: 'solanaTransaction' | 'solanaMessage',
-    data: unknown
-  ) => Promise<{
-    readonly approved: boolean
-    readonly requestId: string
-    readonly ledgerHostTabId?: number
-    readonly ledgerHostDocumentId?: string
-  }>
-  readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
+export interface BackgroundSolanaDAppHandlerOptions extends NativeDAppSigningOptions<
+  ActiveNativeTransferContext,
+  'solanaTransaction' | 'solanaMessage'
+> {
   readonly signer: Pick<SolanaMultichainSigningClient, 'prepare' | 'confirm' | 'cancel'>
   readonly rpc: Pick<SolanaBroadcastRpc, 'broadcastSignedTransaction'> &
     Pick<SolanaReadRpc, 'getSignatureStatus'>
@@ -194,6 +162,7 @@ export class BackgroundSolanaDAppHandler {
         request.method === 'signAndSendTransaction'
       )
       return this.signTransaction(
+        await this.options.loadAuthorizedAccount(origin),
         parsed.transaction,
         origin,
         request.method === 'signAndSendTransaction',
@@ -203,9 +172,12 @@ export class BackgroundSolanaDAppHandler {
     }
     if (request.method === 'signAllTransactions') {
       const transactions = parseTransactionListParameter(request.params)
+      const active = await this.options.loadAuthorizedAccount(origin)
       const signed: string[] = []
       for (const transaction of transactions) {
-        signed.push(await this.signTransaction(transaction, origin, false, undefined, tabInfo))
+        signed.push(
+          await this.signTransaction(active, transaction, origin, false, undefined, tabInfo)
+        )
       }
       return Object.freeze(signed)
     }
@@ -239,13 +211,13 @@ export class BackgroundSolanaDAppHandler {
   }
 
   private async signTransaction(
+    active: AuthorizedNativeAccount,
     transaction: string,
     origin: string,
     broadcast: boolean,
     transactionOptions: SolanaDAppTransactionOptions | undefined,
     tabInfo: NativeTransferDAppTabInfo
   ): Promise<string> {
-    const active = await this.options.loadAuthorizedAccount(origin)
     if (!keySourceSupportsChainFamily(active.context.keyDomainSource, 'solana')) {
       throw new NativeTransferProviderError(
         4200,
@@ -258,96 +230,30 @@ export class BackgroundSolanaDAppHandler {
       accountIndex: active.context.accountIndex,
       transaction
     })
-    let confirmed = false
-    try {
-      if (
-        prepared.summary.schema !== 'solana.transaction.v1' ||
-        !prepared.summary.fields.requiredSigners.includes(active.address)
-      ) {
-        throw new NativeTransferProviderError(
-          4100,
-          'The transaction does not require the active Solana account signature.'
-        )
-      }
-      const decision = await this.options.requestApproval(origin, 'solanaTransaction', {
-        chainName: this.options.network.displayName,
-        review: {
-          chainId: prepared.chainId,
-          operation: prepared.operation,
-          summary: prepared.summary,
-          payloadFingerprint: prepared.payloadFingerprint,
-          expiresAt: prepared.expiresAt
-        },
-        ...dappApprovalMetadata(tabInfo)
-      })
-      if (!decision.approved) {
-        throw new NativeTransferProviderError(4001, 'User rejected the transaction request.')
-      }
-      const signed = await this.options.runActiveOperation(async () => {
-        const current = await this.options.loadAuthorizedAccount(origin)
-        if (
-          current.reference.walletId !== active.reference.walletId ||
-          current.reference.accountId !== active.reference.accountId ||
-          current.context.chainAccount.id !== active.context.chainAccount.id ||
-          current.address !== active.address
-        ) {
-          const error = new NativeTransferProviderError(
-            4100,
-            'The active Solana account changed. Review the transaction again.'
-          )
-          await reportLedgerInlineFailure(
-            decision.ledgerHostTabId,
-            error,
-            decision.ledgerHostDocumentId
-          )
-          throw error
-        }
-        return this.options.signer.confirm(
-          active.reference.walletId,
-          prepared.commandId,
-          undefined,
-          origin,
-          undefined,
-          undefined,
-          decision.ledgerHostTabId,
-          decision.ledgerHostDocumentId
-        )
-      })
-      confirmed = true
-      if (signed.kind !== 'signed-payload' || signed.payload.encoding !== 'base64') {
-        throw new Error('Solana signer returned an invalid transaction result')
-      }
-      if (!broadcast) return signed.payload.value
-      const { commitment, ...broadcastOptions } = transactionOptions ?? {}
-      const signedTransaction = signed.payload.value
-      const signature = await this.options.runActiveOperation(async () => {
-        const current = await this.options.loadAuthorizedAccount(origin)
-        if (
-          current.reference.walletId !== active.reference.walletId ||
-          current.reference.accountId !== active.reference.accountId ||
-          current.context.chainAccount.id !== active.context.chainAccount.id ||
-          current.address !== active.address
-        ) {
-          throw new NativeTransferProviderError(
-            4100,
-            'The active Solana account changed. Review the transaction again.'
-          )
-        }
-        return this.options.rpc.broadcastSignedTransaction(
-          signedTransaction,
-          undefined,
-          broadcastOptions
-        )
-      })
-      if (commitment) await this.waitForCommitment(signature, commitment)
-      return signature
-    } finally {
-      if (!confirmed) {
-        await this.options.signer
-          .cancel(active.reference.walletId, prepared.commandId)
-          .catch(() => {})
-      }
+    const signed = await confirmNativeDAppSigning(this.options, active, prepared, {
+      origin,
+      tabInfo,
+      action: 'solanaTransaction',
+      matchesSigner:
+        prepared.summary.schema === 'solana.transaction.v1' &&
+        prepared.summary.fields.requiredSigners.includes(active.address)
+    })
+    if (signed.kind !== 'signed-payload' || signed.payload.encoding !== 'base64') {
+      throw new Error('Solana signer returned an invalid transaction result')
     }
+    const signedTransaction = signed.payload.value
+    if (!broadcast) return signedTransaction
+    const { commitment, ...broadcastOptions } = transactionOptions ?? {}
+    const signature = await this.options.runActiveOperation(async () => {
+      assertNativeAuthorization(active, await this.options.loadAuthorizedAccount(origin))
+      return this.options.rpc.broadcastSignedTransaction(
+        signedTransaction,
+        undefined,
+        broadcastOptions
+      )
+    })
+    if (commitment) await this.waitForCommitment(signature, commitment)
+    return signature
   }
 
   private async waitForCommitment(
@@ -391,65 +297,25 @@ export class BackgroundSolanaDAppHandler {
       accountIndex: active.context.accountIndex,
       message
     })
-    let confirmed = false
-    try {
-      if (
-        prepared.summary.schema !== 'solana.message.v1' ||
-        prepared.summary.fields.signer !== active.address
-      ) {
-        throw new NativeTransferProviderError(
-          4100,
-          'The message signer does not match the active Solana account.'
-        )
-      }
-      const decision = await this.options.requestApproval(origin, 'solanaMessage', {
-        chainName: this.options.network.displayName,
-        review: {
-          chainId: prepared.chainId,
-          operation: prepared.operation,
-          summary: prepared.summary,
-          payloadFingerprint: prepared.payloadFingerprint,
-          expiresAt: prepared.expiresAt
-        },
-        ...dappApprovalMetadata(tabInfo)
-      })
-      if (!decision.approved) {
-        throw new NativeTransferProviderError(4001, 'User rejected the message request.')
-      }
-      const signed = await this.options.runActiveOperation(async () => {
-        const current = await this.options.loadAuthorizedAccount(origin)
-        if (
-          current.reference.walletId !== active.reference.walletId ||
-          current.reference.accountId !== active.reference.accountId ||
-          current.context.chainAccount.id !== active.context.chainAccount.id ||
-          current.address !== active.address
-        ) {
-          throw new NativeTransferProviderError(
-            4100,
-            'The active Solana account changed. Review the message again.'
-          )
-        }
-        return this.options.signer.confirm(active.reference.walletId, prepared.commandId)
-      })
-      confirmed = true
-      if (
-        signed.kind !== 'signature' ||
-        signed.signature.encoding !== 'utf8' ||
-        signed.address !== active.address
-      ) {
-        throw new Error('Solana signer returned an invalid message result')
-      }
-      return Object.freeze({
-        signature: signed.signature.value,
-        publicKey: signed.publicKey,
-        address: active.address
-      })
-    } finally {
-      if (!confirmed) {
-        await this.options.signer
-          .cancel(active.reference.walletId, prepared.commandId)
-          .catch(() => {})
-      }
+    const signed = await confirmNativeDAppSigning(this.options, active, prepared, {
+      origin,
+      tabInfo,
+      action: 'solanaMessage',
+      matchesSigner:
+        prepared.summary.schema === 'solana.message.v1' &&
+        prepared.summary.fields.signer === active.address
+    })
+    if (
+      signed.kind !== 'signature' ||
+      signed.signature.encoding !== 'utf8' ||
+      signed.address !== active.address
+    ) {
+      throw new Error('Solana signer returned an invalid message result')
     }
+    return Object.freeze({
+      signature: signed.signature.value,
+      publicKey: signed.publicKey,
+      address: active.address
+    })
   }
 }

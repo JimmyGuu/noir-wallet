@@ -6,10 +6,10 @@ import { parseKeyDomainId } from '@/core/keyring/domain'
 import type {
   PreparedSigningCommand,
   SigningCommandId,
+  SigningCommandResume,
   SigningExecution,
   SigningResult
 } from '@/core/keyring/ports'
-import type { LedgerSigningResume } from '@/infrastructure/keyring/multichain/ledger-signing-bridge'
 import {
   type NearIntentsTransactionBinding,
   parseTransactionEventId,
@@ -22,8 +22,6 @@ import {
   type TransactionSegmentEvent
 } from '@/core/transactions/domain'
 import type { TransactionRepository } from '@/ports/repositories'
-import type { NearTransactionSigningPreparePayload } from '@/infrastructure/keyring/multichain/near-signing-client'
-import type { NearSigningPreparePayload } from '@/infrastructure/keyring/multichain/signing-adapter-near'
 import { nearPublicKeyFromImplicitAccountId } from '@/core/chains/near'
 import {
   hasReachedTransactionStatus,
@@ -41,19 +39,38 @@ import type { NearBroadcastRpc, NearReadRpc } from './near-rpc-types'
 import { prepareNearIntentsDeposit } from './near-intents-deposit-preparer'
 import {
   assertNearTransferSigningMatchesPrepared,
-  computeNearTransactionFingerprint,
   prepareNearNativeTransfer,
   prepareNearTokenTransfer,
   type PreparedNearTransfer
 } from './near-transfer-preparer'
 import { createNearTransferGraph } from './near-transaction-graph'
 
+function nearTransferPayload<Kind extends 'near-transaction' | 'pea-near-transaction'>(
+  kind: Kind,
+  chainId: ChainAccount['scope']['chainId'],
+  prepared: PreparedNearTransfer
+) {
+  const { accountIndex, transaction } = prepared
+  return Object.freeze({
+    kind,
+    chainId,
+    accountIndex,
+    transaction: Object.freeze({
+      chainId: transaction.chainId,
+      accountIndex: transaction.accountIndex,
+      signerId: transaction.signerId,
+      receiverId: transaction.receiverId,
+      nonce: transaction.nonce,
+      blockHash: transaction.blockHash,
+      actions: transaction.actions
+    })
+  })
+}
+
 export interface NearTransferSigningPort {
   readonly prepare: (
     keyDomainId: ChainAccount['scope']['keyDomainId'],
-    payload:
-      | NearTransactionSigningPreparePayload
-      | Extract<NearSigningPreparePayload, { readonly kind: 'pea-near-transaction' }>,
+    payload: ReturnType<typeof nearTransferPayload>,
     signal?: AbortSignal
   ) => Promise<PreparedSigningCommand>
   readonly confirm: (
@@ -62,7 +79,7 @@ export interface NearTransferSigningPort {
     signal?: AbortSignal,
     origin?: string,
     execution?: SigningExecution,
-    resume?: LedgerSigningResume<NearSigningPreparePayload>
+    resume?: SigningCommandResume<ReturnType<typeof nearTransferPayload<'near-transaction'>>>
   ) => Promise<SigningResult>
   readonly cancel: (
     keyDomainId: ChainAccount['scope']['keyDomainId'],
@@ -334,23 +351,9 @@ export class NearTransferOrchestrator {
     }
     const resolved = await this.resolveIntentsSigning(input)
     const prepared = await this.prepareTransfer(resolved.input)
-    const signingTransaction = Object.freeze({
-      chainId: prepared.transaction.chainId,
-      accountIndex: prepared.transaction.accountIndex,
-      signerId: prepared.transaction.signerId,
-      receiverId: prepared.transaction.receiverId,
-      nonce: prepared.transaction.nonce,
-      blockHash: prepared.transaction.blockHash,
-      actions: prepared.transaction.actions
-    })
     const signing = await this.signer.prepare(
       input.chainAccount.scope.keyDomainId,
-      Object.freeze({
-        kind: resolved.signingKind,
-        chainId: input.chainAccount.scope.chainId,
-        accountIndex: prepared.accountIndex,
-        transaction: signingTransaction
-      }),
+      nearTransferPayload(resolved.signingKind, input.chainAccount.scope.chainId, prepared),
       input.signal
     )
     try {
@@ -493,12 +496,11 @@ export class NearTransferOrchestrator {
         pending.signingExecution?.kind === 'external'
           ? {
               accountId: pending.scope.accountId,
-              payload: {
-                kind: 'near-transaction',
-                chainId: parseChainId(pending.prepared.chainId).id,
-                accountIndex: pending.prepared.transaction.accountIndex,
-                transaction: { ...pending.prepared.transaction }
-              },
+              payload: nearTransferPayload(
+                'near-transaction',
+                parseChainId(pending.prepared.chainId).id,
+                pending.prepared
+              ),
               prepared: pendingSigning(pending)
             }
           : undefined
@@ -715,15 +717,7 @@ export class NearTransferOrchestrator {
     const segment = graph.segments.find(candidate => candidate.id === pending.segmentId)
     const intent = graph.root.intent
     try {
-      await assertNearTransferSigningMatchesPrepared(pending.prepared, {
-        commandId: pending.signingCommandId,
-        chainId: parseChainId(pending.prepared.chainId).id,
-        operation: 'transaction',
-        summary: pending.signingSummary,
-        payloadFingerprint: { algorithm: 'sha256', digestHex: pending.payloadFingerprint },
-        execution: pending.signingExecution ?? { kind: 'internal' },
-        expiresAt: pending.expiresAt
-      })
+      await assertNearTransferSigningMatchesPrepared(pending.prepared, pendingSigning(pending))
       const tokenTransfer = 'kind' in pending.prepared
       const primaryAssetId = tokenTransfer
         ? pending.prepared.assetId
@@ -733,8 +727,6 @@ export class NearTransferOrchestrator {
         : pending.prepared.depositYocto
       const recipientId = tokenTransfer ? pending.prepared.recipientId : pending.prepared.receiverId
       return (
-        pending.payloadFingerprint ===
-          (await computeNearTransactionFingerprint(pending.prepared.transaction)) &&
         graph.root.id === pending.transactionId &&
         scopesMatch(graph.root.scope, pending.scope) &&
         graph.root.kind === 'transfer' &&

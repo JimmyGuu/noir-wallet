@@ -26,7 +26,7 @@ import {
   type EvmTransferIntent
 } from '@/infrastructure/chains/evm'
 import type { BackgroundEvmTransferController } from './evm-transfer-controller'
-import type { ledgerInlineHost } from './ledger-signing-coordinator'
+import type { SigningInteraction } from '@/infrastructure/keyring/multichain/signing-adapter-common'
 import type { RheaOrderExecution } from './rhea-swap-order'
 
 const DEFAULT_SLIPPAGE_BPS = 100
@@ -61,7 +61,7 @@ export interface EvmDAppPrivateTransferPort {
 
 export interface EvmDAppPrivateTransferPreparation {
   readonly approvalData: Readonly<Record<string, unknown>>
-  execute(host?: ReturnType<typeof ledgerInlineHost>): Promise<string>
+  execute(host?: Pick<SigningInteraction, 'hostTabId' | 'hostDocumentId'>): Promise<string>
   cancel(): Promise<void>
 }
 

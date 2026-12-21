@@ -5,7 +5,10 @@ import {
   parseNativeTransferNoParams,
   type NativeTransferDAppRuntimeMethod
 } from '@/core/dapp/native-transfer-provider'
-import type { KeyDomainSource } from '@/core/keyring/domain'
+import type { KeyDomainId, KeyDomainSource } from '@/core/keyring/domain'
+import type { PreparedSigningCommand, SigningCommandId, SigningResult } from '@/core/keyring/ports'
+import type { SigningInteraction } from '@/infrastructure/keyring/multichain/signing-adapter-common'
+import type { DAppHandler } from './dapp-handler'
 import type { DAppChainAccountDescriptor } from './dapp-chain-account-catalog'
 import {
   activeDAppSessionAccountMatches,
@@ -40,7 +43,9 @@ export interface NativeTransferDAppApprovalPort {
   readonly cancelPendingApprovals: (origin: string, chainId: 'solana' | 'near') => number
 }
 
-export interface BackgroundNativeTransferDAppHandlerOptions {
+export interface BackgroundNativeTransferDAppHandlerOptions<
+  Context extends ActiveNativeTransferContext = ActiveNativeTransferContext
+> {
   readonly providerId: 'solana' | 'near'
   readonly familyName: 'Solana' | 'NEAR'
   readonly chainId: string
@@ -51,11 +56,12 @@ export interface BackgroundNativeTransferDAppHandlerOptions {
     DAppManager,
     | 'getAllConnections'
     | 'getChainAuthorization'
+    | 'getAuthorizationRevision'
     | 'removeChainAuthorization'
     | 'setChainAuthorizedAccounts'
   >
   readonly approval: NativeTransferDAppApprovalPort
-  readonly loadActiveContext: () => Promise<ActiveNativeTransferContext | null>
+  readonly loadActiveContext: () => Promise<Context | null>
   readonly listAccounts?: () => Promise<readonly DAppChainAccountDescriptor[]>
   readonly hasUnlockSession: () => Promise<boolean>
   readonly runActiveOperation: <T>(operation: () => Promise<T>) => Promise<T>
@@ -73,11 +79,48 @@ export interface NativeTransferDAppTabInfo {
   readonly pageUrl?: string
 }
 
-interface ActiveDAppAccount {
-  readonly context: ActiveNativeTransferContext
-  readonly reference: AccountRef
+interface ActiveDAppAccount<
+  Context extends ActiveNativeTransferContext = ActiveNativeTransferContext
+> {
+  readonly context: Context
+  readonly reference: { readonly walletId: KeyDomainId; readonly accountId: string }
   readonly address: string
   readonly publicKey?: string
+}
+
+export type AuthorizedNativeAccount<
+  Context extends ActiveNativeTransferContext = ActiveNativeTransferContext
+> = ActiveDAppAccount<Context> & { readonly authorizationRevision: number }
+
+export interface NativeDAppSigningOptions<
+  Context extends ActiveNativeTransferContext,
+  Action extends string
+> {
+  readonly native: Pick<
+    BackgroundNativeTransferDAppHandler,
+    | 'request'
+    | 'notifyAccountsChanged'
+    | 'prepareSessionAccountSelection'
+    | 'resolveSessionAccountSelection'
+    | 'getSessionAccounts'
+  >
+  readonly network: { readonly chainId: string; readonly displayName: string }
+  readonly loadAuthorizedAccount: (origin: string) => Promise<AuthorizedNativeAccount<Context>>
+  readonly requestApproval: (
+    origin: string,
+    action: Action,
+    data: unknown
+  ) => ReturnType<DAppHandler['requestExternalApproval']>
+  readonly runActiveOperation: BackgroundNativeTransferDAppHandlerOptions['runActiveOperation']
+  readonly signer: {
+    confirm(
+      walletId: KeyDomainId,
+      commandId: SigningCommandId,
+      signal: undefined,
+      interaction: SigningInteraction
+    ): Promise<SigningResult>
+    cancel(walletId: KeyDomainId, commandId: SigningCommandId): Promise<void>
+  }
 }
 
 function accountRefsEqual(left: AccountRef, right: AccountRef): boolean {
@@ -88,13 +131,111 @@ function activeAccountsEqual(left: ActiveDAppAccount, right: ActiveDAppAccount):
   return (
     accountRefsEqual(left.reference, right.reference) &&
     left.context.chainAccount.id === right.context.chainAccount.id &&
+    left.context.chainAccount.scope.chainId === right.context.chainAccount.scope.chainId &&
+    left.context.accountIndex === right.context.accountIndex &&
+    left.context.publicKey === right.context.publicKey &&
     left.address === right.address &&
     left.publicKey === right.publicKey
   )
 }
 
-export class BackgroundNativeTransferDAppHandler {
-  constructor(private readonly options: BackgroundNativeTransferDAppHandlerOptions) {}
+export function assertNativeAuthorization(
+  active: AuthorizedNativeAccount,
+  current: AuthorizedNativeAccount
+) {
+  if (
+    !activeAccountsEqual(active, current) ||
+    active.authorizationRevision !== current.authorizationRevision
+  )
+    throw new NativeTransferProviderError(
+      4100,
+      'The active account or authorization changed. Review the request again.'
+    )
+}
+
+export async function confirmNativeDAppSigning<Action extends string>(
+  options: NativeDAppSigningOptions<ActiveNativeTransferContext, Action>,
+  active: AuthorizedNativeAccount,
+  prepared: PreparedSigningCommand,
+  request: {
+    origin: string
+    tabInfo: NativeTransferDAppTabInfo
+    action: Action
+    matchesSigner: boolean
+    inActiveOperation?: boolean
+  }
+) {
+  const { walletId } = active.reference
+  const { origin, tabInfo, action } = request
+  const { chainId, operation, summary, payloadFingerprint, expiresAt, commandId } = prepared
+  const validate = async () => {
+    assertNativeAuthorization(active, await options.loadAuthorizedAccount(origin))
+    if (!Number.isSafeInteger(expiresAt) || Date.now() >= expiresAt)
+      throw new NativeTransferProviderError(4100, 'The signing request expired. Review it again.')
+  }
+  let confirmed = false
+  try {
+    if (
+      !request.matchesSigner ||
+      chainId !== options.network.chainId ||
+      chainId !== active.context.chainAccount.scope.chainId ||
+      summary.review.level === 'blocked' ||
+      summary.chainId !== chainId ||
+      summary.operation !== operation
+    )
+      throw new NativeTransferProviderError(
+        4100,
+        'The signing review does not match the active account or chain.'
+      )
+    await validate()
+    const decision = await options.requestApproval(origin, action, {
+      chainName: options.network.displayName,
+      review: { chainId, operation, summary, payloadFingerprint, expiresAt },
+      ...(tabInfo.favIconUrl === undefined ? {} : { favicon: tabInfo.favIconUrl }),
+      ...(tabInfo.pageUrl === undefined ? {} : { faviconPageUrl: tabInfo.pageUrl })
+    })
+    if (!decision.approved)
+      throw new NativeTransferProviderError(4001, `User rejected the ${operation} request.`)
+    const confirm = async () => {
+      try {
+        await validate()
+      } catch (error) {
+        await decision.reportSigningFailure?.(error)
+        throw error
+      }
+      const result = await options.signer.confirm(walletId, commandId, undefined, {
+        origin,
+        ...decision.signingHost,
+        validate
+      })
+      confirmed = true
+      await validate()
+      return result
+    }
+    return await (request.inActiveOperation ? confirm() : options.runActiveOperation(confirm))
+  } finally {
+    if (!confirmed) await options.signer.cancel(walletId, commandId).catch(() => {})
+  }
+}
+
+export class BackgroundNativeTransferDAppHandler<
+  Context extends ActiveNativeTransferContext = ActiveNativeTransferContext
+> {
+  constructor(private readonly options: BackgroundNativeTransferDAppHandlerOptions<Context>) {}
+
+  async loadAuthorizedAccount(origin: string): Promise<AuthorizedNativeAccount<Context>> {
+    const active = await this.requireUnlockedActiveAccount()
+    const { manager, chainId, familyName } = this.options
+    const authorizationRevision = await manager.getAuthorizationRevision(origin)
+    const authorization = await manager.getChainAuthorization(origin, chainId)
+    if (
+      !authorization?.accounts.some(account => accountRefsEqual(account, active.reference)) ||
+      authorizationRevision !== (await manager.getAuthorizationRevision(origin))
+    ) {
+      throw new NativeTransferProviderError(4100, `This site is not authorized for ${familyName}.`)
+    }
+    return Object.freeze({ ...active, authorizationRevision })
+  }
 
   async request(
     request: NativeTransferDAppRequest,
@@ -198,7 +339,7 @@ export class BackgroundNativeTransferDAppHandler {
     return this.getAccounts(origin)
   }
 
-  private async loadActiveAccount(): Promise<ActiveDAppAccount> {
+  private async loadActiveAccount(): Promise<ActiveDAppAccount<Context>> {
     const context = await this.options.loadActiveContext()
     if (!context || context.chainAccount.identity.kind !== 'account-identifier') {
       throw new NativeTransferProviderError(
@@ -217,7 +358,7 @@ export class BackgroundNativeTransferDAppHandler {
     })
   }
 
-  private async requireUnlockedActiveAccount(): Promise<ActiveDAppAccount> {
+  private async requireUnlockedActiveAccount(): Promise<ActiveDAppAccount<Context>> {
     if (!(await this.options.hasUnlockSession())) {
       throw new NativeTransferProviderError(4100, 'Unlock Noir Wallet before connecting this site.')
     }
