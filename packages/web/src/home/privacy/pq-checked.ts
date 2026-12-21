@@ -36,7 +36,7 @@ export const CHECKED_ON: Readonly<Record<string, string>> = {
   gnosis: '2026-12-20',
   'hashkey-chain': '2026-12-20',
   hedera: '2026-12-20',
-  hyperevm: '2026-12-20',
+  hyperevm: '2026-12-21',
   injective: '2026-12-20',
   ink: '2026-12-20',
   'internet-computer': '2026-12-20',

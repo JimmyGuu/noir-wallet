@@ -1037,20 +1037,26 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
   hyperevm: {
     name: 'HyperEVM',
     symbol: 'HYPE',
-    status: 'research',
-    hint: { text: 'proposal due Q1 2027', until: '2027-03-31' },
-    today: 'nothing live. Accounts still use today’s signatures.',
-    next: 'a technical proposal from Hyperliquid, the network HyperEVM is part of. Its target: Q1 2027. Testnet and mainnet follow, with no dates.',
+    status: 'planned',
+    hint: { text: 'testing on HyperCore' },
+    today:
+      'nothing live. Hyperliquid, the network HyperEVM is part of, is testing quantum-safe keys on HyperCore, its trading side. HyperEVM does not support them yet.',
+    next: 'support on HyperEVM, with no date. Hyperliquid also plans a technical proposal in Q1 2027.',
     noir: SWAP_NOIR,
     meaning:
-      'Hyperliquid calls the move to quantum-safe signatures a top priority, but the design is not public yet. You don’t need to do anything.',
+      'On Hyperliquid’s test network, an account can add a quantum-safe key and keep its address. It works for HyperCore only, and coins on HyperEVM still use today’s signatures. You don’t need to do anything.',
     facts: [
-      ['Keeps your address', 'Not published yet'],
+      ['Keeps your address', 'Yes, in the HyperCore test'],
       ['Action today', 'None'],
-      ['Scheme', 'To match what Ethereum and other EVM chains adopt'],
-      ['Spec', 'Not published yet']
+      ['Scheme', 'SLH-DSA, used together with today’s key'],
+      ['Spec', 'Published for HyperCore, not for HyperEVM']
     ],
     done: [
+      {
+        date: '20 Dec 2026',
+        title: 'Test on HyperCore',
+        text: 'Hyperliquid’s test network lets accounts add an SLH-DSA key and sign with both keys. HyperEVM is not covered yet.'
+      },
       {
         date: '4 Dec 2026',
         title: 'Named a top priority',
@@ -1065,14 +1071,22 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
       },
       {
         when: 'No date',
-        title: 'Testnet, then mainnet',
-        text: 'Follow the proposal.'
+        title: 'HyperEVM support, then mainnet',
+        text: 'The test covers HyperCore only for now.'
       }
     ],
     sources: [
       {
         label: 'Hyperliquid: Announcement',
         url: 'https://x.com/HyperliquidX/status/2128757622732197970'
+      },
+      {
+        label: 'Hyperliquid docs: SLH-DSA keys on testnet',
+        url: 'https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/core-endpoint'
+      },
+      {
+        label: 'Hyperliquid: Example code',
+        url: 'https://github.com/hyperliquid-dex/slh-auth-example'
       },
       {
         label: 'Hyperliquid docs: HyperEVM',
