@@ -170,7 +170,6 @@ import { TransactionReviewView } from '@/popup/components/transaction/Transactio
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
 import {
   ConfidentialActivityView,
-  openConfidentialActivity,
   type ConfidentialActivityDisplay
 } from '@/popup/components/transaction/ConfidentialActivitySheet'
 import { homeActivityPath } from '@/lib/wallet-entry'
@@ -2701,13 +2700,7 @@ function DepositWithdrawForm({
             network: selected.chain.chain.displayName
           }
         : undefined
-      if (fixedDirection) setShieldActivity({ plan, display })
-      else
-        void openConfidentialActivity(
-          plan,
-          () => navigate(homeActivityPath(domain, plan.transactionId)),
-          display
-        )
+      setShieldActivity({ plan, display })
     }
   }
   const checkShieldPlan = async (
@@ -2878,15 +2871,26 @@ function DepositWithdrawForm({
   if (shieldActivity && draftScope === scopeKey) {
     const { plan, display } = shieldActivity
     return (
-      <div className="page-container" data-wallet-mode="shield">
+      <div className="page-container" data-wallet-mode={fixedDirection ? 'shield' : walletMode}>
         <ConfidentialActivityView
           plan={plan}
           display={display}
           onDone={() => {
-            fixedShield?.onBack?.()
-            navigate(homeAssetDomainPath('', 'shield'), { replace: true })
+            if (fixedDirection) {
+              fixedShield?.onBack?.()
+              navigate(homeAssetDomainPath('', 'shield'), { replace: true })
+              return
+            }
+            setShieldActivity(null)
           }}
-          onViewActivity={() => navigate(homeActivityPath('shield', plan.transactionId))}
+          onViewActivity={() =>
+            navigate(
+              homeActivityPath(
+                fixedDirection ? 'shield' : (plan.sourceDomain ?? from),
+                plan.transactionId
+              )
+            )
+          }
         />
       </div>
     )
