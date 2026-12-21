@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Big from '@/lib/big'
+import { getZcashChainId } from '@/core/chains/registry'
 import type { QuoteResult } from '@/core/services/intents-api'
 import { receiveTargetsClient } from '@/popup/services/receive-targets-client'
 import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
@@ -114,8 +115,7 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     : (assets.find(
         item =>
           item.available !== '0' &&
-          !item.chainId.startsWith('zcash:') &&
-          !item.chainId.startsWith('bitcoin:') &&
+          item.chainId !== getZcashChainId(network) &&
           portfolio.model &&
           catalog.length > 0 &&
           resolveGasStationDepositOrigin({
@@ -459,7 +459,7 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
       try {
         await report(pending.address, pending.scope)
       } catch (error) {
-        console.log(error)
+        console.error(error)
       }
       setPendingReport(null)
     } catch (error) {

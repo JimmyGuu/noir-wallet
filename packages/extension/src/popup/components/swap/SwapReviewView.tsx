@@ -515,7 +515,7 @@ export function SwapReviewView({
               variant="secondary"
               size="wallet"
               onClick={onCancel}
-              disabled={isLoading}
+              disabled={Boolean(isLoading) && !submissionTitle}
               className="min-w-0 flex-[1] bg-wallet-surface text-sm"
             >
               {t('common.cancel')}

@@ -85,6 +85,7 @@ export function EvmSendAdapter(props: EvmSendAdapterProps) {
       review={{
         active: state.active,
         approving: state.approving || state.fundingPhase !== null,
+        cancelDisabled: state.approving && state.fundingPhase === null,
         review: getEvmSendReview(state, t),
         titleId: 'evm-send-review-title',
         description: t('send.reviewEvm'),

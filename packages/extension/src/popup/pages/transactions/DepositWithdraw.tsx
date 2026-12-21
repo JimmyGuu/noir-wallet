@@ -3345,7 +3345,8 @@ function DepositWithdrawForm({
           showBack
           onBack={exitForm}
           backDisabled={
-            Boolean(fixedDirection && busy) || (showNativeMove && nativeReceiveState.busy)
+            Boolean(fixedDirection && busy && gas.fundingPhase !== 'funding') ||
+            (showNativeMove && nativeReceiveState.busy)
           }
           rightContent={
             (

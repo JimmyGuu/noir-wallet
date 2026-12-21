@@ -7808,7 +7808,7 @@ function SwapWorkflow({
           <button
             type="button"
             aria-label={t('common.close')}
-            disabled={isSending}
+            disabled={isSending && sendPhase !== 'funding'}
             onClick={publicPrivacySendRequested ? returnFromPublicPrivacySend : handleReturnToInput}
             className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background hover:bg-accent"
           >
