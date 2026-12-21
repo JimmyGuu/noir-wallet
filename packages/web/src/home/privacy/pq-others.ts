@@ -87,10 +87,13 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Aptos',
     symbol: 'APT',
     status: 'testing',
-    text: 'Quantum-safe account signatures are on for the public testnet. A vote on turning them on for mainnet runs until 21 Dec.',
-    recheck: '2026-12-21',
+    text: 'Quantum-safe account signatures are on for the public testnet. The vote to turn them on for mainnet passed on 21 Dec, but the change has not taken effect yet.',
+    recheck: '2026-12-22',
     sources: [
-      { label: 'Aptos: Governance votes', url: 'https://governance.aptosfoundation.org/' },
+      {
+        label: 'Aptos: Mainnet vote',
+        url: 'https://governance.aptosfoundation.org/proposal/208'
+      },
       {
         label: 'AIP-137: The proposal',
         url: 'https://github.com/aptos-foundation/AIPs/blob/main/aips/aip-137-post-quantum-aptos-accounts-via-slh-dsa-sha2-128s.md'
@@ -475,12 +478,15 @@ export const OTHER_PQ: readonly OtherChain[] = [
     name: 'Sei',
     symbol: 'SEI',
     status: 'planned',
-    text: 'Not available yet. A draft proposal would let users add a quantum-safe key and keep their address. A governance vote on it opened on 17 December 2026. No launch date.',
-    recheck: '2026-12-21',
+    text: 'Not available yet. A draft proposal would let users add a quantum-safe key and keep their address. It passed a governance vote on 20 December 2026. No launch date.',
     sources: [
       {
         label: 'Sei: SIP-5 proposal',
         url: 'https://github.com/sei-protocol/sips/blob/main/sips/sip-5.md'
+      },
+      {
+        label: 'Sei: Vote result',
+        url: 'https://rest.sei-apis.com/cosmos/gov/v1beta1/proposals/132'
       },
       {
         label: 'Sei: Quantum safety post',
