@@ -57,7 +57,7 @@ test('each page is written to the file served at its path', () => {
     'zcash-wallet.html',
     'privacy-wallet.html',
     'campaign.html',
-    'feedback-rewards.html',
+    'feedback.html',
     'changelog.html',
     'BN254Monitor.html'
   ])
@@ -152,7 +152,7 @@ test('the dev server picks the page by path and falls back to the home page', ()
   assert.equal(seoPageFor('/'), HOME)
   assert.equal(seoPageFor('/campaign'), CAMPAIGN)
   assert.equal(seoPageFor('/campaign/?utm_source=x#prizes'), CAMPAIGN)
-  assert.equal(seoPageFor('/feedback-rewards'), FEEDBACK_REWARDS)
+  assert.equal(seoPageFor('/feedback'), FEEDBACK_REWARDS)
   assert.equal(seoPageFor('/changelog/#v2.1.3'), CHANGELOG)
   assert.equal(seoPageFor('/frost'), HOME)
 })
@@ -167,6 +167,7 @@ test('the sitemap lists the open pages, and robots.txt points to it', () => {
       'https://www.zknoir.com/zcash-wallet',
       'https://www.zknoir.com/privacy-wallet',
       'https://www.zknoir.com/campaign',
+      'https://www.zknoir.com/feedback',
       'https://www.zknoir.com/changelog',
       'https://www.zknoir.com/BN254Monitor'
     ]
