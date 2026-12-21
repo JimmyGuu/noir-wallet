@@ -9,10 +9,6 @@ import {
   type TokenDisplayPolicy
 } from '@/core/portfolio'
 import {
-  BitcoinDiscoveryReadError,
-  BitcoinPortfolioCoordinatorError
-} from '@/infrastructure/chains/bitcoin'
-import {
   deleteIndexedDbPortfolioCache,
   IndexedDbPortfolioCacheRepository
 } from '@/infrastructure/persistence/repositories'
@@ -486,18 +482,9 @@ export class BalanceStore {
     if (error instanceof Error && 'balanceErrorCode' in error) {
       return { error: error.message, balanceErrorCode: error.balanceErrorCode }
     }
-    const bitcoin =
-      error instanceof PortfolioCoordinatorError &&
-      error.cause instanceof BitcoinPortfolioCoordinatorError
-        ? error.cause
-        : null
     console.warn(
       '[Portfolio] Request failed at stage:',
-      error instanceof PortfolioCoordinatorError ? error.stage : 'unknown',
-      'Bitcoin stage:',
-      bitcoin?.stage ?? 'unknown',
-      'Discovery stage:',
-      bitcoin?.cause instanceof BitcoinDiscoveryReadError ? bitcoin.cause.stage : 'unknown'
+      error instanceof PortfolioCoordinatorError ? error.stage : 'unknown'
     )
     return { error: mapEvmWalletRuntimeError(error) }
   }

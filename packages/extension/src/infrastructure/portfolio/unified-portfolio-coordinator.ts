@@ -11,7 +11,11 @@ import {
   type PortfolioSourceStatus
 } from '@/core/portfolio'
 import type { ActiveEvmPortfolioSource } from '@/infrastructure/chains/evm'
-import type { ActiveBitcoinPortfolioSource } from '@/infrastructure/chains/bitcoin'
+import {
+  BitcoinDiscoveryReadError,
+  BitcoinPortfolioCoordinatorError,
+  type ActiveBitcoinPortfolioSource
+} from '@/infrastructure/chains/bitcoin'
 import type { ActiveSingleChainPortfolioSource } from './single-chain-portfolio-coordinator'
 import { readZcashPortfolioSource } from '@/infrastructure/chains/zcash'
 import type { StorageV2GenerationId, StorageV2ReadRepository } from '@/ports/repositories'
@@ -85,15 +89,7 @@ export interface UnifiedPortfolioCoordinatorOptions {
   }) => ZcashPortfolioRuntimeState
 }
 
-export const PORTFOLIO_COORDINATOR_STAGES = Object.freeze([
-  'active-wallet',
-  'zcash-source',
-  'evm-source',
-  'bitcoin-source',
-  'solana-source',
-  'near-source',
-  'read-model'
-] as const)
+export const PORTFOLIO_COORDINATOR_STAGES = Object.freeze(['active-wallet', 'read-model'] as const)
 
 export type PortfolioCoordinatorStage = (typeof PORTFOLIO_COORDINATOR_STAGES)[number]
 
@@ -111,19 +107,10 @@ export class PortfolioCoordinatorError extends Error {
 
 async function atStage<T>(
   stage: PortfolioCoordinatorStage,
-  operation: () => Promise<T>
+  operation: () => T | Promise<T>
 ): Promise<T> {
   try {
     return await operation()
-  } catch (error) {
-    if (error instanceof PortfolioCoordinatorError) throw error
-    throw new PortfolioCoordinatorError(stage, error)
-  }
-}
-
-function atSynchronousStage<T>(stage: PortfolioCoordinatorStage, operation: () => T): T {
-  try {
-    return operation()
   } catch (error) {
     if (error instanceof PortfolioCoordinatorError) throw error
     throw new PortfolioCoordinatorError(stage, error)
@@ -150,10 +137,24 @@ function sourceUpdatedAt(source: ActiveBitcoinPortfolioSource): number {
   return source.source.balances.reduce((latest, balance) => Math.max(latest, balance.updatedAt), 0)
 }
 
-function uncachedSource(
-  chainAccount: PortfolioSourceSnapshot['chainAccount']
+function failedSource(
+  chainAccount: PortfolioSourceSnapshot['chainAccount'],
+  family: string,
+  error: unknown
 ): PortfolioSourceSnapshot {
-  return Object.freeze({ chainAccount, status: 'loading', balances: Object.freeze([]) })
+  const bitcoin = error instanceof BitcoinPortfolioCoordinatorError ? error : null
+  console.warn(
+    '[Portfolio] Source unavailable:',
+    family,
+    bitcoin?.stage ?? 'unknown',
+    bitcoin?.cause instanceof BitcoinDiscoveryReadError ? bitcoin.cause.stage : 'unknown'
+  )
+  return Object.freeze({
+    chainAccount,
+    balances: Object.freeze([]),
+    status: 'error',
+    errorCode: 'unknown'
+  })
 }
 
 async function mapWithConcurrency<T, R>(
@@ -232,18 +233,19 @@ export class UnifiedPortfolioCoordinator {
     const sources: PortfolioSourceSnapshot[] = []
     const zcashAccount = availableChainAccounts.find(item => item.chain.family === 'zcash')
     if (zcashAccount) {
-      sources.push(
-        atSynchronousStage('zcash-source', () => {
-          const state = this.options.readZcashState(scope)
-          return readZcashPortfolioSource({
+      try {
+        sources.push(
+          readZcashPortfolioSource({
             chainId: zcashAccount.chain.id,
             chainAccount: zcashAccount.chainAccount,
             chains: this.options.chains,
             assets: this.options.assets,
-            ...state
+            ...this.options.readZcashState(scope)
           })
-        })
-      )
+        )
+      } catch (error) {
+        sources.push(failedSource(zcashAccount.chainAccount, 'zcash', error))
+      }
     }
 
     const registrations = new Map<string, EvmPortfolioSourceReader>()
@@ -277,9 +279,11 @@ export class UnifiedPortfolioCoordinator {
           return undefined
         const refresh =
           shouldRefreshChain(chain.id) && (options.claimChainRefresh?.(chain.id) ?? true)
-        const readSource = async () => {
-          const source = await atStage(`${family}-source`, () => {
-            if (family === 'bitcoin') return readBitcoin(refresh)
+        let source
+        try {
+          if (family === 'bitcoin') {
+            source = await readBitcoin(refresh)
+          } else {
             const portfolio =
               family === 'evm'
                 ? registrations.get(chain.id)
@@ -287,33 +291,39 @@ export class UnifiedPortfolioCoordinator {
                   ? this.options.solanaPortfolio
                   : this.options.nearPortfolio
             if (!portfolio) throw new Error(`Enabled ${family} Portfolio source is unavailable`)
-            return refresh ? portfolio.refreshActiveSource() : portfolio.readCachedActiveSource()
-          })
-          if (!source) return action === 'read' ? uncachedSource(chainAccount) : null
-          if (!sameActiveScope(source, active.generationId, scope.keyDomainId, scope.accountId)) {
-            return null
+            source = refresh
+              ? await portfolio.refreshActiveSource()
+              : await portfolio.readCachedActiveSource()
           }
-          if (source.chainAccount.id !== chainAccount.id) {
-            throw new Error(`${family} Portfolio source does not match the active ChainAccount`)
-          }
-          if (refresh && options.onChainRefreshed) {
-            const [result] = buildPortfolioReadModel(
-              scope,
-              [source.source],
-              this.options.chains,
-              this.options.assets
-            ).chains
-            options.onChainRefreshed(chain.id, result)
-          }
-          return source.source
-        }
-        try {
-          return await readSource()
         } catch (error) {
-          if (!options.onChainRefreshed) throw error
-          if (refresh) options.onChainRefreshed(chain.id)
+          if (refresh) options.onChainRefreshed?.(chain.id)
+          return failedSource(chainAccount, family, error)
+        }
+        if (!source) {
+          return action === 'read'
+            ? Object.freeze({
+                chainAccount,
+                status: 'loading' as const,
+                balances: Object.freeze([])
+              })
+            : null
+        }
+        if (!sameActiveScope(source, active.generationId, scope.keyDomainId, scope.accountId)) {
           return null
         }
+        if (source.chainAccount.id !== chainAccount.id) {
+          throw new Error(`${family} Portfolio source does not match the active ChainAccount`)
+        }
+        if (refresh && options.onChainRefreshed) {
+          const [result] = buildPortfolioReadModel(
+            scope,
+            [source.source],
+            this.options.chains,
+            this.options.assets
+          ).chains
+          options.onChainRefreshed(chain.id, result)
+        }
+        return source.source
       }
     )
     for (const source of otherSources) {
@@ -321,7 +331,7 @@ export class UnifiedPortfolioCoordinator {
       if (source) sources.push(source)
     }
 
-    return atSynchronousStage('read-model', () =>
+    return atStage('read-model', () =>
       buildPortfolioReadModel(scope, sources, this.options.chains, this.options.assets)
     )
   }

@@ -21,7 +21,7 @@ const from = '0x1111111111111111111111111111111111111111'
 const customContract = '0x3333333333333333333333333333333333333333'
 const customAssetId = `${chainId}/erc20:${customContract}`
 
-function customPortfolioEnvelope() {
+function customPortfolioEnvelope(accountId = 'account:evm') {
   const userAsset = Object.freeze({
     assetId: customAssetId,
     chainId,
@@ -34,7 +34,7 @@ function customPortfolioEnvelope() {
     ...getBundledInitialProductAssetDefinitions('mainnet'),
     userEvmAssetToDefinition(userAsset)
   ])
-  const scope = { keyDomainId: 'key-domain:evm', accountId: 'account:evm' }
+  const scope = { keyDomainId: 'key-domain:evm', accountId }
   const model = buildPortfolioReadModel(
     scope,
     [
@@ -390,9 +390,14 @@ test('recovers a cold visible Portfolio and reuses only the active account cache
   const { keyDomainId: walletId, accountId } = cached.result.model.scope
   const empty = { result: { ...cached.result, model: null } }
   let activeReply = empty
-  const sendMessage = t.mock.fn(async message =>
-    message.expectedAccountId === accountId ? activeReply : cached
-  )
+  const other = customPortfolioEnvelope('account:other')
+  let refreshAvailable = false
+  const sendMessage = t.mock.fn(async message => {
+    if (message.expectedAccountId === accountId) return activeReply
+    if (refreshAvailable && message.action === 'refresh' && message.automatic) return other
+    if (refreshAvailable || message.action === 'refresh') throw new Error('Cache unavailable')
+    return cached
+  })
   globalThis.chrome = {
     storage: { local: emptyStorage, session: emptyStorage },
     runtime: {
@@ -442,7 +447,7 @@ test('recovers a cold visible Portfolio and reuses only the active account cache
     const lateReply = Promise.withResolvers()
     activeReply = lateReply.promise
     const lateRead = store.readPortfolioSnapshot(key)
-    const otherScope = { ...scope, accountId: 'account:other' }
+    const otherScope = { ...scope, accountId: other.result.model.scope.accountId }
     const otherKey = store.portfolioSnapshotKey(otherScope)
     setCurrentAccount(walletId, otherScope.accountId)
     expect(store.getPortfolioSnapshot(key).model).toBeNull()
@@ -451,6 +456,24 @@ test('recovers a cold visible Portfolio and reuses only the active account cache
     expect(store.getPortfolioSnapshot(otherKey, otherScope).model).toBeNull()
     await expect(store.readPortfolioSnapshot(otherKey)).resolves.toBeNull()
     expect(store.getPortfolioSnapshot(otherKey).model).toBeNull()
+
+    const stop = store.subscribePortfolioSnapshot(otherKey, () => {}, {
+      autoRefresh: true,
+      refreshConfidential: false
+    })
+    try {
+      await new Promise(setImmediate)
+      expect(store.getPortfolioSnapshot(otherKey)).toMatchObject({ status: 'error', model: null })
+      refreshAvailable = true
+      t.mock.timers.tick(1_000)
+      await new Promise(setImmediate)
+      expect(store.getPortfolioSnapshot(otherKey)).toMatchObject({
+        status: 'ready',
+        model: other.result.model
+      })
+    } finally {
+      stop()
+    }
 
     setCurrentAccount(walletId, accountId)
     expect(store.getPortfolioSnapshot(key)).toBe(warm)
