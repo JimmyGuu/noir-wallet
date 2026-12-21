@@ -58,6 +58,7 @@ import {
 } from '@/popup/services/confidential-funding-client'
 import { buildShieldActionPath } from '@/popup/services/shield-action-selection'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { runInternalLedgerConfirm } from '@/popup/services/ledger-internal-signing'
 
 export interface ShieldReceiveAddressProps {
   readonly provider: ShieldProvider
@@ -349,20 +350,26 @@ export function ShieldReceiveAddress({
     busyRef.current = true
     setBusy(true)
     try {
-      const created = await externalShieldDepositClient.create({
-        network,
-        keyDomainId: walletId,
-        accountId,
-        source: {
-          chainId: asset.chain.id,
-          chainName: asset.chain.displayName,
-          assetId: sourceAssetId,
-          protocolAssetId: asset.token.assetId
-        },
-        refundAddress: refundAddress.trim(),
-        slippageBps,
-        requestId
-      })
+      const createDeposit = () =>
+        externalShieldDepositClient.create({
+          network,
+          keyDomainId: walletId,
+          accountId,
+          source: {
+            chainId: asset.chain.id,
+            chainName: asset.chain.displayName,
+            assetId: sourceAssetId,
+            protocolAssetId: asset.token.assetId
+          },
+          refundAddress: refundAddress.trim(),
+          slippageBps,
+          requestId
+        })
+      const created = await (hardwareShield &&
+      account?.walletSource.kind === 'hardware' &&
+      account.walletSource.hardware.vendor === 'ledger'
+        ? runInternalLedgerConfirm(true, createDeposit)
+        : createDeposit())
       const currentWallet = useWalletStore.getState()
       if (
         !mounted.current ||

@@ -29,7 +29,14 @@ import {
   type SolanaTransferReview
 } from '@/popup/services/solana-wallet-client'
 import { useWalletStore } from '@/store/wallet-store'
+import {
+  handoffLedgerPopupConfirm,
+  isLedgerWalletSource,
+  runInternalLedgerConfirm
+} from '@/popup/services/ledger-internal-signing'
 import { getSwapQuoteNotice } from '@/popup/services/swap-quote-error-message'
+import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
+import { currentWalletRoute, needsHardwareWalletTab } from '@/popup/services/shield-hardware-tab'
 
 const SOL_DECIMALS = 9
 
@@ -228,9 +235,13 @@ export function SolanaShieldDepositForm({
     setBusy(true)
     setError(null)
     try {
-      await solanaWalletClient.approveTransfer(
-        pending.transfer.graph.root.id,
-        pending.transfer.review.payloadFingerprint.digestHex
+      const ledger = isLedgerWalletSource(activeAccount?.walletSource)
+      if (await handoffLedgerPopupConfirm(ledger)) return
+      await runInternalLedgerConfirm(ledger, () =>
+        solanaWalletClient.approveTransfer(
+          pending.transfer.graph.root.id,
+          pending.transfer.review.payloadFingerprint.digestHex
+        )
       )
       preparedRef.current = null
       setPrepared(null)
@@ -240,6 +251,15 @@ export function SolanaShieldDepositForm({
     } finally {
       setBusy(false)
     }
+  }
+
+  if (needsHardwareWalletTab(isLedgerWalletSource(activeAccount?.walletSource))) {
+    return (
+      <div className="flex h-full flex-col">
+        {header}
+        <ShieldHardwareTabNotice path={currentWalletRoute()} surface="hardware-shield" />
+      </div>
+    )
   }
 
   if (sent) {

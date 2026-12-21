@@ -44,6 +44,10 @@ import { TransactionNotice } from '@/popup/components/transaction/TransactionNot
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
 import { needsShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import {
+  isLedgerWalletSource,
+  runInternalLedgerConfirm
+} from '@/popup/services/ledger-internal-signing'
 import { ShieldTokenPicker } from '@/popup/components/tokens/ShieldTokenPicker'
 import { useTokenSelectorReady } from '@/popup/hooks/useTokenSelectorWindow'
 import { TokenSelectorDialog } from '@/popup/components/tokens/TokenSelectorDialog'
@@ -873,9 +877,13 @@ export function ShieldSwapForm({
         return
       }
       confirmationAttempt.current = prepared.review.planId
-      const plan = await confidentialFundingClient.confirm(
-        prepared.review.planId,
-        prepared.review.payloadFingerprint
+      const plan = await runInternalLedgerConfirm(
+        isLedgerWalletSource(activeAccount?.walletSource),
+        () =>
+          confidentialFundingClient.confirm(
+            prepared.review.planId,
+            prepared.review.payloadFingerprint
+          )
       )
       if (canOpenShieldActivity(plan)) openActivity(plan.transactionId)
       else await inspectPlan(plan.planId)

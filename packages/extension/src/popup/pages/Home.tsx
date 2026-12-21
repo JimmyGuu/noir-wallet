@@ -1147,7 +1147,8 @@ export function Home({
                       className="mt-4 h-10 gap-1 px-7"
                       aria-haspopup={showNearConfidentialSetup ? undefined : 'dialog'}
                       onClick={event => {
-                        if (showNearConfidentialSetup) void shieldBalances.refreshBalances(true)
+                        if (showNearConfidentialSetup)
+                          void shieldBalances.refreshBalances(true).catch(() => {})
                         else quickShield.onOpen(event.currentTarget)
                       }}
                     >

@@ -6,6 +6,11 @@ import { hashTypedData } from 'viem'
 import { SIGNING_SUMMARY_SCHEMAS } from '../../../src/core/keyring/domain/index.ts'
 import { decodeEvmPermitReview } from '../../../src/infrastructure/chains/evm/evm-permit-review.ts'
 import { buildSigningSummaryReviewModel } from '../../../src/popup/services/signing-review/index.ts'
+import {
+  ledgerDurableStepTitle,
+  ledgerSigningEvmPresentation,
+  ledgerSigningStepTitle
+} from '../../../src/popup/services/ledger-signing-step-title.ts'
 
 const digest = '00'.repeat(32)
 const content = (encoding = 'utf8', value = 'hello') => ({
@@ -970,5 +975,62 @@ test.describe('Signing summary review model', () => {
     expect(source).not.toMatch(/\bany\b|chrome\.|postMessage|WORKER_RPC|wasm-pkg/i)
     expect(source).not.toMatch(/@\/store|zcash-wallet-runtime/)
     expect(source).toMatch(/disabled=\{isBlocked \|\| confirmDisabled\}/)
+  })
+
+  test('names a NEAR swap signing step from the signed transaction actions', () => {
+    const digest = '00'.repeat(32)
+    const content = (encoding = 'utf8', value = 'hello') => ({
+      encoding,
+      value,
+      byteLength: value.length,
+      sha256: digest
+    })
+    const nearSwap = (methodName, receiverId) =>
+      summary('near.transaction.v1', 'near:mainnet', 'transaction', {
+        signerId: 'alice.near',
+        publicKey: 'ed25519:public-key',
+        nonce: '1',
+        receiverId,
+        blockHash: digest,
+        actions: [
+          {
+            kind: 'function-call',
+            methodName,
+            args: content('base64', 'e30='),
+            gas: '1',
+            depositYocto: '1'
+          }
+        ]
+      })
+    expect(ledgerSigningStepTitle(nearSwap('storage_deposit', 'token.near'))).toBe(
+      'Register token storage'
+    )
+    expect(ledgerSigningStepTitle(nearSwap('ft_transfer', 'token.near'))).toBe('Token transfer')
+    expect(ledgerSigningStepTitle(nearSwap('ft_transfer_call', 'pool.near'))).toBe(
+      'Swap token deposit'
+    )
+  })
+
+  test('keeps durable Send and Swap titles when the review title is generic', () => {
+    const presentation = ledgerSigningEvmPresentation('eip155:1', 'mainnet')
+    const nativeSend = summary('evm.transaction.v1', 'eip155:1', 'transaction', {
+      ...baseSummaries[2].fields,
+      valueWei: '100000000000000000'
+    })
+    expect(ledgerDurableStepTitle(nativeSend, 'Send', { evmPresentation: presentation })).toBe(
+      'Send 0.1 ETH'
+    )
+    expect(ledgerDurableStepTitle(baseSummaries[5], 'Send')).toBe('Send')
+    expect(ledgerDurableStepTitle(baseSummaries[5], 'Swap')).toBe('Swap')
+    const swapCall = summary('evm.transaction.v1', 'eip155:1', 'transaction', {
+      ...baseSummaries[2].fields,
+      valueWei: '0',
+      calldata: content('hex', '0x12345678'),
+      methodSelector: '0x12345678'
+    })
+    expect(ledgerSigningStepTitle(swapCall, { evmPresentation: presentation })).toBe(
+      'Review EVM transaction'
+    )
+    expect(ledgerDurableStepTitle(swapCall, 'Swap', { evmPresentation: presentation })).toBe('Swap')
   })
 })

@@ -16,6 +16,7 @@ import type {
 } from '@/core/keyring/protocol/ledger-signing'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { sidePanelApprovalDocumentMatches } from './extension-prompt-surface'
+import { mergeInternalLedgerHost, walletHostDocumentMatches } from './ledger-wallet-host'
 
 export interface LedgerSigningBinding {
   readonly scope: LedgerPendingSigning['scope']
@@ -131,6 +132,7 @@ export async function requestLedgerSignature(
   request: LedgerDeviceSigningRequest,
   binding: LedgerSigningBinding
 ): Promise<LedgerDeviceSigningResponse> {
+  binding = mergeInternalLedgerHost(binding)
   const hostTabId = binding.hostTabId
   const hostDocumentId = binding.hostDocumentId
   let delivered = false
@@ -222,7 +224,8 @@ export async function requestLedgerSignature(
       if (!waiting.has(signingId)) return result
       await chrome.runtime.sendMessage({
         type: 'LEDGER_INLINE_SIGNING',
-        requestId: signingId
+        requestId: signingId,
+        hostDocumentId
       })
       delivered = true
     } else if (hostTabId !== undefined) {
@@ -271,7 +274,8 @@ function ledgerCallerMatches(
   return (
     record.hostDocumentId !== undefined &&
     sender !== undefined &&
-    sidePanelApprovalDocumentMatches(sender, record.hostDocumentId)
+    (sidePanelApprovalDocumentMatches(sender, record.hostDocumentId) ||
+      walletHostDocumentMatches(sender, record.hostDocumentId))
   )
 }
 

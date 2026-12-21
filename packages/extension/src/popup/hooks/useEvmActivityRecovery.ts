@@ -1,12 +1,18 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ActivityItem } from '@/core/activity'
 import type { EvmNonceRecoveryState } from '@/infrastructure/chains/evm'
-import { openMultichainHardwareSignTab } from '@/lib/hardware-tab'
 import {
   EvmWalletClientError,
   evmWalletClient,
   type EvmTransferReview
 } from '@/popup/services/evm-wallet-client'
+import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import {
+  completeHardwareExternalSignature,
+  handoffLedgerPopupConfirm,
+  isLedgerWalletSource,
+  resumeHardwareExternalSignature
+} from '@/popup/services/ledger-internal-signing'
 import {
   getRecoverableEvmActivity,
   readEvmActivityRecoveryReview,
@@ -30,6 +36,8 @@ function rejectReview(review: EvmTransferReview) {
 
 export function useEvmActivityRecovery(target: EvmActivityRecoveryTarget) {
   const { chainId, executionMode } = target
+  const { activeAccount } = useActiveAccountNetworks()
+  const ledger = isLedgerWalletSource(activeAccount?.walletSource)
   const [queue, setQueue] = useState<QueueCheck | null>(null)
   const [review, setReview] = useState<RecoveryReview | null>(null)
   const [busy, setBusy] = useState<QueueAction | null>(null)
@@ -185,6 +193,10 @@ export function useEvmActivityRecovery(target: EvmActivityRecoveryTarget) {
         return
       }
       try {
+        if (await handoffLedgerPopupConfirm(ledger)) {
+          await rejectReview(transfer)
+          return
+        }
         const submission = await evmWalletClient.approveTransfer(
           transfer.graph.root.id,
           transfer.review.payloadFingerprint.digestHex
@@ -194,7 +206,23 @@ export function useEvmActivityRecovery(target: EvmActivityRecoveryTarget) {
             await rejectReview(transfer)
             return
           }
-          await openMultichainHardwareSignTab(submission.transactionId, 'evm')
+          const outcome = await completeHardwareExternalSignature({
+            family: 'evm',
+            transactionId: submission.transactionId,
+            title: 'Recovery',
+            network: chainId
+          })
+          if (outcome === 'signed') {
+            const resumed = await resumeHardwareExternalSignature('evm', submission.transactionId)
+            if (isCurrent()) {
+              setOutcome(
+                resumed.status === 'broadcast'
+                  ? 'Recovery transaction broadcast.'
+                  : 'Recovery transaction is waiting to be broadcast.'
+              )
+            }
+            return
+          }
           if (isCurrent()) window.close()
         } else if (isCurrent()) {
           setOutcome(

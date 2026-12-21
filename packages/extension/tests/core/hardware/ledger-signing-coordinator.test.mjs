@@ -17,6 +17,11 @@ import { ledgerBitcoinMessageSummary } from '../../../src/background/ledger-bitc
 import { getBitcoinChainId } from '../../../src/core/chains/registry/index.ts'
 import { parseLedgerPendingSigning } from '../../../src/core/keyring/protocol/ledger-signing.ts'
 import { buildLedgerNearMessage } from '../../../src/infrastructure/keyring/multichain/ledger-near-summary.ts'
+import {
+  registerLedgerWalletHost,
+  senderIsRegisteredLedgerWalletHost,
+  unregisterLedgerWalletHost
+} from '../../../src/background/ledger-wallet-host.ts'
 
 const records = new Map()
 const removedListeners = []
@@ -67,6 +72,7 @@ globalThis.chrome = {
     }
   },
   runtime: {
+    id: 'wallet',
     getURL(path) {
       return `chrome-extension://wallet/${path}`
     },
@@ -74,6 +80,24 @@ globalThis.chrome = {
       notifications.push(message)
     }
   }
+}
+
+const walletHostSender = {
+  id: 'wallet',
+  url: 'chrome-extension://wallet/index.html?surface=side-panel',
+  documentId: 'wallet-doc',
+  frameId: 0
+}
+const mismatchedHostSender = {
+  id: 'wallet',
+  url: 'chrome-extension://wallet/index.html?surface=side-panel',
+  documentId: 'other-doc',
+  frameId: 0
+}
+const liveSidePanelHostSender = {
+  id: 'wallet',
+  url: 'chrome-extension://wallet/index.html?surface=side-panel',
+  origin: 'chrome-extension://wallet'
 }
 
 configureLedgerSigningCoordinator(async () => {
@@ -132,6 +156,9 @@ afterEach(async () => {
   notifications.length = 0
   scopeAllowed = true
   payloadAllowed = true
+  unregisterLedgerWalletHost(walletHostSender)
+  unregisterLedgerWalletHost(mismatchedHostSender)
+  unregisterLedgerWalletHost(liveSidePanelHostSender)
 })
 
 it('invalidates durable native signing tabs even when no device request is waiting', async () => {
@@ -683,4 +710,138 @@ it('removes the new sign tab when the request disappears during retarget', async
   } finally {
     chrome.tabs.create = original
   }
+})
+
+it('registers a side panel host when Chrome omits documentId', async () => {
+  const binding = registerLedgerWalletHost(liveSidePanelHostSender)
+  assert.equal(typeof binding.hostDocumentId, 'string')
+  assert.equal(senderIsRegisteredLedgerWalletHost(liveSidePanelHostSender), true)
+  const started = tabs.length
+  const summary = await ledgerEvmPersonalSummary(
+    scope.chainId,
+    request.expectedAddress,
+    new TextEncoder().encode('hi')
+  )
+  const promise = requestLedgerSignature(
+    { ...request },
+    {
+      scope,
+      summary,
+      expiresAt: Date.now() + 5_000,
+      payloadFingerprint: { algorithm: 'sha256', digestHex: 'a'.repeat(64) },
+      validate: async () => {},
+      hostDocumentId: binding.hostDocumentId
+    }
+  )
+  void promise.catch(() => {})
+  let record
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    record = [...records.values()].find(item => item.hostDocumentId === binding.hostDocumentId)
+    if (record) break
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  assert.ok(record)
+  assert.equal(tabs.length, started)
+  await assert.rejects(
+    submitLedgerSigningResponse(
+      record.requestId,
+      { signatureHex: 'nope' },
+      undefined,
+      mismatchedHostSender
+    ),
+    /tab does not match/
+  )
+  await submitLedgerSigningResponse(
+    record.requestId,
+    { signatureHex: 'hosted' },
+    undefined,
+    liveSidePanelHostSender
+  )
+  assert.deepEqual(await promise, { signatureHex: 'hosted' })
+  unregisterLedgerWalletHost(liveSidePanelHostSender)
+  assert.equal(senderIsRegisteredLedgerWalletHost(liveSidePanelHostSender), false)
+  assert.throws(
+    () =>
+      registerLedgerWalletHost({
+        id: 'wallet',
+        url: 'chrome-extension://wallet/index.html',
+        origin: 'chrome-extension://wallet'
+      }),
+    /cannot host Ledger signing/
+  )
+})
+
+it('binds a wallet host document and does not open a signing tab', async () => {
+  registerLedgerWalletHost(walletHostSender)
+  const started = tabs.length
+  const summary = await ledgerEvmPersonalSummary(
+    scope.chainId,
+    request.expectedAddress,
+    new TextEncoder().encode('hi')
+  )
+  const promise = requestLedgerSignature(
+    { ...request },
+    {
+      scope,
+      summary,
+      expiresAt: Date.now() + 5_000,
+      payloadFingerprint: { algorithm: 'sha256', digestHex: 'a'.repeat(64) },
+      validate: async () => {},
+      hostDocumentId: 'wallet-doc'
+    }
+  )
+  void promise.catch(() => {})
+  let record
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    record = [...records.values()].find(item => item.hostDocumentId === 'wallet-doc')
+    if (record) break
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  assert.ok(record)
+  assert.equal(tabs.length, started)
+  assert.deepEqual(
+    notifications.filter(entry => entry?.type === 'LEDGER_INLINE_SIGNING'),
+    [
+      {
+        type: 'LEDGER_INLINE_SIGNING',
+        requestId: record.requestId,
+        hostDocumentId: 'wallet-doc'
+      }
+    ]
+  )
+  await assert.rejects(
+    submitLedgerSigningResponse(
+      record.requestId,
+      { signatureHex: 'nope' },
+      undefined,
+      mismatchedHostSender
+    ),
+    /tab does not match/
+  )
+  await submitLedgerSigningResponse(
+    record.requestId,
+    { signatureHex: 'hosted' },
+    undefined,
+    walletHostSender
+  )
+  assert.deepEqual(await promise, { signatureHex: 'hosted' })
+})
+
+it('rejects a mismatched tab sender for a bound host tab', async () => {
+  const session = await begin({ hostTabId: 42 })
+  await assert.rejects(
+    submitLedgerSigningResponse(
+      session.record.requestId,
+      { signatureHex: 'nope' },
+      7,
+      { id: 'wallet', tab: { id: 7 } }
+    ),
+    /tab does not match/
+  )
+  await submitLedgerSigningResponse(
+    session.record.requestId,
+    { signatureHex: 'hosted' },
+    42
+  )
+  assert.deepEqual(await session.promise, { signatureHex: 'hosted' })
 })

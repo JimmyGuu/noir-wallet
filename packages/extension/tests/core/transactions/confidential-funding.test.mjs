@@ -770,6 +770,7 @@ test.describe('confidential funding safety rules', () => {
             address: signer,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'software' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -971,6 +972,7 @@ test.describe('confidential funding safety rules', () => {
             address: nearAccount,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'software' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -1162,6 +1164,7 @@ test.describe('confidential funding safety rules', () => {
             address: signer,
             addressIndex: 0,
             context: {
+              keyDomainSource: { kind: 'software' },
               chainAccount: {
                 scope: {
                   keyDomainId: 'wallet:one',
@@ -1245,6 +1248,7 @@ test.describe('confidential funding safety rules', () => {
               address: nearAccount,
               addressIndex: 0,
               context: {
+                keyDomainSource: { kind: 'software' },
                 chainAccount: {
                   scope: {
                     keyDomainId: 'wallet:one',

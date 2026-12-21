@@ -526,6 +526,12 @@ import {
   openLedgerSigningTab
 } from './ledger-signing-coordinator'
 import {
+  registerLedgerWalletHost,
+  runWithInternalLedgerHost,
+  senderIsRegisteredLedgerWalletHost,
+  unregisterLedgerWalletHost
+} from './ledger-wallet-host'
+import {
   cancelAllKeystoneEvmSigning,
   cancelKeystoneEvmSigning,
   getKeystoneEvmSigningRequest,
@@ -3313,6 +3319,21 @@ function acceptsLedgerApprovalSender(sender: chrome.runtime.MessageSender): bool
   )
 }
 
+function acceptsLedgerSigningSender(sender: chrome.runtime.MessageSender): boolean {
+  return (
+    isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') ||
+    acceptsLedgerApprovalSender(sender) ||
+    senderIsRegisteredLedgerWalletHost(sender)
+  )
+}
+
+function acceptsHardwarePcztSender(sender: chrome.runtime.MessageSender): boolean {
+  return (
+    isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/sign') ||
+    senderIsRegisteredLedgerWalletHost(sender)
+  )
+}
+
 const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListener>[0] = (
   message,
   sender,
@@ -3738,6 +3759,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       'SUBMIT_LEDGER_SIGNING_RESPONSE',
       'CANCEL_LEDGER_SIGNING_REQUEST',
       'OPEN_LEDGER_SIGNING_TAB',
+      'REGISTER_LEDGER_WALLET_HOST',
+      'UNREGISTER_LEDGER_WALLET_HOST',
       'GET_LEDGER_PROVISIONING_CREDENTIAL',
       'GET_HARDWARE_TRANSFER_VENDOR'
     ].includes(message.type)
@@ -3753,8 +3776,30 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       return true
     }
   }
+  if (
+    message.type === 'REGISTER_LEDGER_WALLET_HOST' ||
+    message.type === 'UNREGISTER_LEDGER_WALLET_HOST'
+  ) {
+    if (!isTrustedRuntimeMessageSender(message.type, sender, chrome.runtime.id)) {
+      sendResponse({ error: 'Unauthorized Ledger runtime sender' })
+      return true
+    }
+    try {
+      if (message.type === 'REGISTER_LEDGER_WALLET_HOST') {
+        sendResponse({ result: registerLedgerWalletHost(sender) })
+      } else {
+        unregisterLedgerWalletHost(sender)
+        sendResponse({ result: true })
+      }
+    } catch (error) {
+      sendResponse({
+        error: error instanceof Error ? error.message : 'Ledger signing host unavailable'
+      })
+    }
+    return true
+  }
   if (message.type === 'OPEN_LEDGER_SIGNING_TAB') {
-    if (!acceptsLedgerApprovalSender(sender)) {
+    if (!acceptsLedgerSigningSender(sender)) {
       sendResponse({ error: 'Unauthorized Ledger signing sender' })
       return true
     }
@@ -3772,10 +3817,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     message.type === 'SUBMIT_LEDGER_SIGNING_RESPONSE' ||
     message.type === 'CANCEL_LEDGER_SIGNING_REQUEST'
   ) {
-    if (
-      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') &&
-      !acceptsLedgerApprovalSender(sender)
-    ) {
+    if (!acceptsLedgerSigningSender(sender)) {
       sendResponse({ error: 'Unauthorized Ledger signing sender' })
       return true
     }
@@ -4822,7 +4864,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
-  if (balanceStore.route(message, sendResponse)) return true
+  if (balanceStore.route(message, sendResponse, sender)) return true
 
   if (message.type === 'REFRESH_ACTIVE_WALLET') {
     void multichainStartupReady
@@ -4984,9 +5026,11 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         sendResponse({ error: 'RHEA Swap NEAR execution is unavailable in this build' })
         return true
       }
-      void accountContextTransition
-        .runActiveOperation(() => handleRheaSwapNearMessage(nearCoordinator, message))
-        .then(sendResponse, respondWithSwapError)
+      void runWithInternalLedgerHost(sender, () =>
+        accountContextTransition.runActiveOperation(() =>
+          handleRheaSwapNearMessage(nearCoordinator, message)
+        )
+      ).then(sendResponse, respondWithSwapError)
       return true
     }
     const runScopedSwap = <T>(
@@ -5131,10 +5175,12 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                       parseRheaSwapTransactionBinding(message.binding)
                     )
                   : message.type === 'CONFIRM_RHEA_SWAP_EVM_SIGNATURE'
-                    ? runScopedSwap(message.quoteHandle as string, () =>
-                        rheaSwapEvmSignatureCoordinator.confirm(
-                          message.quoteHandle as string,
-                          message.payloadFingerprint as string
+                    ? runWithInternalLedgerHost(sender, () =>
+                        runScopedSwap(message.quoteHandle as string, () =>
+                          rheaSwapEvmSignatureCoordinator.confirm(
+                            message.quoteHandle as string,
+                            message.payloadFingerprint as string
+                          )
                         )
                       )
                     : message.type === 'CANCEL_RHEA_SWAP_EVM_SIGNATURE'
@@ -5155,15 +5201,17 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
                                 )
                           )
                         : message.type === 'CONFIRM_RHEA_SWAP_SOLANA'
-                          ? accountContextTransition.runActiveOperation(() =>
-                              solanaCoordinator
-                                ? solanaCoordinator.confirm(
-                                    message.quoteHandle as string,
-                                    message.payloadFingerprint as string
-                                  )
-                                : Promise.reject(
-                                    new Error('RHEA Swap Solana execution is unavailable')
-                                  )
+                          ? runWithInternalLedgerHost(sender, () =>
+                              accountContextTransition.runActiveOperation(() =>
+                                solanaCoordinator
+                                  ? solanaCoordinator.confirm(
+                                      message.quoteHandle as string,
+                                      message.payloadFingerprint as string
+                                    )
+                                  : Promise.reject(
+                                      new Error('RHEA Swap Solana execution is unavailable')
+                                    )
+                              )
                             )
                           : message.type === 'CANCEL_RHEA_SWAP_SOLANA'
                             ? accountContextTransition
@@ -5318,7 +5366,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       (message.type === 'GET_KEYSTONE_EVM_SIGNING_REQUEST' ||
         message.type === 'SUBMIT_KEYSTONE_EVM_SIGNATURE') &&
       !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/evm-sign') &&
-      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign')
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') &&
+      !senderIsRegisteredLedgerWalletHost(sender)
     ) {
       sendResponse({ error: createEvmWalletRuntimeError('invalid-request') })
       return true
@@ -5519,16 +5568,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       sendResponse({ error: createSolanaWalletRuntimeError('unavailable') })
       return true
     }
+    const solanaController = solanaTransferController
     const operation =
       message.type === 'PREPARE_SOLANA_TRANSFER'
-        ? solanaTransferController.prepare(message.intent, message.nearIntentsBinding)
+        ? solanaController.prepare(message.intent, message.nearIntentsBinding)
         : message.type === 'GET_PENDING_SOLANA_TRANSFER'
-          ? solanaTransferController.getPendingApproval(message.transactionId)
+          ? solanaController.getPendingApproval(message.transactionId)
           : message.type === 'APPROVE_SOLANA_TRANSFER'
-            ? solanaTransferController.approve(message.transactionId, message.payloadFingerprint)
+            ? runWithInternalLedgerHost(sender, () =>
+                solanaController.approve(message.transactionId, message.payloadFingerprint)
+              )
             : message.type === 'REJECT_SOLANA_TRANSFER'
-              ? solanaTransferController.reject(message.transactionId)
-              : solanaTransferController.resumeBroadcast(message.transactionId)
+              ? solanaController.reject(message.transactionId)
+              : solanaController.resumeBroadcast(message.transactionId)
     void operation
       .then(result => {
         if (
@@ -5557,16 +5609,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       sendResponse({ error: createNearWalletRuntimeError('unavailable') })
       return true
     }
+    const nearController = nearTransferController
     const operation =
       message.type === 'PREPARE_NEAR_TRANSFER'
-        ? nearTransferController.prepare(message.intent, message.nearIntentsBinding)
+        ? nearController.prepare(message.intent, message.nearIntentsBinding)
         : message.type === 'GET_PENDING_NEAR_TRANSFER'
-          ? nearTransferController.getPendingApproval(message.transactionId)
+          ? nearController.getPendingApproval(message.transactionId)
           : message.type === 'APPROVE_NEAR_TRANSFER'
-            ? nearTransferController.approve(message.transactionId, message.payloadFingerprint)
+            ? runWithInternalLedgerHost(sender, () =>
+                nearController.approve(message.transactionId, message.payloadFingerprint)
+              )
             : message.type === 'REJECT_NEAR_TRANSFER'
-              ? nearTransferController.reject(message.transactionId)
-              : nearTransferController.resumeBroadcast(message.transactionId)
+              ? nearController.reject(message.transactionId)
+              : nearController.resumeBroadcast(message.transactionId)
     void operation
       .then(result => {
         if (
@@ -5604,7 +5659,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       (message.type === 'GET_KEYSTONE_BITCOIN_SIGNING_REQUEST' ||
         message.type === 'SUBMIT_KEYSTONE_BITCOIN_SIGNATURE') &&
       !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/bitcoin-sign') &&
-      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign')
+      !isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/ledger-sign') &&
+      !senderIsRegisteredLedgerWalletHost(sender)
     ) {
       sendResponse({ error: createBitcoinWalletRuntimeError('invalid-request') })
       return true
@@ -6837,7 +6893,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   }
 
   if (message.type === 'HW_PCZT_BUILD') {
-    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/sign')) {
+    if (!acceptsHardwarePcztSender(sender)) {
       sendResponse({ success: false, error: 'Unauthorized hardware signing sender' })
       return true
     }
@@ -6863,8 +6919,8 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       }
       return request
     }
-    void readMatchingRequest()
-      .then(async request => {
+    void runWithInternalLedgerHost(sender, () =>
+      readMatchingRequest().then(async request => {
         const validateReview = async () => {
           const current = await readMatchingRequest()
           if (JSON.stringify(current) !== JSON.stringify(request))
@@ -6918,6 +6974,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           }
         })
       })
+    )
       .then(sendResponse)
       .catch(err =>
         sendResponse({ success: false, error: err?.message || 'Failed to build transaction' })
@@ -7026,7 +7083,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
   }
 
   if (message.type === 'SUBMIT_LEDGER_SIGNATURES') {
-    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/sign')) {
+    if (!acceptsHardwarePcztSender(sender)) {
       sendResponse({ success: false, error: 'Unauthorized hardware signing sender' })
       return true
     }

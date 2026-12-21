@@ -37,6 +37,10 @@ import { resolveSwapStatusPollingProvider } from '@/popup/services/swap-page-mod
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 import {
+  isLedgerWalletSource,
+  runInternalLedgerConfirm
+} from '@/popup/services/ledger-internal-signing'
+import {
   confidentialFundingClient,
   getConfidentialFundingResult
 } from '@/popup/services/confidential-funding-client'
@@ -756,9 +760,9 @@ export function TransactionOutcome() {
         await openShieldHardwareTab(homeActivityPath('shield', current.transactionId))
         return
       }
-      const plan = await confidentialFundingClient.confirm(
-        current.planId,
-        current.approvalFingerprint
+      const plan = await runInternalLedgerConfirm(
+        isLedgerWalletSource(activeAccount?.walletSource),
+        () => confidentialFundingClient.confirm(current.planId, current.approvalFingerprint)
       )
       setConfidentialPlan(plan)
       const result = getConfidentialFundingResult(plan)

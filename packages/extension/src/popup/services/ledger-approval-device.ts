@@ -10,7 +10,8 @@ import {
 import { isHardwareDeviceSelectionCancelled } from '@/lib/hardware-signing-error'
 import type { LedgerDeviceSigningResponse } from '@/core/keyring/protocol/ledger-signing'
 import {
-  classifyLedgerSignFailure,
+  collectLedgerApprovalErrorFields,
+  ledgerApprovalSignOutcome,
   ledgerInteractionReviewsPayload,
   type LedgerApprovalRead,
   type LedgerSignOutcome
@@ -18,16 +19,9 @@ import {
 import { isLedgerTransportUnavailable, selectSilentLedgerDevice } from './ledger-sign-link'
 import { loadLedgerSigningView, signLedgerDeviceRequest } from './ledger-signing-client'
 
-const SESSION_LOCK = 'noir-ledger-device-session'
+export { ledgerApprovalSignOutcome }
 
-const ACCOUNT_MISMATCH = [
-  'Connected Ledger does not match the approved EVM account',
-  'Connected Ledger does not match the approved Bitcoin account',
-  'Connected Ledger Bitcoin address does not match',
-  'Ledger Bitcoin public account mismatch',
-  'Ledger Solana public key does not match the registered account',
-  'Ledger NEAR public key does not match the registered account'
-]
+const SESSION_LOCK = 'noir-ledger-device-session'
 
 export async function ledgerApprovalSessionBusy(): Promise<boolean> {
   if (!navigator.locks?.query) return false
@@ -35,42 +29,9 @@ export async function ledgerApprovalSessionBusy(): Promise<boolean> {
   return snapshot.held?.some(lock => lock.name === SESSION_LOCK) ?? false
 }
 
-function collectErrorFields(error: unknown): {
-  readonly text: string
-  readonly codes: Set<string>
-} {
-  const parts: string[] = []
-  const codes = new Set<string>()
-  const seen = new Set<object>()
-  const visit = (value: unknown): void => {
-    if (typeof value === 'string') {
-      parts.push(value)
-      return
-    }
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      codes.add(String(value).toLowerCase())
-      return
-    }
-    if (!value || typeof value !== 'object' || seen.has(value)) return
-    seen.add(value)
-    const record = value as Record<string, unknown>
-    for (const key of ['name', '_tag', 'message']) {
-      if (typeof record[key] === 'string') parts.push(record[key])
-    }
-    for (const key of ['errorCode', 'statusCode', 'code']) {
-      const code = record[key]
-      if (typeof code === 'string' || typeof code === 'number')
-        codes.add(String(code).toLowerCase())
-    }
-    for (const key of ['cause', 'originalError', 'err']) visit(record[key])
-  }
-  visit(error)
-  return { text: parts.join('\n'), codes }
-}
-
 function readFromError(error: unknown, expectedApp: string): LedgerApprovalRead {
   if (isHardwareDeviceSelectionCancelled(error)) return { status: 'needs-permission' }
-  const { text, codes } = collectErrorFields(error)
+  const { text, codes } = collectLedgerApprovalErrorFields(error)
   if (
     codes.has('5515') ||
     codes.has('6982') ||
@@ -152,41 +113,6 @@ export async function openLedgerApprovalApp(input: {
   } catch (error) {
     return readFromError(error, input.expectedApp)
   }
-}
-
-export function ledgerApprovalSignOutcome(
-  error: unknown,
-  input: { readonly reviewedPayload: boolean; readonly expectedApp: string }
-): LedgerSignOutcome {
-  const name = error instanceof Error ? error.name : undefined
-  if (name === 'LedgerBlindSigningDisabledError' || name === 'LedgerEthereumDataRejectedError') {
-    return classifyLedgerSignFailure({
-      errorName: name,
-      statusWord: 0x6a80,
-      reviewedPayload: false,
-      blindSigningBit: name === 'LedgerBlindSigningDisabledError' ? 0 : 'failed',
-      expectedApp: input.expectedApp
-    })
-  }
-  const { text, codes } = collectErrorFields(error)
-  const statusWord = codes.has('6985') ? 0x6985 : codes.has('5501') ? 5501 : undefined
-  return classifyLedgerSignFailure({
-    statusWord,
-    reviewedPayload: input.reviewedPayload,
-    transportLost: isLedgerTransportUnavailable(error),
-    locked:
-      codes.has('5515') ||
-      codes.has('6982') ||
-      /SecurityStatusNotSatisfiedError|LockedDeviceError/i.test(text),
-    busy: codes.has('6901') || /\bDeviceBusyError\b/.test(text),
-    appMissing: codes.has('6807') || /OpenAppCommandError|Unknown application name/i.test(text),
-    wrongApp:
-      /Unable to verify the Ledger .+ app/i.test(text) ||
-      /Open the .+ App on your Ledger/.test(text),
-    accountMismatch: ACCOUNT_MISMATCH.some(item => text.includes(item)),
-    expectedApp: input.expectedApp,
-    message: error instanceof Error ? error.message : 'Ledger signing failed'
-  })
 }
 
 export async function signLedgerApprovalPayload(input: {

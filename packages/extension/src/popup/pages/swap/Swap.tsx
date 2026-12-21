@@ -119,6 +119,15 @@ import {
   openHardwareSignTab,
   openMultichainHardwareSignTab
 } from '@/lib/hardware-tab'
+import {
+  completeHardwareExternalSignature,
+  handoffLedgerPopupConfirm,
+  resumeHardwareExternalSignature,
+  runInternalLedgerConfirm
+} from '@/popup/services/ledger-internal-signing'
+import { signZcashLedgerTransfer } from '@/popup/services/ledger-wallet-session'
+import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
+import { needsHardwareWalletTab } from '@/popup/services/shield-hardware-tab'
 import { isSidePanelSurface } from '@/lib/extension-display-mode'
 import { IndexedDbTransactionRepository } from '@/infrastructure/persistence/repositories'
 
@@ -4554,6 +4563,7 @@ function SwapWorkflow({
   })
 
   const handleConfirmSwap = useCallback(async () => {
+    if (await handoffLedgerPopupConfirm(isLedgerWallet)) return
     if (rheaSigningReview?.kind === 'near-wrap-exchange') {
       if (viewStep !== 'review' || isPreparingReview || isSending || hasInsufficientFunds) return
       if (rheaSigningReview.review.expiresAt <= Date.now()) {
@@ -4563,9 +4573,11 @@ function SwapWorkflow({
       setSendPhase('submitting')
       setTransferPreparationError(null)
       try {
-        const result = await rheaSwapClient.confirmNearWrapExchange(
-          rheaSigningReview.review.quoteHandle,
-          rheaSigningReview.review.payloadFingerprint
+        const result = await runInternalLedgerConfirm(isLedgerWallet, () =>
+          rheaSwapClient.confirmNearWrapExchange(
+            rheaSigningReview.review.quoteHandle,
+            rheaSigningReview.review.payloadFingerprint
+          )
         )
         pendingRheaSigningQuote.current = null
         setRheaSigningReview(null)
@@ -4676,6 +4688,18 @@ function SwapWorkflow({
             marginalFeeZats,
             feeQuoteId,
             feeTier
+          }
+          if (isLedgerWallet) {
+            const txHash = await signZcashLedgerTransfer({
+              request,
+              title: 'Swap',
+              network: 'Zcash'
+            })
+            if (!txHash) throw new Error('Ledger signing failed')
+            navigateToSwapResult(txHash, 'zcash', undefined, false, {
+              accountKey: buildAccountKey(currentNetwork, effectiveWalletId, effectiveAccountId)
+            })
+            return
           }
           if (!isSidePanelSurface(window.location.search)) {
             await openHardwareSignTab(request)
@@ -4823,20 +4847,22 @@ function SwapWorkflow({
       setNearSwapSubmissionSteps(beforeSubmission)
       setSendPhase('submitting')
       try {
-        const signedOrder = await (rheaSigningReview.kind === 'evm-signature'
-          ? rheaSwapClient.confirmEvmSignature(
-              signingReview.quoteHandle,
-              signingReview.payloadFingerprint
-            )
-          : rheaSigningReview.kind === 'solana-transaction'
-            ? rheaSwapClient.confirmSolanaTransaction(
+        const signedOrder = await runInternalLedgerConfirm(isLedgerWallet, () =>
+          rheaSigningReview.kind === 'evm-signature'
+            ? rheaSwapClient.confirmEvmSignature(
                 signingReview.quoteHandle,
                 signingReview.payloadFingerprint
               )
-            : rheaSwapClient.confirmNearTransactionBatch(
-                signingReview.quoteHandle,
-                signingReview.payloadFingerprint
-              ))
+            : rheaSigningReview.kind === 'solana-transaction'
+              ? rheaSwapClient.confirmSolanaTransaction(
+                  signingReview.quoteHandle,
+                  signingReview.payloadFingerprint
+                )
+              : rheaSwapClient.confirmNearTransactionBatch(
+                  signingReview.quoteHandle,
+                  signingReview.payloadFingerprint
+                )
+        )
         pendingRheaSigningQuote.current = null
         setRheaSigningReview(null)
         const origin = signedOrder.graph.segments
@@ -4953,6 +4979,23 @@ function SwapWorkflow({
             marginalFeeZats,
             feeQuoteId,
             feeTier
+          }
+          if (isLedgerWallet) {
+            try {
+              const txHash = await signZcashLedgerTransfer({
+                request,
+                title: 'Swap',
+                network: 'Zcash'
+              })
+              if (!txHash) throw new Error('Ledger signing failed')
+              navigateToSwapResult(txHash, 'zcash', undefined, false, {
+                accountKey: buildAccountKey(currentNetwork, currentWalletId, currentAccount.id)
+              })
+            } catch (error) {
+              console.error(error)
+              setTransferPreparationError(getSwapSubmissionErrorMessage(error))
+            }
+            return
           }
           if (!isSidePanelSurface(window.location.search)) {
             await openHardwareSignTab(request)
@@ -5117,11 +5160,63 @@ function SwapWorkflow({
           setViewStep('approval-pending')
           return
         }
-        const submission = await quoteDepositTransferClient.approve(preparedQuoteTransfer)
+        const submission = await runInternalLedgerConfirm(isLedgerWallet, () =>
+          quoteDepositTransferClient.approve(preparedQuoteTransfer)
+        )
         pendingQuoteTransfer.current = null
         setPreparedQuoteTransfer(null)
         if (submission.value.status === 'external-signature-required') {
           const approvalTransactionId = submission.value.transactionId
+          const family = submission.family === 'bitcoin' ? 'bitcoin' : 'evm'
+          if (isLedgerWallet) {
+            try {
+              const outcome = await completeHardwareExternalSignature({
+                family,
+                transactionId: approvalTransactionId,
+                title: pendingRheaEvmAfterApproval ? 'Approve' : 'Swap',
+                network: preparedQuoteTransfer.source.chain.chain.displayName
+              })
+              if (outcome !== 'signed') {
+                window.close()
+                return
+              }
+              const resumed = await resumeHardwareExternalSignature(family, approvalTransactionId)
+              if (pendingRheaEvmAfterApproval) {
+                if (resumed.status !== 'broadcast') {
+                  setIsPrivateFundingSubmitting(false)
+                  setPendingRheaEvmAfterApproval(null)
+                  setViewStep('input')
+                  setQuoteResult(null)
+                  setRheaReview(null)
+                  setLiveQuoteKey(null)
+                  swap.setQuoteError(t('swap.approvalUnsent'))
+                  return
+                }
+                setSubmittedApproval({
+                  graph: resumed.graph,
+                  owner: preparedQuoteTransfer.source.refundAddress,
+                  executionMode: executionSourceMode,
+                  ...pendingRheaEvmAfterApproval.approval
+                })
+                setApprovalError(null)
+                setPendingRheaEvmAfterApproval(null)
+                setViewStep('approval-pending')
+                return
+              }
+              const origin = resumed.graph.segments
+                .filter(segment => segment.role === 'origin')
+                .at(-1)
+              navigateToSwapResult(
+                origin?.evidence?.transactionHash,
+                undefined,
+                resumed.graph.root.id
+              )
+            } catch (handoffError) {
+              await quoteDepositTransferClient.reject(preparedQuoteTransfer)
+              throw handoffError
+            }
+            return
+          }
           const fromSidePanel = isSidePanelSurface(window.location.search)
           let signer: Awaited<ReturnType<typeof openMultichainHardwareSignTab>>
           try {
@@ -5161,7 +5256,7 @@ function SwapWorkflow({
             }
             signer = await openMultichainHardwareSignTab(
               approvalTransactionId,
-              submission.family === 'bitcoin' ? 'bitcoin' : 'evm',
+              family,
               fromSidePanel
             )
           } catch (handoffError) {
@@ -5266,6 +5361,7 @@ function SwapWorkflow({
     swap.tokenOut,
     zcashSourceAddress,
     isHardwareWallet,
+    isLedgerWallet,
     feeTier,
     swapFundingSource,
     navigateToSwapResult,
@@ -7704,6 +7800,23 @@ function SwapWorkflow({
     useSharedSwapPair &&
     (!swapPreferencesHydrated ||
       (!accountNetworksError && !draft.selection && !accountNetworksReady))
+
+  if (needsHardwareWalletTab(isLedgerWallet)) {
+    const query = routeSearchParams.toString()
+    return (
+      <div className="page-container">
+        <PageHeader
+          title={crossChainSendRequested ? t('swap.crossChainSend') : t('portfolio.swap')}
+          showBack
+          onBack={() => goBack()}
+        />
+        <ShieldHardwareTabNotice
+          path={`${location.pathname}${query ? `?${query}` : ''}`}
+          surface="hardware-wallet"
+        />
+      </div>
+    )
+  }
 
   if (restoringShieldPair) {
     return (

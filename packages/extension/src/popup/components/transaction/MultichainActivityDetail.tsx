@@ -23,6 +23,10 @@ import { buildActivityPresentationCatalog } from '@/popup/services/activity-pres
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
 import {
+  isLedgerWalletSource,
+  runInternalLedgerConfirm
+} from '@/popup/services/ledger-internal-signing'
+import {
   confidentialFundingClient,
   getConfidentialFundingPlanId
 } from '@/popup/services/confidential-funding-client'
@@ -561,7 +565,10 @@ export function MultichainActivityDetail({
         await openShieldHardwareTab(homeActivityPath('shield', plan.transactionId))
         return
       }
-      const resumed = await confidentialFundingClient.confirm(plan.planId, plan.approvalFingerprint)
+      const resumed = await runInternalLedgerConfirm(
+        isLedgerWalletSource(activeSwapAccount?.walletSource),
+        () => confidentialFundingClient.confirm(plan.planId, plan.approvalFingerprint)
+      )
       setConfidentialPlan(resumed)
       setPrivateFundingNeedsAuth(resumed.phase === 'needs-auth')
       if (resumed.phase === 'needs-auth') return
