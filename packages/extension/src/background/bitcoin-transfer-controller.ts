@@ -256,12 +256,14 @@ export class BackgroundBitcoinTransferController {
   async submitExternalSignature(
     transactionIdValue: string,
     payloadFingerprint: string,
-    signedPsbtBase64: string
+    signedPsbtBase64: string,
+    authorize?: (context: ActiveBitcoinDiscoveryContext) => Promise<void>
   ): Promise<BitcoinTransferSubmission> {
     const transactionId = parseTransactionId(transactionIdValue)
     return accountContextTransition.runActiveOperation(async () => {
       const context = await this.requireActiveHardwareContext()
       await this.validateReview(context, transactionId)
+      await authorize?.(context)
       return this.options.orchestrator.submitExternalSignature({
         scope: context.chainAccount.scope,
         transactionId,

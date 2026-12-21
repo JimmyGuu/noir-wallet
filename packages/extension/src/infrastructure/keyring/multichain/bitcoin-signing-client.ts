@@ -15,6 +15,9 @@ import {
 } from '@/core/keyring/ports'
 import type { LedgerBitcoinSigningRequest } from '@/lib/ledger/bitcoin'
 import type { BitcoinSupportedAddressType } from '@/core/chains/bitcoin'
+import { hardwareOperations } from '@/core/keyring/domain/hardware-capabilities'
+import { bitcoinAccountRootFromPath } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
+import type { BitcoinMultichainDerivationClient } from './bitcoin-derivation-client'
 import type {
   ActiveBitcoinDiscoveryContext,
   BitcoinExternalSigningRequest,
@@ -40,6 +43,35 @@ export type BitcoinDeviceIdentityReader = (context: ActiveBitcoinDiscoveryContex
   readonly network: 'mainnet' | 'testnet'
 }>
 
+export async function readBitcoinDeviceIdentity(
+  context: ActiveBitcoinDiscoveryContext,
+  derivation: Pick<BitcoinMultichainDerivationClient, 'deriveAddress'>,
+  network: 'mainnet' | 'testnet',
+  expected?: { readonly address: string; readonly publicKey: string }
+) {
+  const { chainId, keyDomainId } = context.chainAccount.scope
+  const derived = await derivation.deriveAddress(keyDomainId, {
+    chainId,
+    addressType: 'p2wpkh',
+    accountIndex: context.accountIndex,
+    change: false,
+    addressIndex: 0
+  })
+  if (
+    expected &&
+    (derived.address !== expected.address || derived.publicKey !== expected.publicKey)
+  )
+    throw new Error('Bitcoin device account does not match the active account')
+  if (!derived.masterFingerprint || !/^0x[0-9a-f]{8}$/.test(derived.masterFingerprint))
+    throw new Error('Bitcoin device fingerprint is unavailable')
+  return Object.freeze({
+    accountPath: bitcoinAccountRootFromPath(derived.derivationPath, chainId, 'p2wpkh', false, 0),
+    masterFingerprintHex: derived.masterFingerprint.slice(2),
+    expectedAddress: derived.address,
+    network
+  })
+}
+
 export function bitcoinTransferSigning(
   context: ActiveBitcoinDiscoveryContext,
   addressType?: BitcoinSupportedAddressType
@@ -51,10 +83,7 @@ export function bitcoinTransferSigning(
       preparation: {},
       interactionRequired: false
     }
-  if (
-    (source.vendor !== 'ledger' && source.vendor !== 'keystone') ||
-    !source.capabilities.includes('bitcoin')
-  )
+  if (!hardwareOperations(source, 'bitcoin')?.transaction)
     throw new Error('The active Wallet is not a Bitcoin-capable hardware Wallet')
   if (addressType !== undefined && addressType !== 'p2wpkh')
     throw new Error('Hardware Bitcoin transfers support only the Native SegWit account')

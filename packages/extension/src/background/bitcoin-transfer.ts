@@ -24,8 +24,10 @@ import {
 } from '@/infrastructure/chains/bitcoin'
 import { BitcoinMultichainDerivationClient } from '@/infrastructure/keyring/multichain/bitcoin-derivation-client'
 import { BitcoinAddressDerivationRouter } from '@/infrastructure/keyring/bitcoin-address-derivation-router'
-import { bitcoinAccountRootFromPath } from '@/infrastructure/chains/bitcoin/bitcoin-transaction-model'
-import { BitcoinMultichainSigningClient } from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
+import {
+  BitcoinMultichainSigningClient,
+  readBitcoinDeviceIdentity
+} from '@/infrastructure/keyring/multichain/bitcoin-signing-client'
 import {
   IndexedDbStorageV2Repository,
   IndexedDbCredentialRepository,
@@ -168,30 +170,7 @@ function createBackgroundBitcoinRuntime(customRpcUrl?: string): BackgroundBitcoi
       ),
     scanActive: addressType => discovery.scanActive({ addressType }),
     getAddressType,
-    readDeviceIdentity: async context => {
-      const derived = await derivation.deriveAddress(context.chainAccount.scope.keyDomainId, {
-        chainId: context.chainAccount.scope.chainId,
-        addressType: 'p2wpkh',
-        accountIndex: context.accountIndex,
-        change: false,
-        addressIndex: 0
-      })
-      if (!derived.masterFingerprint || !/^0x[0-9a-f]{8}$/.test(derived.masterFingerprint)) {
-        throw new Error('Bitcoin device fingerprint is unavailable')
-      }
-      return Object.freeze({
-        accountPath: bitcoinAccountRootFromPath(
-          derived.derivationPath,
-          context.chainAccount.scope.chainId,
-          'p2wpkh',
-          false,
-          0
-        ),
-        masterFingerprintHex: derived.masterFingerprint.slice(2),
-        expectedAddress: derived.address,
-        network: DEFAULT_NETWORK
-      })
-    },
+    readDeviceIdentity: context => readBitcoinDeviceIdentity(context, derivation, DEFAULT_NETWORK),
     requiredConfirmations: network.requiredConfirmations
   })
   const portfolio = new BitcoinPortfolioCoordinator({

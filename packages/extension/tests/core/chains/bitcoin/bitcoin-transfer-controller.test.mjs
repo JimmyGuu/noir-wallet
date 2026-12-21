@@ -261,6 +261,11 @@ test('restores a pending Ledger PSBT only for its authenticated device type', as
   await expect(
     harness(pending).controller.getExternalSigningRequest(transactionId)
   ).rejects.toThrow(/account changed/)
+  await expect(
+    controller.submitExternalSignature(transactionId, 'a'.repeat(64), 'signed', async () => {
+      throw new Error('Website authorization revoked')
+    })
+  ).rejects.toThrow(/authorization revoked/)
 })
 
 test('spends only the selected Bitcoin account type and keeps Keystone on BIP-84', async () => {

@@ -14,7 +14,10 @@ import {
   verifyLedgerBitcoinBip322Signature,
   supportsLedgerBitcoinBip322
 } from '../../../src/lib/ledger/bitcoin-model.ts'
-import { ledgerBitcoinPsbtSummary } from '../../../src/background/ledger-bitcoin-dapp-review.ts'
+import {
+  ledgerBitcoinPsbtSummary,
+  ledgerBitcoinSigner
+} from '../../../src/background/ledger-bitcoin-dapp-review.ts'
 
 const master = HDKey.fromMasterSeed(new Uint8Array(64).fill(3))
 const account = master.derive("m/84'/0'/0'")
@@ -22,6 +25,42 @@ const child = account.derive('m/0/0')
 const fingerprint = Buffer.from(master.fingerprint.toString(16).padStart(8, '0'), 'hex')
 const address = deriveLedgerBitcoinAddress(account.publicExtendedKey, 'mainnet', false, 0)
 const accountPath = "m/84'/0'/0'"
+
+function deviceSigner(respond) {
+  return ledgerBitcoinSigner(
+    {
+      ...address,
+      addressType: 'p2wpkh',
+      context: {
+        accountIndex: 0,
+        chainAccount: {
+          scope: {
+            chainId: 'bip122:000000000019d6689c085ae165831e93',
+            keyDomainId: 'wallet:one',
+            accountId: 'account:one'
+          }
+        }
+      }
+    },
+    {
+      network: { networkMode: 'mainnet' },
+      derivation: {
+        deriveAddress: async () => ({
+          ...address,
+          masterFingerprint: `0x${fingerprint.toString('hex')}`,
+          derivationPath: `${accountPath}/0/0`
+        })
+      }
+    },
+    respond
+  )
+}
+
+const approval = {
+  origin: 'https://dapp.example',
+  decision: { approved: true },
+  validate: async () => {}
+}
 
 function toSpend(message) {
   const tagHash = sha256(Buffer.from('BIP0322-signed-message'))
@@ -58,7 +97,7 @@ function messagePsbt(message) {
   return psbt
 }
 
-it('derives the registered Native SegWit child and verifies Ledger-style BIP322 simple witness', () => {
+it('derives the registered Native SegWit child and verifies Ledger-style BIP322 simple witness', async () => {
   initEccLib(secp256k1)
   assert.equal(
     address.address,
@@ -81,7 +120,14 @@ it('derives the registered Native SegWit child and verifies Ledger-style BIP322 
     accountPath,
     network: 'mainnet'
   }
-  assert.equal(verifyLedgerBitcoinBip322Signature(binding), true)
+  const signer = deviceSigner(async () => ({ kind: 'bip322-simple', signature }))
+  const prepared = await signer.prepare({
+    message: new TextEncoder().encode(message),
+    displayMessage: message
+  })
+  const result = await prepared.confirm(approval)
+  assert.equal(result.signature.value, signature)
+  assert.equal(result.address, address.address)
   assert.equal(
     verifyLedgerBitcoinBip322Signature({ ...binding, message: 'Changed message' }),
     false
@@ -197,7 +243,7 @@ function partiallySignedPsbt() {
   return psbt
 }
 
-it('preserves an existing owned signature and all external PSBT data while adding the missing signature', () => {
+it('preserves an existing owned signature and all external PSBT data while adding the missing signature', async () => {
   const original = partiallySignedPsbt()
   const signed = Psbt.fromBase64(original.toBase64(), { network: networks.bitcoin })
   const existing = Buffer.from(signed.data.inputs[0].partialSig[0].signature)
@@ -206,13 +252,11 @@ it('preserves an existing owned signature and all external PSBT data while addin
     publicKey: Buffer.from(child.publicKey),
     sign: hash => Buffer.from(secp256k1.sign(hash, child.privateKey))
   })
-  const verified = verifyLedgerBitcoinPsbtResponse({
-    original,
-    signed,
-    ownedIndexes: [0, 1],
-    masterFingerprintHex: fingerprint.toString('hex'),
-    accountPath
-  })
+  const signer = deviceSigner(async () => ({ kind: 'psbt', signedPsbtBase64: signed.toBase64() }))
+  const prepared = await signer.prepare({ psbtHex: original.toHex(), autoFinalized: false })
+  assert.deepEqual(prepared.review.summary.fields.signingInputIndexes, [0, 1])
+  const result = await prepared.confirm(approval)
+  const verified = Psbt.fromBase64(result.payload.value)
   assert.deepEqual(verified.data.inputs[0].partialSig[0].signature, existing)
   assert.deepEqual(verified.data.inputs[2].partialSig, original.data.inputs[2].partialSig)
   assert.deepEqual(verified.data.inputs[2].unknownKeyVals, original.data.inputs[2].unknownKeyVals)
