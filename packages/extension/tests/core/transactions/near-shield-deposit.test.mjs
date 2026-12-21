@@ -1786,6 +1786,7 @@ test('a rejected hardware NEAR status proof leaves the broadcast deposit confirm
   const now = 1_000_000
   const events = []
   const plans = new Map()
+  let statusProofs = 0
   const hardware = {
     kind: 'hardware',
     vendor: 'ledger',
@@ -1885,7 +1886,13 @@ test('a rejected hardware NEAR status proof leaves the broadcast deposit confirm
       },
       async signNearOrderStatus() {
         events.push('sign')
-        throw new Error('User rejected')
+        statusProofs += 1
+        if (statusProofs > 1) throw new Error('User rejected')
+        return {
+          accountId: nearAccount,
+          publicKey: 'ed25519:status-key',
+          signature: Buffer.alloc(64, 9).toString('base64')
+        }
       }
     },
     repository: new InMemoryTransactionRepository(),
