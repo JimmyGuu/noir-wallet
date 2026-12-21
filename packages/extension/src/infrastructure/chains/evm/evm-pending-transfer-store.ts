@@ -23,7 +23,10 @@ import {
   type SessionStorageArea
 } from '../pending-transaction-store'
 import { parsePreparedEvmTransfer, type PreparedEvmTransfer } from './evm-transaction-builder'
-import type { EvmDeviceBinding } from '@/infrastructure/keyring/evm-device-adapter'
+import {
+  parsePendingDeviceBinding,
+  type EvmDeviceBinding
+} from '@/infrastructure/keyring/evm-device-adapter'
 import { encodeHardwareTransaction } from './evm-transfer-hardware'
 
 const STORAGE_KEY_PREFIX = 'evm_pending_transfer:'
@@ -126,43 +129,18 @@ function readCanonicalBase64(value: unknown, label: string): string {
 function parseExternalSigner(value: unknown): EvmExternalSignerBinding | null {
   if (value === null) return null
   const record = readRecord(value, 'Pending EVM external signer')
-  const vendor = record.vendor === undefined ? 'keystone' : record.vendor
-  if (vendor !== 'ledger' && vendor !== 'keystone')
-    throw new Error('Invalid pending EVM external signer')
-  const mode = record.mode === 'private' ? ['mode'] : []
-  assertExactKeys(
-    record,
-    vendor === 'ledger'
-      ? [...mode, 'vendor', 'requestId', 'derivationPath', 'address']
-      : record.vendor === 'keystone'
-        ? [...mode, 'vendor', 'requestId', 'derivationPath', 'masterFingerprintHex', 'address']
-        : ['requestId', 'derivationPath', 'masterFingerprintHex', 'address'],
-    'Pending EVM external signer'
-  )
   if (
     typeof record.requestId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
       record.requestId
-    ) ||
-    typeof record.derivationPath !== 'string' ||
-    !/^m(?:\/(?:0|[1-9][0-9]{0,9})'?){2,16}$/.test(record.derivationPath) ||
-    (vendor === 'keystone' &&
-      (typeof record.masterFingerprintHex !== 'string' ||
-        !/^[0-9a-f]{8}$/.test(record.masterFingerprintHex))) ||
-    typeof record.address !== 'string' ||
-    !/^0x[0-9a-f]{40}$/.test(record.address)
+    )
   ) {
     throw new Error('Invalid pending EVM external signer')
   }
   return Object.freeze({
     ...(record.mode === 'private' && { mode: 'private' as const }),
-    vendor,
-    requestId: record.requestId,
-    derivationPath: record.derivationPath,
-    ...(vendor === 'keystone'
-      ? { masterFingerprintHex: record.masterFingerprintHex as string }
-      : {}),
-    address: record.address
+    ...parsePendingDeviceBinding(record),
+    requestId: record.requestId
   })
 }
 

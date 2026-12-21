@@ -14,7 +14,7 @@ import {
   type SigningSummary
 } from '@/core/keyring/ports'
 import type { TransactionAccountScope } from '@/core/transactions/domain'
-import type { LedgerPendingSigning } from '@/core/keyring/protocol/ledger-signing'
+import type { EvmDeviceApproval } from './evm-device-adapter'
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
 import {
   resolveIdentity,
@@ -38,15 +38,7 @@ export type HardwareEvmMessageRequest = {
   | { readonly kind: 'typed-data'; readonly typedDataJson: string }
 )
 
-export type HardwareEvmMessageBinding = Pick<
-  LedgerPendingSigning,
-  'payloadFingerprint' | 'expiresAt' | 'summary' | 'origin' | 'purpose' | 'displayTokenMetadata'
-> & {
-  readonly hostTabId?: number
-  readonly hostDocumentId?: string
-  readonly validate: () => Promise<void>
-  readonly signal?: AbortSignal
-}
+export type HardwareEvmMessageBinding = Omit<EvmDeviceApproval, 'scope'>
 
 export type EvmMessageRequest = Readonly<
   {

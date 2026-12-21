@@ -7,10 +7,11 @@ import {
   type Hex
 } from 'viem'
 import { parseChainId } from '@/core/chains/registry/caip2'
-import type { LedgerEvmSigningResponse } from '@/core/keyring/protocol/ledger-signing'
 import {
   decodeKeystoneSignature,
   encodeKeystoneTransaction,
+  type EvmDeviceApproval,
+  type EvmDeviceSignature,
   type KeystoneEvmSigningRequest as SigningRequest
 } from '@/infrastructure/keyring/evm-device-adapter'
 import {
@@ -18,7 +19,6 @@ import {
   createKeystoneEthereumTypedDataSignRequest
 } from '@/lib/keystone/ethereum-ur'
 import { recoverEvmSigner } from '@/lib/ledger/evm-signature'
-import type { LedgerSigningBinding } from './ledger-signing-coordinator'
 
 export interface KeystoneEvmSigningView {
   readonly kind: SigningRequest['kind']
@@ -33,8 +33,8 @@ interface PendingSignature {
   readonly address: string
   readonly hash: Hex
   readonly legacyChainId?: number
-  readonly binding: LedgerSigningBinding
-  readonly resolve: (response: LedgerEvmSigningResponse) => void
+  readonly binding: EvmDeviceApproval
+  readonly resolve: (response: EvmDeviceSignature) => void
   readonly reject: (error: Error) => void
   readonly timer: ReturnType<typeof setTimeout>
   readonly abort: () => void
@@ -144,8 +144,8 @@ function encodeRequest(request: SigningRequest, chainId: number, requestId: stri
 
 export async function requestKeystoneEvmSignature(
   request: SigningRequest,
-  binding: LedgerSigningBinding
-): Promise<LedgerEvmSigningResponse> {
+  binding: EvmDeviceApproval
+): Promise<EvmDeviceSignature> {
   const { expiresAt } = binding
   const now = Date.now()
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 10 * 60_000) {

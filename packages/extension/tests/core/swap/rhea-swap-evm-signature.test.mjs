@@ -4,6 +4,7 @@ import { hashTypedData, sha256, toBytes, verifyTypedData } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 
 import { EvmMessageExecution } from '../../../src/background/evm-message-execution.ts'
+import { createEvmDeviceSigner } from '../../../src/infrastructure/keyring/evm-device-adapter.ts'
 import {
   createRheaOrderExecution,
   parsePendingOrder
@@ -146,18 +147,37 @@ function createHarness({ external = false, mode = 'main' } = {}) {
       return commands.delete(commandId)
     }
   }
+  const sign = createEvmDeviceSigner(
+    {
+      async fixture(signer, payload, approval) {
+        if (!external || state.signerUnavailable) throw new Error('Signer unavailable')
+        await approval.validate()
+        const account = signer.address === incognito.address ? incognito : main
+        const signatureHex = await account.signTypedData(payload.typedData)
+        await state.afterSign?.(approval)
+        return { signatureHex }
+      }
+    },
+    now
+  )
   const hardware = {
     getUnlockEpoch: async () => state.epoch,
     async resolve(_account, requestedMode) {
-      return { address: (requestedMode === 'private' ? incognito : main).address }
+      return {
+        vendor: 'fixture',
+        address: (requestedMode === 'private' ? incognito : main).address
+      }
     },
     async sign(request, approval) {
-      if (!external || state.signerUnavailable) throw new Error('Signer unavailable')
-      await approval.validate()
-      const account = request.mode === 'private' ? incognito : main
-      const signatureHex = await account.signTypedData(JSON.parse(request.typedDataJson))
-      await state.afterSign?.(approval)
-      return { signatureHex }
+      const signer = await hardware.resolve(request.chainAccount, request.mode)
+      return sign(
+        signer,
+        { kind: request.kind, typedData: JSON.parse(request.typedDataJson) },
+        {
+          ...approval,
+          scope: request.chainAccount.scope
+        }
+      )
     }
   }
   const records = new Map()

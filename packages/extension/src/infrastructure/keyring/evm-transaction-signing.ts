@@ -19,7 +19,11 @@ import {
   createEvmSigningSummary,
   type PreparedEvmTransfer
 } from '@/infrastructure/chains/evm/evm-transaction-builder'
-import { resolveEvmDeviceIdentity, type EvmDeviceBinding } from './evm-device-adapter'
+import {
+  assertEvmDeviceUnchanged,
+  resolveEvmDeviceIdentity,
+  type EvmDeviceBinding
+} from './evm-device-adapter'
 import type { HardwareEvmSigningContextResolver } from './hardware-evm-signing-context'
 import { sha256 } from './multichain/signing-adapter-common'
 
@@ -236,6 +240,7 @@ export class EvmTransactionSigning {
         current.chainAccount.id !== context.chainAccount.id ||
         current.chainAccount.scope.keyDomainId !== context.chainAccount.scope.keyDomainId ||
         current.chainAccount.scope.accountId !== context.chainAccount.scope.accountId ||
+        current.chainAccount.scope.chainId !== context.chainAccount.scope.chainId ||
         !requiresSigningInteraction(current.keyDomainSource) ||
         (await hardware.getUnlockEpoch()) !== review.epoch
       )
@@ -259,6 +264,7 @@ export class EvmTransactionSigning {
         validate: check
       })
       const signed = await createSignedTransaction(prepared, signature)
+      assertEvmDeviceUnchanged(signer, await device.resolve(context.chainAccount, mode))
       await check()
       return signed
     } finally {

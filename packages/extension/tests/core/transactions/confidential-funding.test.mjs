@@ -263,6 +263,7 @@ test('Shield binds a Private deposit to its source chain, reviewed bytes and unl
     }
   })
   let epoch = 'first'
+  let derivationPath = "m/44'/60'/1000000'/0/0"
   let requests = 0
   const transactions = new EvmTransactionSigning({
     signer: {},
@@ -273,7 +274,7 @@ test('Shield binds a Private deposit to its source chain, reviewed bytes and unl
         resolve: async (chainAccount, mode) => {
           expect(chainAccount.scope.chainId).toBe(prepared.chainId)
           expect(mode).toBe('private')
-          return { vendor: 'ledger', address, derivationPath: "m/44'/60'/1000000'/0/0" }
+          return { vendor: 'ledger', address, derivationPath }
         }
       },
       async sign(_, serialized, binding) {
@@ -288,6 +289,7 @@ test('Shield binds a Private deposit to its source chain, reviewed bytes and unl
           await account.sign({ hash: keccak256(serialized) })
         )
         if (requests === 2) epoch = 'relocked'
+        if (requests === 3) derivationPath = "m/44'/60'/1000001'/0/0"
         return `${r}${s.slice(2)}0${yParity}`
       }
     }
@@ -325,7 +327,10 @@ test('Shield binds a Private deposit to its source chain, reviewed bytes and unl
   await expect(
     signer.confirmTransaction({ ...request, ...(await signer.prepareTransaction(source)) })
   ).rejects.toThrow(/account changed/)
-  expect(requests).toBe(2)
+  await expect(
+    signer.confirmTransaction({ ...request, ...(await signer.prepareTransaction(source)) })
+  ).rejects.toThrow(/Hardware signing account changed/)
+  expect(requests).toBe(3)
 })
 
 test('minimum deposit display rounds up without changing the exact payment amount', () => {

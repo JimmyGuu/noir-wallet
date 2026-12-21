@@ -8,7 +8,7 @@ import type {
 } from '@/lib/ledger/bitcoin'
 import type { LedgerSolanaSigningRequest, LedgerSolanaSigningResponse } from '@/lib/ledger/solana'
 import type { LedgerNearSigningRequest, LedgerNearSigningResponse } from '@/lib/ledger/near'
-import type { DisplayedErc20Metadata } from '@/core/chains/evm/displayed-erc20-metadata'
+import type { DeviceSigningBinding } from '@/infrastructure/keyring/multichain/signing-adapter-common'
 import type {
   LedgerDeviceSigningRequest,
   LedgerDeviceSigningResponse,
@@ -17,19 +17,8 @@ import type {
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { sidePanelApprovalDocumentMatches } from './extension-prompt-surface'
 
-export interface LedgerSigningBinding {
-  readonly scope: LedgerPendingSigning['scope']
-  readonly payloadFingerprint: LedgerPendingSigning['payloadFingerprint']
-  readonly expiresAt: number
-  readonly origin?: string
-  readonly purpose?: LedgerPendingSigning['purpose']
-  readonly summary: LedgerPendingSigning['summary']
-  readonly displayTokenMetadata?: readonly DisplayedErc20Metadata[]
-  readonly validate: () => Promise<void>
-  readonly signal?: AbortSignal
-  readonly hostTabId?: number
-  readonly hostDocumentId?: string
-}
+type LedgerSigningBinding = DeviceSigningBinding &
+  Pick<LedgerPendingSigning, 'displayTokenMetadata'>
 interface WaitingRequest {
   record: LedgerPendingSigning
   submitting: boolean

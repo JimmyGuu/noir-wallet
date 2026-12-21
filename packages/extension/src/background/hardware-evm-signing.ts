@@ -6,42 +6,39 @@ import {
 } from '@/infrastructure/keyring/evm-message-signing'
 import { parseSigningSummary } from '@/core/keyring/domain'
 import { createEvmPersonalMessageSummary } from '@/core/keyring/domain/evm-personal-message-summary'
-import { selectEvmDevice, type EvmDeviceBinding } from '@/infrastructure/keyring/evm-device-adapter'
+import {
+  assertDeviceApprovalLive,
+  assertEvmDeviceUnchanged,
+  createEvmDeviceSigner,
+  ledgerIdentity,
+  keystoneIdentity,
+  type EvmDeviceApproval,
+  type EvmDeviceBinding
+} from '@/infrastructure/keyring/evm-device-adapter'
 import type { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
 import { sha256, utf8Bytes } from '@/infrastructure/keyring/multichain/signing-adapter-common'
 import { requestKeystoneEvmSignature } from './keystone-evm-message-signing'
 import { ledgerEvmTypedDataSummary } from './ledger-evm-dapp-review'
-import { requestLedgerSignature, type LedgerSigningBinding } from './ledger-signing-coordinator'
+import { requestLedgerSignature } from './ledger-signing-coordinator'
 
 export type {
   HardwareEvmMessageBinding,
   HardwareEvmMessageRequest
 } from '@/infrastructure/keyring/evm-message-signing'
 
-const transports = {
-  ledger: requestLedgerSignature,
-  keystone: requestKeystoneEvmSignature
-}
+const sign = createEvmDeviceSigner({
+  ledger: (signer, payload, approval) =>
+    requestLedgerSignature({ ...payload, ...ledgerIdentity(signer) }, approval),
+  keystone: (signer, payload, approval) =>
+    requestKeystoneEvmSignature({ ...payload, ...keystoneIdentity(signer) }, approval)
+})
 
 export async function requestHardwareEvmTransactionSignature(
   signer: EvmDeviceBinding,
   unsignedTransactionHex: string,
-  binding: LedgerSigningBinding
+  binding: EvmDeviceApproval
 ): Promise<string> {
-  const { summary, scope } = binding
-  if (
-    summary.schema !== 'evm.transaction.v1' ||
-    summary.review.level === 'blocked' ||
-    summary.chainId !== scope.chainId ||
-    summary.fields.from.toLowerCase() !== signer.address.toLowerCase()
-  ) {
-    throw new Error('Hardware transaction does not match the reviewed account')
-  }
-  const signed = await selectEvmDevice(signer).sign(
-    { kind: 'transaction', unsignedTransactionHex },
-    binding,
-    transports
-  )
+  const signed = await sign(signer, { kind: 'transaction', unsignedTransactionHex }, binding)
   return signed.signatureHex
 }
 
@@ -88,14 +85,7 @@ export async function requestHardwareEvmMessageSignature(
 ): Promise<{ readonly signatureHex: string }> {
   const { chainAccount, mode, expectedAddress } = request
   const { scope } = chainAccount
-  const { signal, expiresAt, validate } = binding
-  const checkLive = () => {
-    signal?.throwIfAborted()
-    if (!Number.isSafeInteger(expiresAt) || Date.now() >= expiresAt) {
-      throw new Error('Hardware signing request expired')
-    }
-  }
-  checkLive()
+  assertDeviceApprovalLive(binding)
   if (mode !== 'main' && mode !== 'private') throw new Error('Invalid EVM execution mode')
   const { message, bytes, summary } = messagePayload(request, binding.payloadFingerprint.digestHex)
   const reviewed = parseSigningSummary(binding.summary, {
@@ -111,40 +101,27 @@ export async function requestHardwareEvmMessageSignature(
   ) {
     throw new Error('Hardware message does not match the review')
   }
-  checkLive()
+  assertDeviceApprovalLive(binding)
   const signer: EvmDeviceBinding = await resolver.resolve(chainAccount, mode)
   if (signer.address.toLowerCase() !== expectedAddress.toLowerCase()) {
     throw new Error('Hardware account does not match the reviewed signer')
   }
-  const approval: LedgerSigningBinding = {
+  const approval: EvmDeviceApproval = {
     ...binding,
     scope,
     summary,
-    payloadFingerprint: { algorithm: 'sha256', digestHex },
-    async validate() {
-      checkLive()
-      await validate()
-      checkLive()
-    }
+    payloadFingerprint: { algorithm: 'sha256', digestHex }
   }
-  const { signatureHex } = await selectEvmDevice(signer).sign(message, approval, transports)
+  const { signatureHex } = await sign(signer, message, approval)
   assertEvmMessageSignature(
     message,
     signer.address,
     signatureHex,
     'Hardware signature does not match the reviewed message'
   )
-  checkLive()
-  const current: EvmDeviceBinding = await resolver.resolve(chainAccount, mode)
-  if (
-    current.address !== signer.address ||
-    current.derivationPath !== signer.derivationPath ||
-    current.vendor !== signer.vendor ||
-    current.masterFingerprintHex !== signer.masterFingerprintHex ||
-    current.publicKey !== signer.publicKey
-  ) {
-    throw new Error('Hardware signing account changed')
-  }
+  assertDeviceApprovalLive(binding)
+  assertEvmDeviceUnchanged(signer, await resolver.resolve(chainAccount, mode))
   await approval.validate()
+  assertDeviceApprovalLive(binding)
   return Object.freeze({ signatureHex })
 }
