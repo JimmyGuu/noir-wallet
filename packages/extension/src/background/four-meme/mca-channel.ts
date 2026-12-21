@@ -1,8 +1,14 @@
 import { ShieldProviderError } from '@/core/dapp/shield-provider'
-import { createFourMemeBscRpc, readFourMemeNativeBalance, readFourMemeZecBalance } from './bsc'
+import {
+  createFourMemeBscRpc,
+  fourMemeTokenAmountRaw,
+  readFourMemeNativeBalance,
+  readFourMemeZecBalance
+} from './bsc'
 import { executeFourMemeMcaFunding } from './mca'
 import { signFourMemeReceivingPayload } from './keyring'
 import { resolveFourMemePayerAccount } from './payer'
+import { FOUR_MEME_BSC_ZEC_DECIMALS } from './origin'
 import { fourMemeApprovalSessionKey, hasFourMemeApproval, writeFourMemeApproval } from './session'
 import {
   getFourMemeReceivingAddress,
@@ -113,9 +119,9 @@ export async function approveFourMemeShield(input: {
   const rpc = createFourMemeBscRpc()
   if (input.direction === 'shield') {
     const balance = await readFourMemeZecBalance(rpc, receiving.address)
-    if (BigInt(balance.raw) <= 0n) {
+    if (BigInt(balance.raw) < fourMemeTokenAmountRaw(input.amount, FOUR_MEME_BSC_ZEC_DECIMALS)) {
       await persistStatus(input.scope, 'shield', {
-        status: 'awaiting-deposit',
+        status: BigInt(balance.raw) <= 0n ? 'awaiting-deposit' : 'failed',
         referenceId: input.params.referenceId
       })
       throw new ShieldProviderError(-32602, 'Shield amount exceeds the receiving address balance.')

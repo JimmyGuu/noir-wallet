@@ -42,6 +42,33 @@ export interface FourMemeMcaFundingReceipt {
   readonly updatedAt: number
 }
 
+const IN_FLIGHT_STATUSES = new Set<FourMemeStatusName>([
+  'awaiting-approval',
+  'awaiting-gas',
+  'funding-gas',
+  'setting-up-account',
+  'bridging',
+  'confidential-processing',
+  'confirming'
+])
+
+/**
+ * A leftover approval wait or MCA setup record must not block the next Shield
+ * request. Those calls have already returned to the dApp when a retry arrives.
+ */
+export function isBlockingFourMemeRequest(
+  latest: { status: FourMemeStatusName; requestId?: string } | null,
+  requestId: string
+): boolean {
+  if (!latest || latest.requestId === requestId) return false
+  if (!IN_FLIGHT_STATUSES.has(latest.status)) return false
+  if (!latest.requestId) return false
+  if (latest.status === 'awaiting-approval' || latest.status === 'setting-up-account') {
+    return false
+  }
+  return true
+}
+
 interface AccountBatch {
   nextIndex: number
   records: FourMemeReceivingRecord[]
@@ -294,6 +321,33 @@ export async function listFourMemeMcaFundingReceipts(
     )
   }
   return Object.freeze(receipts)
+}
+
+const EXECUTION_DIAGNOSTIC_KEY = 'fourmeme:last-execution'
+
+export interface FourMemeExecutionDiagnostic {
+  readonly stage: string
+  readonly message: string
+  readonly updatedAt: number
+  readonly httpStatus?: number
+  readonly envelopeCode?: number | null
+  readonly apiMessage?: string
+  readonly dataKeys?: readonly string[]
+  readonly txKind?: string | null
+  readonly depositPrefix?: string | null
+}
+
+/** Persist the last Privacy Mode execution failure without signatures or tokens. */
+export async function writeFourMemeExecutionDiagnostic(
+  record: Omit<FourMemeExecutionDiagnostic, 'updatedAt'>
+): Promise<void> {
+  try {
+    await chrome.storage.local.set({
+      [EXECUTION_DIAGNOSTIC_KEY]: Object.freeze({ ...record, updatedAt: Date.now() })
+    })
+  } catch {
+    // Diagnostics must not hide the original execution error.
+  }
 }
 
 export async function writeFourMemeMcaFundingReceipt(

@@ -7,6 +7,7 @@ import { signFourMemeReceivingPayload } from './keyring'
 import { createFourMemeBscRpc, type FourMemeBscRpc } from './bsc'
 import { finalizeFourMemeOmniTrade } from './finalize'
 import { FOUR_MEME_BSC_ZEC } from './origin'
+import { isZcashPaymentAddress } from '@/core/zcash/address'
 import { ensureFourMemeGas } from './gas-estimate'
 import type { FourMemeDirection } from './store'
 import type { Network } from '@/types'
@@ -162,7 +163,8 @@ function receivingTransactions(
 ): FourMemeUnsignedTx[] {
   const transactions: FourMemeUnsignedTx[] = []
   if (approve && direction === 'shield') transactions.push(approve)
-  if (transaction) transactions.push(transaction)
+  // Unshield spends shielded ZEC. The receiving address does not broadcast the source transfer.
+  if (transaction && direction === 'shield') transactions.push(transaction)
   return transactions
 }
 
@@ -258,13 +260,27 @@ export async function executeFourMemeBuild(input: {
       message: input.build.omniTradeMessage
     })
     if (!signed.signature) throw new Error('Four.meme signing failed')
+    // The keyring returns the address of the key that signed. Recovering it here
+    // would dynamic-import secp256k1, which service workers reject.
+    if (signed.address.toLowerCase() !== input.receivingAddress.toLowerCase()) {
+      throw new Error('Four.meme signing failed')
+    }
     const finalized = await finalizeFourMemeOmniTrade({
       signature: signed.signature,
       messageToSign: input.build.omniTradeMessage,
       amount: input.build.amount
     })
+    // Privacy Mode finalize must replace the unsigned bridge template. Falling back
+    // would broadcast an empty MCA signature slot.
+    if (input.build.direction === 'shield' && !finalized.transaction) {
+      throw new Error('Privacy Mode execution failed.')
+    }
+    // Unshield source settlement is a shielded Zcash deposit, not a receiving-address call.
+    if (input.build.direction === 'unshield' && !finalized.zcashTransfer) {
+      throw new Error('Privacy Mode finalize did not return a Zcash deposit.')
+    }
     approve = finalized.approve ?? approve
-    transaction = finalized.transaction ?? transaction
+    transaction = input.build.direction === 'shield' ? finalized.transaction : undefined
     zcashTransfer = finalized.zcashTransfer ?? zcashTransfer
   }
 
@@ -329,29 +345,22 @@ export async function executeFourMemeBuild(input: {
   }
 
   if (input.build.direction === 'unshield') {
-    if (transaction) {
-      transactionHash = await signAndBroadcastReceivingTx({
-        rpc,
-        keyDomainId: input.keyDomainId,
-        accountIndex: input.accountIndex,
-        addressIndex: input.addressIndex,
-        receivingAddress: input.receivingAddress,
-        tx: transaction,
-        label: 'transaction'
-      })
+    if (!zcashTransfer) {
+      throw new Error('Privacy Mode finalize did not return a Zcash deposit.')
     }
-    if (zcashTransfer) {
-      if (zcashTransfer.amount !== input.build.amount) {
-        throw new Error('Shield amount does not match the approved build.')
-      }
-      transactionHash = await sendShieldedUnshield({
-        keyDomainId: input.keyDomainId,
-        accountId: input.accountId,
-        accountIndex: input.accountIndex,
-        to: zcashTransfer.to,
-        amount: zcashTransfer.amount
-      })
+    if (zcashTransfer.amount !== input.build.amount) {
+      throw new Error('Shield amount does not match the approved build.')
     }
+    if (!isZcashPaymentAddress(zcashTransfer.to, 'mainnet')) {
+      throw new Error('Privacy Mode deposit address is invalid.')
+    }
+    transactionHash = await sendShieldedUnshield({
+      keyDomainId: input.keyDomainId,
+      accountId: input.accountId,
+      accountIndex: input.accountIndex,
+      to: zcashTransfer.to,
+      amount: zcashTransfer.amount
+    })
   }
 
   return transactionHash ? { transactionHash } : {}

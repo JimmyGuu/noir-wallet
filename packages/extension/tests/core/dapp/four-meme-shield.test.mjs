@@ -21,6 +21,7 @@ import {
   isFourMemeInsufficientNativeFunds
 } from '../../../src/background/four-meme/gas-estimate.ts'
 import { fourMemeBuildDigest } from '../../../src/background/four-meme/digest.ts'
+import { isBlockingFourMemeRequest } from '../../../src/background/four-meme/store.ts'
 import {
   hasFourMemeDestinationReceive,
   isFourMemeShieldSettled,
@@ -35,6 +36,9 @@ import {
   fourMemeKeyringTransaction,
   signFourMemeTransaction
 } from '../../../src/infrastructure/keyring/multichain/four-meme-key.ts'
+import { encodeFunctionData, parseAbi } from 'viem'
+import { fourMemeTokenAmountRaw } from '../../../src/background/four-meme/bsc.ts'
+import { readFinalizedFourMemeExecution } from '../../../src/background/four-meme/finalize-parse.ts'
 
 const fourMeme = {
   chain: 56,
@@ -198,6 +202,22 @@ test('MCA channel parsers accept scoped approval, signing, and funding payloads'
   )
 })
 
+test('leftover approval or MCA setup does not block the next Shield request', () => {
+  assert.equal(
+    isBlockingFourMemeRequest({ status: 'awaiting-approval', requestId: 'shield-1' }, 'shield-2'),
+    false
+  )
+  assert.equal(isBlockingFourMemeRequest({ status: 'setting-up-account' }, 'shield-2'), false)
+  assert.equal(
+    isBlockingFourMemeRequest({ status: 'bridging', requestId: 'shield-1' }, 'shield-2'),
+    true
+  )
+  assert.equal(
+    isBlockingFourMemeRequest({ status: 'bridging', requestId: 'shield-1' }, 'shield-1'),
+    false
+  )
+})
+
 test('MCA approval sessions last long enough for account creation', () => {
   const sessionKey = fourMemeApprovalSessionKey({
     origin: 'http://localhost:5003',
@@ -350,6 +370,116 @@ test('Unshield uses the approved standard Zcash fee tier', async () => {
     () => registry.validate(context, quote.id, quote.standardMarginalFeeZats),
     /Network fee does not match the approved quote/
   )
+})
+
+test('Shield amount raw units use Binance-Peg ZEC decimals', () => {
+  assert.equal(fourMemeTokenAmountRaw('0.10', 18), 100000000000000000n)
+  assert.equal(fourMemeTokenAmountRaw('0.00161', 18) < fourMemeTokenAmountRaw('0.10', 18), true)
+})
+
+test('Privacy Mode finalize keeps a signed bridge transaction', () => {
+  const abi = parseAbi([
+    'function initTransfer(address,uint128,uint128,uint128,string,string)'
+  ])
+  const unsignedBridge = JSON.stringify({ b: { s: [{ nonce: '4' }, ''] } })
+  const signedBridge = JSON.stringify({ b: { s: [{ nonce: '4' }, 'ab'.repeat(65)] } })
+  const encodeBridge = message =>
+    encodeFunctionData({
+      abi,
+      functionName: 'initTransfer',
+      args: [
+        '0x1ba42e5193dfa8b03d15dd1b86a3113bbbef8eeb',
+        1n,
+        0n,
+        1n,
+        'near:mca.near',
+        message
+      ]
+    })
+  const finalized = readFinalizedFourMemeExecution(
+    {
+      tx: {
+        to: '0x073C8a225c8Cf9d3f9157F5C1a1DbE02407f5720',
+        input: encodeBridge(signedBridge),
+        value: '1',
+        from: '0x8e4F2E7b394e63f75A212638e8311D622249650D'
+      }
+    },
+    '0.10'
+  )
+  assert.equal(finalized.transaction?.data.startsWith('0xdeb915b8'), true)
+  assert.throws(
+    () =>
+      readFinalizedFourMemeExecution(
+        {
+          unsignedTx: {
+            to: '0x073C8a225c8Cf9d3f9157F5C1a1DbE02407f5720',
+            data: encodeBridge(unsignedBridge),
+            value: '1'
+          }
+        },
+        '0.10'
+      ),
+    /Privacy Mode execution failed/
+  )
+})
+
+test('Privacy Mode unshield finalize keeps the Zcash deposit', () => {
+  const depositAddress = 't1Ku2KLyndDPsR32jwnrTMd3yvi9tfFP8ML'
+  const wrapped = readFinalizedFourMemeExecution(
+    {
+      chainType: 'utxo',
+      fromChain: 'zcash',
+      tx: {
+        kind: 'zcash_transfer',
+        amount: '160000',
+        depositAddress,
+        decimals: 8
+      }
+    },
+    '0.0016'
+  )
+  assert.equal(wrapped.transaction, undefined)
+  assert.equal(wrapped.zcashTransfer?.to, depositAddress)
+  assert.equal(wrapped.zcashTransfer?.amount, '0.0016')
+
+  const nestedDeposit = readFinalizedFourMemeExecution(
+    {
+      deposit: { depositAddress },
+      tx: { kind: 'utxo_transfer', amount: '160000' }
+    },
+    '0.0016'
+  )
+  assert.equal(nestedDeposit.zcashTransfer?.to, depositAddress)
+
+  const liveDeposit = 't1ck3w7tWBPdu2sKH3umfNo9AyQcK7HsSLG'
+  const liveBuild = readFinalizedFourMemeExecution(
+    {
+      code: 0,
+      data: {
+        chainType: 'utxo',
+        fromChain: 'zcash',
+        sender: 'u12vgw888ehtj3y42epkehdxwf5m39g2laejtnld0gc2czn8d8q6jsfrdqv38er7lg7h0aq0wdj6rv0rhewwa2gy9565ww79ctdgqh4nrz3vnvzqjuyt74p7whacmxf8fgcze0ug4fc4mh44mnkx46utjvwy4588wc87jzgpfmwsdng77w',
+        tx: {
+          kind: 'utxo_transfer',
+          amount: '138000',
+          depositAddress: liveDeposit,
+          depositMemo: '',
+          decimals: 8,
+          chain: 'zec',
+          chainId: 'zcash'
+        },
+        deposit: {
+          depositAddress: liveDeposit,
+          depositMemo: ''
+        }
+      }
+    },
+    '0.00138'
+  )
+  assert.equal(liveBuild.transaction, undefined)
+  assert.equal(liveBuild.zcashTransfer?.to, liveDeposit)
+  assert.equal(liveBuild.zcashTransfer?.amount, '0.00138')
 })
 
 test('build digest changes when the locked amount changes', () => {

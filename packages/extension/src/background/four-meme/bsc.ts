@@ -30,6 +30,18 @@ function formatUnits(raw: bigint, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole
 }
 
+/** Convert a decimal token amount into integer base units. */
+export function fourMemeTokenAmountRaw(amount: string, decimals: number): bigint {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount)) {
+    throw new Error('Shield amount is invalid.')
+  }
+  const [whole, fraction = ''] = amount.split('.')
+  if (fraction.length > decimals) throw new Error('Shield amount is invalid.')
+  const scale = 10n ** BigInt(decimals)
+  const fractionRaw = (fraction + '0'.repeat(decimals)).slice(0, decimals)
+  return BigInt(whole) * scale + BigInt(fractionRaw || '0')
+}
+
 export async function readFourMemeZecBalance(
   rpc: FourMemeBscRpc,
   address: string

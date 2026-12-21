@@ -8,13 +8,14 @@ import {
   createFourMemeBscRpc,
   hasFourMemeReceivingDepositAfter,
   isEmptyFourMemeAddress,
+  fourMemeTokenAmountRaw,
   readFourMemeNativeBalance,
   readFourMemeZecBalance
 } from './bsc'
 import { executeFourMemeBuild, parseFourMemeBuild, type FourMemeBuild } from './execute'
 import { fourMemeBuildDigest } from './digest'
 import { deriveFourMemeReceivingAddress } from './keyring'
-import { FOUR_MEME_CHAIN_ID } from './origin'
+import { FOUR_MEME_BSC_ZEC_DECIMALS, FOUR_MEME_CHAIN_ID } from './origin'
 import { estimateFourMemeReceivingNativeCost } from './gas-estimate'
 import {
   hasFourMemeDestinationReceive,
@@ -24,10 +25,12 @@ import {
 import { fourMemeApprovalSessionKey, readFourMemeApproval, writeFourMemeApproval } from './session'
 import type { FourMemeParams, FourMemeScope } from './params'
 import {
+  isBlockingFourMemeRequest,
   readFourMemeBatch,
   readFourMemeStatus,
   withFourMemeBatchLock,
   writeFourMemeBatch,
+  writeFourMemeExecutionDiagnostic,
   writeFourMemeStatus,
   type FourMemeDirection,
   type FourMemeReceivingRecord,
@@ -36,15 +39,6 @@ import {
 
 const repository = new IndexedDbStorageV2Repository()
 const TERMINAL_STATUSES = new Set<FourMemeStatusName>(['completed'])
-const IN_FLIGHT_STATUSES = new Set<FourMemeStatusName>([
-  'awaiting-approval',
-  'awaiting-gas',
-  'funding-gas',
-  'setting-up-account',
-  'bridging',
-  'confidential-processing',
-  'confirming'
-])
 
 export type { FourMemeParams, FourMemeScope }
 export {
@@ -506,9 +500,9 @@ export async function executeFourMemeShield(input: {
   const rpc = createFourMemeBscRpc()
   if (input.direction === 'shield') {
     const balance = await readFourMemeZecBalance(rpc, receiving.address)
-    if (BigInt(balance.raw) <= 0n) {
+    if (BigInt(balance.raw) < fourMemeTokenAmountRaw(input.amount, FOUR_MEME_BSC_ZEC_DECIMALS)) {
       await persistStatus(input.scope, 'shield', {
-        status: 'awaiting-deposit',
+        status: BigInt(balance.raw) <= 0n ? 'awaiting-deposit' : 'failed',
         referenceId: input.params.referenceId,
         requestId: input.requestId
       })
@@ -558,7 +552,7 @@ export async function executeFourMemeShield(input: {
     input.direction,
     input.params.referenceId
   )
-  if (latest && IN_FLIGHT_STATUSES.has(latest.status) && latest.requestId !== input.requestId) {
+  if (isBlockingFourMemeRequest(latest, input.requestId)) {
     throw new ShieldProviderError(-32602, 'A Shield request is already in progress.')
   }
   const sessionKey = fourMemeApprovalSessionKey({
@@ -579,31 +573,46 @@ export async function executeFourMemeShield(input: {
       requestId: input.requestId
     })
     if (!input.requestApproval) {
+      await persistStatus(input.scope, input.direction, {
+        status: 'failed',
+        referenceId: input.params.referenceId,
+        requestId: input.requestId
+      })
       throw new ShieldProviderError(4900, 'Shield approval is unavailable.')
     }
-    const approved = await input.requestApproval(
-      input.direction === 'shield' ? 'shieldReceive' : 'shieldTransfer',
-      Object.freeze({
-        layer: 'four-meme',
-        amount: input.amount,
-        symbol: 'ZEC',
-        chainName: 'BNB Chain',
-        sourceAddress: from,
-        destinationAddress: to,
-        destinationChainName: input.direction === 'shield' ? 'Zcash' : 'BNB Chain',
-        expectedReceive: review.estimatedReceived,
-        expectedSymbol: 'ZEC',
-        estimatedTime: review.estimatedTime,
-        totalFee: review.totalFee,
-        privacyMode: 'Privacy Mode',
-        gasSource,
-        requestedBy: 'four.meme',
-        requiresMcaSetup: review.requiresMcaSetup ?? 'false',
-        ...(review.mcaSetupFeeBnb ? { mcaSetupFeeBnb: review.mcaSetupFeeBnb } : {}),
-        ...(review.payerAddress ? { payerAddress: review.payerAddress } : {}),
-        expiresAt: review.expiresAt
+    let approved = false
+    try {
+      approved = await input.requestApproval(
+        input.direction === 'shield' ? 'shieldReceive' : 'shieldTransfer',
+        Object.freeze({
+          layer: 'four-meme',
+          amount: input.amount,
+          symbol: 'ZEC',
+          chainName: 'BNB Chain',
+          sourceAddress: from,
+          destinationAddress: to,
+          destinationChainName: input.direction === 'shield' ? 'Zcash' : 'BNB Chain',
+          expectedReceive: review.estimatedReceived,
+          expectedSymbol: 'ZEC',
+          estimatedTime: review.estimatedTime,
+          totalFee: review.totalFee,
+          privacyMode: 'Privacy Mode',
+          gasSource,
+          requestedBy: 'four.meme',
+          requiresMcaSetup: review.requiresMcaSetup ?? 'false',
+          ...(review.mcaSetupFeeBnb ? { mcaSetupFeeBnb: review.mcaSetupFeeBnb } : {}),
+          ...(review.payerAddress ? { payerAddress: review.payerAddress } : {}),
+          expiresAt: review.expiresAt
+        })
+      )
+    } catch (error) {
+      await persistStatus(input.scope, input.direction, {
+        status: 'failed',
+        referenceId: input.params.referenceId,
+        requestId: input.requestId
       })
-    )
+      throw error
+    }
     if (!approved) {
       await persistStatus(input.scope, input.direction, {
         status: 'rejected',
@@ -614,8 +623,22 @@ export async function executeFourMemeShield(input: {
     }
     writeFourMemeApproval(sessionKey, Number(review.expiresAt), review.requiresMcaSetup === 'true')
   }
-  await input.verifySite()
+  try {
+    await input.verifySite()
+  } catch (error) {
+    await persistStatus(input.scope, input.direction, {
+      status: 'failed',
+      referenceId: input.params.referenceId,
+      requestId: input.requestId
+    })
+    throw error
+  }
   if (Number(review.expiresAt) <= Date.now()) {
+    await persistStatus(input.scope, input.direction, {
+      status: 'failed',
+      referenceId: input.params.referenceId,
+      requestId: input.requestId
+    })
     throw new ShieldProviderError(-32602, 'Shield quote has expired.')
   }
   try {
@@ -679,6 +702,10 @@ export async function executeFourMemeShield(input: {
       status,
       referenceId: input.params.referenceId,
       requestId: input.requestId
+    })
+    await writeFourMemeExecutionDiagnostic({
+      stage: 'execute',
+      message: message || 'Privacy Mode execution failed.'
     })
     throw error
   }
