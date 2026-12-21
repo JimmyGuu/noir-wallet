@@ -164,7 +164,9 @@ interface RouterProviderProps {
 export function RouterProvider({ children, initialPath = '/' }: RouterProviderProps) {
   const initialEntries = isShieldHardwareTab(window.location.search)
     ? ['/?domain=shield', initialPath]
-    : [initialPath]
+    : initialPath === '/manage-tokens'
+      ? ['/?domain=public', initialPath]
+      : [initialPath]
   return (
     <MemoryRouter initialEntries={initialEntries}>
       <RouteHistory>

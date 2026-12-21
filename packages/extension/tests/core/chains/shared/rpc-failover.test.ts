@@ -13,10 +13,8 @@ import {
   syncActiveRpcEndpointPreferencesFromStorage
 } from '../../../../src/infrastructure/chains/rpc-endpoints'
 import {
-  fetchStandardMarginalFee,
   getManagedRpcEndpointOptions,
   parseRpcRegistryDocument,
-  probeRpcEndpoint,
   setActiveRpcRegistryDocument
 } from '../../../../src/infrastructure/chains/rpc-registry-client'
 import {
@@ -193,64 +191,6 @@ test('uses managed Bitcoin, Solana, and NEAR endpoints only for their matching n
   }
 })
 
-test('measures only a functional gRPC-Web endpoint', async () => {
-  const endpoint = { id: 'primary', label: 'Primary', url: 'https://rpc.example.com' }
-  const data = Uint8Array.from([0, 0, 0, 0, 1, 1])
-  const trailers = new TextEncoder().encode('grpc-status: 0\r\n')
-  const body = new Uint8Array(data.length + 5 + trailers.length)
-  body.set(data)
-  body[data.length] = 0x80
-  new DataView(body.buffer).setUint32(data.length + 1, trailers.length)
-  body.set(trailers, data.length + 5)
-
-  await expect(
-    probeRpcEndpoint(
-      endpoint,
-      async () =>
-        new Response(body, {
-          status: 200,
-          headers: { 'content-type': 'application/grpc-web+proto' }
-        })
-    )
-  ).resolves.toBeGreaterThanOrEqual(0)
-
-  await expect(
-    probeRpcEndpoint(
-      endpoint,
-      async () =>
-        new Response('<html>proxy error</html>', {
-          status: 200,
-          headers: { 'content-type': 'text/html' }
-        })
-    )
-  ).rejects.toThrow('RPC probe returned text/html')
-})
-
-test('reads a bounded standard marginal fee from the selected gRPC-Web endpoint', async () => {
-  const trailers = new TextEncoder().encode('grpc-status: 0\r\n')
-  const data = Uint8Array.from([0, 0, 0, 0, 3, 0x08, 0xd8, 0x36])
-  const body = new Uint8Array(data.length + 5 + trailers.length)
-  body.set(data)
-  body[data.length] = 0x80
-  new DataView(body.buffer).setUint32(data.length + 1, trailers.length)
-  body.set(trailers, data.length + 5)
-  const requests: string[] = []
-  const fetchResponse = async (url: string | URL | Request) => {
-    requests.push(String(url))
-    return new Response(body, {
-      status: 200,
-      headers: { 'content-type': 'application/grpc-web+proto' }
-    })
-  }
-
-  await expect(fetchStandardMarginalFee('https://rpc.example.com', fetchResponse)).resolves.toBe(
-    7_000
-  )
-  expect(requests).toEqual([
-    'https://rpc.example.com/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetStandardFee'
-  ])
-})
-
 test('counts endpoint connectivity errors but ignores local worker timeouts', () => {
   expect(isRpcEndpointError('gRPC transport error: UNAVAILABLE')).toBe(true)
   expect(isRpcEndpointError('NetworkError when attempting to fetch resource.')).toBe(true)
@@ -261,7 +201,7 @@ test('counts endpoint connectivity errors but ignores local worker timeouts', ()
   expect(isRpcEndpointError('WALLET_DIRTY')).toBe(false)
 })
 
-test('mainnet Bonsai release follows the installation channel and rejects stale or legacy flags', async context => {
+test('mainnet Bonsai keeps the last valid channel flag through registry refresh failures', async context => {
   const originalChrome = globalThis.chrome
   const store = {
     id: 'mfoghjbpfanobmnoemoepenjjcmfpmdn',
@@ -271,7 +211,7 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
   let now = Date.now()
   context.mock.method(Date, 'now', () => now)
   const endpoints = getRpcEndpointOptions('zcash')
-  const load = async (bonsaiEnabled: unknown, successAt = now, network = 'mainnet') => {
+  const load = async (bonsaiEnabled: unknown, successAt: unknown = now, network = 'mainnet') => {
     const cache = {
       rpc_registry_refresh_v1: { successAt },
       rpc_registry_cache_v1: {
@@ -293,7 +233,14 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
     }
     globalThis.chrome = {
       management: { getSelf: async () => installation },
-      storage: { local: { get: async () => cache } }
+      storage: {
+        local: {
+          get: async () => cache,
+          set: async (changes: Record<string, unknown>) => {
+            Object.assign(cache, changes)
+          }
+        }
+      }
     } as typeof chrome
     await syncActiveRpcEndpointPreferencesFromStorage()
   }
@@ -310,14 +257,23 @@ test('mainnet Bonsai release follows the installation channel and rejects stale 
   }
   await load(storeOnly, now, 'testnet')
   expect(isBonsaiEnabled('mainnet')).toBe(false)
+  await load(storeOnly, null)
+  expect(isBonsaiEnabled('mainnet')).toBe(false)
   for (const official of [store, { ...store, updateUrl: 'https://updates.example.com/crx' }]) {
     installation = official
     await load(storeOnly)
     expect(await ensureBonsaiEnabled('mainnet')).toBe(true)
   }
-  now += 30 * 60_000 - 1
+  now += 30 * 60_000
   expect(isBonsaiEnabled('mainnet')).toBe(true)
-  now += 1
+  const fetchRegistry = context.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Registry offline')
+  })
+  expect(await ensureBonsaiEnabled('mainnet')).toBe(true)
+  expect(fetchRegistry.mock.callCount()).toBe(1)
+  await syncActiveRpcEndpointPreferencesFromStorage()
+  expect(isBonsaiEnabled('mainnet')).toBe(true)
+  await load(previewOnly)
   expect(isBonsaiEnabled('mainnet')).toBe(false)
   for (const ambiguous of [
     { ...store, id: 'dhcnpphejngcaacmaeaakadfdihicohd' },

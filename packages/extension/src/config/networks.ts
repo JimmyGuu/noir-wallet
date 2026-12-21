@@ -502,27 +502,6 @@ export function getKnownEvmNetworkIdentities(network: Network): readonly EvmNetw
   return KNOWN_EVM_NETWORK_IDENTITIES[network]
 }
 
-const EVM_ANKR_HISTORY_BLOCKCHAINS: Readonly<Record<string, string>> = Object.freeze({
-  'eip155:1': 'eth',
-  'eip155:10': 'optimism',
-  'eip155:56': 'bsc',
-  'eip155:100': 'gnosis',
-  'eip155:137': 'polygon',
-  'eip155:196': 'xlayer',
-  'eip155:8453': 'base',
-  'eip155:42161': 'arbitrum',
-  'eip155:43114': 'avalanche',
-  'eip155:11155111': 'eth_sepolia',
-  'eip155:84532': 'base_sepolia',
-  'eip155:11155420': 'optimism_sepolia',
-  'eip155:80002': 'polygon_amoy',
-  'eip155:43113': 'avalanche_fuji'
-})
-
-export function getEvmAnkrHistoryBlockchain(chainId: string): string | undefined {
-  return EVM_ANKR_HISTORY_BLOCKCHAINS[chainId]
-}
-
 export const EVM_NETWORKS = Object.freeze({
   mainnet: BUILTIN_EVM_NETWORKS.mainnet[0],
   testnet: BUILTIN_EVM_NETWORKS.testnet[0]
