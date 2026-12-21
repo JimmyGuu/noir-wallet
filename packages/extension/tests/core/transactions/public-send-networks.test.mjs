@@ -147,6 +147,30 @@ describe('public Send network switching', () => {
     )
   })
 
+  it('offers Ethereum as a cross-chain destination from a NEAR-only account', () => {
+    const networks = buildPublicSendDestinationNetworks({
+      source: near,
+      accountChains: [near],
+      crossChainChains: [ethereum],
+      zcash,
+      enabledFlags: flags
+    })
+
+    assert.equal(option(networks, ethereum.id)?.switchesAsset, false)
+    assert.equal(option(networks, ethereum.id)?.chainId, ethereum.id)
+    assert.equal(option(networks, zcash.chainId)?.switchesAsset, true)
+    assert.equal(
+      resolvePublicSendNetworkAction({
+        destinationChainId: ethereum.id,
+        sourceChainId: near.id,
+        options: networks,
+        zcashChainId: zcash.chainId,
+        crossChainChainIds: [ethereum.id]
+      }),
+      'cross-chain'
+    )
+  })
+
   it('hides NEAR when the chain flag is off or the network cannot send', () => {
     const hiddenByFlag = buildPublicSendDestinationNetworks({
       source: ethereum,
