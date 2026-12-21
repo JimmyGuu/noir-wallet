@@ -9,6 +9,7 @@ import {
   TRANSPORT_UNAVAILABLE_ERROR,
   isTransportRouting,
   type TransportRouteCategory,
+  type TransportRouting,
   type TransportWorkerReply,
   type TransportWorkerRequest
 } from './protocol'
@@ -26,6 +27,7 @@ interface PrivateBroadcastFetchScope {
 interface PrivateBroadcastFetchController {
   resolve: TransportResolver
   usesPrivateBroadcast(): Promise<boolean>
+  routing(): Promise<TransportRouting | null>
   duringWalletSync<T>(operation: () => Promise<T>): Promise<T>
   beginSend(): () => void
 }
@@ -113,19 +115,32 @@ export function createTransportPrivateBroadcastFetch(
   const requestTimeoutMs = options.requestTimeoutMs ?? PRIVATE_TRANSPORT.workerRequestTimeoutMs
   const modeTimeoutMs = options.modeTimeoutMs ?? PRIVATE_TRANSPORT.workerModeTimeoutMs
 
+  async function readRouting(
+    activePort: MessagePort | null,
+    signal?: AbortSignal | null
+  ): Promise<TransportRouting | null> {
+    if (!activePort) return null
+    try {
+      const mode = await exchange(activePort, { kind: 'mode' }, signal, modeTimeoutMs)
+      return activePort === port && mode.kind === 'mode' && isTransportRouting(mode.routing)
+        ? mode.routing
+        : null
+    } catch {
+      signal?.throwIfAborted()
+      return null
+    }
+  }
+
   async function providerFor(
     activePort: MessagePort,
     category: TransportRouteCategory,
     signal?: AbortSignal | null
   ) {
+    const routing = await readRouting(activePort, signal)
+    if (!routing || activePort !== port) throw workerFailure()
     try {
-      const mode = await exchange(activePort, { kind: 'mode' }, signal, modeTimeoutMs)
-      if (activePort !== port || mode.kind !== 'mode' || !isTransportRouting(mode.routing)) {
-        throw new TypeError(TRANSPORT_UNAVAILABLE_ERROR)
-      }
-      return selectTransportProvider(mode.routing, TRANSPORT_CATEGORY_GROUPS[category])
+      return selectTransportProvider(routing, TRANSPORT_CATEGORY_GROUPS[category])
     } catch {
-      signal?.throwIfAborted()
       throw workerFailure()
     }
   }
@@ -158,6 +173,7 @@ export function createTransportPrivateBroadcastFetch(
   }
 
   return {
+    routing: () => readRouting(port),
     async usesPrivateBroadcast() {
       if (!port) throw workerFailure()
       return (await providerFor(port, 'broadcast')) !== null

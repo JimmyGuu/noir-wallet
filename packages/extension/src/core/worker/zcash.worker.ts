@@ -6,6 +6,7 @@ import { findWasmAccountIdByHdIndex, mapWasmAccountIdsByHdIndex } from './accoun
  */
 
 import { workerTransport } from './wasm-worker-runtime-setup'
+import { routedLightwalletdLimits } from '../transport/route-policy'
 
 self.addEventListener('error', e => e.preventDefault())
 self.addEventListener('unhandledrejection', e => e.preventDefault())
@@ -1172,11 +1173,6 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
             JSON.stringify(entry.lightwalletdFallbackUrls) ===
               JSON.stringify(lightwalletdFallbackUrls) &&
             entry.compactBlockCdnUrl === (compactBlockCdn?.baseUrl ?? null)
-          const lightwalletdOptions = {
-            fallbackUrls: [...lightwalletdFallbackUrls],
-            transparentHistoryMode: 'background' as const
-          }
-
           // A blank shell (zero accounts) is never newer than a persisted
           // snapshot; rebuild from dbBytes instead of reusing it.
           if (configUnchanged && !(dbBytes && entry.blank)) {
@@ -1201,6 +1197,13 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
           }
 
           if (entry) await stopTransparentHistory(walletId)
+          // A wallet's node limits are fixed here: one built while requests are routed keeps
+          // the tunnel's limits until it is rebuilt.
+          const lightwalletdOptions = {
+            fallbackUrls: [...lightwalletdFallbackUrls],
+            transparentHistoryMode: 'background' as const,
+            ...(workerTransport ? routedLightwalletdLimits(await workerTransport.routing()) : {})
+          }
           let dbData = dbBytes ? new Uint8Array(dbBytes) : null
           let wallet: WebWallet
           let restoredFromDb = false

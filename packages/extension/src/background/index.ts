@@ -152,7 +152,7 @@ import {
   prewarmTransportTunnelInOffscreen
 } from '@/core/worker/client'
 import { PRIVATE_TRANSPORT } from '@/config/private-transport'
-import { transportPrewarmOrigins } from '@/core/transport/protocol'
+import { routesThroughTunnel, transportPrewarmOrigins } from '@/core/transport/protocol'
 import { readTransportRouting, transportSendTimeout } from '@/core/transport/preferences'
 import { createTransportRoutingSettings } from './transport-routing-settings'
 import {
@@ -3050,6 +3050,14 @@ function assertViewingKeyExportAvailable(signal?: AbortSignal): void {
 
 const transportRoutingSettings = createTransportRoutingSettings({
   applySendTimeout: () => enqueueZeroIndexerUpdate(applyLatestZeroIndexerRuntime),
+  reloadWalletConnections: async () => {
+    if (networkRestartRequired) return
+    await waitForHydration()
+    await accountContextTransition.runActiveOperation(() =>
+      backgroundZcashWalletRuntime.reloadZcashRpcConnections('routing_switch')
+    )
+    syncScheduler.onRequestSync()
+  },
   openTunnel: async () => prewarmTransportTunnelInOffscreen(await getTransportPrewarmOrigins()),
   closeTunnel: async () => {
     await closeTransportTunnelInOffscreen()
@@ -3061,15 +3069,17 @@ const transportRoutingSettings = createTransportRoutingSettings({
 /** The Zcash destinations to prove ahead of routed requests; empty while nothing is routed. */
 async function getTransportPrewarmOrigins(): Promise<string[]> {
   const routing = await readTransportRouting()
-  if (!routing.enabled || !Object.values(routing.groups).some(Boolean)) return []
+  if (!routesThroughTunnel(routing)) return []
   const zeroIndexer = routing.groups.broadcast
     ? await readZeroIndexerEnabled()
         .then(enabled => getZeroIndexerBroadcastOptions(DEFAULT_NETWORK, enabled))
         .catch(() => null)
     : null
+  // The ordinary RPC answers the fee quote and takes the broadcast a ZeroIndexer node does not,
+  // so it is proven first and never waits behind a node the tunnel cannot reach.
   return transportPrewarmOrigins([
-    ...(zeroIndexer?.urls ?? []),
-    getNetworkConfig(DEFAULT_NETWORK).rpcUrl
+    getNetworkConfig(DEFAULT_NETWORK).rpcUrl,
+    ...(zeroIndexer?.urls ?? [])
   ])
 }
 

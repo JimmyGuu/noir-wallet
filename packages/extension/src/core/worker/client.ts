@@ -194,6 +194,9 @@ const LIGHTWALLETD_NETWORK_METHODS = new Set([
 export function getRpcTimeout(method: string, fallbackCount = 0): number {
   const timeout = RPC_TIMEOUTS[method] || RPC_TIMEOUTS.default
   if (!fallbackCount || !LIGHTWALLETD_NETWORK_METHODS.has(method)) return timeout
+  // The wallet's direct 10 s per request: one for the primary node, two for each fallback. A
+  // wallet built while requests are routed allows each one longer; its caller stops waiting
+  // here all the same, and the page's own bound on an estimate is shorter still.
   return Math.max(timeout, (1 + 2 * fallbackCount) * 10_000 + 5_000)
 }
 

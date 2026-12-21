@@ -6,11 +6,13 @@
  * the account's activity history. Everything else is sent directly.
  */
 
-import { transportProvider } from '../../config/private-transport.ts'
+import { PRIVATE_TRANSPORT, transportProvider } from '../../config/private-transport.ts'
 import {
   TRANSPORT_CATEGORY_GROUPS,
   type TransportRouteCategory,
   TRANSPORT_UNAVAILABLE_ERROR,
+  lightwalletdMethod,
+  routesThroughTunnel,
   type TransportRouting,
   type TransportRouteGroup
 } from './protocol'
@@ -83,8 +85,31 @@ export function isUserAwaitedTransportKind(kind: TransportRequestKind): boolean 
   )
 }
 
+/**
+ * Whether the tunnel must have just reached the destination before a request of `kind` enters
+ * it. A submission cannot be repeated once it was sent, so it gets that proof. A read reports
+ * an unreachable destination itself: with a pool of nodes behind it, proving each node first
+ * holds every read behind a queue of checks its caller has long stopped waiting for.
+ */
 export function needsProvenDestination(kind: TransportRequestKind): boolean {
-  return isSubmissionKind(kind) || kind === 'swapPreparation' || kind in TRANSPORT_CATEGORY_GROUPS
+  return isSubmissionKind(kind) || kind === 'swapPreparation'
+}
+
+/**
+ * The limits a Zcash wallet gives its lightwalletd nodes while its requests may leave through
+ * the tunnel; a wallet takes them when it is built. `null` is a choice that could not be read
+ * and counts as routed: too long a bound only slows a failover, while the direct bound gives up
+ * on every routed answer.
+ */
+export function routedLightwalletdLimits(routing: TransportRouting | null): {
+  requestTimeoutMs?: number
+  transparentHistoryConcurrency?: number
+} {
+  if (routing && !routesThroughTunnel(routing)) return {}
+  return {
+    requestTimeoutMs: PRIVATE_TRANSPORT.lightwalletdRequestTimeoutMs,
+    transparentHistoryConcurrency: PRIVATE_TRANSPORT.lightwalletdHistoryConcurrency
+  }
 }
 
 export function isTransportRequestKind(value: unknown): value is TransportRequestKind {
@@ -212,8 +237,7 @@ export function lightwalletdKind(
   purpose?: RequestPurpose,
   syncing = false
 ): TransportRouteCategory | null {
-  const method = /\/cash\.z\.wallet\.sdk\.rpc\.CompactTxStreamer\/(\w+)$/.exec(url.pathname)?.[1]
-  switch (method) {
+  switch (lightwalletdMethod(url)) {
     case 'SendTransaction':
       return 'broadcast'
     case 'GetStandardFee':

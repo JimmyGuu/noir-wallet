@@ -1058,7 +1058,7 @@ export class BackgroundZcashWalletRuntime {
   private async reloadWalletRuntime(
     walletId: string,
     options: {
-      mode: 'resync' | 'interrupted' | 'dirty' | 'rpc_switch' | 'spendability'
+      mode: 'resync' | 'interrupted' | 'dirty' | 'rpc_switch' | 'routing_switch' | 'spendability'
       dbKey?: string
       recreateWorker?: boolean
       resetWallet?: boolean
@@ -4811,7 +4811,13 @@ export class BackgroundZcashWalletRuntime {
     await this.reloadZcashRpcConnections()
   }
 
-  async reloadZcashRpcConnections(): Promise<void> {
+  /**
+   * Rebuilds the wallets on the current endpoint. `routing_switch` is a private routing choice
+   * that started or stopped routing: the endpoint is the same, its request limits are not.
+   */
+  async reloadZcashRpcConnections(
+    mode: 'rpc_switch' | 'routing_switch' = 'rpc_switch'
+  ): Promise<void> {
     const lightwalletdUrl = getNetworkConfig(this.network).rpcUrl
 
     // Live cores plus the current wallet: the current wallet's WebWallet may
@@ -4825,14 +4831,14 @@ export class BackgroundZcashWalletRuntime {
     if (storeCurrentWalletId) walletIds.add(storeCurrentWalletId)
     walletIds.delete('__init__')
 
-    const logPrefix = 'RPC SWITCH'
+    const logPrefix = mode === 'rpc_switch' ? 'RPC SWITCH' : 'ROUTING SWITCH'
     logger.log(`[${logPrefix}] applying endpoint to ${walletIds.size} wallet(s)`)
 
     const failed: string[] = []
     for (const walletId of walletIds) {
       const dbKey = `${this.network}_${walletId}`
       try {
-        await this.reloadWalletRuntime(walletId, { mode: 'rpc_switch', dbKey, lightwalletdUrl })
+        await this.reloadWalletRuntime(walletId, { mode, dbKey, lightwalletdUrl })
         await this.ensureWalletCoreAccount(walletId)
       } catch {
         logger.error(`[${logPrefix}] reload failed`, walletId)

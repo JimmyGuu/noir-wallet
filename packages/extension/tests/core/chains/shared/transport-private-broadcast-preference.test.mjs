@@ -125,6 +125,7 @@ test('switching providers preserves protected groups and pins the selected provi
   })
   const settingsService = createTransportRoutingSettings({
     applySendTimeout: async () => {},
+    reloadWalletConnections: async () => {},
     openTunnel: async () => {},
     closeTunnel: async () => {}
   })
@@ -273,6 +274,7 @@ test('saving a routing choice answers without waiting for the Worker to take the
   const opened = []
   const settings = createTransportRoutingSettings({
     applySendTimeout: () => new Promise(resolve => syncBatches.push(resolve)),
+    reloadWalletConnections: async () => {},
     openTunnel: async () => {
       opened.push('opened')
       throw new Error('no offscreen document')
@@ -322,6 +324,36 @@ test('saving a routing choice answers without waiting for the Worker to take the
   assert.equal(syncBatches.length, 3)
   // Turning Transport off leaves the saved groups as they are.
   assert.deepEqual(await readTransportRouting(), { ...routing, enabled: false })
+})
+
+test('the wallets are rebuilt only when a saved choice starts or stops routing', async t => {
+  stubExtensionStorage(t)
+  let reloads = 0
+  const settings = createTransportRoutingSettings({
+    applySendTimeout: async () => {},
+    reloadWalletConnections: async () => {
+      reloads += 1
+    },
+    openTunnel: async () => {},
+    closeTunnel: async () => {}
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+
+  await settings.setEnabled(true)
+  await settle()
+  assert.equal(reloads, 1)
+  // Requests still leave through the tunnel, so the wallets keep the limits they were built with.
+  await settings.setGroup('history', false)
+  await settings.setGroup('estimate', false)
+  await settle()
+  assert.equal(reloads, 1)
+  // The last routed group: nothing leaves through the tunnel any more.
+  await settings.setGroup('broadcast', false)
+  await settle()
+  assert.equal(reloads, 2)
+  await settings.setEnabled(false)
+  await settle()
+  assert.equal(reloads, 2)
 })
 
 test('routing preference messages enforce their runtime contract and sender boundary', () => {
