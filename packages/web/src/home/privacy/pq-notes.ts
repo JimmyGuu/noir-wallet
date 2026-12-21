@@ -50,7 +50,7 @@ export interface PqSource {
 export interface ChainNotes {
   readonly name: string
   readonly symbol: string
-  /** Whether users can move coins to a quantum-safe key */
+  /** Whether users can move assets to a quantum-safe key */
   readonly status: PqStatus
   readonly address: PqAddress
   /** After the status in the list at the top: 'target Q1 2027' */
@@ -59,7 +59,7 @@ export interface ChainNotes {
   readonly next: string
   /** What Noir does about it */
   readonly noir: string
-  /** What the status means for someone holding coins there */
+  /** What the status means for someone holding assets there */
   readonly meaning: string
   readonly facts: readonly (readonly [label: string, value: string])[]
   /** Newest first */
@@ -1067,7 +1067,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     next: 'support on HyperEVM, with no date. Hyperliquid also plans a technical proposal in Q1 2027.',
     noir: SWAP_NOIR,
     meaning:
-      'On Hyperliquid’s test network, an account can add a quantum-safe key and keep its address. It works for HyperCore only, and coins on HyperEVM still use today’s signatures. You don’t need to do anything.',
+      'On Hyperliquid’s test network, an account can add a quantum-safe key and keep its address. It works for HyperCore only, and assets on HyperEVM still use today’s signatures. You don’t need to do anything.',
     facts: [
       ['Keeps your address', 'Yes, in the HyperCore test'],
       ['Action today', 'None'],
@@ -1173,7 +1173,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     next: 'no public plan. Plasma’s docs don’t mention quantum-safe signatures.',
     noir: SWAP_NOIR,
     meaning:
-      'We found no quantum-safe plan in Plasma’s docs. That doesn’t mean your coins are at risk today, only that there is no date to watch.',
+      'We found no quantum-safe plan in Plasma’s docs. That doesn’t mean your assets are at risk today, only that there is no date to watch.',
     facts: [
       ['Keeps your address', 'No plan published'],
       ['Action today', 'None']
@@ -1191,7 +1191,7 @@ const NOTES: Readonly<Record<string, ChainNotes>> = {
     next: 'no public plan. Berachain’s docs don’t mention quantum-safe signatures.',
     noir: SWAP_NOIR,
     meaning:
-      'We found no quantum-safe plan in Berachain’s docs. That doesn’t mean your coins are at risk today, only that there is no date to watch.',
+      'We found no quantum-safe plan in Berachain’s docs. That doesn’t mean your assets are at risk today, only that there is no date to watch.',
     facts: [
       ['Keeps your address', 'No plan published'],
       ['Action today', 'None']

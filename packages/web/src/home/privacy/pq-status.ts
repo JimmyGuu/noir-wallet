@@ -1,6 +1,6 @@
 /**
  * The post-quantum tab's plain-language model: four steps, by one question: can you move your
- * coins to a quantum-safe key on the live network? Free of browser, React and Vite globals, like
+ * assets to a quantum-safe key on the live network? Free of browser, React and Vite globals, like
  * the rest of privacy/.
  */
 import { COMING_SOON } from './pq'

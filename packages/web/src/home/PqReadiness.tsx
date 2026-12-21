@@ -1,6 +1,6 @@
 /**
  * The quantum tracker, /BN254Monitor's post-quantum tab (?view=pq): whether each chain can protect
- * coins from a quantum computer today, what Noir does about it on its own chains, and what to do.
+ * assets from a quantum computer today, what Noir does about it on its own chains, and what to do.
  * The board covers the whole market; the cards cover Noir. A chain opens in a side
  * panel (PqChainPanel.tsx) with its own address, ?view=pq#chain-zcash.
  *
@@ -263,7 +263,7 @@ function Market({ now, onOpen }: { now: number; onOpen: OpenChain }) {
         <div>
           <h2 id="pq-market">The whole market at a glance</h2>
           <p className="pq-sub">
-            {PQ_MARKET.length} chains, sorted by one question: can you move your coins to a
+            {PQ_MARKET.length} chains, sorted by one question: can you move your assets to a
             quantum-safe key on the live network? Chains outlined in green are in Noir or coming to
             it. Select any chain.
           </p>
@@ -320,7 +320,7 @@ function Tips({ zec, onOpen }: { zec: QuantumSafeZec; onOpen: OpenChain }) {
           <span className="pq-tip-num">03</span>
           <h3>Ignore “quantum upgrade” offers.</h3>
           <p>
-            A real upgrade never asks for your recovery phrase or for you to send coins to someone.
+            A real upgrade never asks for your recovery phrase or for you to send assets to someone.
             It arrives in your wallet app.
           </p>
           <a className="pq-link" href={DOCS_FAQ} {...EXTERNAL}>
@@ -450,7 +450,7 @@ function Questions({ onShowBn254 }: { onShowBn254: () => void }) {
         <details open>
           <summary>What does “quantum-safe” mean?</summary>
           <p>
-            Your coins are guarded by a digital signature. Today’s signatures rest on math a large
+            Your assets are guarded by a digital signature. Today’s signatures rest on math a large
             quantum computer could solve. Quantum-safe signatures use different math, built on
             hashes or lattices, that it isn’t known to solve.
           </p>
@@ -458,7 +458,7 @@ function Questions({ onShowBn254 }: { onShowBn254: () => void }) {
         <details>
           <summary>Do I need to do anything right now?</summary>
           <p>
-            For most coins, no: the upgrades aren’t live yet. If you hold ZEC at a transparent
+            For most assets, no: the upgrades aren’t live yet. If you hold ZEC at a transparent
             address, you can already move it to a quantum-safe one in Noir.
           </p>
         </details>
@@ -562,7 +562,7 @@ export function PqReadiness({
           <p className="pq-eyebrow">Quantum tracker · last checked {formatDayFirst(PQ_CHECKED)}</p>
           <h1 id="pq-title">Is your crypto quantum-safe?</h1>
           <p className="pq-lead">
-            A large quantum computer could one day forge the signatures that guard your coins.
+            A large quantum computer could one day forge the signatures that guard your assets.
             Blockchains are racing to upgrade. Here is where {PQ_MARKET.length} chains stand, what
             Noir does about it, and what you can do today.
           </p>
@@ -580,12 +580,12 @@ export function PqReadiness({
           </div>
           <p className="pq-calm">
             No quantum computer can do this yet. But upgrades take years, so the chains are starting
-            now, and you don’t need to act on most coins today.
+            now, and you don’t need to act on most assets today.
           </p>
         </div>
         <div className="pq-card pq-herocard">
           <h2>
-            Your chains in Noir <span>Can you protect coins today?</span>
+            Your chains in Noir <span>Can you protect assets today?</span>
           </h2>
           <h3 className="pq-lbl">In Noir now · {NOIR_PQ.length}</h3>
           <ul>

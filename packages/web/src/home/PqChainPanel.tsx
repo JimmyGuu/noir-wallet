@@ -22,7 +22,7 @@ function Ladder({ status, note }: { status: PqStatus; note?: string }) {
   return (
     <div className={`pq-ladder is-${status}`}>
       <div className="pq-ladder-head">
-        <span>Can you protect your coins?</span>
+        <span>Can you protect your assets?</span>
         <b>
           {at > 0 ? `Step ${at} of 4 · ` : ''}
           {STATUS_LABELS[status]}

@@ -140,7 +140,7 @@ export function PqList({
         <p className="pq-fine">No chain matches. Try another name.</p>
       )}
       <p className="pq-fine">
-        Size on {formatDayFirst(PQ_VALUES_ON)}: the market value of the chain’s own coin, from{' '}
+        Size on {formatDayFirst(PQ_VALUES_ON)}: the market value of the chain’s native token, from{' '}
         <a href="https://www.coingecko.com" {...EXTERNAL}>
           CoinGecko
         </a>

@@ -386,7 +386,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'DOT',
     status: 'planned',
     address: 'open',
-    text: 'Quantum-safe accounts are not live yet. Parity, a core developer, aims to offer them across Polkadot’s parachains by the end of March 2027. Users could then move their coins to a new key.',
+    text: 'Quantum-safe accounts are not live yet. Parity, a core developer, aims to offer them across Polkadot’s parachains by the end of March 2027. Users could then move their assets to a new key.',
     recheck: '2027-03-31',
     step: { title: 'Accounts across parachains', when: 'End Mar 2027 target' },
     sources: [
@@ -578,7 +578,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'DASH',
     status: 'planned',
     address: 'changes',
-    text: 'Quantum-safe addresses are not live yet. Dash is building them and aims to release them to everyone in February 2027. Moving coins to them will be optional.',
+    text: 'Quantum-safe addresses are not live yet. Dash is building them and aims to release them to everyone in February 2027. Moving assets to them will be optional.',
     recheck: '2027-02-28',
     step: { title: 'Quantum-safe addresses', when: 'Feb 2027 target' },
     sources: [
@@ -1107,7 +1107,7 @@ export const OTHER_PQ: readonly OtherChain[] = [
     symbol: 'WLD',
     status: 'none',
     address: 'none',
-    text: 'We found no plan for quantum-safe accounts. World uses quantum-safe proofs in World ID, its identity system, but they don’t protect coins in a wallet.',
+    text: 'We found no plan for quantum-safe accounts. World uses quantum-safe proofs in World ID, its identity system, but they don’t protect assets in a wallet.',
     sources: [
       {
         label: 'World: ProveKit for World ID',
