@@ -2,7 +2,10 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { proveHardwarePczt } from '../../../src/core/zcash/hardware-pczt.ts'
+import {
+  bindHardwarePcztSubmission,
+  proveHardwarePczt
+} from '../../../src/core/zcash/hardware-pczt.ts'
 
 import {
   consumePreparedHardwareSignRequest,
@@ -169,7 +172,7 @@ test('hardware PCZT build requires a real fee before opening signing', async () 
 })
 
 test.describe('Hardware sign request handoff', () => {
-  test('binds Ledger signatures to a redacted PCZT and a transparent funding request', () => {
+  test('binds Ledger signatures to a redacted PCZT and a transparent funding request', async () => {
     const request = parseHardwareSignRequest({
       kind: 'send',
       walletId: 'ledger-wallet',
@@ -189,14 +192,44 @@ test.describe('Hardware sign request handoff', () => {
     expect(request.memo).toBe('Private memo')
     expect(request.feeQuoteId).toBe('quote-1')
     expect(request.feeTier).toBe('fast')
-    expect(
-      parsePreparedHardwareSignRequest({
-        request,
-        fullPcztBase64: 'YWJjZA==',
-        redactedPcztBase64: 'YWJjZA==',
-        vendor: 'ledger'
+    const prepared = parsePreparedHardwareSignRequest({
+      request,
+      fullPcztBase64: 'YWJjZA==',
+      redactedPcztBase64: 'ZWZnaA==',
+      vendor: 'ledger'
+    })
+    expect(prepared).toMatchObject({ vendor: 'ledger', request })
+    const signatures = { orchard: [], transparentInputSigs: [], ironwood: [] }
+    const ledger = { type: 'SUBMIT_LEDGER_SIGNATURES', signatures }
+    const keystone = { type: 'SUBMIT_HARDWARE_PCZT', signedPcztBase64: 'aWprbA==' }
+    const binding = bindHardwarePcztSubmission(ledger, prepared)
+    expect(binding.retryable).toBe(false)
+    const resolveSigned = binding.prepareSignature(7)
+    await expect(
+      resolveSigned({
+        async pcztApplyLedgerSignatures(redacted, index, received) {
+          expect(redacted).toBe(prepared.redactedPcztBase64)
+          expect(index).toBe(7)
+          expect(received).toEqual(signatures)
+          return 'signed-pczt'
+        }
       })
-    ).toMatchObject({ vendor: 'ledger', request })
+    ).resolves.toBe('signed-pczt')
+    expect(bindHardwarePcztSubmission(keystone, prepared)).toMatchObject({
+      error: expect.any(Error),
+      retryable: false
+    })
+    const legacy = {
+      request: { ...request, fundingSource: 'shielded' },
+      fullPcztBase64: 'YWJjZA=='
+    }
+    expect(bindHardwarePcztSubmission(ledger, legacy)).toMatchObject({
+      error: expect.any(Error),
+      retryable: true
+    })
+    const direct = bindHardwarePcztSubmission(keystone, legacy)
+    expect(direct.vendor).toBe('keystone')
+    await expect(direct.prepareSignature(7)({})).resolves.toBe(keystone.signedPcztBase64)
     expect(() =>
       parsePreparedHardwareSignRequest({
         request,

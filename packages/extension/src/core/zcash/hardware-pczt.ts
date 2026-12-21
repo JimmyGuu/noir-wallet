@@ -1,6 +1,9 @@
 import { TimeoutError } from '@/lib/async-utils'
 import { formatHardwareSigningError } from '@/lib/hardware-signing-error'
+import type { PreparedHardwareSignRequest } from '@/lib/hardware-tab'
+import { parseLedgerPcztSignatures } from '@/lib/ledger/signature'
 import { isTransactionSubmissionUnknown } from './transfer-result'
+import type { ZcashWalletCore } from './wallet-core'
 
 const STAGE_CODES = {
   'parse-wallet': 'HW-PCZT-01',
@@ -18,6 +21,55 @@ export function toHardwarePcztError(stage: HardwarePcztStage, error: unknown): E
   if (error instanceof TimeoutError || isTransactionSubmissionUnknown(error)) return error
   if (error instanceof Error && /^\[HW-PCZT-0[1-7]\]/.test(error.message)) return error
   return new Error(`[${STAGE_CODES[stage]}] ${formatHardwareSigningError(error)}`)
+}
+
+type PcztSignatureResolver = (
+  core: Pick<ZcashWalletCore, 'pcztApplyLedgerSignatures'>
+) => Promise<string>
+
+export function bindHardwarePcztSubmission(
+  message:
+    | { readonly type: 'SUBMIT_HARDWARE_PCZT'; readonly signedPcztBase64: string }
+    | { readonly type: 'SUBMIT_LEDGER_SIGNATURES'; readonly signatures: unknown },
+  prepared: PreparedHardwareSignRequest | null
+) {
+  if (message.type === 'SUBMIT_LEDGER_SIGNATURES') {
+    if (prepared?.vendor !== 'ledger' || !prepared.redactedPcztBase64) {
+      return {
+        retryable: true,
+        error: new Error('Ledger signing request expired or does not match this transaction.')
+      }
+    }
+    const { redactedPcztBase64 } = prepared
+    return {
+      retryable: false,
+      prepared,
+      vendor: prepared.vendor,
+      prepareSignature(derivationIndex: number): PcztSignatureResolver {
+        const signatures = parseLedgerPcztSignatures(message.signatures)
+        return core =>
+          core.pcztApplyLedgerSignatures(redactedPcztBase64, derivationIndex, signatures)
+      }
+    }
+  }
+  if (!prepared) {
+    return {
+      retryable: true,
+      error: new Error('Hardware signing request expired or does not match this transaction.')
+    }
+  }
+  const vendor = prepared.vendor ?? 'keystone'
+  if (vendor !== 'keystone') {
+    return { retryable: false, error: new Error('This request requires Ledger signing') }
+  }
+  return {
+    retryable: false,
+    prepared,
+    vendor,
+    prepareSignature(): PcztSignatureResolver {
+      return async () => message.signedPcztBase64
+    }
+  }
 }
 
 interface HardwarePczt<T> {

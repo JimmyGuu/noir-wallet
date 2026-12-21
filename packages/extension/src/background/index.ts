@@ -30,7 +30,6 @@ import {
 } from './swap-approval-continuation'
 import { resolveWalletUnlockPath } from '@/core/wallet/wallet-unlock-path'
 import { retainedWalletSwitchRoute } from '@/core/wallet/retained-wallet-switch-route'
-import { parseLedgerPcztSignatures } from '@/lib/ledger/signature'
 import { safeBig } from '@/lib/big'
 import { formatBaseUnitDecimalAmount, parseDisplayUnitAmount } from '@/lib/number-format'
 import type { LedgerSigningPayload } from '@/core/worker/types'
@@ -87,7 +86,7 @@ import {
   traceDebugStage
 } from '@/lib/logger'
 import { syncJobStore } from '@/lib/sync-job-store'
-import { toHardwarePcztError } from '@/core/zcash/hardware-pczt'
+import { bindHardwarePcztSubmission, toHardwarePcztError } from '@/core/zcash/hardware-pczt'
 import { formatHardwareSigningError } from '@/lib/hardware-signing-error'
 import { hasWalletDb, loadTransactions, observeLegacyTransactionCommits } from '@/lib/indexed-db'
 import { isExternalActivityReceipt } from '@/core/activity/activity-notification'
@@ -6898,129 +6897,32 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
     return true
   }
 
-  if (message.type === 'SUBMIT_HARDWARE_PCZT') {
+  if (message.type === 'SUBMIT_HARDWARE_PCZT' || message.type === 'SUBMIT_LEDGER_SIGNATURES') {
     if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/sign')) {
       sendResponse({ success: false, error: 'Unauthorized hardware signing sender' })
       return true
     }
-    let consumed = false
+    let retryable = true
     accountContextTransition
       .runActiveOperation(async () => {
-        const prepared = await consumePreparedHardwareSignRequest(message.requestId)
-        if (!prepared) {
-          throw new Error('Hardware signing request expired or does not match this transaction.')
-        }
-        const { request } = prepared
-        consumed = true
-        if ((prepared.vendor ?? 'keystone') !== 'keystone') {
-          throw new Error('This request requires Ledger signing')
-        }
+        const binding = bindHardwarePcztSubmission(
+          message,
+          await consumePreparedHardwareSignRequest(message.requestId)
+        )
+        retryable = binding.retryable
+        if (binding.error) throw binding.error
+        const { request, fullPcztBase64 } = binding.prepared
         if (!isHardwareSignRequestFresh(request)) {
           throw new Error('Hardware signing request expired.')
         }
         if (request.dappRequestId) await assertHardwareDAppBinding(request)
         else await assertActiveBackgroundAccountScope(request.walletId, request.accountId)
-        return withTxSyncPause(request.walletId, async () => {
-          await ensurePendingHardwareTransactionRecord(
-            request.walletId,
-            request.accountId,
-            message.transactionId
-          )
-          const walletCore = await prepareWalletCoreForTx(
-            request.walletId,
-            request.accountId,
-            Boolean(request.dappRequestId)
-          )
-          try {
-            const deadline =
-              request.quoteBinding?.provider === 'near-intents'
-                ? await confidentialFundingCoordinator?.claimNativeZecIntentsSpend({
-                    walletId: request.walletId,
-                    accountId: request.accountId,
-                    transactionId: message.transactionId,
-                    binding: request.quoteBinding,
-                    to: request.to ?? '',
-                    amount: request.amount,
-                    fundingSource: request.fundingSource ?? ''
-                  })
-                : await readRheaZcashTransferDeadline(
-                    request.quoteBinding,
-                    request.to,
-                    request.amount,
-                    request.fundingSource
-                  )
-            if (request.quoteBinding?.provider === 'near-intents' && !deadline) {
-              throw new Error('Native ZEC Intents quote is unavailable')
-            }
-            if (request.quoteBinding?.provider === 'near-intents') {
-              await transactionRecorder.updateTransaction(
-                buildAccountKey(DEFAULT_NETWORK, request.walletId, request.accountId),
-                message.transactionId,
-                { depositAddress: request.quoteBinding.depositAddress }
-              )
-            }
-            if (request.dappRequestId) await assertHardwareDAppBinding(request)
-            if (walletLockCleanupPending) throw new Error('Wallet is locked')
-            return await walletCore.pcztProveSend(
-              prepared.fullPcztBase64,
-              message.signedPcztBase64,
-              deadline
-            )
-          } catch (error) {
-            if (isTransactionSubmissionUnknown(error)) {
-              await recordUncertainBroadcast(
-                buildAccountKey(DEFAULT_NETWORK, request.walletId, request.accountId),
-                message.transactionId as string,
-                error.txId
-              ).catch(() => logger.error('Uncertain hardware broadcast could not be recorded'))
-            }
-            throw error
-          }
-        })
-      })
-      .then(txHash => sendResponse({ success: true, txHash }))
-      .catch(error => {
-        logger.error(
-          `[Hardware signing] Keystone submission failed: ${formatHardwareSigningError(toHardwarePcztError('prepare', error))}`
-        )
-        sendResponse({
-          success: false,
-          error:
-            error instanceof TimeoutError || isTransactionSubmissionUnknown(error)
-              ? TRANSACTION_PENDING_MESSAGE
-              : error instanceof Error
-                ? error.message
-                : formatHardwareSigningError(error),
-          completionPending: error instanceof TimeoutError || isTransactionSubmissionUnknown(error),
-          retryable: !consumed
-        })
-      })
-    return true
-  }
-
-  if (message.type === 'SUBMIT_LEDGER_SIGNATURES') {
-    if (!isOwnExtensionRouteSender(sender, chrome.runtime.id, '/hardware/sign')) {
-      sendResponse({ success: false, error: 'Unauthorized hardware signing sender' })
-      return true
-    }
-    let consumed = false
-    accountContextTransition
-      .runActiveOperation(async () => {
-        const prepared = await consumePreparedHardwareSignRequest(message.requestId)
-        if (!prepared || prepared.vendor !== 'ledger' || !prepared.redactedPcztBase64) {
-          throw new Error('Ledger signing request expired or does not match this transaction.')
-        }
-        consumed = true
-        const { request, redactedPcztBase64 } = prepared
-        if (!isHardwareSignRequestFresh(request)) throw new Error('Ledger signing request expired.')
-        if (request.dappRequestId) await assertHardwareDAppBinding(request)
-        else await assertActiveBackgroundAccountScope(request.walletId, request.accountId)
         const wallet = useWalletStore.getState().getWallet(request.walletId)
         const account = wallet?.accounts.find(item => item.id === request.accountId)
-        if (wallet?.keySource !== 'ledger' || !account) {
-          throw new Error('Ledger account is no longer active')
+        if (wallet?.keySource !== binding.vendor || !account) {
+          throw new Error('Hardware account is no longer active')
         }
-        const signatures = parseLedgerPcztSignatures(message.signatures)
+        const resolveSignedPczt = binding.prepareSignature(account.derivationIndex)
         return withTxSyncPause(request.walletId, async () => {
           await ensurePendingHardwareTransactionRecord(
             request.walletId,
@@ -7032,11 +6934,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             request.accountId,
             Boolean(request.dappRequestId)
           )
-          const signed = await walletCore.pcztApplyLedgerSignatures(
-            redactedPcztBase64,
-            account.derivationIndex,
-            signatures
-          )
+          const signed = await resolveSignedPczt(walletCore)
           try {
             const deadline =
               request.quoteBinding?.provider === 'near-intents'
@@ -7067,7 +6965,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
             }
             if (request.dappRequestId) await assertHardwareDAppBinding(request)
             if (walletLockCleanupPending) throw new Error('Wallet is locked')
-            return await walletCore.pcztProveSend(prepared.fullPcztBase64, signed, deadline)
+            return await walletCore.pcztProveSend(fullPcztBase64, signed, deadline)
           } catch (error) {
             if (isTransactionSubmissionUnknown(error)) {
               await recordUncertainBroadcast(
@@ -7083,18 +6981,19 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .then(txHash => sendResponse({ success: true, txHash }))
       .catch(error => {
         logger.error(
-          `[Hardware signing] Ledger submission failed: ${formatHardwareSigningError(toHardwarePcztError('prepare', error))}`
+          `[Hardware signing] PCZT submission failed: ${formatHardwareSigningError(toHardwarePcztError('prepare', error))}`
         )
+        const completionPending =
+          error instanceof TimeoutError || isTransactionSubmissionUnknown(error)
         sendResponse({
           success: false,
-          error:
-            error instanceof TimeoutError || isTransactionSubmissionUnknown(error)
-              ? TRANSACTION_PENDING_MESSAGE
-              : error instanceof Error
-                ? error.message
-                : formatHardwareSigningError(error),
-          completionPending: error instanceof TimeoutError || isTransactionSubmissionUnknown(error),
-          retryable: !consumed
+          error: completionPending
+            ? TRANSACTION_PENDING_MESSAGE
+            : error instanceof Error
+              ? error.message
+              : formatHardwareSigningError(error),
+          completionPending,
+          retryable
         })
       })
     return true
