@@ -16,9 +16,9 @@ import {
   type EvmDeviceBinding
 } from '@/infrastructure/keyring/evm-device-adapter'
 import type { HardwareEvmSigningContextResolver } from '@/infrastructure/keyring/hardware-evm-signing-context'
+import { createEvmTypedDataSummary } from '@/infrastructure/keyring/multichain/evm-typed-data-summary'
 import { sha256, utf8Bytes } from '@/infrastructure/keyring/multichain/signing-adapter-common'
 import { requestKeystoneEvmSignature } from './keystone-evm-message-signing'
-import { ledgerEvmTypedDataSummary } from './ledger-evm-dapp-review'
 import { requestLedgerSignature } from './ledger-signing-coordinator'
 
 export type {
@@ -70,7 +70,7 @@ function messagePayload(request: HardwareEvmMessageRequest, digestHex: string) {
   return {
     message: { kind: request.kind, typedData },
     bytes: utf8Bytes(request.typedDataJson),
-    summary: ledgerEvmTypedDataSummary(chainId, expectedAddress, typedData)
+    summary: createEvmTypedDataSummary(chainId, expectedAddress, typedData)
   }
 }
 

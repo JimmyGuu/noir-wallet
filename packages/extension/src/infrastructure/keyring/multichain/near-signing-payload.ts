@@ -48,16 +48,16 @@ function canonicalNearMessageNonce(value: unknown): {
   return { nonce, nonceBase64: bytesToBase64(nonce) }
 }
 
-export interface LedgerNearPreparedPayload {
+interface NearPreparedPayload {
   readonly payloadBase64: string
   readonly summary: NearTransactionSummary | NearNep413MessageSummary
 }
 
-export async function buildLedgerNearTransaction(
+export async function buildNearTransactionPayload(
   payload: NearTransactionSigningPreparePayload,
   registeredPublicKey: string,
   registeredAccountId: string
-): Promise<LedgerNearPreparedPayload> {
+): Promise<NearPreparedPayload> {
   const { payloadBase64, fields } = encodeNearTransferTransaction({
     chainId: payload.chainId,
     accountIndex: payload.accountIndex,
@@ -94,11 +94,11 @@ const NEP413_SCHEMA = {
   }
 } as const
 
-export async function buildLedgerNearMessage(
+export async function buildNearMessagePayload(
   payload: NearMessageSigningPreparePayload,
   registeredPublicKey: string,
   registeredAccountId: string
-): Promise<LedgerNearPreparedPayload> {
+): Promise<NearPreparedPayload> {
   const request = record(payload.request, 'NEAR message')
   const accountId = parseNearAccountId(request.accountId)
   if (
@@ -106,7 +106,7 @@ export async function buildLedgerNearMessage(
     request.chainId !== payload.chainId ||
     request.accountIndex !== payload.accountIndex
   ) {
-    throw new Error('NEAR message does not match the registered Ledger account')
+    throw new Error('NEAR message does not match the registered account')
   }
   const message = text(request.message, 'NEAR message')
   const recipient = text(request.recipient, 'NEAR recipient')
@@ -143,7 +143,7 @@ export async function buildLedgerNearMessage(
   return Object.freeze({ payloadBase64: bytesToBase64(signedPayload), summary })
 }
 
-export async function ledgerNearSignedTransaction(
+export async function assembleNearSignedTransaction(
   payloadBase64: string,
   signatureBase64: string
 ): Promise<{ readonly signedTransactionBase64: string; readonly transactionHash: string }> {
@@ -151,7 +151,7 @@ export async function ledgerNearSignedTransaction(
   const signatureBytes = base64ToBytes(signatureBase64)
   const unsigned = transactions.Transaction.decode(unsignedBytes)
   if (signatureBytes.byteLength !== 64 || !unsigned.publicKey.ed25519Key) {
-    throw new Error('Invalid Ledger NEAR signed transaction')
+    throw new Error('Invalid NEAR signed transaction')
   }
   const signed = new transactions.SignedTransaction({
     transaction: unsigned,

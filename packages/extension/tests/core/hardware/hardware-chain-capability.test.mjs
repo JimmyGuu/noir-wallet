@@ -39,7 +39,7 @@ test('Ledger Zcash credentials can use Zcash accounts without claiming other cha
   }
 })
 
-test('native ZEC owner authorization requires Ledger Zcash and a Shield principal', () => {
+test('native ZEC owner authorization requires signing capability and a Shield principal', () => {
   const legacy = getAccountExecutionCapabilities(null, 'ledger')
   expect(legacy.interactionRequired).toBe(true)
   expect(legacy.zcash.restrictedDestinations).toBe(false)

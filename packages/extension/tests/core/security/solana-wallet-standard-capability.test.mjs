@@ -24,14 +24,14 @@ async function loadWalletStandard() {
   return import(`data:text/javascript;base64,${Buffer.from(entry.code).toString('base64')}`)
 }
 
-it('keeps Ledger message signing unavailable unless the connected account gains that capability', async () => {
+it('requires the connected Solana account to support message signing', async () => {
   const previousWindow = globalThis.window
   const page = new EventTarget()
   globalThis.window = page
   try {
     const { registerSolanaWalletStandard, encodeBase58 } = await loadWalletStandard()
-    const ledgerAddress = encodeBase58(new Uint8Array(32).fill(7))
-    const softwareAddress = encodeBase58(new Uint8Array(32).fill(8))
+    const restrictedAddress = encodeBase58(new Uint8Array(32).fill(7))
+    const signingAddress = encodeBase58(new Uint8Array(32).fill(8))
     const signature = encodeBase58(new Uint8Array(64).fill(9))
     const requests = []
     let wallet
@@ -49,7 +49,7 @@ it('keeps Ledger message signing unavailable unless the connected account gains 
       chain: 'solana:mainnet',
       request: async (method, params) => {
         requests.push({ method, params })
-        if (method === 'getAccounts') return [ledgerAddress, softwareAddress]
+        if (method === 'getAccounts') return [restrictedAddress, signingAddress]
         if (method === 'signMessage') return { signature }
         throw new Error(`Unexpected request: ${method}`)
       },
@@ -74,11 +74,11 @@ it('keeps Ledger message signing unavailable unless the connected account gains 
       wallet.accounts.every(account => !account.features.includes('solana:signMessage')),
       true
     )
-    await assert.rejects(() => signMessage(input(ledgerAddress)), /not supported/)
+    await assert.rejects(() => signMessage(input(restrictedAddress)), /not supported/)
     assert.equal(signRequests(), 0)
     capabilitiesChanged([
-      { address: ledgerAddress, signMessage: false },
-      { address: softwareAddress, signMessage: true }
+      { address: restrictedAddress, signMessage: false },
+      { address: signingAddress, signMessage: true }
     ])
     assert.equal(changes.length, 1)
     assert.equal(wallet.accounts[0].features.includes('solana:signMessage'), false)
@@ -88,18 +88,18 @@ it('keeps Ledger message signing unavailable unless the connected account gains 
     await assert.rejects(
       () =>
         signMessage({
-          account: { address: ledgerAddress, features: ['solana:signMessage'] },
+          account: { address: restrictedAddress, features: ['solana:signMessage'] },
           message: new Uint8Array([1, 2, 3])
         }),
       /not supported/
     )
     await assert.rejects(
-      () => signMessage(input(softwareAddress), input(ledgerAddress)),
+      () => signMessage(input(signingAddress), input(restrictedAddress)),
       /not supported/
     )
     assert.equal(signRequests(), 0)
 
-    const signed = await signMessage(input(softwareAddress))
+    const signed = await signMessage(input(signingAddress))
     assert.deepEqual(signed[0].signedMessage, new Uint8Array([1, 2, 3]))
     assert.deepEqual(signed[0].signature, new Uint8Array(64).fill(9))
     assert.equal(signRequests(), 1)
@@ -108,21 +108,21 @@ it('keeps Ledger message signing unavailable unless the connected account gains 
       wallet.accounts.some(account => account.features.includes('solana:signMessage')),
       false
     )
-    await assert.rejects(() => signMessage(input(softwareAddress)), /not supported/)
+    await assert.rejects(() => signMessage(input(signingAddress)), /not supported/)
     assert.equal(signRequests(), 1)
-    accountsChanged([ledgerAddress])
+    accountsChanged([restrictedAddress])
     assert.equal(wallet.accounts.length, 1)
     assert.equal(wallet.accounts[0].features.includes('solana:signMessage'), false)
 
     registerSolanaWalletStandard({
       chain: 'solana:mainnet',
-      request: async method => (method === 'getAccounts' ? [ledgerAddress] : { signature }),
+      request: async method => (method === 'getAccounts' ? [restrictedAddress] : { signature }),
       onAccountsChanged: () => {}
     })
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(wallet.accounts[0].features.includes('solana:signMessage'), false)
     await assert.rejects(
-      () => wallet.features['solana:signMessage'].signMessage(input(ledgerAddress)),
+      () => wallet.features['solana:signMessage'].signMessage(input(restrictedAddress)),
       /not supported/
     )
   } finally {

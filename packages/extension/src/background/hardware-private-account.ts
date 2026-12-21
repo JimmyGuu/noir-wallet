@@ -4,6 +4,7 @@ import {
   canSetupEvmPrivateAccount,
   supportsHardwarePrivateAccount
 } from '@/core/chains/evm/execution-capability'
+import { createEvmPersonalMessageSummary } from '@/core/keyring/domain/evm-personal-message-summary'
 import { hardwareIncognitoPath } from '@/core/wallet/hardware-incognito-path'
 import { parseMultiAccountsExport } from '@/core/wallet/hardware-wallet-data'
 import {
@@ -14,6 +15,7 @@ import {
   HardwareEvmSigningContextResolver,
   provisionHardwarePrivateAccount
 } from '@/infrastructure/keyring/hardware-evm-signing-context'
+import { sha256 } from '@/infrastructure/keyring/multichain/signing-adapter-common'
 import {
   IndexedDbCredentialRepository,
   IndexedDbStorageV2Repository
@@ -32,7 +34,6 @@ import { withUndeletedWalletAccountMetadata } from '@/lib/wallet-metadata-storag
 import type { AccountNetworksCatalog } from './account-networks'
 import { credentialSession } from './credential-session'
 import { requestKeystoneEvmSignature } from './keystone-evm-message-signing'
-import { digestLedgerPayload, ledgerEvmPersonalSummary } from './ledger-evm-dapp-review'
 
 const keyring = {
   storageRepository: new IndexedDbStorageV2Repository(),
@@ -257,6 +258,7 @@ async function confirmKeystone(
   const bytes = new TextEncoder().encode(
     `Noir Wallet: confirm this Incognito address.\nAddress: ${candidate.address}\nChallenge: ${crypto.randomUUID()}\nExpires: ${new Date(expiresAt).toISOString()}`
   )
+  const digestHex = await sha256(bytes)
   await validate()
   await requestKeystoneEvmSignature(
     {
@@ -270,8 +272,13 @@ async function confirmKeystone(
       scope: account.scope,
       expiresAt,
       validate,
-      payloadFingerprint: { algorithm: 'sha256', digestHex: await digestLedgerPayload(bytes) },
-      summary: await ledgerEvmPersonalSummary(account.scope.chainId, candidate.address, bytes)
+      payloadFingerprint: { algorithm: 'sha256', digestHex },
+      summary: createEvmPersonalMessageSummary(
+        account.scope.chainId,
+        candidate.address,
+        bytes,
+        digestHex
+      )
     }
   )
 }

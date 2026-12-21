@@ -4088,8 +4088,6 @@ export class ConfidentialFundingCoordinator {
     return routeChain
   }
 
-  // The Shield login kind chooses the balance owner. A NEAR or NEAR Ledger
-  // principal reads only that NEAR identity. An EVM login stays on EVM.
   private async confidentialPortfolioIdentity(scope: {
     readonly keyDomainId: string
     readonly accountId: string
@@ -7817,11 +7815,6 @@ export class ConfidentialFundingCoordinator {
     return this.nearClusterPrincipal(sourceIdentity, await this.requireNearAccount(sourceIdentity))
   }
 
-  /**
-   * The confidential account is the EVM address for a mnemonic or an imported
-   * EVM key. An imported NEAR key and a Ledger that can sign NEAR keep the
-   * NEAR account. EVM-only hardware still signs EVM.
-   */
   private async nearClusterPrincipal(
     execution: ConfidentialSigningIdentity,
     account: NearConfidentialAccount

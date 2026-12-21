@@ -139,7 +139,7 @@ function createHarness(overrides = {}) {
           }
         },
         payloadFingerprint: { algorithm: 'sha256', digestHex: fingerprint },
-        execution: overrides.ledger
+        execution: overrides.external
           ? { kind: 'external', request: { encoding: 'base64', value: plan.transaction } }
           : { kind: 'internal' },
         expiresAt: 5_000
@@ -182,7 +182,7 @@ function createHarness(overrides = {}) {
       overrides.loadContext ??
       (async () => ({
         ...activeContext(),
-        ...(overrides.ledger ? { keyDomainSource: { kind: 'hardware', vendor: 'ledger' } } : {})
+        ...(overrides.external ? { keyDomainSource: { kind: 'hardware', vendor: 'ledger' } } : {})
       })),
     scheduleMonitoring: async () => calls.push('schedule'),
     now: () => now,
@@ -313,14 +313,14 @@ test('rejects metadata that is not bound to the serialized Solana transaction', 
   )
 })
 
-test('Ledger Solana review binds the exact plan and confirms only once', async () => {
+test('External Solana review binds the exact plan and confirms only once', async () => {
   let changed = false
   let releaseSigning
   const signingGate = new Promise(resolve => {
     releaseSigning = resolve
   })
   const harness = createHarness({
-    ledger: true,
+    external: true,
     service: {
       async readSolanaTransactionPlan() {
         harness.calls.push('read-plan')

@@ -5,8 +5,6 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { mapEvmMessageSigningError } from '../../../src/background/evm-dapp-handler.ts'
 import { Eip1193ProviderError, toEip1193ErrorShape } from '../../../src/core/dapp/eip1193.ts'
 import {
-  evmPersonalSignatureRecovers,
-  evmTypedDataSignatureRecovers,
   formatLedgerEvmSignature,
   ledgerEip712HashApdu,
   ledgerEip712SigningHashes,
@@ -14,6 +12,10 @@ import {
   recoverLedgerTypedDataSignature,
   resolveLedgerTypedDataSignature
 } from '../../../src/lib/ledger/evm-signature.ts'
+import {
+  evmPersonalSignatureRecovers,
+  evmTypedDataSignatureRecovers
+} from '../../../src/infrastructure/chains/evm/evm-message-signature.ts'
 
 const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
 const SECP256K1_HALF_N = SECP256K1_N >> 1n

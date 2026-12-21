@@ -7,8 +7,6 @@ import {
 } from '../../../src/core/wallet/hardware-incognito-path.ts'
 import {
   composeLedgerNearDerivationPath,
-  ledgerEvmDerivationPath,
-  ledgerNearDerivationPath,
   ledgerSolanaDerivationPath,
   validateLedgerEvmDerivationPath,
   validateLedgerNearDerivationPath,
@@ -16,14 +14,13 @@ import {
 } from '../../../src/core/wallet/ledger-derivation-path.ts'
 
 it('keeps Ledger EVM Public discovery separate from its matching Private signing paths', () => {
-  for (const [mode, publicPath, privatePath, previous] of [
-    ['ledger-live', "m/44'/60'/3'/0/0", "m/44'/60'/1000003'/0/0", "m/44'/60'/3'/1/0"],
-    ['standard', "m/44'/60'/0'/0/3", "m/44'/60'/1000000'/0/3", "m/44'/60'/0'/1/3"],
-    ['legacy', "m/44'/60'/0'/3", "m/44'/60'/1000000'/3", "m/44'/60'/0'/2/3"],
-    [null, "m/44'/60'/2'/7", "m/44'/60'/1000002'/7", "m/44'/60'/2'/2/7"],
-    [null, "m/44'/60'/999999'/0/3", "m/44'/60'/1999999'/0/3", "m/44'/60'/999999'/1/3"]
+  for (const [publicPath, privatePath, previous] of [
+    ["m/44'/60'/3'/0/0", "m/44'/60'/1000003'/0/0", "m/44'/60'/3'/1/0"],
+    ["m/44'/60'/0'/0/3", "m/44'/60'/1000000'/0/3", "m/44'/60'/0'/1/3"],
+    ["m/44'/60'/0'/3", "m/44'/60'/1000000'/3", "m/44'/60'/0'/2/3"],
+    ["m/44'/60'/2'/7", "m/44'/60'/1000002'/7", "m/44'/60'/2'/2/7"],
+    ["m/44'/60'/999999'/0/3", "m/44'/60'/1999999'/0/3", "m/44'/60'/999999'/1/3"]
   ]) {
-    if (mode) assert.equal(ledgerEvmDerivationPath(mode, 3), publicPath)
     assertDiscoverableEvmPath(publicPath)
     assert.equal(hardwareIncognitoPath(publicPath), privatePath)
     assert.equal(hardwareIncognitoPath(publicPath, 'hardware-incognito-v1'), previous)
@@ -54,13 +51,10 @@ it('generates and accepts Ledger Solana and NEAR paths used by common wallets', 
   )
   assert.equal(validateLedgerSolanaDerivationPath("m/44'/501'/3'/0'/2'"), "m/44'/501'/3'/0'/2'")
   assert.equal(
-    validateLedgerNearDerivationPath(ledgerNearDerivationPath('standard', 3)),
+    validateLedgerNearDerivationPath(composeLedgerNearDerivationPath("44'/397'/0'/0'", 3)),
     "m/44'/397'/0'/0'/3'"
   )
-  assert.equal(
-    validateLedgerNearDerivationPath(ledgerNearDerivationPath('noir', 3)),
-    "m/44'/397'/3'/0'/1'"
-  )
+  assert.equal(validateLedgerNearDerivationPath("m/44'/397'/3'/0'/1'"), "m/44'/397'/3'/0'/1'")
   assert.equal(composeLedgerNearDerivationPath("44'/397'/0'/0'", 0), "m/44'/397'/0'/0'/0'")
   assert.equal(composeLedgerNearDerivationPath("44'/397'/0'/0'", 1), "m/44'/397'/0'/0'/1'")
   assert.equal(composeLedgerNearDerivationPath("44'/397'/2'/0'", 1), "m/44'/397'/2'/0'/1'")
@@ -92,5 +86,5 @@ it('rejects ambiguous and overflowing paths before device access', () => {
   assert.throws(() => validateLedgerEvmDerivationPath("m/44'/60'/2'/1/7"), /path/)
   assert.throws(() => validateLedgerSolanaDerivationPath("m/44'/501'/0'/0"), /path/)
   assert.throws(() => ledgerSolanaDerivationPath('root', 1), /root/)
-  assert.throws(() => ledgerNearDerivationPath('standard', 0x80000000), /index/)
+  assert.equal(composeLedgerNearDerivationPath("44'/397'/0'/0'", 0x80000000), null)
 })

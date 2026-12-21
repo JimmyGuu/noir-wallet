@@ -16,7 +16,7 @@ import {
 } from '../../../src/infrastructure/chains/near/near-network-fee.ts'
 import { getNearBatchNetworkFee } from '../../../src/popup/services/swap-page-model.ts'
 import { NearRpcError } from '../../../src/infrastructure/chains/near/near-rpc-client.ts'
-import { buildLedgerNearTransaction } from '../../../src/infrastructure/keyring/multichain/ledger-near-summary.ts'
+import { buildNearTransactionPayload } from '../../../src/infrastructure/keyring/multichain/near-signing-payload.ts'
 import { InMemoryTransactionRepository } from '../../../src/infrastructure/persistence/repositories/in-memory-transaction-repository.ts'
 import { assertPersistableTransactionGraph } from '../../../src/infrastructure/persistence/repositories/transaction-repository-support.ts'
 
@@ -183,7 +183,7 @@ function createHarness(overrides = {}) {
       const index = preparedIndex++
       calls.push(`prepare:${index}`)
       preparedTransactions.push(payload.transaction)
-      const { summary, payloadBase64 } = await buildLedgerNearTransaction(
+      const { summary, payloadBase64 } = await buildNearTransactionPayload(
         payload,
         activeContext().publicKey,
         sender
@@ -194,7 +194,7 @@ function createHarness(overrides = {}) {
         operation: 'transaction',
         summary,
         payloadFingerprint: { algorithm: 'sha256', digestHex: fingerprints[index] },
-        execution: overrides.ledger
+        execution: overrides.external
           ? { kind: 'external', request: { encoding: 'base64', value: payloadBase64 } }
           : { kind: 'internal' },
         expiresAt: 5_000
@@ -289,7 +289,7 @@ function createHarness(overrides = {}) {
       overrides.loadContext ??
       (async () => ({
         ...activeContext(),
-        ...(overrides.ledger
+        ...(overrides.external
           ? { keyDomainSource: { kind: 'hardware', vendor: 'ledger', capabilities: ['near'] } }
           : {})
       })),
@@ -668,7 +668,7 @@ test('cancels every unsigned NEAR command and discards the quote', async () => {
 })
 
 test('rejects a changed later command fingerprint before requesting the first signature', async () => {
-  const harness = createHarness({ ledger: true })
+  const harness = createHarness({ external: true })
   const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
   const pending = await harness.store.get(review.quoteHandle)
   await harness.store.put({
@@ -681,10 +681,10 @@ test('rejects a changed later command fingerprint before requesting the first si
   expect(harness.calls).not.toContain('confirm:0')
 })
 
-test('keeps partial Ledger progress without asking the device to sign during recovery', async () => {
+test('keeps partial signing progress without asking the device to sign during recovery', async () => {
   const commands = []
   const harness = createHarness({
-    ledger: true,
+    external: true,
     signer: {
       async confirm(_scope, commandId) {
         commands.push(commandId)
@@ -714,14 +714,14 @@ test('keeps partial Ledger progress without asking the device to sign during rec
   expect(commands).toEqual(['command-near-0', 'command-near-1', 'command-near-1'])
 })
 
-test('Ledger NEAR review binds the batch and shares concurrent confirmation', async () => {
+test('External NEAR review binds the batch and shares concurrent confirmation', async () => {
   let changed = false
   let releaseSigning
   const signingGate = new Promise(resolve => {
     releaseSigning = resolve
   })
   const harness = createHarness({
-    ledger: true,
+    external: true,
     service: {
       async readNearTransactionBatchPlan() {
         harness.calls.push('read-plan')
@@ -763,9 +763,9 @@ test('Ledger NEAR review binds the batch and shares concurrent confirmation', as
   expect(harness.calls.filter(call => call.startsWith('confirm:'))).toHaveLength(2)
 })
 
-test('Ledger NEAR confirms a persisted transaction-only fingerprint and the prior expanded fingerprint', async () => {
+test('NEAR device signing confirms a persisted transaction-only fingerprint and the prior expanded fingerprint', async () => {
   for (const expanded of [false, true]) {
-    const harness = createHarness({ ledger: true })
+    const harness = createHarness({ external: true })
     const review = await harness.coordinator.prepare(binding().quoteHandle, binding())
     const [pending] = await harness.store.list()
     const fingerprintInput = expanded
@@ -1016,10 +1016,10 @@ test('unrelated NEAR FT skips wNEAR funding and mismatched wrap bindings fail be
   )
 })
 
-test('legacy Ledger review rejects a changed wrap.near quote source before confirmation', async () => {
+test('External NEAR review rejects a changed wrap.near quote source before confirmation', async () => {
   let tokenIn = 'wrap.near'
   const harness = createHarness({
-    ledger: true,
+    external: true,
     service: {
       async readNearTransactionBatchPlan() {
         return { ...plan(), tokenIn }

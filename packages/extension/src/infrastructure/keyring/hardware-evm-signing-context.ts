@@ -1,6 +1,6 @@
 import { chainAccountsEqual, type ChainAccount } from '@/core/accounts/domain'
 import type { KeyDomainSource } from '@/core/keyring/domain'
-import { evmPathFields } from '@/core/wallet/evm-ledger-selection'
+import { evmPathFields } from '@/core/chains/evm/derivation-path'
 import type { HardwareIncognitoBinding } from '@/core/wallet/hardware-incognito-binding'
 import { HARDWARE_INCOGNITO_SCHEME } from '@/core/wallet/hardware-incognito-path'
 import {

@@ -5,10 +5,8 @@ import { UR } from '@ngraveio/bc-ur'
 import { keccak256, numberToHex, serializeTransaction } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { requestHardwareEvmMessageSignature } from '../../../src/background/hardware-evm-signing.ts'
-import {
-  digestLedgerPayload,
-  ledgerEvmTypedDataSummary
-} from '../../../src/background/ledger-evm-dapp-review.ts'
+import { sha256 } from '../../../src/infrastructure/keyring/multichain/signing-adapter-common.ts'
+import { createEvmTypedDataSummary } from '../../../src/infrastructure/keyring/multichain/evm-typed-data-summary.ts'
 
 import {
   KEYSTONE_ETHEREUM_SIGN_REQUEST_UR_TYPE,
@@ -215,11 +213,11 @@ test.describe('Keystone signature-only session', () => {
       typedDataJson
     }
     const binding = {
-      summary: ledgerEvmTypedDataSummary(chainAccount.scope.chainId, account.address, typedData),
+      summary: createEvmTypedDataSummary(chainAccount.scope.chainId, account.address, typedData),
       expiresAt: Date.now() + 5_000,
       payloadFingerprint: {
         algorithm: 'sha256',
-        digestHex: await digestLedgerPayload(new TextEncoder().encode(typedDataJson))
+        digestHex: await sha256(new TextEncoder().encode(typedDataJson))
       },
       validate: async () => {}
     }

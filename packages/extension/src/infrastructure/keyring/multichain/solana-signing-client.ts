@@ -19,7 +19,7 @@ import {
 import { parseSolanaTransactionEnvelope } from '@/infrastructure/chains/solana/solana-transaction-codec'
 import { ed25519 } from '@noble/curves/ed25519'
 import { PublicKey, VersionedTransaction } from '@solana/web3.js'
-import { buildLedgerSolanaSummary } from './ledger-solana-summary'
+import { buildSolanaTransactionSummary } from './solana-transaction-summary'
 import { sha256, decodeBase64, type SigningInteraction } from './signing-adapter-common'
 import { NativeSigningCommands, type NativeDevice } from './native-signing-commands'
 import {
@@ -229,7 +229,7 @@ export class SolanaMultichainSigningClient {
               chainId: payload.chainId,
               operation: 'transaction'
             })
-          : await buildLedgerSolanaSummary(
+          : await buildSolanaTransactionSummary(
               payload.chainId,
               payload.transaction,
               account.publicKey,

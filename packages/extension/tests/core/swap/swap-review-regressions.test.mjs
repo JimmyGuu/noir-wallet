@@ -69,7 +69,7 @@ import {
 import { RheaSwapApi } from '../../../src/services/swap/rhea-swap-api.ts'
 import { FetchError } from '../../../src/lib/fetch/index.ts'
 import { classifyError } from '../../../src/lib/errors.ts'
-import { reconcileLedgerSwapApproval } from '../../../src/popup/services/swap-approval-continuation-client.ts'
+import { reconcileSwapApproval } from '../../../src/popup/services/swap-approval-continuation-client.ts'
 import {
   marginalFeeForTier,
   resolveReviewedPayment,
@@ -81,11 +81,11 @@ import {
   getPublicPrivateSendRouteCost
 } from '../../../src/popup/services/public-private-send-preview.ts'
 
-it('preserves a Ledger approval that is submitted before cancellation takes effect', async () => {
+it('preserves a Swap approval that is submitted before cancellation takes effect', async () => {
   for (const status of ['signed', 'broadcast', 'confirming', 'final']) {
     const graph = { root: { status } }
     let persisted = null
-    const result = await reconcileLedgerSwapApproval({
+    const result = await reconcileSwapApproval({
       signerEnded: () => true,
       signal: new AbortController().signal,
       readGraph: async () => persisted,
@@ -99,11 +99,11 @@ it('preserves a Ledger approval that is submitted before cancellation takes effe
   }
 })
 
-it('retries cancellation after a transient failure for an unsigned Ledger approval in session', async () => {
+it('retries cancellation after a transient failure for an unsigned Swap approval in session', async () => {
   let unsigned = true
   let failNextReject = true
   const reconcile = () =>
-    reconcileLedgerSwapApproval({
+    reconcileSwapApproval({
       signerEnded: () => true,
       signal: new AbortController().signal,
       readGraph: async () => null,
@@ -123,10 +123,10 @@ it('retries cancellation after a transient failure for an unsigned Ledger approv
   assert.equal(unsigned, false)
 })
 
-it('does not reject a Ledger approval after the initiating Swap stops watching it', async () => {
+it('does not reject a Swap approval after the initiating Swap stops watching it', async () => {
   const controller = new AbortController()
   await assert.rejects(
-    reconcileLedgerSwapApproval({
+    reconcileSwapApproval({
       signerEnded: () => true,
       signal: controller.signal,
       readGraph: async () => {

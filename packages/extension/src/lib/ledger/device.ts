@@ -480,14 +480,6 @@ function formatLedgerError(
   return `${details.message}${suffix}`
 }
 
-export function shouldRebuildLedgerPczt(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return (
-    message.includes(LEDGER_TRANSPARENT_INPUT_DATA_ERROR) ||
-    /IncorrectDataError|ZcashAppCommandError\/6a80/i.test(message)
-  )
-}
-
 export function isLedgerTransparentInputDataError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes(LEDGER_TRANSPARENT_INPUT_DATA_ERROR)

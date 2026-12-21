@@ -8,7 +8,6 @@ import { initEccLib, networks, payments, Psbt, script, Transaction } from 'bitco
 import {
   deriveLedgerBitcoinAddress,
   ledgerBitcoinAppName,
-  assertLedgerBitcoinApp,
   mergeLedgerBitcoinPartialSignature,
   verifyLedgerBitcoinPsbtResponse,
   verifyLedgerBitcoinBip322Signature,
@@ -181,11 +180,6 @@ it('requires a released Bitcoin App version with BIP322 PSBT support', () => {
 it('binds Bitcoin App identity to network and accepts the testnet public export', () => {
   assert.equal(ledgerBitcoinAppName('mainnet'), 'Bitcoin')
   assert.equal(ledgerBitcoinAppName('testnet'), 'Bitcoin Test')
-  assert.doesNotThrow(() => assertLedgerBitcoinApp('mainnet', 'Bitcoin'))
-  assert.doesNotThrow(() => assertLedgerBitcoinApp('testnet', 'Bitcoin Test'))
-  assert.throws(() => assertLedgerBitcoinApp('mainnet', 'Bitcoin Test'), /Open the Bitcoin App/)
-  assert.throws(() => assertLedgerBitcoinApp('testnet', 'Bitcoin'), /Open the Bitcoin Test App/)
-  assert.throws(() => assertLedgerBitcoinApp('testnet', 'BOLOS'), /Open the Bitcoin Test App/)
 
   const testnetMaster = HDKey.fromMasterSeed(new Uint8Array(64).fill(4), {
     public: 0x043587cf,

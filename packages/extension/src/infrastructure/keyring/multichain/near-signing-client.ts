@@ -39,10 +39,10 @@ import { ed25519 } from '@noble/curves/ed25519'
 import * as utils from 'near-api-js/lib/utils/index.js'
 import { base64ToBytes } from '@/lib/bytes'
 import {
-  buildLedgerNearMessage,
-  buildLedgerNearTransaction,
-  ledgerNearSignedTransaction
-} from './ledger-near-summary'
+  buildNearMessagePayload,
+  buildNearTransactionPayload,
+  assembleNearSignedTransaction
+} from './near-signing-payload'
 import { sha256, decodeBase64, type SigningInteraction } from './signing-adapter-common'
 import { NativeSigningCommands, type NativeDevice } from './native-signing-commands'
 import type {
@@ -322,8 +322,8 @@ export class NearMultichainSigningClient {
           throw new Error('NEAR private execution cannot use a hardware signer')
         const built =
           payload.kind === 'near-transaction'
-            ? await buildLedgerNearTransaction(payload, account.publicKey, account.address)
-            : await buildLedgerNearMessage(payload, account.publicKey, account.address)
+            ? await buildNearTransactionPayload(payload, account.publicKey, account.address)
+            : await buildNearMessagePayload(payload, account.publicKey, account.address)
         const digestHex =
           payload.kind === 'near-transaction'
             ? await sha256(new TextEncoder().encode(JSON.stringify(payload.transaction)))
@@ -365,7 +365,7 @@ export class NearMultichainSigningClient {
             address: pending.account.address
           }
         }
-        const signed = await ledgerNearSignedTransaction(
+        const signed = await assembleNearSignedTransaction(
           pending.request.payloadBase64,
           response.signatureBase64
         )

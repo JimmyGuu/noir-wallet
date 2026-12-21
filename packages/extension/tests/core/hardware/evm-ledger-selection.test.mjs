@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import {
+  ledgerPageStart,
   parseLedgerDerivationIndex,
   parseLedgerPageNumber
 } from '../../../src/core/wallet/ledger-account-page.ts'
@@ -12,14 +13,11 @@ import {
   evmFirstChainSharedIndex,
   evmFollowerLockedField,
   evmFollowerSelection,
-  evmHistoricalPath,
   evmLedgerEditor,
   evmModeField,
   evmPagerValues,
-  evmPathsForSelection,
-  evmSelectionForPage,
-  evmSelectionPath,
-  evmSharedIndexForContinue
+  evmSelectionFromPager,
+  evmSelectionPath
 } from '../../../src/core/wallet/evm-ledger-selection.ts'
 
 function index(value) {
@@ -41,13 +39,23 @@ function selection(mode, account, addressIndex) {
 }
 
 function pathsOf(mode, account, addressIndex, paging = 'free') {
-  return evmPathsForSelection(selection(mode, account, addressIndex), paging)
+  const { page, held } = evmPagerValues(selection(mode, account, addressIndex), paging)
+  return evmCandidatePaths({ mode, start: ledgerPageStart(page), held, paging })
 }
 
 it('keeps the historical one-field EVM paths when the other field is 0', () => {
-  assert.equal(evmHistoricalPath('ledger-live', index(3)), "m/44'/60'/3'/0/0")
-  assert.equal(evmHistoricalPath('standard', index(3)), "m/44'/60'/0'/0/3")
-  assert.equal(evmHistoricalPath('legacy', index(3)), "m/44'/60'/0'/3")
+  assert.equal(
+    evmCandidatePaths({ mode: 'ledger-live', start: index(3), held: index(0), paging: 'free' })[0],
+    "m/44'/60'/3'/0/0"
+  )
+  assert.equal(
+    evmCandidatePaths({ mode: 'standard', start: index(3), held: index(0), paging: 'free' })[0],
+    "m/44'/60'/0'/0/3"
+  )
+  assert.equal(
+    evmCandidatePaths({ mode: 'legacy', start: index(3), held: index(0), paging: 'free' })[0],
+    "m/44'/60'/0'/3"
+  )
   assert.deepEqual(evmDefaultSelection('ledger-live'), selection('ledger-live', 0, 0))
   assert.deepEqual(pathsOf('ledger-live', 0, 0), [
     "m/44'/60'/0'/0/0",
@@ -75,7 +83,12 @@ it('pages Ledger Live by account and keeps the address index on that page', () =
     "m/44'/60'/23'/0/3",
     "m/44'/60'/24'/0/3"
   ])
-  const turned = evmSelectionForPage(selection('ledger-live', 22, 3), page(6), 'free')
+  const turned = evmSelectionFromPager({
+    mode: 'ledger-live',
+    paged: ledgerPageStart(page(6)),
+    held: index(3),
+    paging: 'free'
+  })
   assert.deepEqual(turned, selection('ledger-live', 25, 3))
   assert.equal(evmSelectionPath(turned), "m/44'/60'/25'/0/3")
 })
@@ -97,7 +110,12 @@ it('pages Standard and Legacy by address index and keeps the account', () => {
     "m/44'/60'/2'/8",
     "m/44'/60'/2'/9"
   ])
-  const turned = evmSelectionForPage(selection('standard', 4, 22), page(6), 'free')
+  const turned = evmSelectionFromPager({
+    mode: 'standard',
+    paged: ledgerPageStart(page(6)),
+    held: index(4),
+    paging: 'free'
+  })
   assert.deepEqual(turned, selection('standard', 4, 25))
   assert.deepEqual(
     evmCandidatePaths({
@@ -218,14 +236,6 @@ it('shares the account for Ledger Live and the address index for Standard and Le
   assert.equal(evmFirstChainSharedIndex(selection('standard', 10, 99)), 99)
   assert.equal(evmFirstChainSharedIndex(selection('standard', 0, 4)), 4)
   assert.equal(evmFirstChainSharedIndex(selection('legacy', 10, 4)), 4)
-  assert.equal(
-    evmSharedIndexForContinue({
-      paging: 'free',
-      selection: selection('ledger-live', 2, 0),
-      previousSharedIndex: index(9)
-    }),
-    2
-  )
 })
 
 it('locks the shared EVM field and pages the other field', () => {
@@ -238,29 +248,45 @@ it('locks the shared EVM field and pages the other field', () => {
   assert.equal(evmSelectionPath(opened), "m/44'/60'/10'/0/0")
   assert.equal(evmPagerValues(opened, 'follower').paged, 0)
   assert.equal(evmPagerValues(opened, 'follower').held, 10)
-  assert.deepEqual(evmPathsForSelection(opened, 'follower'), [
+  assert.deepEqual(pathsOf(opened.mode, opened.account, opened.addressIndex, 'follower'), [
     "m/44'/60'/10'/0/0",
     "m/44'/60'/10'/0/1",
     "m/44'/60'/10'/0/2",
     "m/44'/60'/10'/0/3",
     "m/44'/60'/10'/0/4"
   ])
-  assert.deepEqual(evmSelectionForPage(opened, page(2), 'follower'), selection('ledger-live', 10, 5))
+  assert.deepEqual(
+    evmSelectionFromPager({
+      mode: opened.mode,
+      paged: ledgerPageStart(page(2)),
+      held: evmPagerValues(opened, 'follower').held,
+      paging: 'follower'
+    }),
+    selection('ledger-live', 10, 5)
+  )
 
   const standard = evmFollowerSelection('standard', index(10))
   assert.deepEqual(standard, selection('standard', 0, 10))
   assert.equal(evmSelectionPath(standard), "m/44'/60'/0'/0/10")
-  assert.deepEqual(evmPathsForSelection(standard, 'follower'), [
+  assert.deepEqual(pathsOf(standard.mode, standard.account, standard.addressIndex, 'follower'), [
     "m/44'/60'/0'/0/10",
     "m/44'/60'/1'/0/10",
     "m/44'/60'/2'/0/10",
     "m/44'/60'/3'/0/10",
     "m/44'/60'/4'/0/10"
   ])
-  assert.deepEqual(evmSelectionForPage(standard, page(2), 'follower'), selection('standard', 5, 10))
+  assert.deepEqual(
+    evmSelectionFromPager({
+      mode: standard.mode,
+      paged: ledgerPageStart(page(2)),
+      held: evmPagerValues(standard, 'follower').held,
+      paging: 'follower'
+    }),
+    selection('standard', 5, 10)
+  )
   const legacy = evmFollowerSelection('legacy', index(10))
   assert.equal(evmSelectionPath(legacy), "m/44'/60'/0'/10")
-  assert.deepEqual(evmPathsForSelection(legacy, 'follower'), [
+  assert.deepEqual(pathsOf(legacy.mode, legacy.account, legacy.addressIndex, 'follower'), [
     "m/44'/60'/0'/10",
     "m/44'/60'/1'/10",
     "m/44'/60'/2'/10",
@@ -335,20 +361,4 @@ it('locks the shared EVM field and pages the other field', () => {
     selection('standard', 99, 10)
   )
   assert.deepEqual(evmApplyRow(legacy, "m/44'/60'/99'/4", 'follower'), selection('legacy', 99, 10))
-  assert.equal(
-    evmSharedIndexForContinue({
-      paging: 'follower',
-      selection: selection('ledger-live', 10, 4),
-      previousSharedIndex: index(10)
-    }),
-    10
-  )
-  assert.equal(
-    evmSharedIndexForContinue({
-      paging: 'follower',
-      selection: selection('standard', 4, 10),
-      previousSharedIndex: index(10)
-    }),
-    10
-  )
 })

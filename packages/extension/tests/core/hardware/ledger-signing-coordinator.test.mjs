@@ -12,11 +12,12 @@ import {
 } from '../../../src/background/ledger-signing-coordinator.ts'
 import { ed25519 } from '@noble/curves/ed25519'
 import { utils } from 'near-api-js'
-import { ledgerEvmPersonalSummary } from '../../../src/background/ledger-evm-dapp-review.ts'
+import { createEvmPersonalMessageSummary } from '../../../src/core/keyring/domain/evm-personal-message-summary.ts'
+import { sha256 } from '../../../src/infrastructure/keyring/multichain/signing-adapter-common.ts'
 import { ledgerBitcoinMessageSummary } from '../../../src/background/ledger-bitcoin-dapp-review.ts'
 import { getBitcoinChainId } from '../../../src/core/chains/registry/index.ts'
 import { parseLedgerPendingSigning } from '../../../src/core/keyring/protocol/ledger-signing.ts'
-import { buildLedgerNearMessage } from '../../../src/infrastructure/keyring/multichain/ledger-near-summary.ts'
+import { buildNearMessagePayload } from '../../../src/infrastructure/keyring/multichain/near-signing-payload.ts'
 
 const records = new Map()
 const removedListeners = []
@@ -90,10 +91,12 @@ const request = {
 }
 
 async function begin(overrides = {}) {
-  const summary = await ledgerEvmPersonalSummary(
+  const bytes = new TextEncoder().encode('hi')
+  const summary = createEvmPersonalMessageSummary(
     scope.chainId,
     request.expectedAddress,
-    new TextEncoder().encode('hi')
+    bytes,
+    await sha256(bytes)
   )
   const binding = {
     scope,
@@ -241,7 +244,7 @@ it('accepts a confidential purpose on NEAR NEP-413 messages only', async () => {
   const nearKey = `ed25519:${utils.serialize.base_encode(publicKey)}`
   const address = Buffer.from(publicKey).toString('hex')
   const chainId = 'near:mainnet'
-  const built = await buildLedgerNearMessage(
+  const built = await buildNearMessagePayload(
     {
       kind: 'near-nep413-message',
       chainId,
@@ -472,10 +475,12 @@ it('cancels on abort, tab close and expiry without leaving session records', asy
 })
 
 it('does not open a tab when the signal aborts while the request digest is pending', async () => {
-  const summary = await ledgerEvmPersonalSummary(
+  const bytes = new TextEncoder().encode('hi')
+  const summary = createEvmPersonalMessageSummary(
     scope.chainId,
     request.expectedAddress,
-    new TextEncoder().encode('hi')
+    bytes,
+    await sha256(bytes)
   )
   const controller = new AbortController()
   const originalDigest = crypto.subtle.digest

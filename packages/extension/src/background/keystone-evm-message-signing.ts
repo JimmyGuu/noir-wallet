@@ -18,7 +18,7 @@ import {
   createKeystoneEthereumPersonalSignRequest,
   createKeystoneEthereumTypedDataSignRequest
 } from '@/lib/keystone/ethereum-ur'
-import { recoverEvmSigner } from '@/lib/ledger/evm-signature'
+import { recoverEvmSigner } from '@/infrastructure/chains/evm/evm-message-signature'
 
 export interface KeystoneEvmSigningView {
   readonly kind: SigningRequest['kind']

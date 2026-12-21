@@ -438,25 +438,6 @@ export function parseHardwareSignRequest(value: unknown): HardwareSignRequest {
   }
 }
 
-export function isHardwareDAppAuthorizationCurrent(
-  request: HardwareSignRequest,
-  authorization: {
-    readonly revision: number
-    readonly accounts: readonly Readonly<{ walletId: string; accountId: string }>[]
-  }
-): boolean {
-  return (
-    request.kind === 'send' &&
-    request.dappRequestId !== undefined &&
-    request.origin !== undefined &&
-    request.authorizationRevision !== undefined &&
-    authorization.revision === request.authorizationRevision &&
-    authorization.accounts.some(
-      account => account.walletId === request.walletId && account.accountId === request.accountId
-    )
-  )
-}
-
 export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwareSignRequest {
   if (
     !isRecord(value) ||

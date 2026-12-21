@@ -14,8 +14,8 @@ const credentials = {
     throw new Error('software signer must not run')
   }
 }
-const keyDomainId = 'key-domain:ledger:test'
-const accountId = 'account:ledger:test'
+const keyDomainId = 'key-domain:device:test'
+const accountId = 'account:device:test'
 const privateKey = new Uint8Array(32).fill(7)
 const publicKey = ed25519.getPublicKey(privateKey)
 
@@ -231,7 +231,7 @@ it('binds NEAR transaction and NEP-413 signatures to the registered public key',
   await client.destroy()
 })
 
-it('resumes the original Solana Ledger request once with its original expiry and account', async () => {
+it('resumes the original Solana device request once with its original expiry and account', async () => {
   const chainId = parseChainId('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1').id
   const address = encodeSolanaBase58(publicKey)
   const transaction = buildSolanaNativeTransfer({
@@ -249,7 +249,7 @@ it('resumes the original Solana Ledger request once with its original expiry and
     release = resolve
   })
   let seenExpiry
-  const ledger = {
+  const device = {
     resolveAccount: async () => account,
     requestSignature: async (request, binding) => {
       seenExpiry = binding.expiresAt
@@ -269,14 +269,14 @@ it('resumes the original Solana Ledger request once with its original expiry and
   }
   const original = new SolanaMultichainSigningClient({
     credentials,
-    device: ledger,
+    device,
     now: () => current
   })
   const prepared = await original.prepare(keyDomainId, payload)
   await original.destroy()
   const resumed = new SolanaMultichainSigningClient({
     credentials,
-    device: ledger,
+    device,
     now: () => current
   })
   const recovery = { accountId, payload, prepared }
@@ -305,7 +305,7 @@ it('resumes the original Solana Ledger request once with its original expiry and
   const changedAccount = new SolanaMultichainSigningClient({
     credentials,
     device: {
-      ...ledger,
+      ...device,
       resolveAccount: async () => ({ ...account, accountId: 'account:other' })
     },
     now: () => current
@@ -343,7 +343,7 @@ it('resumes the original Solana Ledger request once with its original expiry and
   await Promise.all([resumed.destroy(), changedAccount.destroy()])
 })
 
-it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing', async () => {
+it('rebuilds the NEAR Borsh payload and summary before resuming device signing', async () => {
   const chainId = parseChainId('near:mainnet').id
   const nearKey = `ed25519:${utils.serialize.base_encode(publicKey)}`
   const address = Buffer.from(publicKey).toString('hex')
@@ -364,7 +364,7 @@ it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing',
   }
   let current = 2_000
   let seenExpiry
-  const ledger = {
+  const device = {
     resolveAccount: async () => account,
     requestSignature: async (request, binding) => {
       seenExpiry = binding.expiresAt
@@ -381,14 +381,14 @@ it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing',
   }
   const original = new NearMultichainSigningClient({
     credentials,
-    device: ledger,
+    device,
     now: () => current
   })
   const prepared = await original.prepare(keyDomainId, payload)
   await original.destroy()
   const resumed = new NearMultichainSigningClient({
     credentials,
-    device: ledger,
+    device,
     now: () => current
   })
   const recovery = { accountId, payload, prepared }
@@ -416,7 +416,7 @@ it('rebuilds the NEAR Borsh payload and summary before resuming Ledger signing',
   const changedAccount = new NearMultichainSigningClient({
     credentials,
     device: {
-      ...ledger,
+      ...device,
       resolveAccount: async () => ({ ...account, accountId: 'account:other' })
     },
     now: () => current

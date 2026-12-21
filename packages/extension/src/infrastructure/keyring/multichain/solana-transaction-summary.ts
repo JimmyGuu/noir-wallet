@@ -14,7 +14,7 @@ import {
   type SolanaTransactionReviewContext
 } from './signing-adapter-solana'
 
-export async function buildLedgerSolanaSummary(
+export async function buildSolanaTransactionSummary(
   chainId: ChainId,
   transactionBase64: string,
   signer: string,
@@ -36,7 +36,7 @@ export async function buildLedgerSolanaSummary(
   const staticKeys = message.staticAccountKeys.map(key => key.toBase58())
   const requiredSigners = staticKeys.slice(0, message.header.numRequiredSignatures)
   if (!requiredSigners.includes(signer)) {
-    throw new Error('Solana transaction does not require the registered Ledger key')
+    throw new Error('Solana transaction does not require the registered key')
   }
   const loadedWritable: PublicKey[] = []
   const loadedReadonly: PublicKey[] = []

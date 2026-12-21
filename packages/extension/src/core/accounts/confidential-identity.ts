@@ -65,10 +65,7 @@ export type ShieldLoginKind = ConfidentialIdentityKind | 'near-key-unsupported'
 
 /**
  * Shield login principal. A mnemonic or imported EVM key keeps the shared EVM
- * account. An imported NEAR key at index 0 keeps that NEAR account. A stored
- * Ledger `confidentialPrincipal` wins over current capabilities. A Ledger with
- * no stored principal still prefers NEAR when that capability is present.
- * EVM-only Ledger and Keystone accounts stay on the EVM personal-sign account.
+ * account. An imported NEAR key at index 0 keeps that NEAR account.
  * An ML-DSA-only NEAR principal stays visible and cannot start Shield login.
  */
 export function resolveShieldLoginKind(

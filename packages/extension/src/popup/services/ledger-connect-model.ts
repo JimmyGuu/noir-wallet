@@ -12,8 +12,6 @@ import {
   createInitialProductChainRegistry
 } from '@/core/chains/registry'
 
-export const MAX_LEDGER_ACCOUNT_INDEX = 0x7fffffff
-
 export function ledgerAvailableFamilies(network: Network): readonly LedgerChainFamily[] {
   const families = new Set(
     createBuildAddressGatedChainRegistry(createInitialProductChainRegistry(network))

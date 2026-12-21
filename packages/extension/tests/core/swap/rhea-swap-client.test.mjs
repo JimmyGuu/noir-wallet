@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { mapEvmWalletRuntimeError } from '../../../src/background/evm-wallet-runtime-error.ts'
-import { ledgerEvmTypedDataSummary } from '../../../src/background/ledger-evm-dapp-review.ts'
+import { createEvmTypedDataSummary } from '../../../src/infrastructure/keyring/multichain/evm-typed-data-summary.ts'
 import { EvmTransactionError } from '../../../src/infrastructure/chains/evm/evm-transaction-builder.ts'
 import { buildSolanaNativeTransfer } from '../../../src/infrastructure/chains/solana/solana-transaction-builder.ts'
-import { buildLedgerSolanaSummary } from '../../../src/infrastructure/keyring/multichain/ledger-solana-summary.ts'
+import { buildSolanaTransactionSummary } from '../../../src/infrastructure/keyring/multichain/solana-transaction-summary.ts'
 import {
   createRheaSwapClient,
   getRheaSwapErrorMessage,
@@ -126,7 +126,7 @@ test('binds each swap execution to its quote, source chain and signing address',
     lamports: '1000'
   })
   const summaries = [
-    ledgerEvmTypedDataSummary('eip155:1', evmSender, {
+    createEvmTypedDataSummary('eip155:1', evmSender, {
       types: {
         EIP712Domain: [{ name: 'chainId', type: 'uint256' }],
         Order: [{ name: 'amount', type: 'uint256' }]
@@ -135,7 +135,7 @@ test('binds each swap execution to its quote, source chain and signing address',
       domain: { chainId: 1 },
       message: { amount: '1000' }
     }),
-    await buildLedgerSolanaSummary(solanaChainId, transfer.transactionBase64, solanaSender)
+    await buildSolanaTransactionSummary(solanaChainId, transfer.transactionBase64, solanaSender)
   ]
   for (const summary of summaries) {
     const { chainId, operation: kind } = summary

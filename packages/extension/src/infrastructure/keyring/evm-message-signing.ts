@@ -27,7 +27,7 @@ import { sha256, utf8Bytes } from '@/infrastructure/keyring/multichain/signing-a
 import {
   evmPersonalSignatureRecovers,
   evmTypedDataSignatureRecovers
-} from '@/lib/ledger/evm-signature'
+} from '@/infrastructure/chains/evm/evm-message-signature'
 
 export type HardwareEvmMessageRequest = {
   readonly chainAccount: ChainAccount
