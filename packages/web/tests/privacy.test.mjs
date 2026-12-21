@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   buildDataset,
   chainsOf,
+  addressQuery,
   filtersFromQuery,
   filtersToQuery,
   matches,
@@ -11,7 +12,8 @@ import {
   poolChange,
   segmentOf,
   STALE_AFTER_MS,
-  summarize
+  summarize,
+  viewFromAddress
 } from '../src/home/privacy/dataset.ts'
 import {
   formatAgo,
@@ -88,9 +90,18 @@ const ZECSTATS = {
   }
 }
 
+// Whether Quantum-Safe ZEC is on, in a market document (privacy/pq.ts; tests/pq.test.mjs covers it)
+const BONSAI = {
+  fetchedAt: AT,
+  url: 'https://rpc.zknoir.com/v1/rpc-endpoints',
+  chromeStore: false,
+  nonStore: true
+}
+
 const MARKET = {
   version: 1,
   generatedAt: AT,
+  bonsai: BONSAI,
   defillama: {
     fetchedAt: AT,
     url: 'https://api.llama.fi/protocols',
@@ -256,8 +267,11 @@ test('a source that fails keeps its last figures; a price refresh reads CoinGeck
   }
   const now = () => new Date(NOW)
   const all = await fetchMarket(needsOf(ENTRIES), { fetch: fakeFetch, now, previous: MARKET })
-  assert.equal(calls.length, 3)
+  // DefiLlama, CoinGecko, ZecStats and the RPC registry
+  assert.equal(calls.length, 4)
+  assert.ok(calls.some(url => url.includes('rpc.zknoir.com')))
   assert.equal(all.defillama, MARKET.defillama)
+  assert.equal(all.bonsai, MARKET.bonsai)
   assert.equal(all.coingecko.coins.monero.price, 310)
   assert.equal(all.zecstats.fetchedAt, new Date(NOW).toISOString())
 
@@ -523,4 +537,16 @@ test('the page sets no typeface of its own and keeps to three weights', () => {
   for (const [, weight] of css.matchAll(/font-weight\s*:\s*([^;]+);/g)) {
     assert.ok(['400', '500', '600'].includes(weight.trim()), `font-weight: ${weight.trim()}`)
   }
+})
+
+test('the address opens a tab, and each tab keeps its own address', () => {
+  assert.equal(viewFromAddress('', ''), 'bn254')
+  assert.equal(viewFromAddress('?view=pq', ''), 'pq')
+  assert.equal(viewFromAddress('?risk=bn254&view=pq', ''), 'pq')
+  assert.equal(viewFromAddress('', '#post-quantum'), 'pq')
+  assert.equal(viewFromAddress('', '#chain-zcash'), 'pq')
+  assert.equal(viewFromAddress('?view=other', '#railgun'), 'bn254')
+  assert.equal(addressQuery('bn254', NO_FILTERS), '')
+  assert.equal(addressQuery('pq', NO_FILTERS), '?view=pq')
+  assert.equal(addressQuery('pq', { ...NO_FILTERS, risk: 'bn254' }), '?risk=bn254&view=pq')
 })

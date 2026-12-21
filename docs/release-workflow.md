@@ -281,6 +281,52 @@ Deployment uses the committed Wrangler configuration, including runtime caching 
 
 After deployment, check `GET https://www.zknoir.com/api/frost-signups` for HTTP 200 and `{ "status": "ok" }`, then verify email delivery as described above. For feedback letters, check `GET https://www.zknoir.com/api/feedback/config` for HTTP 200 and `{ "turnstile": null }`, or the Turnstile site key. Then send a test letter from a branch preview, which works at any time: it should reach the Slack channel as a "Test letter" and the `round=0` export. Once a round is open, a short letter from the live page also checks the live site; note its number so it is skipped when judging. If credential or route setup fails, correct the relevant Cloudflare authentication or DNS configuration before retrying. Do not remove the Durable Object or reset stored data to recover a failed deployment. For a code regression, revert the affected change on `main` and deploy the corrected revision. No production deployment is verified merely by a local dry run.
 
+## BN254 Monitor Data Worker
+
+`packages/privacy-data` is the `noir-privacy-data` Worker. It serves the figures for `https://www.zknoir.com/BN254Monitor` from its workers.dev address (`https://noir-privacy-data.aidai524.workers.dev/api/privacy`, open CORS) and runs every five minutes:
+
+- prices every run;
+- DefiLlama TVL, ZecStats and Noir's RPC registry (the Quantum-Safe ZEC flags) every fifteen minutes;
+- the BN254 protocols' flows every hour.
+
+While the Worker does not answer, the page shows the snapshot saved with the site (`pnpm --filter @noir-wallet/web privacy:snapshot`).
+
+Set these runtime secrets in the Worker's **Settings → Variables and Secrets**, or from `packages/privacy-data` with `pnpm exec wrangler secret put <NAME>`:
+
+| Secret              | Value                                                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `COINGECKO_API_KEY` | A CoinGecko Demo API key. CoinGecko answers 429 to Workers without one: prices go missing and the monitor's total comes out far too low |
+
+Deploy from the reviewed checkout with the Cloudflare account that owns the Worker:
+
+```bash
+CLOUDFLARE_ACCOUNT_ID=<account ID> pnpm --filter @noir-wallet/privacy-data run deploy
+```
+
+Then check that `/api/privacy` answers JSON with recent `fetchedAt` times for `coingecko`, `defillama`, `zecstats` and `bonsai`.
+
+### Post-Quantum Tab
+
+The post-quantum tab (`?view=pq`) covers the chains in Noir, those coming to it, the other chains users can choose in Swap (`pq-notes.ts`) and chains Noir does not offer (`pq-others.ts`), all in `packages/web/src/home/privacy`. `packages/web/tests/pq.test.mjs` fails when the extension adds a chain the page does not list. Statuses, texts and dates are written by hand. Nothing publishes a change to them without a review.
+
+`pnpm --filter @noir-wallet/web privacy:pq-check` lists the dates that have come due and the chains not checked for over 14 days. With `--sources` it also opens every source and lists those whose words on quantum safety changed, and those a script cannot read, such as posts on X. Set `GITHUB_TOKEN` for GitHub's higher rate limit.
+
+| When                             | What to do                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every day                        | Run `privacy:pq-check` and update the chains whose dates have come due.                                                                                                 |
+| Every week, and before a release | Run it with `--sources`. Read the changed sources and those it cannot read. Run `privacy:pq-values`, which refreshes the sizes the list shows and orders the chains by. |
+| Every month                      | Search for news on every chain, most of all those with no public plan. A new announcement is often on a page that is not among the sources yet.                         |
+
+The share of bitcoin whose public keys are visible comes from Project Eleven's list, which changes every Monday. Update the figure and its date in `pq-notes.ts` with it.
+
+For each chain read:
+
+1. Compare its sources with its `status`, `address`, texts and dates, and with `PQ_UPCOMING`. `address` is what the project plans for an address when its owner takes a quantum-safe key; use `stays` only where that works today. The list of all chains takes the next step from `step` in `pq-others.ts`, and for Noir's chains from their timeline: the step marked `main`, or the first still ahead. The comment on `PqStatus` in `pq-status.ts` says what puts a chain at each status; readers see it as No public plan, Research, Proposed, Testing or Live option. `hint` is what a Noir chain’s row adds to its status, such as `Q1 2027 target`, and `noir` is what the panel says about Noir’s own support. A card in `pq-others.ts` whose text has a date ahead needs a `recheck` day.
+2. Use only the project's own announcements, specs, code and releases. Do not copy another tracker's ratings.
+3. Run `privacy:pq-check --checked <ids>`, or `--checked unchanged` for every chain whose sources were read and did not change. It sets the day the page shows for each chain (`pq-checked.ts`) and saves the new reading (`scripts/pq-sources.json`). Do this only for chains that were really checked: after 14 days without one, the page says that a chain may be out of date.
+
+A new chain also needs an entry in `pq-checked.ts` and `scripts/pq-values.mjs`.
+
 ## History Proxy Deployment
 
 The History proxy at `https://history-proxy.zknoir.com` is maintained and deployed separately from this repository. Extension builds use the public origin only. Keep provider credentials out of the extension and its build environment.
