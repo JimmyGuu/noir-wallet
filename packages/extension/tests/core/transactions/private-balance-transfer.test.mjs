@@ -14,6 +14,7 @@ import {
   buildNearPrivateDepositReviewPath,
   buildNearPrivateWithdrawReviewPath,
   buildPrivateDepositReviewPath,
+  getPrivateTransferChainIds,
   incognitoAddressFamilyLabel,
   normalizePrivateBalanceTransferInput,
   resolveCrossChainPrivateWithdrawRoute,
@@ -729,6 +730,7 @@ test('keeps a cross-chain Incognito deposit on the existing review route', () =>
 })
 
 test('resolves a NEAR Incognito Withdraw to the destination public address', () => {
+  const chains = createInitialProductChainRegistry('mainnet')
   const nearAssetId = 'near:mainnet/slip44:397'
   const bnbNearAssetId = 'eip155:56/erc20:0x1fa4a73a3f0133f0025378af00236f3abdee5d63'
   const publicNear = 'alice.near'
@@ -741,12 +743,12 @@ test('resolves a NEAR Incognito Withdraw to the destination public address', () 
     walletSource: { kind: 'software' },
     networks: [
       {
-        chain: { id: 'near:mainnet', family: 'near' },
+        chain: chains.resolve('near:mainnet'),
         privateExecutionAddress: pea,
         addresses: [{ value: publicNear, preferredForReceive: true }]
       },
       {
-        chain: { id: 'eip155:56', family: 'evm' },
+        chain: chains.resolve('eip155:56'),
         privateExecutionAddress: `0x${'2'.repeat(40)}`,
         addresses: [{ value: publicEvm, preferredForReceive: true }]
       }
@@ -788,17 +790,20 @@ test('resolves a NEAR Incognito Withdraw to the destination public address', () 
 })
 
 test('resolves a cross-chain Withdraw draft to the destination chain Public address of its account', () => {
-  const ethereum = nativeDepositAsset('eip155:1')
-  const arbitrum = nativeDepositAsset('eip155:42161')
+  const chains = createInitialProductChainRegistry('mainnet')
   const publicDestination = `0x${'3'.repeat(40)}`
   const account = {
     walletId: 'wallet-1',
     accountId: 'account-1',
     walletSource: { kind: 'software' },
     networks: [
-      { chain: ethereum.chain.chain, privateExecutionAddress: `0x${'1'.repeat(40)}` },
       {
-        chain: arbitrum.chain.chain,
+        chain: chains.resolve('eip155:1'),
+        privateExecutionAddress: `0x${'1'.repeat(40)}`,
+        addresses: [{ value: `0x${'4'.repeat(40)}`, preferredForReceive: true }]
+      },
+      {
+        chain: chains.resolve('eip155:42161'),
         privateExecutionAddress: `0x${'2'.repeat(40)}`,
         addresses: [{ value: publicDestination, preferredForReceive: true }]
       }
@@ -807,8 +812,8 @@ test('resolves a cross-chain Withdraw draft to the destination chain Public addr
   const path = buildCrossChainPrivateWithdrawReviewPath({
     walletId: account.walletId,
     accountId: account.accountId,
-    sourceAssetId: ethereum.asset.asset.id,
-    destinationAssetId: arbitrum.asset.asset.id,
+    sourceAssetId: 'eip155:1/slip44:60',
+    destinationAssetId: 'eip155:42161/slip44:60',
     amount: '0.01',
     maximum: true
   })
@@ -816,9 +821,16 @@ test('resolves a cross-chain Withdraw draft to the destination chain Public addr
   expect(route.get('maximum')).toBe('1')
   expect(resolveCrossChainPrivateWithdrawRoute(route, account, true)).toEqual({
     destinationApiChainId: '42161',
-    destinationAssetId: arbitrum.asset.asset.id,
+    destinationAssetId: 'eip155:42161/slip44:60',
     recipient: publicDestination
   })
+  const unboundSource = {
+    ...account,
+    networks: [{ ...account.networks[0], privateExecutionAddress: undefined }, account.networks[1]]
+  }
+  expect(getPrivateTransferChainIds(unboundSource, true)).toEqual(['eip155:42161'])
+  expect(getPrivateTransferChainIds(account, false)).toEqual([])
+  expect(resolveCrossChainPrivateWithdrawRoute(route, unboundSource, true)).toBeNull()
   expect(
     resolveCrossChainPrivateWithdrawRoute(route, { ...account, accountId: 'account-2' }, true)
   ).toBeNull()

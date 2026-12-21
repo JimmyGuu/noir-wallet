@@ -58,7 +58,7 @@ interface SwapBalanceScope {
   readonly accountId: string
   readonly receiveTargets: AdditionalReceiveTargetsView | null
   readonly zcashAvailable: string
-  readonly evmExecutionMode: 'main' | 'private'
+  readonly executionMode: 'main' | 'private'
 }
 
 interface SwapTokenSelectorProps extends Omit<
@@ -231,7 +231,7 @@ export function SwapTokenSelector({
         catalogTokens,
         chainIds,
         portfolio: scopedAccountPortfolio && balanceScope ? scopedAccountPortfolio : null,
-        balanceMode: balanceScope?.evmExecutionMode ?? 'main',
+        balanceMode: balanceScope?.executionMode ?? 'main',
         managedRows
       }),
     [catalogTokens, chainIds, scopedAccountPortfolio, balanceScope, managedRows]
@@ -283,19 +283,19 @@ export function SwapTokenSelector({
     }
   }, [walletId, accountId, balanceScope?.scopeKey, scopedReceiveTargets])
   const zcashAvailable = balanceScope?.zcashAvailable
-  const evmExecutionMode = balanceScope?.evmExecutionMode
+  const executionMode = balanceScope?.executionMode
   const balances = useMemo(
     () =>
-      zcashAvailable !== undefined && evmExecutionMode
+      zcashAvailable !== undefined && executionMode
         ? buildWalletSwapSourceBalances({
             tokens: resolvedItems.tokens,
             portfolio: scopedPortfolio,
             receiveTargets: scopedReceiveTargets,
             zcashAvailable,
-            evmExecutionMode
+            executionMode
           })
         : undefined,
-    [resolvedItems.tokens, scopedPortfolio, scopedReceiveTargets, zcashAvailable, evmExecutionMode]
+    [resolvedItems.tokens, scopedPortfolio, scopedReceiveTargets, zcashAvailable, executionMode]
   )
   const network = scopeNetwork ?? activeNetwork
   const prices = useAssetPrices(network)

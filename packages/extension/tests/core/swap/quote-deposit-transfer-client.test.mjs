@@ -12,6 +12,7 @@ import {
   selectWalletOwnedQuoteAssetExecution
 } from '../../../src/popup/services/quote-deposit-transfer-client.ts'
 import { parseAssetId } from '../../../src/core/chains/registry/asset-id.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
 import {
   nearDirectCatalogToken,
   nearDirectQuoteAsset
@@ -32,6 +33,7 @@ import {
 } from '../../../src/popup/services/swap-page-model.ts'
 
 const EVM_CHAIN_ID = 'eip155:1'
+const ethereum = createInitialProductChainRegistry('mainnet').resolve(EVM_CHAIN_ID)
 const BITCOIN_CHAIN_ID = 'bip122:000000000019d6689c085ae165831e93'
 const EVM_ASSET_ID = `${EVM_CHAIN_ID}/slip44:60`
 const USER_TOKEN_CONTRACT = '0x3333333333333333333333333333333333333333'
@@ -107,7 +109,7 @@ const receiveTargets = {
   accountId: 'account:test',
   targets: [
     {
-      chain: { id: EVM_CHAIN_ID },
+      chain: ethereum,
       kind: 'evm',
       address: '0x1111111111111111111111111111111111111111'
     },
@@ -1085,6 +1087,7 @@ test.describe('quote deposit transfer client', () => {
   test('selects an exact Main or Private EVM balance and binds the Private Execution Address', () => {
     const source = {
       family: 'evm',
+      chain: { chain: ethereum },
       refundAddress: '0x1111111111111111111111111111111111111111',
       asset: {
         asset: { id: USER_TOKEN_ASSET_ID, kind: 'token' },
@@ -1119,7 +1122,7 @@ test.describe('quote deposit transfer client', () => {
       selectWalletOwnedQuoteAssetExecution(
         source,
         'private',
-        '0x9999999999999999999999999999999999999999'
+        new Map([[EVM_CHAIN_ID, '0x9999999999999999999999999999999999999999']])
       )
     ).toMatchObject({
       refundAddress: '0x9999999999999999999999999999999999999999',
@@ -1127,6 +1130,9 @@ test.describe('quote deposit transfer client', () => {
       networkFeeAsset: { balance: { availableRaw: '20' } }
     })
     expect(selectWalletOwnedQuoteAssetExecution(source, 'private')).toBeNull()
+    expect(
+      selectWalletOwnedQuoteAssetExecution(source, 'private', new Map([[BSC_CHAIN_ID, `0x${'9'.repeat(40)}`]]))
+    ).toBeNull()
   })
 
   test('lists every wallet-owned Intents source without admitting unsupported chains or assets', () => {

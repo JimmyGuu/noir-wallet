@@ -1,4 +1,5 @@
 import type { PortfolioAssetView, PortfolioChainView, PortfolioReadModel } from '@/core/portfolio'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
 import type { EvmFeeEstimate, EvmFeeSelection } from '@/infrastructure/chains/evm'
 import type { NetworkFeeTier, TransactionGraph } from '@/core/transactions/domain'
 import {
@@ -441,12 +442,24 @@ export function resolveWalletOwnedQuoteAsset(
   return null
 }
 
+export function resolvePrivateQuoteAddress(
+  target: AdditionalReceiveTargetView | null,
+  addresses: ReadonlyMap<string, string>
+): string | undefined {
+  if (!target || target.kind !== target.chain.family) return undefined
+  const address = addresses.get(target.chain.id)
+  return privateIdentityPolicy(target.chain)?.isAddress(address, [{ value: target.address }])
+    ? address
+    : undefined
+}
+
 export function selectWalletOwnedQuoteAssetExecution(
   source: WalletOwnedQuoteAsset,
   mode: QuoteDepositExecutionMode,
-  privateExecutionAddress?: string,
+  privateAddresses?: ReadonlyMap<string, string>,
   publicOnly = false
 ): WalletOwnedQuoteAsset | null {
+  const privateExecutionAddress = privateAddresses?.get(source.chain.chain.id)
   switch (source.family) {
     case 'evm':
       return selectEvmQuoteAssetExecution(source, mode, privateExecutionAddress, publicOnly)

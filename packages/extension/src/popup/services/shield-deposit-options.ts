@@ -179,8 +179,10 @@ export function defaultDepositRefundAddress(
     }
   }
   const accountNetwork = accountNetworks.find(item => item.chain.id === network?.id)
-  if (network?.family === 'evm' && accountNetwork?.privateExecutionAddress)
-    return accountNetwork.privateExecutionAddress
+  if (network && network.family !== 'zcash' && accountNetwork?.privateExecutionAddress) {
+    const address = accountNetwork.privateExecutionAddress
+    return depositRefundAddressError(address, network) ? '' : address
+  }
   return accountNetwork?.addresses.find(address => address.privacy === 'transparent')?.value ?? ''
 }
 

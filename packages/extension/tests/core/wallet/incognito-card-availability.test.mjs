@@ -1,13 +1,19 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { canCompleteIncognitoSetup } from '../../../src/popup/services/incognito-card-availability.ts'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '../../../src/popup/services/account-networks-client.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
+const registry = createInitialProductChainRegistry('mainnet')
+const canCompleteIncognitoSetup = value => getIncognito(value, 'mainnet').canSetup
 
 function account({ walletSource, accountIndex = 0, chainIds }) {
   return {
     accountIndex,
     walletSource,
-    networks: chainIds.map(id => ({ chain: { id } }))
+    networks: chainIds.map(id => ({ chain: registry.get(id), addresses: [] }))
   }
 }
 
@@ -72,4 +78,26 @@ test('rejects later NEAR key indexes, hardware wallets, and missing accounts', (
   ).toBe(false)
   expect(canCompleteIncognitoSetup(null)).toBe(false)
   expect(canCompleteIncognitoSetup(undefined)).toBe(false)
+})
+
+test('selects only the bound identity without disabling unrelated Public networks', () => {
+  const mixed = account({
+    walletSource: { kind: 'software' },
+    chainIds: ['near:mainnet', 'eip155:1']
+  })
+  mixed.networks[0].privateExecutionAddress = 'ab'.repeat(32)
+  const solana = registry.list().find(chain => chain.family === 'solana')
+  mixed.networks.push({ chain: solana, addresses: [] })
+  const projection = getIncognito(mixed, 'mainnet')
+  expect(projection.transactionNetworks.map(entry => entry.chain.id)).toEqual(['near:mainnet'])
+  expect(getNetworkExecutionCapabilities(mixed, solana.id, 'main', 'mainnet').transaction).toBe(
+    true
+  )
+  expect(getNetworkExecutionCapabilities(mixed, solana.id, 'private', 'mainnet').transaction).toBe(
+    false
+  )
+  expect(getNetworkExecutionCapabilities(mixed, 'eip155:1', 'private', 'mainnet').transaction).toBe(
+    false
+  )
+  expect(getIncognito(mixed, 'testnet').available).toBe(false)
 })

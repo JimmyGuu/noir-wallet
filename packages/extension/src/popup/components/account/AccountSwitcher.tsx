@@ -16,14 +16,16 @@ import { useBonsaiAddress } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSettingsStore } from '@/store/settings-store'
 import { useTranslation } from '@/i18n'
 import { getAccountDisplayName, formatSortAddress } from '@/lib/format'
-import type {
-  AccountNetworkView,
-  AccountNetworksCatalogView
+import {
+  getIncognito,
+  type AccountNetworkView,
+  type AccountNetworksCatalogView,
+  type AccountNetworksView
 } from '@/popup/services/account-networks-client'
 import {
   accountNetworkIconChain,
   accountNetworkLabel,
-  evmExecutionAddresses,
+  incognitoPresentation,
   receivingAddresses,
   zcashAddressSource,
   zcashSettingsPath
@@ -178,15 +180,6 @@ function nearPreviewSelection(
   })
 }
 
-function hasNearIncognitoAddress(
-  networks: readonly AccountNetworkView[],
-  keySource: NearPrivateSendKeySource
-): boolean {
-  return networks.some(
-    network => nearPreviewSelection(network, 'private', keySource)?.status === 'address'
-  )
-}
-
 function otherChainPreviews(
   networks: readonly AccountNetworkView[],
   mode: 'public' | 'private',
@@ -243,6 +236,7 @@ function otherChainPreviews(
 
 function AccountAddressPopover({
   account,
+  catalogAccount,
   total,
   onViewDetails,
   defaultEvmMode,
@@ -257,6 +251,7 @@ function AccountAddressPopover({
   addressesStatus
 }: {
   readonly account: SwitcherAccount
+  readonly catalogAccount: AccountNetworksView | undefined
   readonly total: ReactNode
   readonly onViewDetails: () => void
   readonly defaultEvmMode: 'public' | 'private'
@@ -275,26 +270,22 @@ function AccountAddressPopover({
   const keyPrefix = `${copyScope}-${account.walletId}-${account.accountId}`
   const keySource = nearPreviewKeySource(account.walletSourceKind)
   const zcash = account.networks.find(network => network.chain.family === 'zcash')
-  const evm = account.networks.filter(network => network.chain.family === 'evm')
-  const evmAddresses = evmExecutionAddresses(evm)
-  const canToggleAddressMode =
-    Boolean(evmAddresses.privateAddress) || hasNearIncognitoAddress(account.networks, keySource)
   const network = useWalletStore(state => state.currentNetwork)
+  const incognito = getIncognito(catalogAccount, network)
   const incognitoSetup = useIncognitoSetup(
     network,
     account.walletId,
     account.accountId,
-    canToggleAddressMode
+    incognito.canSetup
   )
-  const incognitoReady = incognitoSetup.status === 'complete'
-  const showModeTabs = canToggleAddressMode && incognitoReady
+  const { showAddresses: showModeTabs, canStartSetup } = incognitoPresentation(
+    incognito,
+    incognitoSetup.status
+  )
   const addressMode = showModeTabs ? (selectedAddressMode ?? defaultEvmMode) : 'public'
-  const otherAddresses = otherChainPreviews(
-    account.networks,
-    addressMode,
-    keySource,
-    incognitoReady
-  )
+  const visibleNetworks = addressMode === 'private' ? incognito.networks : account.networks
+  const evm = visibleNetworks.find(entry => entry.chain.family === 'evm')
+  const otherAddresses = otherChainPreviews(visibleNetworks, addressMode, keySource, showModeTabs)
   const bonsai = useBonsaiAddress(account.walletId, account.accountId)
   const zcashFundingLabels = useZcashFundingLabels()
   const [legacyExpanded, setLegacyExpanded] = useState(false)
@@ -307,10 +298,11 @@ function AccountAddressPopover({
     (left, right) => Number(left.privacy === 'shielded') - Number(right.privacy === 'shielded')
   )
   const evmAddress =
-    addressMode === 'public' ? evmAddresses.mainAddress : evmAddresses.privateAddress
-  const showEvmRow =
-    evm.length > 0 && (addressMode === 'public' || Boolean(evmAddresses.privateAddress))
-  const showOtherChainsHeader = evm.length > 0 || canToggleAddressMode
+    addressMode === 'public'
+      ? (evm?.addresses.find(address => address.preferredForReceive)?.value ??
+        evm?.addresses[0]?.value)
+      : evm?.privateExecutionAddress
+  const showOtherChainsHeader = Boolean(evm) || incognito.canSetup || showModeTabs
 
   return (
     <div
@@ -427,9 +419,9 @@ function AccountAddressPopover({
                   Incognito
                 </button>
               </div>
-            ) : canToggleAddressMode && incognitoSetup.status !== 'unsupported' ? (
+            ) : incognito.canSetup ? (
               <div className="shrink-0">
-                {incognitoSetup.status === 'available' && (
+                {canStartSetup && (
                   <IncognitoSetupButton
                     complete={onRequestSetup ? undefined : incognitoSetup.complete}
                     onRequestSetup={onRequestSetup}
@@ -454,7 +446,7 @@ function AccountAddressPopover({
               </div>
             ) : null}
           </div>
-          {showEvmRow && (
+          {evm && (
             <div className="grid min-h-10 grid-cols-[26px_minmax(0,1fr)_auto_24px] items-center gap-x-2 gap-y-1 @max-[240px]:grid-cols-[26px_minmax(0,1fr)_24px]">
               <img
                 src={evmGroupIcon}
@@ -988,6 +980,11 @@ export function AccountSwitcher({
                       previewAccount.accountId
                     ])}
                     account={previewAccount}
+                    catalogAccount={accountCatalog?.accounts.find(
+                      entry =>
+                        entry.walletId === previewAccount.walletId &&
+                        entry.accountId === previewAccount.accountId
+                    )}
                     total={renderAccountTotal(previewAccount)}
                     onViewDetails={() => openAccountPage('account-detail', previewAccount)}
                     defaultEvmMode={defaultEvmMode}
@@ -1070,6 +1067,7 @@ export function AccountSwitcher({
                 activeAccount.accountId
               ])}
               account={activeAccount}
+              catalogAccount={catalogAccount}
               total={renderAccountTotal(activeAccount)}
               onViewDetails={() => openAccountPage('account-detail', activeAccount)}
               defaultEvmMode={defaultEvmMode}

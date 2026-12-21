@@ -219,7 +219,8 @@ test('uses the wallet-owned NEAR leaf for Main and Incognito execution', () => {
     refundAddress: MAIN
   }
   expect(selectWalletOwnedQuoteAssetExecution(owned, 'main')?.asset.balance.availableRaw).toBe('40')
-  expect(selectWalletOwnedQuoteAssetExecution(owned, 'private', PEA)?.refundAddress).toBe(PEA)
+  const addresses = new Map([[chain.chain.id, PEA]])
+  expect(selectWalletOwnedQuoteAssetExecution(owned, 'private', addresses)?.refundAddress).toBe(PEA)
   expect(portfolio.assets[0].asset.id).toBe('near:mainnet/slip44:397')
   expect(targets.targets[0].address).toBe(MAIN)
   expect(token.assetId).toBe('nep141:wrap.near')
@@ -265,22 +266,16 @@ test('allows Incognito NEAR only for a distinct PEA, including imported keys at 
 })
 
 test('accepts an Incognito NEAR destination at the persisted PEA', () => {
-  const chain = {
-    chain: {
-      id: 'near:mainnet',
-      family: 'near',
-      capabilities: { transaction: { status: 'available' } }
-    }
-  }
+  const chain = createInitialProductChainRegistry('mainnet').resolve('near:mainnet')
   const portfolio = {
     scope: { keyDomainId: 'wallet:test', accountId: 'account:test' },
-    chains: [chain],
+    chains: [{ chain }],
     assets: [balance({ availableRaw: '1', mainRaw: '1', privateOnchainRaw: '1' })]
   }
   const targets = {
     keyDomainId: 'wallet:test',
     accountId: 'account:test',
-    targets: [{ chain: { id: 'near:mainnet' }, kind: 'near', address: MAIN }]
+    targets: [{ chain, kind: 'near', address: MAIN }]
   }
   const token = {
     assetId: 'nep141:wrap.near',

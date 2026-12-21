@@ -12,7 +12,9 @@ import type { IntentsManagedAsset } from '@/core/services/intents-managed-assets
 import { getEvmNetworkConfigs } from '@/config/networks'
 import { resolveIntentsEvmAssets } from '@/core/services/intents-evm-assets'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { getSwapChainCatalog } from './swap-catalog-loading'
+import { getSwapChainCatalog, getSwapDisplayChains } from './swap-catalog-loading'
+import { sortTokenSelectorNetworks } from './token-selector-chain-order'
+import type { getIncognito } from './account-networks-client'
 import {
   RHEA_SWAP_CHAIN_CATALOG,
   type RheaSwapQuoteRequest,
@@ -32,6 +34,7 @@ import {
 } from '@/lib/number-format'
 
 import {
+  resolvePrivateQuoteAddress,
   resolveWalletOwnedQuoteAsset,
   resolveRheaSwapDestinationIdentity,
   resolveWalletQuoteReceiveTarget,
@@ -125,6 +128,17 @@ export function resolveSwapResultReturnPaths(input: {
     resultReturnPath = `/swap?${params}`
   }
   return { crossChainOriginPath, resultReturnPath }
+}
+
+export function resolveSwapPrivateNetworks(
+  networks: ReturnType<typeof getIncognito>['transactionNetworks']
+): ReadonlyMap<string, string> {
+  const eligible = networks.filter(({ chain }) => getSwapDisplayChains([chain]).length > 0)
+  const ordered = sortTokenSelectorNetworks(eligible, ({ chain }) => ({
+    id: chain.id,
+    name: chain.displayName
+  }))
+  return new Map(ordered.map(({ chain, privateExecutionAddress }) => [chain.id, privateExecutionAddress]))
 }
 
 export function resolveSwapRecipientChainId(
@@ -230,7 +244,7 @@ export function resolveManagedSwapRecipient(input: {
       ? candidate.toLowerCase() === input.address.toLowerCase()
       : candidate === input.address)
   if (matches(input.walletAddress)) return 'main'
-  if (input.isEvm && matches(input.privateAddress)) return 'private'
+  if (matches(input.privateAddress)) return 'private'
   return null
 }
 
@@ -504,11 +518,11 @@ function formatSwapTokenPortfolioBalance(
   token: RheaSwapToken,
   portfolio: PortfolioReadModel,
   receiveTargets: AdditionalReceiveTargetsView | null,
-  evmExecutionMode: 'main' | 'private'
+  executionMode: QuoteDepositExecutionMode
 ): string | undefined {
   const owned = receiveTargets && resolveWalletOwnedQuoteAsset(token, portfolio, receiveTargets)
   if (owned) {
-    const availableRaw = resolveWalletSwapSourceAvailableRaw(owned, evmExecutionMode)
+    const availableRaw = resolveWalletSwapSourceAvailableRaw(owned, executionMode)
     if (availableRaw === undefined) return undefined
     return formatBaseUnitDecimalAmount(availableRaw, owned.asset.metadata.decimals)
   }
@@ -517,12 +531,12 @@ function formatSwapTokenPortfolioBalance(
   const asset = portfolio.assets.find(candidate => candidate.asset.id === evm.assetId)
   if (!asset || asset.metadata.decimals !== token.decimals) return undefined
   if (
-    evmExecutionMode === 'private' &&
+    executionMode === 'private' &&
     asset.balance.privateOnchainRaw === undefined &&
     asset.balance.privateRaw === undefined
   )
     return undefined
-  const availableRaw = resolveAccountAvailableRaw(asset.balance, evmExecutionMode)
+  const availableRaw = resolveAccountAvailableRaw(asset.balance, executionMode)
   return formatBaseUnitDecimalAmount(availableRaw, asset.metadata.decimals)
 }
 
@@ -553,7 +567,7 @@ export function buildWalletSwapSourceBalances(input: {
   readonly portfolio: PortfolioReadModel | null
   readonly receiveTargets: AdditionalReceiveTargetsView | null
   readonly zcashAvailable: string
-  readonly evmExecutionMode: 'main' | 'private'
+  readonly executionMode: QuoteDepositExecutionMode
 }): ReadonlyMap<string, string> {
   const balances = new Map<string, string>()
   let snapshot = input.portfolio ? portfolioTokenBalances.get(input.portfolio) : undefined
@@ -567,7 +581,7 @@ export function buildWalletSwapSourceBalances(input: {
   }
   // Portfolio read models are immutable and account scoped. A new snapshot or
   // receive-target view invalidates these display values; funding modes never mix.
-  const cached = snapshot?.[input.evmExecutionMode]
+  const cached = snapshot?.[input.executionMode]
   for (const token of input.tokens) {
     if (isZecToken(token)) {
       balances.set(swapTokenBalanceKey(token), input.zcashAvailable)
@@ -580,7 +594,7 @@ export function buildWalletSwapSourceBalances(input: {
           token,
           input.portfolio,
           input.receiveTargets,
-          input.evmExecutionMode
+          input.executionMode
         )
     cached?.set(token, formatted)
     if (formatted !== undefined) balances.set(swapTokenBalanceKey(token), formatted)
@@ -590,22 +604,22 @@ export function buildWalletSwapSourceBalances(input: {
 
 export function resolveWalletSwapSourceAvailableRaw(
   source: WalletOwnedQuoteAsset,
-  evmExecutionMode: 'main' | 'private'
+  executionMode: QuoteDepositExecutionMode
 ): string | undefined {
   if (source.family === 'near') {
     return readNearSwapBalanceRaw(
       source.asset.balance,
-      evmExecutionMode === 'private' ? 'incognito' : 'main'
+      executionMode === 'private' ? 'incognito' : 'main'
     )
   }
-  if (source.family !== 'evm') return source.asset.balance.availableRaw
+  if (source.family !== 'evm') return executionMode === 'main' ? source.asset.balance.availableRaw : undefined
   if (
-    evmExecutionMode === 'private' &&
+    executionMode === 'private' &&
     source.asset.balance.privateOnchainRaw === undefined &&
     source.asset.balance.privateRaw === undefined
   )
     return undefined
-  return resolveAccountAvailableRaw(source.asset.balance, evmExecutionMode)
+  return resolveAccountAvailableRaw(source.asset.balance, executionMode)
 }
 
 export function resolveSwapSelectorBalanceMode(input: {
@@ -637,15 +651,11 @@ export function isSwapSourceAmountInsufficient(input: {
 export function resolveSwapExecutionSourceMode(input: {
   readonly requestedMode: 'main' | 'private'
   readonly isPrivateFunding: boolean
-  readonly sourceFamily: WalletOwnedQuoteAsset['family'] | null
-  readonly privateSourceAvailable: boolean
+  readonly privateTransferRequested: boolean
+  readonly publicPrivacySendRequested: boolean
 }): 'main' | 'private' {
-  if (input.isPrivateFunding) return 'main'
-  return input.requestedMode === 'private' &&
-    (input.sourceFamily === 'evm' || input.sourceFamily === 'near') &&
-    input.privateSourceAvailable
-    ? 'private'
-    : 'main'
+  if (input.isPrivateFunding || input.publicPrivacySendRequested) return 'main'
+  return input.privateTransferRequested ? 'private' : input.requestedMode
 }
 
 export function filterConfidentialFundingSourceTokens(
@@ -742,27 +752,14 @@ export function isPrivateSwapDestinationSupported(
   mode: 'main' | 'private' = 'private',
   zcashAddresses?: Readonly<{ shielded: string; transparent: string }>
 ): boolean {
-  if (!portfolio) return false
-  if (token.rheaChainId === 'near') {
-    const target = resolveWalletQuoteReceiveTarget(token, portfolio, receiveTargets)
-    if (target?.kind !== 'near') return false
-    if (mode === 'main') return target.address.length > 0
-    const privateAddress = privateExecutionAddresses.get(target.chain.id)
-    return Boolean(
-      privateAddress && /^[0-9a-f]{64}$/.test(privateAddress) && privateAddress !== target.address
-    )
-  }
-  if (!isConfidentialSwapDestinationSupported(token)) return false
+  if (!portfolio || !isIncognitoSwapDestinationToken(token)) return false
   if (isZecToken(token)) return Boolean(zcashAddresses?.shielded && zcashAddresses.transparent)
   const target = resolveWalletQuoteReceiveTarget(token, portfolio, receiveTargets)
-  if (target?.kind !== 'evm') return false
-  if (mode === 'main') return /^0x[0-9a-fA-F]{40}$/.test(target.address)
-  const privateAddress = privateExecutionAddresses.get(target.chain.id)
-  return Boolean(
-    privateAddress &&
-    /^0x[0-9a-fA-F]{40}$/.test(privateAddress) &&
-    privateAddress.toLowerCase() !== target.address.toLowerCase()
-  )
+  if (!target || target.chain.id !== resolveSwapRecipientChainId(token, DEFAULT_NETWORK)) return false
+  if (mode === 'private') return Boolean(resolvePrivateQuoteAddress(target, privateExecutionAddresses))
+  return token.rheaChainId === 'near'
+    ? target.kind === 'near' && target.address.length > 0
+    : target.kind === 'evm' && /^0x[0-9a-fA-F]{40}$/.test(target.address)
 }
 
 export function filterSelectableSwapDestinationTokens(input: {

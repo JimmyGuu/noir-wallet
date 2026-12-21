@@ -35,7 +35,10 @@ import { useSwapPreferences } from '@/store/swap-store'
 import { SwapSettingsButton } from '@/popup/components/swap/SwapSettings'
 import { useNavigate } from '@/popup/provider/Router'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
-import { useIncognitoSetup } from '@/popup/hooks/useIncognitoSetup'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '@/popup/services/account-networks-client'
 import { useWalletAssets } from '@/popup/hooks/useWalletAssets'
 import { useZcashBalance, useZcashFundingOptions } from '@/popup/hooks/usePortfolioSnapshot'
 import { useBalanceTransferEstimate } from '@/popup/hooks/useBalanceTransferEstimate'
@@ -693,13 +696,7 @@ function DepositWithdrawForm({
     currentAccountId,
     nativeAccount: activeAccount
   })
-  const incognitoSetup = useIncognitoSetup(
-    currentNetwork,
-    effective?.walletId ?? null,
-    effective?.accountId ?? null,
-    Boolean(effective)
-  )
-  const incognitoAccountReady = incognitoSetup.status === 'complete'
+  const incognito = getIncognito(activeAccount, currentNetwork)
   const scopeKey = `${currentNetwork}:${effective?.walletId ?? ''}:${effective?.accountId ?? ''}:${endpointRuntimeKey}`
   const preferenceKey =
     shieldEntry && !receiveEntry && !fixedDirection && effective
@@ -985,10 +982,6 @@ function DepositWithdrawForm({
     setPreferenceAppliedScope(null)
   }, [scopeKey, location.pathname, location.search])
 
-  const eligibleChainIds =
-    isShieldTransferRoute(from, to) && from !== 'private' && to !== 'private'
-      ? shieldChainIds
-      : privateChainIds
   const nearMoveChainIds = useMemo(
     () =>
       getNearMoveChainIds({
@@ -998,10 +991,22 @@ function DepositWithdrawForm({
       }),
     [activeAccount, currentNetwork]
   )
-  const moveChainIds = useMemo(
-    () => [...new Set([...eligibleChainIds, ...privateChainIds, ...nearMoveChainIds])],
-    [eligibleChainIds, privateChainIds, nearMoveChainIds]
-  )
+  const privateNetworks = useMemo(() => {
+    const networks =
+      from === 'private' || isShieldTransferRoute(from, to)
+        ? incognito.transactionNetworks
+        : incognito.networks
+    return networks.filter(
+      item => privateChainIds.includes(item.chain.id) || nearMoveChainIds.includes(item.chain.id)
+    )
+  }, [from, to, incognito, privateChainIds, nearMoveChainIds])
+  const eligibleChainIds = isShieldTransferRoute(from, to) ? shieldChainIds : privateChainIds
+  const moveChainIds = useMemo(() => {
+    const chains = [...eligibleChainIds, ...nearMoveChainIds]
+    return from === 'private'
+      ? chains.filter(id => privateNetworks.some(item => item.chain.id === id))
+      : chains
+  }, [eligibleChainIds, from, nearMoveChainIds, privateNetworks])
   const currentShieldBalances = useMemo(
     () =>
       from === 'shield'
@@ -1025,17 +1030,16 @@ function DepositWithdrawForm({
     const chains = new Map(portfolio.chains.map(chain => [chain.chain.id, chain]))
     const publicAssets = portfolio.assets.flatMap(asset => {
       const chain = chains.get(asset.asset.chainId)
-      const evm =
-        chain?.chain.family === 'evm' &&
-        eligibleChainIds.includes(chain.chain.id) &&
-        chain.chain.capabilities.transaction.status === 'available'
-      const near =
-        chain?.chain.family === 'near' &&
-        nearMoveChainIds.includes(chain.chain.id) &&
-        chain.chain.capabilities.transaction.status === 'available' &&
-        catalogReady &&
-        isNearIncognitoCatalogAsset(asset, managedAssets, catalogTokens, currentNetwork)
-      return evm || near ? [{ asset, chain }] : []
+      if (
+        !chain ||
+        !moveChainIds.includes(chain.chain.id) ||
+        chain.chain.capabilities.transaction.status !== 'available' ||
+        (chain.chain.family === 'near' &&
+          (!catalogReady ||
+            !isNearIncognitoCatalogAsset(asset, managedAssets, catalogTokens, currentNetwork)))
+      )
+        return []
+      return [{ asset, chain }]
     })
     const fallbackAssets =
       shieldEntry || intent
@@ -1062,7 +1066,6 @@ function DepositWithdrawForm({
     shieldAssets,
     shieldSolanaAssets,
     eligibleChainIds,
-    nearMoveChainIds,
     moveChainIds,
     shieldEntry,
     intent,
@@ -1576,7 +1579,9 @@ function DepositWithdrawForm({
   )
   const mainAddress =
     accountNetwork?.addresses.find(address => address.preferredForReceive)?.value ?? ''
-  const privateAddress = accountNetwork?.privateExecutionAddress ?? ''
+  const privateAddress =
+    privateNetworks.find(item => item.chain.id === selected?.chain.chain.id)
+      ?.privateExecutionAddress ?? ''
   const fixedNearZecWithdraw = Boolean(
     fixedNearZecAsset && fixedZec && fixedProvider === 'near-confidential'
   )
@@ -1585,6 +1590,10 @@ function DepositWithdrawForm({
   const fixedSolanaWithdraw = Boolean(fixedSolanaAsset)
   const eligible = Boolean(
     selected &&
+    (from !== 'private' || privateAddress) &&
+    (from !== 'public' ||
+      getNetworkExecutionCapabilities(activeAccount, selected.chain.chain.id, 'main', currentNetwork)
+        .transaction) &&
     (moveChainIds.includes(selected.chain.chain.id) ||
       ((fixedNearZecWithdraw || fixedSolanaWithdraw) && canLoadShield))
   )
@@ -1613,8 +1622,7 @@ function DepositWithdrawForm({
           formatSymbol(nativeFeeAsset.metadata.symbol)
         )
       : null
-  const supportedPair =
-    (from === 'public' && to === 'private') || (from === 'private' && to === 'public')
+  const supportedPair = isClusterTransferRoute(from, to)
   const nearPublicPrivate = Boolean(
     selected?.chain.chain.family === 'near' &&
     nearMoveChainIds.includes(selected.chain.chain.id) &&
@@ -1643,7 +1651,7 @@ function DepositWithdrawForm({
       })
     : null
   const source =
-    selected?.chain.chain.family === 'evm'
+    selected && privateChainIds.includes(selected.chain.chain.id) && mainAddress && privateAddress
       ? resolvePrivateBalanceTransferSource({
           direction,
           mainBalanceRaw: publicRaw ?? '0',
@@ -1671,8 +1679,9 @@ function DepositWithdrawForm({
           : null
   const shieldPair =
     !externalReceive &&
+    eligible &&
     isShieldTransferRoute(from, to) &&
-    (selected?.chain.chain.family === 'evm' ||
+    ((selected && shieldChainIds.includes(selected.chain.chain.id)) ||
       fixedNearZecWithdraw ||
       fixedSolanaWithdraw ||
       (selected?.chain.chain.family === 'near' &&
@@ -1684,17 +1693,13 @@ function DepositWithdrawForm({
             catalogTokens,
             currentNetwork
           ) !== null)))
-  const privateTransferChainIds = useMemo(() => {
-    const depositToPrivate = from === 'public' && to === 'private'
-    const nearDestinationIds = nearMoveChainIds.filter(chainId => {
-      if (!depositToPrivate) return true
-      return Boolean(
-        activeAccount?.networks.find(network => network.chain.id === chainId)
-          ?.privateExecutionAddress
-      )
-    })
-    return [...new Set([...privateChainIds, ...nearDestinationIds])]
-  }, [activeAccount, from, nearMoveChainIds, privateChainIds, to])
+  const privateTransferChainIds = useMemo(
+    () =>
+      to === 'private'
+        ? privateNetworks.map(item => item.chain.id)
+        : [...privateChainIds, ...nearMoveChainIds],
+    [privateNetworks, privateChainIds, nearMoveChainIds, to]
+  )
   const privateTransferChains = useMemo(
     () =>
       activeAccount?.networks.map(network => ({
@@ -1707,7 +1712,7 @@ function DepositWithdrawForm({
   )
   const privateTransferOptions = useMemo(
     () =>
-      supportedPair && selected
+      supportedPair && selected && eligible
         ? listPrivateTransferDestinationAssets({
             source: selected,
             assets,
@@ -1720,6 +1725,7 @@ function DepositWithdrawForm({
     [
       supportedPair,
       selected,
+      eligible,
       assets,
       shieldAssets,
       privateTransferChainIds,
@@ -1735,8 +1741,9 @@ function DepositWithdrawForm({
   const crossChainPrivateTransfer = supportedPair && destinationAssetId !== null
   const clusterPair =
     !crossChainPrivateTransfer &&
-    isClusterTransferRoute(from, to) &&
-    (selected?.chain.chain.family === 'evm' || nearPublicPrivate)
+    supportedPair &&
+    eligible &&
+    Boolean(source && privateAddress)
   const clusterSelected = method === 'cluster' && clusterPair
   const fundingRoute = Boolean(shieldPair || clusterSelected)
   const fundingReady =
@@ -1789,12 +1796,12 @@ function DepositWithdrawForm({
   const destinationOptions = useMemo(() => {
     if (from !== 'shield' || !selected || !managedAsset) return []
     if (fixedDirection === 'unshield') return [{ ...selected, managed: managedAsset }]
+    const destinations = to === 'private' ? privateNetworks : activeAccount?.networks
     const options = shieldAssets.filter(item =>
-      activeAccount?.networks.some(
+      destinations?.some(
         network =>
           network.chain.id === item.chain.chain.id &&
-          network.addresses.some(address => address.preferredForReceive) &&
-          (to === 'public' || Boolean(network.privateExecutionAddress))
+          network.addresses.some(address => address.preferredForReceive)
       )
     )
     return listShieldMoveDestinations(
@@ -1810,7 +1817,7 @@ function DepositWithdrawForm({
     managedAsset,
     shieldAssets,
     currentNetwork,
-    eligibleChainIds,
+    privateNetworks,
     fixedDirection
   ])
   const networkAssets = from === 'shield' ? destinationOptions : privateTransferOptions
@@ -1880,7 +1887,7 @@ function DepositWithdrawForm({
     !fixedDirection &&
     (from === 'shield' ||
       (supportedPair && (privateTransferOptions.length > 1 || crossChainPrivateTransfer)))
-  const targetNetwork = activeAccount?.networks.find(
+  const targetNetwork = (to === 'private' ? privateNetworks : activeAccount?.networks)?.find(
     item => item.chain.id === targetAsset?.chain.chain.id
   )
   const targetAddress = fixedNearZecWithdraw
@@ -1930,7 +1937,7 @@ function DepositWithdrawForm({
           targetAddress)))
       ? 'supported'
       : 'unsupported'
-  const methodAvailable = supportedPair && routeState === 'supported'
+  const methodAvailable = eligible && Boolean(source) && supportedPair && routeState === 'supported'
   const showClusterMethod = clusterPair && (!nearPublicPrivate || clusterAvailable)
   const showDirectMethod = clusterPair && (!nearPublicPrivate || methodAvailable)
   const nearDirectNative =
@@ -2469,6 +2476,14 @@ function DepositWithdrawForm({
         : incognitoAddressFamilyLabel(pickerNetwork?.chain.family)
       : undefined
   const oppositeDomain = domainPicker === 'from' ? to : from
+  const pickerPrivateNetwork = privateNetworks.find(
+    item =>
+      item.chain.id === pickerNetwork?.chain.id &&
+      (domainPicker !== 'from' || incognito.transactionNetworks.includes(item)) &&
+      (oppositeDomain !== 'shield' ||
+        (canLoadShield &&
+          (shieldChainIds.includes(item.chain.id) || nearMoveChainIds.includes(item.chain.id))))
+  )
   const pickerBalance = (raw: string | null) =>
     pickerAsset && pickerIsActive && raw !== null
       ? balancesHidden
@@ -3856,12 +3871,12 @@ function DepositWithdrawForm({
             {(['public', 'private'] as const)
               .filter(
                 domain =>
-                  domain !== oppositeDomain && (domain !== 'private' || incognitoAccountReady)
+                  domain !== oppositeDomain && (domain !== 'private' || pickerPrivateNetwork)
               )
               .map(domain => {
                 const address =
                   domain === 'private'
-                    ? pickerNetwork?.privateExecutionAddress
+                    ? pickerPrivateNetwork?.privateExecutionAddress
                     : receiveZec
                       ? zcashPublicAddress
                       : pickerNetwork?.addresses.find(item => item.preferredForReceive)?.value

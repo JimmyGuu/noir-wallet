@@ -2,14 +2,16 @@ import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
 import { DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS } from '../../../src/config/multichain-feature-flags.ts'
+import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
 import { resolveHomeActionAvailability } from '../../../src/popup/services/home-action-availability.ts'
 
 const PEA = 'ab'.repeat(32)
 const FLAGS = DEFAULT_ENABLED_CHAIN_FEATURE_FLAGS
+const chains = createInitialProductChainRegistry('mainnet')
 
 function nearNetwork({ pea = PEA, receive = 'alice.near', includePea = true } = {}) {
   return {
-    chain: { id: 'near:mainnet', family: 'near' },
+    chain: chains.resolve('near:mainnet'),
     addresses: [{ value: receive, preferredForReceive: true }],
     ...(includePea ? { privateExecutionAddress: pea } : {})
   }
@@ -17,7 +19,7 @@ function nearNetwork({ pea = PEA, receive = 'alice.near', includePea = true } = 
 
 function evmNetwork() {
   return {
-    chain: { id: 'eip155:1', family: 'evm' },
+    chain: chains.resolve('eip155:1'),
     addresses: [{ value: `0x${'1'.repeat(40)}`, preferredForReceive: true }],
     privateExecutionAddress: `0x${'2'.repeat(40)}`
   }

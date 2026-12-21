@@ -5,7 +5,6 @@ import { Icon } from '@iconify/react'
 import { useTranslation } from '@/i18n'
 import Big from '@/lib/big'
 import { parseAssetId } from '@/core/chains/registry'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { resolveEvmFeatureRuntimePolicy } from '@/core/chains/feature-runtime-policy'
 import { resolveConfidentialIdentity } from '@/core/accounts/confidential-identity'
 import type { ActivityItem } from '@/core/activity'
@@ -53,10 +52,7 @@ import {
   type MigrationSource
 } from '@/popup/services/quantum-safe-migration'
 import { PrivateAddressWarningDialog } from '@/popup/components/account/PrivateAddressWarningDialog'
-import {
-  getPrivateTransferChainIds,
-  type BalanceTransferIntent
-} from '@/popup/services/private-balance-transfer'
+import type { BalanceTransferIntent } from '@/popup/services/private-balance-transfer'
 import {
   getShieldTransferChainIds,
   isNearIncognitoCatalogAsset
@@ -84,7 +80,8 @@ import { useNavigate } from '@/popup/provider/Router'
 import { resolveHomeActionAvailability } from '@/popup/services/home-action-availability'
 import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
 import { NearKeyUnsupportedHint } from '@/popup/components/near/NearKeyUnsupportedHint'
-import { canCompleteIncognitoSetup } from '@/popup/services/incognito-card-availability'
+import { getIncognito } from '@/popup/services/account-networks-client'
+import { incognitoPresentation } from '@/popup/services/account-network-presentation'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useIncognitoSetup } from '@/popup/hooks/useIncognitoSetup'
 import { useLendingMarketRate } from '@/popup/hooks/useLendingMarketRate'
@@ -308,17 +305,10 @@ export function AssetDetail() {
       ? asset?.asset.id
       : undefined
   )
-  const evmAccountNetwork = storageV2Account?.networks.find(
-    network => network.chain.id === chain?.chain.id && network.chain.family === 'evm'
-  )
-  const evmMainAddress = evmAccountNetwork?.addresses.find(
-    address => address.preferredForReceive
-  )?.value
-  const privateTransferEligible = Boolean(
-    currentNetwork === 'mainnet' &&
-    supportsEvmPrivateExecution(storageV2Account?.walletSource) &&
-    evmAccountNetwork?.privateExecutionAddress &&
-    evmMainAddress
+  const incognito = getIncognito(storageV2Account, currentNetwork)
+  const privateNetwork = incognito.networks.find(entry => entry.chain.id === chain?.chain.id)
+  const privateTransferEligible = incognito.transferNetworks.some(
+    entry => entry.chain.id === chain?.chain.id
   )
   const evmOperationsEnabled = resolveEvmFeatureRuntimePolicy(
     __ENABLED_CHAIN_FEATURE_FLAGS__
@@ -342,7 +332,7 @@ export function AssetDetail() {
   )
   const hasConfidentialCapability =
     currentNetwork === 'mainnet' &&
-    (shieldChainIds.length > 0 || getPrivateTransferChainIds(storageV2Account, true).length > 0)
+    (shieldChainIds.length > 0 || incognito.transferNetworks.length > 0)
   const canUseNearConfidential = hasConfidentialCapability || nearConfidentialAuthorized
   const refreshConfidentialBalances =
     evmShieldEligible ||
@@ -352,8 +342,7 @@ export function AssetDetail() {
       (Boolean(confidentialOnlyDetail) ||
         chain?.chain.family === 'near' ||
         chain?.chain.family === 'zcash')) ||
-    (chain?.chain.family === 'zcash' &&
-      getPrivateTransferChainIds(storageV2Account, currentNetwork === 'mainnet').length > 0)
+    (chain?.chain.family === 'zcash' && incognito.transferNetworks.length > 0)
   const { confidential } = usePortfolioSnapshot(effectiveWalletId, effectiveAccountId, {
     enabled: refreshConfidentialBalances,
     autoRefresh: false,
@@ -369,7 +358,7 @@ export function AssetDetail() {
       ? getAssetDetailCategories(
           asset,
           visibleModel,
-          privateTransferEligible,
+          Boolean(privateNetwork),
           findAssetPrice(displayPrices, asset.asset.id)?.priceUsd,
           evmShieldEligible
         )
@@ -384,14 +373,16 @@ export function AssetDetail() {
       })
     : null
   const enabledIncognito = useSettingsStore(state => state.incognitoCardScopes[modeScopeKey])
-  const supportsIncognito = !accountContextChanging && canCompleteIncognitoSetup(storageV2Account)
   const { status: incognitoStatus } = useIncognitoSetup(
     currentNetwork,
     effectiveWalletId,
     effectiveAccountId,
-    supportsIncognito
+    !accountContextChanging && incognito.canSetup
   )
-  const showIncognito = supportsIncognito && (enabledIncognito || incognitoStatus === 'complete')
+  const showIncognito =
+    !accountContextChanging &&
+    Boolean(privateNetwork) &&
+    incognitoPresentation(incognito, incognitoStatus, enabledIncognito).enabled
   const detailModes = DETAIL_MODES.filter(mode => mode.value !== 'private' || showIncognito)
   const requestedDomain = searchParams.get('domain')
   const initialDomain =
@@ -421,36 +412,17 @@ export function AssetDetail() {
     query.delete('history')
     navigate(`/asset-detail?${query}`, { replace: true })
   }
-  const handlePrivateTransfer = (intent: BalanceTransferIntent) => {
-    if (!asset) return
-    const moveAssetHint = {
-      scope: `${currentNetwork}:${effectiveWalletId ?? ''}:${effectiveAccountId ?? ''}:${chainEndpointRuntimeKey}`,
-      assetId: asset.asset.id,
-      symbol: asset.metadata.symbol,
-      iconUrl: asset.metadata.iconUrl
-    }
-    if (!privateTransferEligible) return
-    navigate(
-      `/transfer?${new URLSearchParams({
-        assetId: asset.asset.id,
-        entry: 'asset-detail',
-        from: intent === 'deposit' ? 'public' : 'private',
-        to: intent === 'deposit' ? 'private' : 'public',
-        mode: 'private',
-        intent
-      })}`,
-      { state: { moveAssetHint } }
+  const canMovePrivate =
+    privateTransferEligible ||
+    Boolean(
+      privateNetwork &&
+      moveAndSwapActions.canDepositWithdrawNear &&
+      asset &&
+      nearCatalogTokens &&
+      isNearIncognitoCatalogAsset(asset, [], nearCatalogTokens, currentNetwork)
     )
-  }
-  // NEAR Incognito cannot call handlePrivateTransfer: that handler returns
-  // immediately unless the account can move an EVM balance privately.
-  const nearIncognitoCatalogMove = Boolean(
-    asset &&
-    nearCatalogTokens &&
-    isNearIncognitoCatalogAsset(asset, [], nearCatalogTokens, currentNetwork)
-  )
-  const openNearPrivateTransfer = (intent: BalanceTransferIntent) => {
-    if (!asset || !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove) return
+  const handlePrivateTransfer = (intent: BalanceTransferIntent) => {
+    if (!asset || !canMovePrivate) return
     const moveAssetHint = {
       scope: `${currentNetwork}:${effectiveWalletId ?? ''}:${effectiveAccountId ?? ''}:${chainEndpointRuntimeKey}`,
       assetId: asset.asset.id,
@@ -502,6 +474,10 @@ export function AssetDetail() {
     ['zcash', 'evm', 'bitcoin', 'near'].includes(chain.chain.family)
   )
   const canSwap = Boolean(asset && canSend)
+  const canSwapPrivate =
+    canSwap &&
+    moveAndSwapActions.canSwapPrivate &&
+    incognito.transactionNetworks.some(entry => entry.chain.id === chain?.chain.id)
   const canSwapNativeZec =
     !confidentialOnlyDetail &&
     chain?.chain.family === 'zcash' &&
@@ -600,7 +576,7 @@ export function AssetDetail() {
     domain: 'public' | 'private' = actionDomain,
     fundingSource: FundingSource = zcashFundingSource
   ) => {
-    if (!asset || !canSwap) return
+    if (!asset || !canSwap || (domain === 'private' && !canSwapPrivate)) return
     const query = new URLSearchParams({ source: asset.asset.id })
     if (effectiveWalletId && effectiveAccountId) {
       query.set('sourceWalletId', effectiveWalletId)
@@ -642,32 +618,18 @@ export function AssetDetail() {
           }
         ]
       : []),
-    ...(domain === 'private' && chain?.chain.family === 'near'
+    ...(domain === 'private'
       ? [
           {
             action: 'deposit' as const,
             label: t('portfolio.deposit'),
-            disabled: !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove,
-            onClick: () => openNearPrivateTransfer('deposit')
-          },
-          {
-            action: 'withdraw' as const,
-            label: t('portfolio.withdraw'),
-            disabled: !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove,
-            onClick: () => openNearPrivateTransfer('withdraw')
-          }
-        ]
-      : []),
-    ...(privateTransferEligible && domain === 'private' && chain?.chain.family !== 'near'
-      ? [
-          {
-            action: 'deposit' as const,
-            label: t('portfolio.deposit'),
+            disabled: !canMovePrivate,
             onClick: () => handlePrivateTransfer('deposit')
           },
           {
             action: 'withdraw' as const,
             label: t('portfolio.withdraw'),
+            disabled: !canMovePrivate,
             onClick: () => handlePrivateTransfer('withdraw')
           }
         ]
@@ -675,12 +637,7 @@ export function AssetDetail() {
     {
       action: 'swap' as const,
       label: t('portfolio.swap'),
-      disabled:
-        !canSwap ||
-        (domain === 'private' &&
-          chain?.chain.family === 'near' &&
-          !moveAndSwapActions.canSwapPrivate) ||
-        (domain === 'private' && chain?.chain.family !== 'near' && !privateTransferEligible),
+      disabled: domain === 'private' ? !canSwapPrivate : !canSwap,
       onClick: () => handleSwap(domain)
     }
   ]
@@ -948,7 +905,7 @@ export function AssetDetail() {
           mode: 'incognito',
           keySource: nearKeySource,
           mainAccountId: publicAddress,
-          persistedPeaAccountId: accountNetwork?.privateExecutionAddress
+          persistedPeaAccountId: privateNetwork?.privateExecutionAddress
         })
       : null
   const nearPublicReceive =
@@ -956,8 +913,7 @@ export function AssetDetail() {
       ? selectNearReceiveAddress({
           mode: 'public',
           keySource: nearKeySource,
-          mainAccountId: publicAddress,
-          persistedPeaAccountId: accountNetwork?.privateExecutionAddress
+          mainAccountId: publicAddress
         })
       : null
   const confidentialIdentity = resolveConfidentialIdentity(
@@ -1058,8 +1014,8 @@ export function AssetDetail() {
         : publicAddress
       : detailMode === 'private' && nearIncognitoReceive?.status === 'address'
         ? nearIncognitoReceive.address
-        : detailMode === 'private' && privateTransferEligible
-          ? accountNetwork?.privateExecutionAddress
+        : detailMode === 'private'
+          ? privateNetwork?.privateExecutionAddress
           : undefined
   const historyUrl = historyAddress
     ? formatChainAddressExplorerUrl(chain.chain.id, historyAddress, currentNetwork)
@@ -1286,53 +1242,26 @@ export function AssetDetail() {
               className="wallet-action-row grid auto-cols-fr grid-flow-col items-start gap-2 pb-3"
             >
               {detailMode === 'private' ? (
-                chain.chain.family === 'near' ? (
-                  <>
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="deposit" />}
-                      label={t('portfolio.deposit')}
-                      disabled={
-                        !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove
-                      }
-                      onClick={() => openNearPrivateTransfer('deposit')}
-                    />
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="withdraw" />}
-                      label={t('portfolio.withdraw')}
-                      disabled={
-                        !moveAndSwapActions.canDepositWithdrawNear || !nearIncognitoCatalogMove
-                      }
-                      onClick={() => openNearPrivateTransfer('withdraw')}
-                    />
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="swap" />}
-                      label={t('portfolio.swap')}
-                      disabled={!canSwap || !moveAndSwapActions.canSwapPrivate}
-                      onClick={() => handleSwap('private')}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="deposit" />}
-                      label={t('portfolio.deposit')}
-                      disabled={!privateTransferEligible}
-                      onClick={() => handlePrivateTransfer('deposit')}
-                    />
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="withdraw" />}
-                      label={t('portfolio.withdraw')}
-                      disabled={!privateTransferEligible}
-                      onClick={() => handlePrivateTransfer('withdraw')}
-                    />
-                    <WalletActionButton
-                      icon={<WalletActionIcon action="swap" />}
-                      label={t('portfolio.swap')}
-                      disabled={!privateTransferEligible || !canSwap}
-                      onClick={() => handleSwap('private')}
-                    />
-                  </>
-                )
+                <>
+                  <WalletActionButton
+                    icon={<WalletActionIcon action="deposit" />}
+                    label={t('portfolio.deposit')}
+                    disabled={!canMovePrivate}
+                    onClick={() => handlePrivateTransfer('deposit')}
+                  />
+                  <WalletActionButton
+                    icon={<WalletActionIcon action="withdraw" />}
+                    label={t('portfolio.withdraw')}
+                    disabled={!canMovePrivate}
+                    onClick={() => handlePrivateTransfer('withdraw')}
+                  />
+                  <WalletActionButton
+                    icon={<WalletActionIcon action="swap" />}
+                    label={t('portfolio.swap')}
+                    disabled={!canSwapPrivate}
+                    onClick={() => handleSwap('private')}
+                  />
+                </>
               ) : (
                 <>
                   <WalletActionButton
@@ -1500,7 +1429,7 @@ export function AssetDetail() {
                                   )
                                 : nearIncognitoReceiveUnavailableMessage(nearKeySource)
                               : renderBalanceAddress(
-                                  accountNetwork?.privateExecutionAddress,
+                                  privateNetwork?.privateExecutionAddress,
                                   'Incognito',
                                   true
                                 )

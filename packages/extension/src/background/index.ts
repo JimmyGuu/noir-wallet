@@ -490,7 +490,6 @@ import { connectionHasEvmAuthorization, dappManager } from '@/core/dapp/dapp-man
 import {
   DAppExecutionModeConfirmationRequiredError,
   DAppExecutionModeTransitionCoordinator,
-  accountCanCompleteIncognitoSetup,
   parseDAppExecutionModeScope,
   type DAppExecutionMode,
   type DAppExecutionModeScope,
@@ -5778,7 +5777,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           candidate =>
             candidate.walletId === scope.keyDomainId && candidate.accountId === scope.accountId
         )
-        if (!accountCanCompleteIncognitoSetup(account)) {
+        if (!accountNetworksCoordinator.canSetupIncognito(account)) {
           throw new Error('Incognito is unavailable for this account.')
         }
         if (walletLockCleanupPending || !(await credentialSession.hasUnlockSession())) {

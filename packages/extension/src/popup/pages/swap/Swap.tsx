@@ -177,9 +177,12 @@ import {
   nearShieldKeyUnsupported
 } from '@/popup/services/shield-login'
 import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
+import { supportsLedgerNativeZecConfidentialSwap } from '@/core/chains/evm/execution-capability'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '@/popup/services/account-networks-client'
 import { NEAR_INCOGNITO_UNFUNDED_ERROR } from '@/core/services/rhea-swap/rhea-swap-near-private-route'
-import { nearPrivateSwapExecutionAvailable } from '@/popup/services/near-quote-asset-execution'
 import { TransactionNotice } from '../../components/transaction/TransactionNotice'
 import { ZcashSyncProgress } from '../../components/zcash/ZcashSyncProgress'
 import {
@@ -230,6 +233,7 @@ import {
   listWalletSwapSourceTokens,
   loadQuoteDepositEvmFeePreviews,
   quoteDepositTransferClient,
+  resolvePrivateQuoteAddress,
   resolveRheaSwapDestinationIdentity,
   resolveWalletOwnedQuoteAsset,
   resolveWalletQuoteReceiveTarget,
@@ -342,6 +346,7 @@ import {
   resolveSwapRefreshChainId,
   resolveSwapResultReturnPaths,
   resolveSwapExecutionSourceMode,
+  resolveSwapPrivateNetworks,
   resolveSwapSelectorBalanceMode,
   resolveSwapReviewAction,
   resolveReviewedZcashDepositAmount,
@@ -641,9 +646,8 @@ function SwapWorkflow({
   )
   const isHardwareWallet =
     storageV2Account?.walletSource.kind === 'hardware' || legacyHardwareWallet
-  const isLedgerWallet =
-    storageV2Account?.walletSource.kind === 'hardware' &&
-    storageV2Account.walletSource.hardware.vendor === 'ledger'
+  const swapAccount = accountNetworksReady ? storageV2Account : null
+  const restrictedZecDestinations = supportsLedgerNativeZecConfidentialSwap(swapAccount?.walletSource)
   const preferredFeeTier = useSettingsStore(state => state.feeTier)
   const setFeeTier = useSettingsStore(state => state.setFeeTier)
   const balancesHidden = useSettingsStore(state => state.balancesHidden)
@@ -669,32 +673,12 @@ function SwapWorkflow({
     !publicPrivacySendRequested || (currentNetwork === 'mainnet' && publicPrivacySendRoute !== null)
   const publicPrivacySendRecipient = publicPrivacySendRoute?.recipient
 
-  const nearAccountNetwork = storageV2Account?.networks.find(
-    network => network.chain.family === 'near'
+  const incognito = getIncognito(swapAccount, currentNetwork)
+  const privateExecutionAddresses = useMemo(
+    () => resolveSwapPrivateNetworks(incognito.transactionNetworks),
+    [incognito.transactionNetworks]
   )
-  const nearPrivateExecutionSupported = nearPrivateSwapExecutionAvailable({
-    enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__,
-    walletSource:
-      storageV2Account?.walletSource.kind === 'hardware'
-        ? { kind: 'hardware' }
-        : storageV2Account?.walletSource.kind === 'private-key'
-          ? {
-              kind: 'private-key',
-              chainFamily: storageV2Account.walletSource.chainFamily,
-              accountIndex: storageV2Account.accountIndex
-            }
-          : storageV2Account?.walletSource,
-    privateExecutionAddress: nearAccountNetwork?.privateExecutionAddress,
-    mainAddresses: nearAccountNetwork?.addresses.map(address => address.value)
-  })
-  const privateExecutionSupported =
-    nearPrivateExecutionSupported ||
-    Boolean(
-      supportsEvmPrivateExecution(storageV2Account?.walletSource) &&
-      storageV2Account?.networks.some(
-        network => network.chain.family === 'evm' && network.privateExecutionAddress
-      )
-    )
+  const privateExecutionSupported = privateExecutionAddresses.size > 0
   const nearMessageKey = useNearMessageKeyFacts(storageV2Account)
   const nearKeyUnsupported = nearShieldKeyUnsupported(storageV2Account, nearMessageKey)
   const confidentialShieldAvailable = canAuthorizeNearConfidentialShield(
@@ -755,7 +739,7 @@ function SwapWorkflow({
     searchParams.get('sourceAccountId') === effectiveAccountId
       ? requestedSwapMode
       : null
-  const requestedSourceMode =
+  const sourceMode: QuoteDepositExecutionMode =
     publicPrivacySendRequested || crossChainSendRequested
       ? 'main'
       : draft.domain
@@ -763,8 +747,6 @@ function SwapWorkflow({
           ? 'private'
           : 'main'
         : (routeSourceMode ?? walletActionMode.mode)
-  const sourceMode: QuoteDepositExecutionMode =
-    requestedSourceMode === 'private' && !privateExecutionSupported ? 'main' : requestedSourceMode
   const committedBalanceDomain: BalanceDomain = shieldSwapSelected
     ? 'shield'
     : sourceMode === 'private'
@@ -815,7 +797,7 @@ function SwapWorkflow({
   )
   const useSharedSwapPair =
     ordinarySwapRequested &&
-    !(isLedgerWallet && shieldNativeZecSwap) &&
+    !(restrictedZecDestinations && shieldNativeZecSwap) &&
     (!useEntryPair || !searchParams.has('assetId')) &&
     !requestedSourceAssetId &&
     !requestedDestinationAssetId
@@ -849,14 +831,10 @@ function SwapWorkflow({
             network.chain.id === useSettingsStore.getState().chainEndpointSettings.activeEvmChainId
         )?.chain.id ?? storageV2Account.networks[0]?.chain.id)
       : undefined
-  const privateSwapChainId = privateExecutionSupported
-    ? (storageV2Account?.networks.find(
-        network => network.chain.id === 'eip155:1' && network.privateExecutionAddress
-      )?.chain.id ??
-      storageV2Account?.networks.find(
-        network => network.chain.family === 'evm' && network.privateExecutionAddress
-      )?.chain.id)
-    : undefined
+  const privateSwapChainId =
+    defaultSwapChainId && privateExecutionAddresses.has(defaultSwapChainId)
+      ? defaultSwapChainId
+      : privateExecutionAddresses.keys().next().value
   const swap = useSwapState(
     lockedAssetFlowRequested ||
       crossChainSendRequested ||
@@ -1552,56 +1530,42 @@ function SwapWorkflow({
         : null,
     [swap.isZecSource, swap.tokenIn, portfolio, receiveTargets]
   )
-  const sourcePrivateExecutionAddress = useMemo(
-    () =>
-      privateExecutionSupported &&
-      (walletSourceQuoteTarget?.kind === 'evm' || walletSourceQuoteTarget?.kind === 'near')
-        ? storageV2Account?.networks.find(
-            network => network.chain.id === walletSourceQuoteTarget.chain.id
-          )?.privateExecutionAddress
-        : undefined,
-    [privateExecutionSupported, storageV2Account, walletSourceQuoteTarget]
+  const sourcePrivateExecutionAddress = resolvePrivateQuoteAddress(
+    walletSourceQuoteTarget,
+    privateExecutionAddresses
   )
+  const sourceChainId = walletOwnedSourceBase?.chain.chain.id
+  const mainSourceAvailable = getNetworkExecutionCapabilities(
+    swapAccount,
+    sourceChainId,
+    'main',
+    currentNetwork
+  ).transaction
+  const publicOnly = !incognito.networks.some(({ chain }) => chain.id === sourceChainId)
   const mainWalletOwnedSource = useMemo(
     () =>
-      walletOwnedSourceBase
-        ? selectWalletOwnedQuoteAssetExecution(
-            walletOwnedSourceBase,
-            'main',
-            undefined,
-            storageV2Account?.walletSource.kind === 'private-key' ||
-              storageV2Account?.walletSource.kind === 'hardware'
-          )
+      walletOwnedSourceBase && mainSourceAvailable
+        ? selectWalletOwnedQuoteAssetExecution(walletOwnedSourceBase, 'main', undefined, publicOnly)
         : null,
-    [storageV2Account?.walletSource.kind, walletOwnedSourceBase]
+    [mainSourceAvailable, publicOnly, walletOwnedSourceBase]
   )
   const privateWalletOwnedSource = useMemo(
     () =>
-      walletOwnedSourceBase
+      walletOwnedSourceBase && sourcePrivateExecutionAddress
         ? selectWalletOwnedQuoteAssetExecution(
             walletOwnedSourceBase,
             'private',
-            sourcePrivateExecutionAddress
+            privateExecutionAddresses
           )
         : null,
-    [sourcePrivateExecutionAddress, walletOwnedSourceBase]
+    [sourcePrivateExecutionAddress, privateExecutionAddresses, walletOwnedSourceBase]
   )
-  const executionSourceMode: QuoteDepositExecutionMode = publicPrivacySendRequested
-    ? 'main'
-    : privateTransferRequested && privateExecutionSupported
-      ? 'private'
-      : !isPrivateFunding &&
-          sourceMode === 'private' &&
-          (walletOwnedSourceBase?.family === 'evm' ||
-            walletOwnedSourceBase?.family === 'near' ||
-            swap.isZecSource)
-        ? 'private'
-        : resolveSwapExecutionSourceMode({
-            requestedMode: sourceMode,
-            isPrivateFunding,
-            sourceFamily: walletOwnedSourceBase?.family ?? null,
-            privateSourceAvailable: Boolean(privateWalletOwnedSource)
-          })
+  const executionSourceMode = resolveSwapExecutionSourceMode({
+    requestedMode: sourceMode,
+    isPrivateFunding,
+    privateTransferRequested,
+    publicPrivacySendRequested
+  })
   const privateSwapRequested =
     !crossChainSendRequested &&
     !privateTransferRequested &&
@@ -1670,14 +1634,7 @@ function SwapWorkflow({
       ? NEAR_INCOGNITO_UNFUNDED_ERROR
       : null
   const walletOwnedSource =
-    crossChainSendRequested &&
-    sourceMode === 'private' &&
-    (walletOwnedSourceBase?.family === 'evm' || walletOwnedSourceBase?.family === 'near') &&
-    !privateWalletOwnedSource
-      ? null
-      : executionSourceMode === 'private'
-        ? privateWalletOwnedSource
-        : mainWalletOwnedSource
+    executionSourceMode === 'private' ? privateWalletOwnedSource : mainWalletOwnedSource
   const separateNearHoldings = ordinarySwapRequested && !shieldSwapSelected
   const nearHoldingSettlement = useMemo(
     () =>
@@ -1779,13 +1736,12 @@ function SwapWorkflow({
       portfolio,
       receiveTargets,
       zcashAvailable: zcashAvailableBalance,
-      evmExecutionMode: isPrivateFunding ? 'main' : executionSourceMode
+      executionMode: executionSourceMode
     })
     logDebugTiming(walletSourcesTraceId, `source-balances mapped=${balances.size}`, startedAt)
     return balances
   }, [
     executionSourceMode,
-    isPrivateFunding,
     portfolio,
     receiveTargets,
     zcashAvailableBalance,
@@ -1795,19 +1751,6 @@ function SwapWorkflow({
   const isZecDestination = isZecToken(swap.tokenOut)
   const zecDestinationType =
     privateSwapRequested && isZecDestination ? 'shielded' : swap.addressType
-  const privateExecutionAddresses = useMemo(
-    () =>
-      new Map(
-        privateExecutionSupported
-          ? (storageV2Account?.networks.flatMap(network =>
-              network.privateExecutionAddress
-                ? [[network.chain.id, network.privateExecutionAddress] as const]
-                : []
-            ) ?? [])
-          : []
-      ),
-    [privateExecutionSupported, storageV2Account?.networks]
-  )
   const supportsPrivateDestination = useCallback(
     (token: RheaSwapToken, mode: QuoteDepositExecutionMode = 'private') =>
       isPrivateSwapDestinationSupported(
@@ -1857,7 +1800,7 @@ function SwapWorkflow({
         return Boolean(
           hasManagedZcashDestination &&
           currentAccount?.addresses.shielded &&
-          !getFundingSourceUnavailableReason(currentWallet?.keySource, 'shielded')
+          !getFundingSourceUnavailableReason(zcashKeySource, 'shielded')
         )
       if (!portfolio) return false
       const source = resolveWalletOwnedQuoteAsset(token, portfolio, receiveTargets)
@@ -1869,28 +1812,16 @@ function SwapWorkflow({
             : receiveTargets?.targets.find(
                 item => item.kind === 'near' && item.chain.id === NEAR_MAINNET_CHAIN_ID
               )
-        const privateExecutionAddress = nearTarget
-          ? privateExecutionAddresses.get(nearTarget.chain.id)
-          : [...privateExecutionAddresses].find(
-              ([chainId]) => chainId === NEAR_MAINNET_CHAIN_ID
-            )?.[1]
         return isSelectableNearIncognitoSource({
           blockchain: token.blockchain,
-          privateExecutionAddress,
+          privateExecutionAddress: resolvePrivateQuoteAddress(nearTarget ?? null, privateExecutionAddresses),
           mainAddress: nearTarget?.address
         })
       }
-      const privateAddress =
-        target?.kind === 'evm' ? privateExecutionAddresses.get(target.chain.id) : undefined
-      if (
-        target?.kind !== 'evm' ||
-        !privateAddress ||
-        !/^0x[0-9a-fA-F]{40}$/.test(privateAddress) ||
-        privateAddress.toLowerCase() === target.address.toLowerCase()
-      )
+      if (target?.kind !== 'evm' || !resolvePrivateQuoteAddress(target, privateExecutionAddresses))
         return false
       if (source)
-        return Boolean(selectWalletOwnedQuoteAssetExecution(source, 'private', privateAddress))
+        return Boolean(selectWalletOwnedQuoteAssetExecution(source, 'private', privateExecutionAddresses))
       // Selection may register this token; execution still requires its refreshed private balance.
       const managed =
         managedAssetsByChainAndProtocolId.get(`${target.chain.id}:${token.assetId}`) ??
@@ -1904,7 +1835,7 @@ function SwapWorkflow({
       managedAssetsByChainAndProtocolId,
       hasManagedZcashDestination,
       currentAccount?.addresses.shielded,
-      currentWallet?.keySource
+      zcashKeySource
     ]
   )
   const privateSwapSourceTokens = useMemo(
@@ -2031,15 +1962,9 @@ function SwapWorkflow({
         : null,
     [isZecDestination, swap.tokenOut, portfolio, receiveTargets]
   )
-  const destinationPrivateExecutionAddress = useMemo(
-    () =>
-      privateExecutionSupported &&
-      (walletDestinationTarget?.kind === 'evm' || walletDestinationTarget?.kind === 'near')
-        ? storageV2Account?.networks.find(
-            network => network.chain.id === walletDestinationTarget.chain.id
-          )?.privateExecutionAddress
-        : undefined,
-    [privateExecutionSupported, storageV2Account, walletDestinationTarget]
+  const destinationPrivateExecutionAddress = resolvePrivateQuoteAddress(
+    walletDestinationTarget,
+    privateExecutionAddresses
   )
   const destinationMode: QuoteDepositExecutionMode = crossChainWithdrawRequested
     ? 'main'
@@ -2082,7 +2007,7 @@ function SwapWorkflow({
       : (isPrivateFunding &&
             (walletDestinationTarget?.kind === 'evm' ||
               walletDestinationTarget?.kind === 'near')) ||
-          (destinationMode === 'private' && walletDestinationTarget?.kind === 'evm')
+          destinationMode === 'private'
         ? destinationPrivateExecutionAddress
         : walletDestinationTarget?.address
   const requiresRecipientAddress =
@@ -2133,9 +2058,7 @@ function SwapWorkflow({
           publicPrivacySendRoute.recipient.toLowerCase()))
   const resolvedRefundAddress = swap.isZecSource
     ? (selectedSource?.refundAddress ?? '')
-    : !isPrivateFunding && executionSourceMode === 'private'
-      ? walletOwnedSource?.refundAddress || ''
-      : walletSourceQuoteTarget?.address || ''
+    : walletOwnedSource?.refundAddress || ''
   const publicPrivacySendFundingReady =
     !publicPrivacySendRequested ||
     (executionSourceMode === 'main' &&
@@ -2193,10 +2116,7 @@ function SwapWorkflow({
                       !destinationPrivateExecutionAddress
                     ? t('swap.noIncognitoRecipient')
                     : isZecDestination &&
-                        getFundingSourceUnavailableReason(
-                          currentWallet?.keySource,
-                          zecDestinationType
-                        )
+                        getFundingSourceUnavailableReason(zcashKeySource, zecDestinationType)
                       ? t('swap.noZcashSource')
                       : unsupportedPrivateDestination
                         ? t('swap.destinationUnsupported')
@@ -2431,22 +2351,17 @@ function SwapWorkflow({
 
   useEffect(() => {
     if (
-      (sourceMode === 'private' || (privateTransferRequested && !publicPrivacySendRequested)) &&
+      executionSourceMode === 'private' &&
       walletOwnedSourceBase?.family === 'evm' &&
       !privateWalletOwnedSource &&
       !walletSourcesLoading
     ) {
-      if (!privateTransferRequested && !crossChainSendRequested) setSourceMode('main')
       clearMaximum()
       swap.updateAmountIn('')
     }
   }, [
     privateWalletOwnedSource,
-    setSourceMode,
-    sourceMode,
-    privateTransferRequested,
-    publicPrivacySendRequested,
-    crossChainSendRequested,
+    executionSourceMode,
     clearMaximum,
     swap.updateAmountIn,
     walletOwnedSourceBase?.family,
@@ -2562,7 +2477,7 @@ function SwapWorkflow({
       restoring: restoringNativeDestination,
       catalogSettled: nativeIntentsCatalogSettled,
       portfolioSettled: portfolioSnapshot.settled,
-      isLedgerWallet
+      isLedgerWallet: restrictedZecDestinations
     })
     if (!selected) return
     setInitializedNativeDestinationScope(nativeDestinationScope)
@@ -2575,7 +2490,7 @@ function SwapWorkflow({
     swap.getNativeZecSource,
     swap.selectTokenIn,
     shieldNativeZecSwap,
-    isLedgerWallet,
+    restrictedZecDestinations,
     swapPreferencesHydrated,
     nativeDestinationScope,
     restoringNativeDestination,
@@ -3975,14 +3890,23 @@ function SwapWorkflow({
             (review.execution.kind === 'evm-transaction' ||
               review.execution.kind === 'evm-signature')
           ) {
+            const capabilities = getNetworkExecutionCapabilities(
+              swapAccount,
+              walletOwnedSource.chain.chain.id,
+              executionSourceMode,
+              currentNetwork
+            )
+            if (!capabilities.transaction || (review.execution.kind === 'evm-signature' && !capabilities.typedData)) {
+              throw new Error(t('swap.assetsUnavailable'))
+            }
             const evmReview = await prepareRheaEvmReview({
               source: walletOwnedSource,
               execution: review.execution.kind,
               binding,
               executionMode: executionSourceMode,
               isHardwareWallet,
-              isLedgerWallet,
-              allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
+              isLedgerWallet: isHardwareWallet && capabilities.approval,
+              allowCombinedApproval: capabilities.combinedApproval && (ordinarySwapRequested || crossChainSendRequested),
               feeTier: feeTierOverride ?? networkFeeTier,
               feeEdit: evmFeeEdit,
               customFee: scopedCustomFee,
@@ -4205,6 +4129,7 @@ function SwapWorkflow({
       scopedCustomFee,
       executionSourceMode,
       isHardwareWallet,
+      swapAccount,
       zcashKeySource,
       ordinarySwapRequested,
       addRecentRecipientAddress,
@@ -5842,7 +5767,7 @@ function SwapWorkflow({
                         type === 'in'
                           ? zcashAvailableBalance
                           : getFundingBalance(storeBalance, selectorZcashFundingSource).available,
-                      evmExecutionMode: selectorBalanceMode
+                      executionMode: selectorBalanceMode
                     }
                   : undefined
               }
