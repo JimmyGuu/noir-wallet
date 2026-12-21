@@ -1,3 +1,5 @@
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
+import { supportsNativeMessage } from '@/core/wallet/execution-capability'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import { parseNearAnyPublicKey } from '@/core/chains/near'
 import type { KeyDomainId } from '@/core/keyring/domain'
@@ -171,14 +173,10 @@ export class BackgroundNearDAppHandler {
   ): Promise<Readonly<{ signed: readonly string[]; account: AuthorizedNearDAppAccount }>> {
     return this.options.runActiveOperation(async () => {
       const active = await this.options.loadAuthorizedAccount(origin)
-      if (
-        active.context.keyDomainSource.kind === 'hardware' &&
-        (active.context.keyDomainSource.vendor !== 'ledger' ||
-          !active.context.keyDomainSource.capabilities.includes('near'))
-      ) {
+      if (!keySourceSupportsChainFamily(active.context.keyDomainSource, 'near')) {
         throw new NativeTransferProviderError(
           4200,
-          'NEAR dApp signing is not available for Keystone Wallets.'
+          'NEAR transaction signing is not available for this account.'
         )
       }
       const publicKey = active.context.publicKey
@@ -324,14 +322,10 @@ export class BackgroundNearDAppHandler {
     tabInfo: NativeTransferDAppTabInfo
   ): Promise<Readonly<Record<string, string>>> {
     const active = await this.options.loadAuthorizedAccount(origin)
-    if (
-      active.context.keyDomainSource.kind === 'hardware' &&
-      (active.context.keyDomainSource.vendor !== 'ledger' ||
-        !active.context.keyDomainSource.capabilities.includes('near'))
-    ) {
+    if (!supportsNativeMessage(active.context.keyDomainSource, 'near')) {
       throw new NativeTransferProviderError(
         4200,
-        'NEAR dApp signing is not available for Keystone Wallets.'
+        'NEAR message signing is not available for this account.'
       )
     }
     if (parseNearAnyPublicKey(active.context.publicKey).scheme === 'ml-dsa-65') {

@@ -22,6 +22,14 @@ export interface HardwareCredentialMetadata {
   readonly capabilities: readonly HardwareChainCapability[]
 }
 
+export function readHardwarePrincipal(
+  device: Pick<HardwareCredentialMetadata, 'vendor'> | undefined,
+  principal: unknown
+): 'evm' | 'near' | undefined {
+  if (device && device.vendor !== 'ledger') return undefined
+  return principal === 'evm' || principal === 'near' ? principal : undefined
+}
+
 const capabilitySet = new Set<HardwareChainCapability>(HARDWARE_CHAIN_CAPABILITIES)
 
 function isRecord(value: unknown): value is Record<string, unknown> {

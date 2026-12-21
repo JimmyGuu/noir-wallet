@@ -1,4 +1,5 @@
 import type { Account, ChainAccount } from '@/core/accounts/domain'
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
 import type { ChainId } from '@/core/chains/domain'
 import type { KeyDomainSource, SigningSummary } from '@/core/keyring/domain'
 import type { PreparedSigningCommand } from '@/core/keyring/ports'
@@ -218,11 +219,7 @@ export class BackgroundNativeTransferController<
     if (!context) throw new Error(`The active Account has no ${this.label} ChainAccount`)
     const { keyDomainSource } = context
     const { family } = this.adapter
-    if (
-      (keyDomainSource.kind === 'hardware' &&
-        (keyDomainSource.vendor !== 'ledger' || !keyDomainSource.capabilities.includes(family))) ||
-      (keyDomainSource.kind === 'private-key' && keyDomainSource.chainFamily !== family)
-    ) {
+    if (!keySourceSupportsChainFamily(keyDomainSource, family)) {
       throw new Error(`The active key domain cannot sign ${this.label} transactions`)
     }
     return context

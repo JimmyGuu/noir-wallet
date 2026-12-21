@@ -6,8 +6,23 @@ import {
 } from '../../../src/core/accounts/application/key-source-chain-policy.ts'
 import {
   getAccountExecutionCapabilities,
+  supportsNativeMessage,
   supportsNativeZecViewerAuthorization
 } from '../../../src/core/wallet/execution-capability.ts'
+
+test('address credentials cannot grant unsupported transaction or message signing', () => {
+  const source = { kind: 'hardware', vendor: 'keystone', capabilities: ['near', 'solana'] }
+  for (const family of source.capabilities) {
+    expect(keySourceSupportsAddressFamily(source, family)).toBe(true)
+    expect(keySourceSupportsChainFamily(source, family)).toBe(false)
+    expect(supportsNativeMessage(source, family)).toBe(false)
+  }
+  const ledger = { ...source, vendor: 'ledger' }
+  expect(keySourceSupportsChainFamily(ledger, 'solana')).toBe(true)
+  expect(supportsNativeMessage(ledger, 'solana')).toBe(false)
+  expect(supportsNativeMessage(ledger, 'near')).toBe(true)
+  expect(keySourceSupportsChainFamily({ ...source, vendor: 'unknown' }, 'near')).toBe(false)
+})
 
 test('Ledger Zcash credentials can use Zcash accounts without claiming other chains', () => {
   const source = {

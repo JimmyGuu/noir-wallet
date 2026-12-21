@@ -19,7 +19,7 @@ export function supportsEvmPrivateExecution(source: AccountExecutionSource): boo
 }
 
 export function supportsHardwarePrivateAccount(source: AccountExecutionSource): boolean {
-  return getHardwareSigningCapabilities(source).evm
+  return getHardwareSigningCapabilities(source).evm?.privateAccount === true
 }
 
 function hardwarePreviewEnabled(network: Network) {
@@ -38,17 +38,20 @@ export function getEvmExecutionCapabilities(
   { network, mode, bound }: { network: Network; mode: 'main' | 'private'; bound: boolean }
 ) {
   const software = hasEvmSoftwareKey(source)
-  const device = getHardwareSigningCapabilities(source)
+  const device = getHardwareSigningCapabilities(source).evm
   const preview = hardwarePreviewEnabled(network)
-  const available = mode === 'main' || (mode === 'private' && bound && (software || preview))
-  const transaction = available && (software || device.evm)
-  const extended = transaction && (software || device.evmTypedData || preview)
+  const available =
+    mode === 'main' || (mode === 'private' && bound && canSetupEvmPrivateAccount(source, network))
+  const transaction = available && (software || device?.transaction === true)
+  const enabled = (release: 'released' | 'development' | undefined) =>
+    software || release === 'released' || (release === 'development' && preview)
+  const contract = transaction && enabled(device?.contract)
   return Object.freeze({
     transaction,
-    dapp: extended,
-    personalSign: transaction,
-    typedData: extended,
-    approval: extended,
+    dapp: contract,
+    personalSign: available && (software || device?.message === true),
+    typedData: available && enabled(device?.typedData),
+    approval: contract,
     combinedApproval: available && software
   })
 }
@@ -62,7 +65,7 @@ export function privateIdentityKind(source: AccountExecutionSource) {
 }
 
 export function supportsEvmConfidentialShield(source: AccountExecutionSource): boolean {
-  return hasEvmSoftwareKey(source) || getHardwareSigningCapabilities(source).evm
+  return hasEvmSoftwareKey(source) || getHardwareSigningCapabilities(source).evm?.message === true
 }
 
 export function isPrivateEvmAddress(

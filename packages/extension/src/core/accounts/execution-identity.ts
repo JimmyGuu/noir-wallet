@@ -99,8 +99,8 @@ export function executionCapabilities(
     transaction: true,
     personalSign,
     typedData,
-    dapp: typedData && (evm?.dapp ?? true),
-    approval: typedData && (evm?.approval ?? true),
-    combinedApproval: typedData && (evm?.combinedApproval ?? source.kind !== 'hardware')
+    dapp: evm?.dapp ?? typedData,
+    approval: evm?.approval ?? typedData,
+    combinedApproval: evm?.combinedApproval ?? (typedData && source.kind !== 'hardware')
   })
 }

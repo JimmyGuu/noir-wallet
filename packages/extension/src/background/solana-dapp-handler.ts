@@ -1,3 +1,5 @@
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
+import { supportsNativeMessage } from '@/core/wallet/execution-capability'
 import { reportLedgerInlineFailure } from '@/lib/ledger-inline-tab'
 import type { KeyDomainId } from '@/core/keyring/domain'
 import {
@@ -244,14 +246,10 @@ export class BackgroundSolanaDAppHandler {
     tabInfo: NativeTransferDAppTabInfo
   ): Promise<string> {
     const active = await this.options.loadAuthorizedAccount(origin)
-    if (
-      active.context.keyDomainSource.kind === 'hardware' &&
-      (active.context.keyDomainSource.vendor !== 'ledger' ||
-        !active.context.keyDomainSource.capabilities.includes('solana'))
-    ) {
+    if (!keySourceSupportsChainFamily(active.context.keyDomainSource, 'solana')) {
       throw new NativeTransferProviderError(
         4200,
-        'Solana dApp signing is not available for Keystone Wallets.'
+        'Solana transaction signing is not available for this account.'
       )
     }
     const prepared = await this.options.signer.prepare(active.reference.walletId, {
@@ -381,10 +379,10 @@ export class BackgroundSolanaDAppHandler {
     tabInfo: NativeTransferDAppTabInfo
   ): Promise<Readonly<Record<string, string>>> {
     const active = await this.options.loadAuthorizedAccount(origin)
-    if (active.context.keyDomainSource.kind === 'hardware') {
+    if (!supportsNativeMessage(active.context.keyDomainSource, 'solana')) {
       throw new NativeTransferProviderError(
         4200,
-        'Solana message signing is not available for this hardware wallet.'
+        'Solana message signing is not available for this account.'
       )
     }
     const prepared = await this.options.signer.prepare(active.reference.walletId, {
