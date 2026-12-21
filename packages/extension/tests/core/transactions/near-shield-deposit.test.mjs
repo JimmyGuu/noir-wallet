@@ -1300,6 +1300,11 @@ test('a direct NEAR Unshield spends the EVM confidential principal', async () =>
         }
       },
       signer: {
+        async nearShieldLoginKind() {
+          return walletSource.kind === 'private-key' && walletSource.chainFamily === 'near'
+            ? 'near'
+            : 'evm'
+        },
         async resolveIdentity(chainId) {
           const evm = String(chainId).startsWith('eip155:')
           return {
@@ -1371,11 +1376,11 @@ test('a direct NEAR Unshield spends the EVM confidential principal', async () =>
     expect(evm.state.quotes[0].recipient).toBe(nearAccount)
     const review = await evm.coordinator.prepare(unshield)
     const plan = evm.state.plans.get(review.planId)
-    expect(review.sourceAddress).toBe(nearAccount)
+    expect(review.sourceAddress).toBe(lowercaseRecipient)
     expect(review.destinationAddress).toBe(nearAccount)
     expect(review.requiresDeposit).toBe(false)
     expect(plan.signerId).toBe(lowercaseRecipient)
-    expect(plan.source.address).toBe(nearAccount)
+    expect(plan.source.address).toBe(lowercaseRecipient)
     expect(evm.state.quotes.every(quote => quote.signerId === lowercaseRecipient)).toBe(true)
     expect(evm.state.quotes.every(quote => quote.recipient === nearAccount)).toBe(true)
     expect(

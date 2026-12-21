@@ -947,6 +947,19 @@ function reviewFromPlan(
   })
 }
 
+export function spendsShieldBalance(input: {
+  operation?: string
+  sourceDomain?: string
+  destinationDomain?: string
+}): boolean {
+  return (
+    (input.operation === 'swap' &&
+      input.sourceDomain === 'shield' &&
+      input.destinationDomain === 'shield') ||
+    (input.operation === 'withdraw' && input.sourceDomain === 'shield')
+  )
+}
+
 export function confidentialSigningChainId(
   sourceChainId: string,
   destinationChainId: string,
@@ -2292,12 +2305,8 @@ export class ConfidentialFundingCoordinator {
     ) {
       throw new Error('Confidential preview route is invalid')
     }
-    const destinationSigningChain = await this.resolveFundingSigningChain(input)
-    const sourceSigningChain = input.source.chainId.startsWith('eip155:')
-      ? input.source.chainId
-      : destinationSigningChain
-    const sourceIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
-    const destinationIdentity = await this.options.signer.resolveIdentity(destinationSigningChain)
+    const { sourceIdentity, destinationIdentity, sourceSigningChain } =
+      await this.resolveDirectFundingIdentities(input)
     this.assertSameAccount(sourceIdentity, destinationIdentity)
     if (
       input.network !== this.options.network ||
@@ -2352,7 +2361,9 @@ export class ConfidentialFundingCoordinator {
       dry: true
     })
     this.assertQuoteBinding(quote, binding, this.now())
-    const currentIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
+    const currentIdentity = spendsShieldBalance(input)
+      ? await this.resolveShieldAccountIdentity()
+      : await this.options.signer.resolveIdentity(sourceSigningChain)
     this.assertSameAccount(sourceIdentity, currentIdentity)
     const requestDeadline = Date.parse(String(quote.quoteRequest.deadline ?? ''))
     const expiresAt = Number.isSafeInteger(requestDeadline)
@@ -2697,12 +2708,7 @@ export class ConfidentialFundingCoordinator {
     ) {
       throw new Error('Shield withdrawal recipient is invalid')
     }
-    const destinationSigningChain = await this.resolveFundingSigningChain(input)
-    const sourceSigningChain = input.source.chainId.startsWith('eip155:')
-      ? input.source.chainId
-      : destinationSigningChain
-    const sourceIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
-    const destinationIdentity = await this.options.signer.resolveIdentity(destinationSigningChain)
+    const { sourceIdentity, destinationIdentity } = await this.resolveDirectFundingIdentities(input)
     this.assertSameAccount(sourceIdentity, destinationIdentity)
     if (input.operation !== undefined) {
       if (
@@ -4067,7 +4073,13 @@ export class ConfidentialFundingCoordinator {
     return spendable
   }
 
-  private directSpendSigningChainId(plan: ConfidentialFundingPlan): ChainId {
+  private directSpendSigningChainId(
+    plan: ConfidentialFundingPlan,
+    identity?: ConfidentialSigningIdentity
+  ): ChainId {
+    if (spendsShieldBalance(plan) && identity) {
+      return parseChainId(identity.context.chainAccount.scope.chainId).id
+    }
     if (
       !isConfidentialEvmSigner(plan.signerId) &&
       (plan.network === 'mainnet' || plan.network === 'testnet')
@@ -5856,7 +5868,8 @@ export class ConfidentialFundingCoordinator {
         BigInt(quote.quote.minAmountOut) < BigInt(plan.minimumOutputRaw)
       )
         throw new Error('Shield withdraw quote changed. Review the transfer again.')
-      const signingChainId = this.directSpendSigningChainId(plan)
+      const identity = await this.requirePlanIdentity(plan)
+      const signingChainId = this.directSpendSigningChainId(plan, identity)
       const generated = await this.options.api.generateIntent({
         signerId: plan.signerId,
         depositAddress: quote.quote.depositAddress,
@@ -5872,7 +5885,6 @@ export class ConfidentialFundingCoordinator {
         destinationAddress: plan.destination.address,
         now: this.now()
       })
-      const identity = await this.requirePlanIdentity(plan)
       const signedPayload = await this.options.signer.signMessage({
         identity,
         chainId: signingChainId,
@@ -6022,7 +6034,7 @@ export class ConfidentialFundingCoordinator {
         return { action: 'wait' }
       }
       const identity = await this.requirePlanIdentity(plan)
-      const signingChainId = this.directSpendSigningChainId(plan)
+      const signingChainId = this.directSpendSigningChainId(plan, identity)
       const generated = await this.options.api.generateIntent({
         signerId: plan.signerId,
         depositAddress: quote.quote.depositAddress,
@@ -7062,6 +7074,34 @@ export class ConfidentialFundingCoordinator {
     throw lastError
   }
 
+  private async resolveDirectFundingIdentities(input: {
+    readonly operation?: string
+    readonly sourceDomain?: string
+    readonly destinationDomain?: string
+    readonly source: { readonly chainId: string }
+    readonly destination: { readonly chainId: string }
+  }): Promise<{
+    readonly sourceIdentity: ConfidentialSigningIdentity
+    readonly destinationIdentity: ConfidentialSigningIdentity
+    readonly sourceSigningChain: ChainId
+  }> {
+    if (spendsShieldBalance(input)) {
+      const identity = await this.resolveShieldAccountIdentity()
+      return {
+        sourceIdentity: identity,
+        destinationIdentity: identity,
+        sourceSigningChain: parseChainId(identity.context.chainAccount.scope.chainId).id
+      }
+    }
+    const destinationSigningChain = await this.resolveFundingSigningChain(input)
+    const sourceSigningChain = input.source.chainId.startsWith('eip155:')
+      ? parseChainId(input.source.chainId).id
+      : destinationSigningChain
+    const sourceIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
+    const destinationIdentity = await this.options.signer.resolveIdentity(destinationSigningChain)
+    return { sourceIdentity, destinationIdentity, sourceSigningChain }
+  }
+
   private async resolveFundingSigningChain(input: {
     source: { chainId: string }
     destination: { chainId: string }
@@ -7737,9 +7777,12 @@ export class ConfidentialFundingCoordinator {
       readonly sourceDomain?: string
       readonly source: { readonly chainId: string }
       readonly destination: { readonly chainId: string }
+      readonly externalRecipient?: string
     }
   ): Promise<ConfidentialSigningIdentity | null> {
     if (!this.isNearDirectShieldWithdraw(input)) return null
+    // An external NEAR recipient does not need this wallet's own NEAR account.
+    if (input.externalRecipient) return this.resolveShieldAccountIdentity()
     return this.nearClusterPrincipal(sourceIdentity, await this.requireNearAccount(sourceIdentity))
   }
 
@@ -7832,20 +7875,20 @@ export class ConfidentialFundingCoordinator {
   }
 
   private async requirePlanIdentity(plan: ConfidentialFundingPlan) {
-    const signingChainId = confidentialSigningChainId(
-      plan.source.chainId,
-      plan.destination.chainId,
-      plan.network
-    )
-    let identity = await this.options.signer.resolveIdentity(signingChainId)
-    const nearExecution = identity
+    let identity = spendsShieldBalance(plan)
+      ? await this.resolveShieldAccountIdentity()
+      : await this.options.signer.resolveIdentity(
+          confidentialSigningChainId(plan.source.chainId, plan.destination.chainId, plan.network)
+        )
+    let nearExecution = identity
     const nearCluster = plan.operation === 'cluster' && this.isNearIncognitoCluster(plan)
     const nearDirectDeposit =
       plan.operation === 'deposit' && parseChainId(plan.source.chainId).namespace === 'near'
     const nearShieldWithdraw = this.isNearDirectShieldWithdraw(plan)
+    const externalNearShieldSend = nearShieldWithdraw && Boolean(plan.externalRecipient)
     let nearDepositAccount: NearConfidentialAccount | null = null
     if (
-      (nearCluster || nearDirectDeposit || nearShieldWithdraw) &&
+      (nearCluster || nearDirectDeposit || (nearShieldWithdraw && !externalNearShieldSend)) &&
       isConfidentialEvmSigner(plan.signerId)
     ) {
       const account = await this.requireNearAccount(identity)
@@ -7856,9 +7899,16 @@ export class ConfidentialFundingCoordinator {
       }
       identity = principal
     }
+    if (nearShieldWithdraw && !externalNearShieldSend && isConfidentialEvmSigner(plan.signerId)) {
+      nearExecution = await this.options.signer.resolveIdentity(
+        parseChainId(getNearNetworkConfig(plan.network).chainId).id
+      )
+    }
     // The withdrawal lands on the NEAR account. The EVM principal only signs the spend.
     const routeIdentity =
-      nearShieldWithdraw && isConfidentialEvmSigner(plan.signerId) ? nearExecution : identity
+      nearShieldWithdraw && isConfidentialEvmSigner(plan.signerId) && !externalNearShieldSend
+        ? nearExecution
+        : identity
     if (
       !nearCluster &&
       plan.operation === 'withdraw' &&

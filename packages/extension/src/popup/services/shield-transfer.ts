@@ -13,6 +13,7 @@ import { formatSymbol } from '@/lib/format'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
 import {
   createAssetRegistry,
+  createBuildFeatureGatedChainRegistry,
   createInitialProductChainRegistry,
   getZcashChainId,
   getBundledInitialProductAssetDefinitions,
@@ -219,7 +220,10 @@ export function listShieldFundingAssets(
   managedAssets: readonly IntentsManagedAsset[],
   catalogTokens: readonly SwapToken[],
   network: Network,
-  options?: Readonly<{ confidentialDestination: boolean }>
+  options?: Readonly<{
+    confidentialDestination?: boolean
+    swapCatalog?: boolean
+  }>
 ): readonly ShieldFundingAsset[] {
   if (!model && !options?.confidentialDestination) return []
   const tokensByAssetId = new Map<string, SwapToken>()
@@ -236,11 +240,27 @@ export function listShieldFundingAssets(
       chains.set(nearChain.id, { chain: nearChain, status: 'ready', assets: [], errorCodes: [] })
     }
   }
+  const zcashChainId = getZcashChainId(network)
+  if (options?.swapCatalog) {
+    for (const chain of createBuildFeatureGatedChainRegistry(productChains).list()) {
+      const allowed =
+        chain.family === 'evm' ||
+        chain.id === zcashChainId ||
+        (chain.family === 'near' && network === 'mainnet')
+      if (
+        !allowed ||
+        chain.capabilities.transaction.status !== 'available' ||
+        chains.has(chain.id)
+      ) {
+        continue
+      }
+      chains.set(chain.id, { chain, status: 'ready', assets: [], errorCodes: [] })
+    }
+  }
   const bundled = createAssetRegistry(
     productChains,
     getBundledInitialProductAssetDefinitions(network)
   )
-  const zcashChainId = getZcashChainId(network)
   // A Confidential ZEC holding can be spent by an EVM-only account.
   const zcashRouteChain: PortfolioChainView = Object.freeze({
     chain: productChains.resolve(zcashChainId),

@@ -338,6 +338,7 @@ test('does not spend the NEAR signer when the EVM snapshot is short', async () =
       }
     },
     signer: {
+      nearShieldLoginKind: async () => 'evm',
       resolveIdentity: async chainId => {
         identityChains.push(chainId)
         return identity(chainId)
@@ -351,7 +352,7 @@ test('does not spend the NEAR signer when the EVM snapshot is short', async () =
       }),
       list: () => []
     },
-    evmNetworks: [],
+    evmNetworks: [{ chainId: 'eip155:1', rpcUrl: 'https://rpc.example.test' }],
     assetMappings: [{ assetId: ASSET_ID, protocolAssetId: PROTOCOL_ASSET_ID }]
   })
   const request = amountRaw => ({

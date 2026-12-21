@@ -349,7 +349,8 @@ export function ConfidentialSendForm({
   }, [active, sourceSelectorActive, network, routeAssetId])
 
   const options = useMemo(
-    () => listShieldFundingAssets(model, managedAssets, catalogTokens, network),
+    () =>
+      listShieldFundingAssets(model, managedAssets, catalogTokens, network, { swapCatalog: true }),
     [model, managedAssets, catalogTokens, network]
   )
   const portfolioBalances = useMemo(() => shieldPortfolioBalances(model, 'spendableRaw'), [model])

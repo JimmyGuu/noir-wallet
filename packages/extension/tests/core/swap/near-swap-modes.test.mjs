@@ -978,6 +978,74 @@ test('lists Shield NEAR nep141 assets from confidential balances when the chain 
   expect(listShieldFundingAssets(model, [], tokens, 'mainnet')).toEqual([])
 })
 
+test('swap catalog lists EVM and ZEC assets when the portfolio only has NEAR', () => {
+  const previous = globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__
+  globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.evm', 'chain.zcash', 'chain.near']
+  try {
+    const nearChain = createInitialProductChainRegistry('mainnet').resolve('near:mainnet')
+    const usdc = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    const usdcProtocolId = `nep141:eth-${usdc}.omft.near`
+    const model = {
+      chains: [{ chain: nearChain, status: 'ready', assets: [], errorCodes: [] }],
+      assets: [],
+      confidential: { status: 'ready', assets: [] }
+    }
+    const tokens = [
+      {
+        assetId: 'nep141:wrap.near',
+        blockchain: 'near',
+        decimals: 24,
+        symbol: 'NEAR',
+        price: 1,
+        priceUpdatedAt: ''
+      },
+      {
+        assetId: usdcProtocolId,
+        blockchain: 'eth',
+        contractAddress: usdc,
+        decimals: 6,
+        symbol: 'USDC',
+        price: 1,
+        priceUpdatedAt: ''
+      },
+      {
+        assetId: 'nep141:zec.omft.near',
+        blockchain: 'zec',
+        decimals: 8,
+        symbol: 'ZEC',
+        price: 1,
+        priceUpdatedAt: ''
+      }
+    ]
+    const managed = [
+      {
+        assetId: `eip155:1/erc20:${usdc}`,
+        chainId: 'eip155:1',
+        protocolAssetId: usdcProtocolId,
+        blockchain: 'eth',
+        symbol: 'USDC',
+        decimals: 6,
+        management: 'evm'
+      }
+    ]
+    const withoutCatalog = listShieldFundingAssets(model, managed, tokens, 'mainnet')
+    expect(withoutCatalog.map(item => item.managed.protocolAssetId).sort()).toEqual(
+      ['nep141:wrap.near', 'nep141:zec.omft.near'].sort()
+    )
+    expect(withoutCatalog.some(item => item.managed.protocolAssetId === usdcProtocolId)).toBe(
+      false
+    )
+    const withCatalog = listShieldFundingAssets(model, managed, tokens, 'mainnet', {
+      swapCatalog: true
+    })
+    expect(withCatalog.map(item => item.managed.protocolAssetId).sort()).toEqual(
+      ['nep141:wrap.near', usdcProtocolId, 'nep141:zec.omft.near'].sort()
+    )
+  } finally {
+    globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previous
+  }
+})
+
 test('lists native NEAR when a confidential holding is stored as wNEAR', () => {
   const nearChain = createInitialProductChainRegistry('mainnet').resolve('near:mainnet')
   const model = {

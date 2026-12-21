@@ -546,6 +546,9 @@ async function harness(
     }
   }
   const signer = {
+    async nearShieldLoginKind() {
+      return near ? 'near' : 'evm'
+    },
     async resolveIdentity() {
       return {
         address: accountId,
@@ -632,7 +635,7 @@ async function harness(
       signer,
       repository,
       assets: { list: () => [] },
-      evmNetworks: [],
+      evmNetworks: [{ chainId: 'eip155:1', rpcUrl: 'https://rpc.example.test' }],
       assetMappings: [],
       ...(hooks.nearDeposit ? { nearDeposit: hooks.nearDeposit } : {}),
       now: () => state.now,
@@ -1197,7 +1200,7 @@ test.describe('confidential funding persisted recovery', () => {
       recipient,
       depositType: 'CONFIDENTIAL_INTENTS'
     })
-    expect(h.state.identityChains).toEqual(['eip155:1', 'eip155:1'])
+    expect(h.state.identityChains).toEqual(['eip155:1'])
     await expect(
       h.coordinator.prepare({ ...withdraw, source: { ...source, amountRaw: '50000' } })
     ).rejects.toThrow('insufficient')
@@ -1647,7 +1650,7 @@ test.describe('confidential funding persisted recovery', () => {
       destinationAsset: h.zcashProtocolId,
       recipientType: 'CONFIDENTIAL_INTENTS'
     })
-    expect(h.state.identityChains).toEqual(Array(4).fill('eip155:1'))
+    expect(h.state.identityChains).toEqual(Array(2).fill('eip155:1'))
     await expect(
       h.coordinator.confirm(incoming.planId, incoming.payloadFingerprint)
     ).rejects.toThrow('unexpected signature')
@@ -6019,6 +6022,7 @@ test.describe('confidential funding persisted recovery', () => {
       trace.push(`submit:${signed.signature}`)
       return submit(signed)
     }
+    h.signer.nearShieldLoginKind = async () => 'evm'
     h.signer.resolveIdentity = async chainId => {
       const evm = String(chainId).startsWith('eip155:')
       return {

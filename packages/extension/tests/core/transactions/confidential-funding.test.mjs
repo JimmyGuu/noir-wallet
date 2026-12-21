@@ -3893,3 +3893,220 @@ test('Shield routes only SOL and Solana USDC, and only in builds with Solana', t
   const withoutSolana = create(false)
   expect(routes.some(route => withoutSolana.hasExternalDepositAsset(route))).toBe(false)
 })
+
+test('Shield spends quote the Shield principal when the asset chain cannot be resolved', async () => {
+  const signerId = '0x1111111111111111111111111111111111111111'
+  const peaAddress = '0x2222222222222222222222222222222222222222'
+  const scope = { keyDomainId: 'wallet:one', accountId: 'account:one' }
+  const now = 1_000
+  const quotes = []
+  const resolvedChains = []
+  const deadline = new Date(now + 60_000).toISOString()
+  const baseAssetId = 'eip155:8453/slip44:60'
+  const baseProtocolId = 'nep141:base.omft.near'
+  const destAssetId = 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+  const destProtocolId = 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near'
+  const nearAssetId = 'near:mainnet/slip44:397'
+  const nearProtocolId = 'nep141:wrap.near'
+  const coordinator = new ConfidentialFundingCoordinator({
+    network: 'mainnet',
+    evmNetworks: [{ chainId: 'eip155:1', rpcUrl: 'https://rpc.example.test' }],
+    now: () => now,
+    createId: () => 'shield-principal',
+    scheduleMonitoring: async () => {},
+    assets: {
+      get: id => ({
+        asset: { id, chainId: id.split('/')[0], kind: 'native', namespace: 'slip44' },
+        metadata: { symbol: 'ASSET', decimals: id.startsWith('near:') ? 24 : 18 }
+      }),
+      list: () => []
+    },
+    assetMappings: [
+      { assetId: baseAssetId, protocolAssetId: baseProtocolId },
+      { assetId: destAssetId, protocolAssetId: destProtocolId },
+      { assetId: nearAssetId, protocolAssetId: nearProtocolId }
+    ],
+    store: {
+      getSession: async () => ({
+        accessToken: 'session',
+        refreshToken: 'refresh',
+        expiresAt: 1_000_000,
+        refreshExpiresAt: 2_000_000
+      }),
+      putBalances: async () => {},
+      listPlans: async () => [],
+      getPlan: async () => null,
+      putPlan: async () => {},
+      deletePlan: async () => {}
+    },
+    signer: {
+      nearShieldLoginKind: async () => 'evm',
+      resolveIdentity: async chainId => {
+        resolvedChains.push(chainId)
+        if (chainId !== 'eip155:1') throw new Error(`Wallet cannot resolve ${chainId}`)
+        return {
+          kind: 'evm',
+          address: signerId,
+          peaAddress,
+          addressIndex: 0,
+          context: {
+            keyDomainSource: { kind: 'software' },
+            chainAccount: { scope: { ...scope, chainId: 'eip155:1' } }
+          }
+        }
+      },
+      signMessage: async () => {
+        throw new Error('preview must not sign')
+      }
+    },
+    api: {
+      quote: async request => {
+        quotes.push(request)
+        return {
+          correlationId: 'quote-principal',
+          quoteRequest: {
+            dry: request.dry,
+            swapType: 'EXACT_INPUT',
+            confidentiality: 'basic',
+            originAsset: request.originAsset,
+            destinationAsset: request.destinationAsset,
+            amount: request.amountRaw,
+            refundTo: request.refundTo ?? request.signerId,
+            recipient: request.recipient,
+            depositType: request.depositType,
+            refundType: request.refundType,
+            recipientType: request.recipientType,
+            slippageTolerance: request.slippageBps,
+            deadline
+          },
+          quote: {
+            amountIn: request.amountRaw,
+            amountOut: request.amountRaw,
+            minAmountOut: request.amountRaw,
+            depositAddress: 'deposit.near',
+            deadline
+          }
+        }
+      }
+    },
+    nearDeposit: {
+      async resolveAccount() {
+        throw new Error('NEAR Shield deposit requires the active NEAR account')
+      }
+    }
+  })
+  const swap = {
+    network: 'mainnet',
+    ...scope,
+    operation: 'swap',
+    sourceDomain: 'shield',
+    destinationDomain: 'shield',
+    source: {
+      chainId: 'eip155:8453',
+      chainName: 'base',
+      assetId: baseAssetId,
+      protocolAssetId: baseProtocolId,
+      amountRaw: '1000'
+    },
+    destination: {
+      chainId: 'eip155:8453',
+      chainName: 'base',
+      assetId: destAssetId,
+      protocolAssetId: destProtocolId
+    },
+    slippageBps: 50
+  }
+  const preview = await coordinator.preview(swap)
+  expect(preview.amountOutRaw).toBe('1000')
+  expect(quotes[0].signerId).toBe(signerId)
+  expect(resolvedChains.every(chainId => chainId === 'eip155:1')).toBe(true)
+  expect(resolvedChains).not.toContain('eip155:8453')
+
+  quotes.length = 0
+  resolvedChains.length = 0
+  const nearSend = {
+    network: 'mainnet',
+    ...scope,
+    operation: 'withdraw',
+    sourceDomain: 'shield',
+    destinationDomain: 'public',
+    source: {
+      chainId: 'near:mainnet',
+      chainName: 'near',
+      assetId: nearAssetId,
+      protocolAssetId: nearProtocolId,
+      amountRaw: '1000'
+    },
+    destination: {
+      chainId: 'near:mainnet',
+      chainName: 'near',
+      assetId: nearAssetId,
+      protocolAssetId: nearProtocolId
+    },
+    externalRecipient: 'alice.near',
+    slippageBps: 50
+  }
+  await coordinator.preview(nearSend)
+  expect(quotes[0].signerId).toBe(signerId)
+  expect(quotes[0].recipient).toBe('alice.near')
+  expect(resolvedChains.every(chainId => chainId === 'eip155:1')).toBe(true)
+
+  await expect(
+    coordinator.preview({
+      ...nearSend,
+      externalRecipient: undefined
+    })
+  ).rejects.toThrow('NEAR Shield deposit requires the active NEAR account')
+
+  resolvedChains.length = 0
+  await expect(
+    coordinator.prepare({
+      network: 'mainnet',
+      ...scope,
+      operation: 'deposit',
+      sourceDomain: 'public',
+      destinationDomain: 'shield',
+      source: {
+        chainId: 'eip155:8453',
+        chainName: 'base',
+        assetId: baseAssetId,
+        protocolAssetId: baseProtocolId,
+        amountRaw: '1000'
+      },
+      destination: {
+        chainId: 'eip155:8453',
+        chainName: 'base',
+        assetId: baseAssetId,
+        protocolAssetId: baseProtocolId
+      },
+      slippageBps: 50
+    })
+  ).rejects.toThrow('Wallet cannot resolve eip155:8453')
+  expect(resolvedChains).toContain('eip155:8453')
+
+  resolvedChains.length = 0
+  await expect(
+    coordinator.preview({
+      network: 'mainnet',
+      ...scope,
+      operation: 'cluster',
+      sourceDomain: 'public',
+      destinationDomain: 'private',
+      source: {
+        chainId: 'eip155:8453',
+        chainName: 'base',
+        assetId: baseAssetId,
+        protocolAssetId: baseProtocolId,
+        amountRaw: '1000'
+      },
+      destination: {
+        chainId: 'eip155:8453',
+        chainName: 'base',
+        assetId: baseAssetId,
+        protocolAssetId: baseProtocolId
+      },
+      slippageBps: 50
+    })
+  ).rejects.toThrow('Wallet cannot resolve eip155:8453')
+  expect(resolvedChains).toContain('eip155:8453')
+})

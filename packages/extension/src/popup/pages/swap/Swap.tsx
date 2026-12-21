@@ -1181,7 +1181,7 @@ function SwapWorkflow({
             nativeIntentsManagedAssets,
             nativeIntentsCatalog,
             currentNetwork,
-            { confidentialDestination: true }
+            { confidentialDestination: true, swapCatalog: true }
           )
         : [],
     [
@@ -1265,7 +1265,8 @@ function SwapWorkflow({
         portfolio,
         shieldPickerReady ? shieldManagedAssets : [],
         shieldFundingCatalogTokens,
-        currentNetwork
+        currentNetwork,
+        { swapCatalog: true }
       ),
     [portfolio, shieldManagedAssets, shieldFundingCatalogTokens, currentNetwork, shieldPickerReady]
   )

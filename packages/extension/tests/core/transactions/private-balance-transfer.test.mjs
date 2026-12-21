@@ -33,6 +33,7 @@ import {
   shieldTransferSearchFields,
   listShieldFundingAssets,
   listShieldMoveDestinations,
+  isShieldWithdrawRecipient,
   listShieldSendDestinations,
   listShieldSolanaWithdrawAssets,
   selectDefaultShieldWithdrawSource,
@@ -2699,6 +2700,155 @@ test('rejects a Quantum-Safe destination before requesting a Public Send private
   expect(() =>
     buildPublicPrivateSendPath({ ...zcashSendScope, recipient, amount: '0.002' })
   ).toThrow(/Invalid/)
+})
+
+test('swap catalog lists enabled EVM, ZEC, and NEAR assets from a single-chain portfolio', () => {
+  const previousFlags = globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__
+  globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = ['chain.evm', 'chain.zcash', 'chain.near']
+  try {
+    const chains = createInitialProductChainRegistry('mainnet')
+    const ethereumId = 'eip155:1'
+    const baseId = 'eip155:8453'
+    const usdc = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
+    const baseUsdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+    const usdcProtocolId = `nep141:eth-${usdc}.omft.near`
+    const baseUsdcProtocolId = `nep141:base-${baseUsdc}.omft.near`
+    const zcashProtocolId = 'nep141:zec.omft.near'
+    const nearProtocolId = 'nep141:wrap.near'
+    const tokens = [
+      {
+        assetId: usdcProtocolId,
+        blockchain: 'eth',
+        contractAddress: usdc,
+        symbol: 'USDC',
+        decimals: 6
+      },
+      {
+        assetId: baseUsdcProtocolId,
+        blockchain: 'base',
+        contractAddress: baseUsdc,
+        symbol: 'USDC',
+        decimals: 6
+      },
+      { assetId: zcashProtocolId, blockchain: 'zec', symbol: 'ZEC', decimals: 8 },
+      { assetId: nearProtocolId, blockchain: 'near', symbol: 'NEAR', decimals: 24 }
+    ]
+    const managed = resolveManagedIntentsAssets(tokens, 'mainnet', getEvmNetworkConfigs('mainnet'))
+    const confidential = {
+      status: 'ready',
+      assets: [
+        {
+          tokenId: usdcProtocolId,
+          protocolAssetId: usdcProtocolId,
+          availableRaw: '0',
+          decimals: 6
+        }
+      ]
+    }
+    const nearOnly = {
+      chains: [
+        { chain: chains.resolve('near:mainnet'), status: 'ready', assets: [], errorCodes: [] }
+      ],
+      assets: [],
+      confidential
+    }
+    const evmOnly = {
+      chains: [{ chain: chains.resolve(ethereumId), status: 'ready', assets: [], errorCodes: [] }],
+      assets: [],
+      confidential
+    }
+    const chainIds = options => [...new Set(options.map(item => item.chain.chain.id))].sort()
+    const withoutCatalogNear = listShieldFundingAssets(nearOnly, managed, tokens, 'mainnet')
+    expect(chainIds(withoutCatalogNear)).toEqual(['near:mainnet', ZCASH_CHAIN_IDS.mainnet].sort())
+    const withCatalogNear = listShieldFundingAssets(nearOnly, managed, tokens, 'mainnet', {
+      swapCatalog: true
+    })
+    expect(chainIds(withCatalogNear)).toEqual(
+      expect.arrayContaining([ethereumId, baseId, 'near:mainnet', ZCASH_CHAIN_IDS.mainnet])
+    )
+    expect(withCatalogNear.every(item => item.chain.chain.capabilities.transaction.status === 'available')).toBe(
+      true
+    )
+    expect(
+      withCatalogNear.find(item => item.managed.protocolAssetId === usdcProtocolId)?.asset.balance
+        .confidentialRaw
+    ).toBe('0')
+    const withoutCatalogEvm = listShieldFundingAssets(evmOnly, managed, tokens, 'mainnet')
+    expect(chainIds(withoutCatalogEvm)).toEqual([ethereumId, ZCASH_CHAIN_IDS.mainnet].sort())
+    const withCatalogEvm = listShieldFundingAssets(evmOnly, managed, tokens, 'mainnet', {
+      swapCatalog: true
+    })
+    expect(chainIds(withCatalogEvm)).toEqual(
+      expect.arrayContaining([ethereumId, baseId, 'near:mainnet', ZCASH_CHAIN_IDS.mainnet])
+    )
+    expect(
+      chainIds(withCatalogEvm).some(
+        id => id.startsWith('solana:') || id === 'bip122:000000000019d6689c085ae165831e93'
+      )
+    ).toBe(false)
+
+    const nearUsdtId = 'near:mainnet/nep141:usdt.tether-token.near'
+    const bnbUsdtId = 'eip155:56/erc20:0x55d398326f99059ff775485246999027b3197955'
+    const sendTokens = [
+      {
+        assetId: 'nep141:usdt.tether-token.near',
+        blockchain: 'near',
+        contractAddress: 'usdt.tether-token.near',
+        symbol: 'USDT',
+        decimals: 6
+      },
+      {
+        assetId: 'nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near',
+        blockchain: 'bsc',
+        contractAddress: '0x55d398326f99059ff775485246999027b3197955',
+        symbol: 'USDT',
+        decimals: 18
+      },
+      {
+        assetId: 'nep141:bnb-0x1111111111111111111111111111111111111111.omdep.near',
+        blockchain: 'bsc',
+        contractAddress: '0x1111111111111111111111111111111111111111',
+        symbol: 'OTHER',
+        decimals: 18
+      }
+    ]
+    const sendManaged = resolveManagedIntentsAssets(
+      sendTokens,
+      'mainnet',
+      getEvmNetworkConfigs('mainnet')
+    )
+    const sendOptions = listShieldFundingAssets(
+      {
+        chains: [
+          { chain: chains.resolve('near:mainnet'), status: 'ready', assets: [], errorCodes: [] }
+        ],
+        assets: [],
+        confidential: { status: 'ready', assets: [] }
+      },
+      sendManaged,
+      sendTokens,
+      'mainnet',
+      { swapCatalog: true }
+    )
+    const nearUsdt = sendOptions.find(item => item.asset.asset.id === nearUsdtId)
+    const bnbUsdt = sendOptions.find(item => item.asset.asset.id === bnbUsdtId)
+    const unrelated = sendOptions.find(
+      item => item.asset.asset.id === 'eip155:56/erc20:0x1111111111111111111111111111111111111111'
+    )
+    expect(nearUsdt).toBeDefined()
+    expect(bnbUsdt).toBeDefined()
+    const sendRoutes = createShieldSendRoutes(sendOptions, 'mainnet')
+    expect(sendRoutes.getDestination(nearUsdt, 'eip155:56')?.asset.asset.id).toBe(bnbUsdtId)
+    expect(sendRoutes.getDestination(bnbUsdt, 'near:mainnet')?.asset.asset.id).toBe(nearUsdtId)
+    expect(sendRoutes.getDestination(nearUsdt, 'eip155:8453')).toBeNull()
+    expect(sendRoutes.getDestination(unrelated, 'near:mainnet')).toBeNull()
+    expect(isShieldWithdrawRecipient('alice.near', nearUsdt, 'mainnet')).toBe(true)
+    expect(isShieldWithdrawRecipient('not a near account', nearUsdt, 'mainnet')).toBe(false)
+    expect(isShieldWithdrawRecipient(`0x${'3'.repeat(40)}`, bnbUsdt, 'mainnet')).toBe(true)
+    expect(isShieldWithdrawRecipient('alice.near', bnbUsdt, 'mainnet')).toBe(false)
+  } finally {
+    globalThis.__ENABLED_CHAIN_FEATURE_FLAGS__ = previousFlags
+  }
 })
 
 test('binds a Quantum-Safe preview to the selected receiver as its refund source', () => {

@@ -232,7 +232,7 @@ export function ShieldSwapForm({
   }, [])
 
   const options = useMemo(
-    () => listShieldFundingAssets(model, managedAssets, tokens, network),
+    () => listShieldFundingAssets(model, managedAssets, tokens, network, { swapCatalog: true }),
     [model, managedAssets, tokens, network]
   )
   const portfolioSpendableBalances = useMemo(
