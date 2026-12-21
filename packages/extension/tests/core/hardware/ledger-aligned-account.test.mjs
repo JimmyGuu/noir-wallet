@@ -179,32 +179,32 @@ it('opens an EVM follower on the shared field and leaves the other field at 0', 
   assert.equal(follower.kind, 'evm-field-locked')
   if (follower.kind !== 'evm-field-locked') return
   assert.equal(follower.sharedIndex, 10)
-  assert.equal(evmFollowerLockedField('ledger-live'), 'address-index')
+  assert.equal(evmFollowerLockedField('ledger-live'), 'account')
   const opened = evmFollowerSelection('ledger-live', follower.sharedIndex)
-  assert.equal(evmSelectionPath(opened), "m/44'/60'/0'/0/10")
+  assert.equal(evmSelectionPath(opened), "m/44'/60'/10'/0/0")
   assert.deepEqual(evmPathsForSelection(opened, 'follower'), [
-    "m/44'/60'/0'/0/10",
-    "m/44'/60'/1'/0/10",
-    "m/44'/60'/2'/0/10",
-    "m/44'/60'/3'/0/10",
-    "m/44'/60'/4'/0/10"
+    "m/44'/60'/10'/0/0",
+    "m/44'/60'/10'/0/1",
+    "m/44'/60'/10'/0/2",
+    "m/44'/60'/10'/0/3",
+    "m/44'/60'/10'/0/4"
   ])
   const standard = evmFollowerSelection('standard', follower.sharedIndex)
-  assert.equal(evmFollowerLockedField('standard'), 'account')
-  assert.equal(evmSelectionPath(standard), "m/44'/60'/10'/0/0")
-  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/10'/0/0")
-  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/10'/0/4")
+  assert.equal(evmFollowerLockedField('standard'), 'address-index')
+  assert.equal(evmSelectionPath(standard), "m/44'/60'/0'/0/10")
+  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/0'/0/10")
+  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/4'/0/10")
   const legacy = evmFollowerSelection('legacy', follower.sharedIndex)
-  assert.equal(evmSelectionPath(legacy), "m/44'/60'/10'/0")
-  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/10'/0")
-  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/10'/4")
+  assert.equal(evmSelectionPath(legacy), "m/44'/60'/0'/10")
+  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/0'/10")
+  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/4'/10")
   assert.equal(
     evmSharedIndexForContinue({
       paging: 'follower',
       selection: {
         mode: 'standard',
-        account: follower.sharedIndex,
-        addressIndex: derivationIndex(4)
+        account: derivationIndex(4),
+        addressIndex: follower.sharedIndex
       },
       previousSharedIndex: follower.sharedIndex
     }),
@@ -220,7 +220,7 @@ it('reads a NEAR account-slot address index and locks that index for a NEAR foll
   if (evmFollower.kind !== 'evm-field-locked') return
   assert.equal(
     evmSelectionPath(evmFollowerSelection('ledger-live', evmFollower.sharedIndex)),
-    "m/44'/60'/0'/0/4"
+    "m/44'/60'/4'/0/0"
   )
   const nearFollower = follow(result, 'near')
   assert.equal(nearFollower.kind, 'near-field-locked')
@@ -402,7 +402,7 @@ it('names the picked Zcash path, the follower path, and a single-chain EVM impor
   if (follower.kind !== 'evm-field-locked') return
   assert.equal(
     evmSelectionPath(evmFollowerSelection('ledger-live', follower.sharedIndex)),
-    "m/44'/60'/0'/0/7"
+    "m/44'/60'/7'/0/0"
   )
   const source = {
     sourceOrigin: follower.sourceOrigin,
@@ -412,27 +412,27 @@ it('names the picked Zcash path, the follower path, and a single-chain EVM impor
     otherPaths: follower.otherPaths
   }
   assert.equal(
-    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/0'/0/7" }),
-    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/0'/0/7. To import a different path, import a single-chain EVM wallet."
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/7'/0/0" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/0. To import a different path, import a single-chain EVM wallet."
+  )
+  assert.equal(
+    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/7'/0/4" }),
+    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/4. To import a different path, import a single-chain EVM wallet."
   )
   assert.equal(
     ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/4'/0/7" }),
     "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/4'/0/7. To import a different path, import a single-chain EVM wallet."
-  )
-  assert.equal(
-    ledgerFollowerNotice({ ...source, derivationPath: "m/44'/60'/7'/0/0" }),
-    "Use the same Ledger and the same account path as the Zcash address m/32'/133'/7'. Path: m/44'/60'/7'/0/0. To import a different path, import a single-chain EVM wallet."
   )
 })
 
 it('records the shared field of a new import instead of the other path field', () => {
   const indexFor = (family, derivationPath, evmMode) =>
     ledgerNewImportAlignedIndex({ family, derivationPath, network: 'mainnet', evmMode })
-  assert.equal(indexFor('evm', "m/44'/60'/123'/0/10", 'ledger-live'), 10)
-  assert.equal(indexFor('evm', "m/44'/60'/5'/0/0", 'ledger-live'), 0)
-  assert.equal(indexFor('evm', "m/44'/60'/10'/0/99", 'standard'), 10)
-  assert.equal(indexFor('evm', "m/44'/60'/0'/0/4", 'standard'), 0)
-  assert.equal(indexFor('evm', "m/44'/60'/10'/4", 'legacy'), 10)
+  assert.equal(indexFor('evm', "m/44'/60'/123'/0/10", 'ledger-live'), 123)
+  assert.equal(indexFor('evm', "m/44'/60'/2'/0/0", 'ledger-live'), 2)
+  assert.equal(indexFor('evm', "m/44'/60'/10'/0/99", 'standard'), 99)
+  assert.equal(indexFor('evm', "m/44'/60'/0'/0/4", 'standard'), 4)
+  assert.equal(indexFor('evm', "m/44'/60'/10'/4", 'legacy'), 4)
   assert.equal(indexFor('near', "m/44'/397'/5'/0'/10'"), 10)
   assert.equal(indexFor('near', "m/44'/397'/2'/0'/1'"), 1)
   assert.equal(indexFor('zcash', "m/32'/133'/10'"), 10)

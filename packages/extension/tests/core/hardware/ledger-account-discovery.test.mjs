@@ -121,19 +121,6 @@ it('pages the EVM field selected by the mode and keeps the other field', () => {
       paging: 'follower'
     }),
     [
-      "m/44'/60'/0'/0/7",
-      "m/44'/60'/1'/0/7",
-      "m/44'/60'/2'/0/7",
-      "m/44'/60'/3'/0/7",
-      "m/44'/60'/4'/0/7"
-    ]
-  )
-  assert.deepEqual(
-    ledgerCandidatePaths('evm', 'standard', 0, 'mainnet', undefined, {
-      held: 7,
-      paging: 'follower'
-    }),
-    [
       "m/44'/60'/7'/0/0",
       "m/44'/60'/7'/0/1",
       "m/44'/60'/7'/0/2",
@@ -142,8 +129,21 @@ it('pages the EVM field selected by the mode and keeps the other field', () => {
     ]
   )
   assert.deepEqual(
+    ledgerCandidatePaths('evm', 'standard', 0, 'mainnet', undefined, {
+      held: 7,
+      paging: 'follower'
+    }),
+    [
+      "m/44'/60'/0'/0/7",
+      "m/44'/60'/1'/0/7",
+      "m/44'/60'/2'/0/7",
+      "m/44'/60'/3'/0/7",
+      "m/44'/60'/4'/0/7"
+    ]
+  )
+  assert.deepEqual(
     ledgerCandidatePaths('evm', 'legacy', 0, 'mainnet', undefined, { held: 7, paging: 'follower' }),
-    ["m/44'/60'/7'/0", "m/44'/60'/7'/1", "m/44'/60'/7'/2", "m/44'/60'/7'/3", "m/44'/60'/7'/4"]
+    ["m/44'/60'/0'/7", "m/44'/60'/1'/7", "m/44'/60'/2'/7", "m/44'/60'/3'/7", "m/44'/60'/4'/7"]
   )
 })
 
