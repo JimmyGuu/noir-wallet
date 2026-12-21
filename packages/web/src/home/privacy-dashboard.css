@@ -1,7 +1,7 @@
 /* /BN254Monitor (PrivacyDashboard.tsx). The header and footer come from site.css, and so do the
-   colours (--line, --hair, --sub, --mute, --mint). A data page, so it stays quiet: one typeface
-   (DM Sans) at regular and semibold weights, sections divided by rules rather than boxed, and
-   colour marks only the classes. */
+   colours (--line, --hair, --sub, --mute, --mint) and the text sizes (--fs-title and on), shared
+   with /PQAI. A data page, so it stays quiet: one typeface (DM Sans), sections divided by rules
+   rather than boxed, and colour marks only the classes. */
 
 .pd :is(select, option, input, button) {
   font-family: inherit;
@@ -15,17 +15,17 @@
   padding-bottom: 24px;
 }
 .pd-k {
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-h2 {
-  font-size: 26px;
-  line-height: 1.25;
+  font-size: var(--fs-section);
+  line-height: 1.2;
   font-weight: 600;
 }
 .pd-sub {
-  margin-top: 8px;
-  font-size: 15px;
+  margin-top: 12px;
+  font-size: var(--fs-body);
   font-weight: 400;
   line-height: 1.5;
   color: var(--sub);
@@ -79,7 +79,7 @@
   border: 0;
   background: none;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
   cursor: pointer;
 }
 .pd :is(button, select, input):focus-visible {
@@ -87,65 +87,31 @@
   outline-offset: 2px;
 }
 
-/* ---------- Tabs: BN254 security and post-quantum readiness ---------- */
-.pd-tabs {
-  display: flex;
-  gap: 28px;
-  padding-top: 28px;
-  border-bottom: 1px solid var(--hair);
-}
-.pd-tabs button {
-  position: relative;
-  padding: 0 0 12px;
-  border: 0;
-  background: none;
-  color: var(--mute);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.pd-tabs button:hover {
-  color: #fff;
-}
-.pd-tabs button.is-on {
-  color: #fff;
-}
-.pd-tabs button.is-on::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  background: var(--mint);
-}
-
 /* ---------- Title ---------- */
 .pd-title {
-  padding: 32px 0 0;
+  padding: 40px 0 0;
 }
 .pd-title h1 {
-  margin-top: 8px;
-  font-size: clamp(26px, 2.3vw, 32px);
-  font-weight: 600;
+  font-size: var(--fs-title);
+  font-weight: 700;
   line-height: 1.2;
+  letter-spacing: -0.01em;
 }
 .pd-nb {
   white-space: nowrap;
 }
 .pd-alert {
-  margin-top: 14px;
+  margin-top: 20px;
   padding-left: 12px;
   border-left: 2px solid var(--bn254);
-  font-size: 15px;
+  font-size: var(--fs-body);
   font-weight: 400;
   line-height: 1.5;
   color: #e6e6e6;
 }
 .pd-updated {
   margin-top: 10px;
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-stale {
@@ -172,7 +138,7 @@
 }
 .pd-s {
   margin-top: 8px;
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-bar {
@@ -194,7 +160,7 @@
   width: 100%;
   margin-top: 20px;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--fs-small);
 }
 :is(.pd-classes, .pd-holdings) :is(th, td) {
   padding: 10px 0;
@@ -207,7 +173,7 @@
 }
 :is(.pd-classes, .pd-holdings) thead th {
   padding-top: 0;
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 :is(.pd-classes, .pd-holdings) .pd-num {
@@ -254,7 +220,7 @@
   flex-wrap: wrap;
   gap: 6px 22px;
   margin-top: 20px;
-  font-size: 14px;
+  font-size: var(--fs-small);
   color: var(--sub);
 }
 .pd-counts b {
@@ -310,7 +276,7 @@
   background: none;
   color: var(--sub);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -348,7 +314,7 @@
   color: var(--frozen);
 }
 .pd-tab-note {
-  font-size: 14px;
+  font-size: var(--fs-small);
   color: var(--sub);
 }
 .pd-tools {
@@ -367,7 +333,7 @@
   border: 1px solid var(--line);
   border-radius: 2px;
   color: var(--mute);
-  font-size: 14px;
+  font-size: var(--fs-small);
   white-space: nowrap;
 }
 .pd-select b {
@@ -395,7 +361,7 @@
   width: 100%;
   opacity: 0;
   cursor: pointer;
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .pd-select:focus-within {
   outline: 2px solid var(--mint);
@@ -433,7 +399,7 @@
   background: transparent;
   color: #fff;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
 }
 .pd-search:focus-within {
   border-color: #fff;
@@ -445,7 +411,7 @@
   background: none;
   color: var(--mint);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
   cursor: pointer;
 }
 .pd-reset[disabled] {
@@ -469,7 +435,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
   text-align: left;
   cursor: pointer;
 }
@@ -483,7 +449,7 @@ button.pd-row:focus-visible {
 .pd-th {
   padding-top: 0;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
   cursor: default;
 }
@@ -492,14 +458,14 @@ button.pd-row:focus-visible {
 }
 .pd-asset b {
   display: block;
-  font-size: 15px;
+  font-size: var(--fs-body);
   font-weight: 500;
   color: #fff;
 }
 .pd-asset small {
   display: block;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-chain,
@@ -510,14 +476,14 @@ button.pd-row:focus-visible {
   display: none;
 }
 .pd-curve {
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--sub);
 }
 .pd-row .pd-num {
   color: #fff;
 }
 .pd-c-risk {
-  font-size: 13.5px;
+  font-size: var(--fs-fine);
 }
 .pd-c-risk.is-plain {
   color: var(--mute);
@@ -552,18 +518,18 @@ button.pd-row:focus-visible {
   align-content: start;
 }
 .pd-facts dt {
-  font-size: 13px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-facts dd {
   margin: 2px 0 0;
-  font-size: 14px;
+  font-size: var(--fs-small);
   line-height: 1.5;
   color: #e6e6e6;
 }
 .pd-why {
   margin-bottom: 12px;
-  font-size: 14px;
+  font-size: var(--fs-small);
   line-height: 1.55;
   color: #d9d9d9;
 }
@@ -574,7 +540,7 @@ button.pd-row:focus-visible {
   gap: 12px;
   padding: 6px 0;
   border-bottom: 1px solid var(--hair);
-  font-size: 14px;
+  font-size: var(--fs-small);
   color: var(--sub);
 }
 .pd-fact b,
@@ -591,7 +557,7 @@ button.pd-row:focus-visible {
   color: var(--mute);
 }
 .pd-none {
-  font-size: 14px;
+  font-size: var(--fs-small);
   line-height: 1.5;
   color: var(--mute);
 }
@@ -599,7 +565,7 @@ button.pd-row:focus-visible {
   margin-bottom: 16px;
   padding-left: 12px;
   border-left: 1px solid var(--line);
-  font-size: 13.5px;
+  font-size: var(--fs-fine);
 }
 .pd-post-by {
   color: var(--mute);
@@ -618,7 +584,7 @@ button.pd-row:focus-visible {
 .pd-src {
   display: grid;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--fs-small);
   line-height: 1.4;
 }
 .pd-k-gap {
@@ -626,7 +592,7 @@ button.pd-row:focus-visible {
 }
 .pd-verified {
   margin-top: 12px;
-  font-size: 12.5px;
+  font-size: var(--fs-fine);
   color: var(--mute);
 }
 .pd-more {
@@ -637,7 +603,7 @@ button.pd-row:focus-visible {
   background: none;
   color: var(--mint);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-small);
   cursor: pointer;
 }
 .pd-empty {
@@ -660,18 +626,18 @@ button.pd-row:focus-visible {
   margin-top: 24px;
 }
 .pd-advisory-meta {
-  font-size: 14px;
+  font-size: var(--fs-small);
   color: var(--mute);
 }
 .pd-advisory blockquote {
   margin: 12px 0 16px;
-  font-size: 18px;
+  font-size: var(--fs-lead);
   font-weight: 400;
   line-height: 1.5;
   color: #fff;
 }
 .pd-advisory a {
-  font-size: 15px;
+  font-size: var(--fs-body);
 }
 .pd-timeline {
   margin-top: 4px;
@@ -682,13 +648,13 @@ button.pd-row:focus-visible {
   gap: 14px;
   padding: 12px 0;
   border-bottom: 1px solid var(--hair);
-  font-size: 14px;
+  font-size: var(--fs-small);
   line-height: 1.5;
   color: var(--sub);
 }
 .pd-timeline time {
   padding-top: 1px;
-  font-size: 13px;
+  font-size: var(--fs-fine);
   font-variant-numeric: tabular-nums;
   color: var(--mute);
 }
@@ -707,14 +673,14 @@ button.pd-row:focus-visible {
 }
 .pd-method-body h3 {
   margin-top: 24px;
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--fs-card);
+  font-weight: 600;
   color: #fff;
 }
 .pd-method-body p,
 .pd-sources {
   margin-top: 6px;
-  font-size: 15px;
+  font-size: var(--fs-body);
   font-weight: 400;
   line-height: 1.6;
   color: var(--sub);
@@ -750,25 +716,12 @@ button.pd-row:focus-visible {
 }
 
 @media (max-width: 759px) {
-  .pd-tabs {
-    gap: 20px;
-    padding-top: 20px;
-  }
-  .pd-tabs button {
-    font-size: 14px;
-  }
   .pd-title {
-    padding-top: 24px;
-  }
-  .pd-title h1 {
-    font-size: 24px;
+    padding-top: 28px;
   }
   .pd-sec {
     margin-top: 56px;
     padding-top: 24px;
-  }
-  .pd-h2 {
-    font-size: 22px;
   }
   .pd-figures {
     gap: 20px 40px;
@@ -825,16 +778,16 @@ button.pd-row:focus-visible {
   }
   .pd-row .pd-c-value {
     grid-area: value;
-    font-size: 15px;
+    font-size: var(--fs-body);
     font-weight: 500;
   }
   .pd-c-d1 {
     grid-area: d1;
-    font-size: 13px;
+    font-size: var(--fs-fine);
   }
   .pd-chain {
     grid-area: chain;
-    font-size: 13px;
+    font-size: var(--fs-fine);
   }
   .pd-ph-proof {
     display: inline;
@@ -845,12 +798,12 @@ button.pd-row:focus-visible {
   }
   .pd-curve {
     grid-area: curve;
-    font-size: 12px;
+    font-size: var(--fs-fine);
   }
   .pd-c-risk {
     grid-area: risk;
     justify-self: end;
-    font-size: 13px;
+    font-size: var(--fs-fine);
   }
   .pd-detail {
     grid-template-columns: 1fr;

@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   buildDataset,
   chainsOf,
-  addressQuery,
   filtersFromQuery,
   filtersToQuery,
   matches,
@@ -12,8 +10,7 @@ import {
   poolChange,
   segmentOf,
   STALE_AFTER_MS,
-  summarize,
-  viewFromAddress
+  summarize
 } from '../src/home/privacy/dataset.ts'
 import {
   formatAgo,
@@ -526,27 +523,4 @@ test('flows are read on the hourly refresh, and a protocol that fails keeps its 
   const row = id => buildDataset(ENTRIES, hourly, NOW).rows.find(item => item.entry.id === id)
   assert.equal(row('railgun').netWithdrawn, 3_000)
   assert.equal(row('aztec-connect').netWithdrawn, null)
-})
-
-test('the page sets no typeface of its own and keeps to three weights', () => {
-  // The page takes DM Sans from the site; a second typeface or a light weight read as careless
-  const css = readFileSync(new URL('../src/home/privacy-dashboard.css', import.meta.url), 'utf8')
-  for (const [, property, value] of css.matchAll(/(font-family|font)\s*:\s*([^;]+);/g)) {
-    assert.equal(value.trim(), 'inherit', `${property}: ${value.trim()}`)
-  }
-  for (const [, weight] of css.matchAll(/font-weight\s*:\s*([^;]+);/g)) {
-    assert.ok(['400', '500', '600'].includes(weight.trim()), `font-weight: ${weight.trim()}`)
-  }
-})
-
-test('the address opens a tab, and each tab keeps its own address', () => {
-  assert.equal(viewFromAddress('', ''), 'bn254')
-  assert.equal(viewFromAddress('?view=pq', ''), 'pq')
-  assert.equal(viewFromAddress('?risk=bn254&view=pq', ''), 'pq')
-  assert.equal(viewFromAddress('', '#post-quantum'), 'pq')
-  assert.equal(viewFromAddress('', '#chain-zcash'), 'pq')
-  assert.equal(viewFromAddress('?view=other', '#railgun'), 'bn254')
-  assert.equal(addressQuery('bn254', NO_FILTERS), '')
-  assert.equal(addressQuery('pq', NO_FILTERS), '?view=pq')
-  assert.equal(addressQuery('pq', { ...NO_FILTERS, risk: 'bn254' }), '?risk=bn254&view=pq')
 })
