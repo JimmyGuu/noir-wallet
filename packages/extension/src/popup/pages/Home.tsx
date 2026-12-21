@@ -1116,13 +1116,6 @@ export function Home({
                       <Icon icon="lucide:arrow-right" width={14} aria-hidden="true" />
                     </Button>
                   </section>
-                ) : !multichainPortfolio && portfolioLoadStatus === 'error' ? (
-                  <InlineError
-                    className="mx-5 my-3"
-                    message={t('portfolio.loadPortfolioFailed')}
-                    retryLabel={t('common.retry')}
-                    onRetry={() => void refreshPortfolio(true)}
-                  />
                 ) : (
                   <MultichainPortfolioPanel
                     domain={assetDomain}

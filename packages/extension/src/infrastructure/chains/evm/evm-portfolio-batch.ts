@@ -13,6 +13,22 @@ const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11'
 const BATCH_SIZE = 50
 const PREFERRED_BALANCE_TIMEOUT_MS = 2_500
 
+export async function readEvmMulticall(
+  rpc: EvmContractRpc,
+  calls: readonly { target: `0x${string}`; allowFailure: boolean; callData: `0x${string}` }[],
+  signal: AbortSignal
+) {
+  const data = encodeFunctionData({ abi: multicall3Abi, functionName: 'aggregate3', args: [calls] })
+  const result = await rpc.callContract(MULTICALL3, data, signal)
+  const items = decodeFunctionResult({
+    abi: multicall3Abi,
+    functionName: 'aggregate3',
+    data: result as `0x${string}`
+  })
+  if (items.length !== calls.length) throw new Error('Invalid Multicall response length')
+  return items
+}
+
 export function resolvePreferredEvmPortfolioRpc(
   network: Network,
   chainId: string
@@ -78,18 +94,7 @@ export async function readPreferredEvmPortfolioBalances(
               : encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [address] })
         }))
         try {
-          const data = encodeFunctionData({
-            abi: multicall3Abi,
-            functionName: 'aggregate3',
-            args: [calls]
-          })
-          const result = await rpc.callContract(MULTICALL3, data, preferredSignal)
-          const items = decodeFunctionResult({
-            abi: multicall3Abi,
-            functionName: 'aggregate3',
-            data: result as `0x${string}`
-          })
-          if (items.length !== batch.length) break
+          const items = await readEvmMulticall(rpc, calls, preferredSignal)
           items.forEach(({ success, returnData }, index) => {
             if (success && /^0x[0-9a-fA-F]{64}$/.test(returnData)) {
               accountBalances.set(batch[index].asset.id, BigInt(returnData).toString())

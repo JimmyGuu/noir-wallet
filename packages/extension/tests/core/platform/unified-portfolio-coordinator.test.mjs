@@ -347,13 +347,17 @@ test.describe('Unified active Portfolio coordinator', () => {
     }
   })
 
-  test('keeps local ZEC visible while an enabled public-chain cache is absent', async () => {
+  test('keeps local ZEC visible when a public-chain cache is absent or fails', async () => {
+    let failed = false
     const uncached = coordinator({
       evmPortfolios: [
         {
           chainId: evmChainId,
           portfolio: {
-            readCachedActiveSource: async () => null,
+            readCachedActiveSource: async () => {
+              if (failed) throw new Error('Cache unavailable')
+              return null
+            },
             refreshActiveSource: async () => evmSource('ready')
           }
         }
@@ -368,6 +372,17 @@ test.describe('Unified active Portfolio coordinator', () => {
       ],
       assets: [{ metadata: { symbol: 'ZEC' }, balance: { totalRaw: '150000000' } }]
     })
+    failed = true
+    const partial = await uncached.readCachedActive()
+    expect(parsePortfolioReadModel(partial, chains, assets)).toMatchObject({
+      status: 'partial',
+      chains: [
+        { chain: { family: 'zcash' }, status: 'ready' },
+        { chain: { family: 'evm' }, status: 'error', assets: [] }
+      ],
+      assets: [{ metadata: { symbol: 'ZEC' }, balance: { totalRaw: '150000000' } }]
+    })
+    await expect(uncached.refreshActive()).resolves.toMatchObject({ status: 'ready' })
   })
 
   test('keeps the first home balance batch pending through intermediate cache reads', async () => {
