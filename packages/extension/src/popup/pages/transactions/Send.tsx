@@ -34,10 +34,11 @@ import {
   getFundingSourceUnavailableReason,
   type FundingSourceOption
 } from '@/core/wallet/funding-source'
-import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { ZEC_DECIMALS } from '@/config/wallet'
-import type { FundingSource, KeySource } from '@/types'
+import type { FundingSource } from '@/types'
 import { getAssetDomainRaw, type ShieldProvider } from '@/popup/services/asset-domains'
 import {
   ZcashTransferReview,
@@ -729,13 +730,10 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     refresh: refreshAccountCatalog,
     contextChanging
   } = useActiveAccountNetworks()
-  const zcashKeySource: KeySource | undefined = storageV2Account
-    ? storageV2Account.walletSource.kind === 'hardware'
-      ? isZcashHardwareKeySource(storageV2Account.walletSource.hardware.vendor)
-        ? storageV2Account.walletSource.hardware.vendor
-        : undefined
-      : storageV2Account.walletSource.kind
-    : currentWallet?.keySource
+  const { keySource: zcashKeySource, bonsai } = getAccountExecutionCapabilities(
+    storageV2Account?.walletSource,
+    currentWallet?.keySource
+  ).zcash
   const zcashEnabled =
     !contextChanging &&
     (storageV2Account?.networks.some(network => network.chain.family === 'zcash') ??
@@ -768,7 +766,8 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
     zcashBalance,
     currentAccount?.addresses,
     zcashKeySource,
-    currentNetwork
+    currentNetwork,
+    bonsai
   )
   const publicZcashSource = zcashSources.find(
     source => source.type !== 'shielded' && !source.disabledReason
@@ -1406,6 +1405,8 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
   }
 
   const selectedChainId = selection?.chain.chain.id
+  const intentTransfer =
+    selection && privateIdentityPolicy(selection.chain.chain)?.transfer === 'intent'
   const canFundPrivate = incognito.transferNetworks.some(item => item.chain.id === selectedChainId)
   const canSpendPrivate =
     entryScopeValid &&
@@ -1414,7 +1415,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
   const privateWithdraw =
     requestedSourceMode === 'private' &&
     !nearPrivateSource &&
-    (searchParams.has('sourceMode') || selection?.chain.chain.family !== 'near')
+    (searchParams.has('sourceMode') || !intentTransfer)
   const canWithdrawToShield =
     privateWithdraw &&
     canSpendPrivate &&
@@ -1666,10 +1667,7 @@ function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | 
       switchSource('main', null, '', undefined, '')
     }
   }
-  if (
-    privateWithdraw ||
-    (nearPrivateSource && (!canSpendPrivate || selection?.chain.chain.family !== 'near'))
-  ) {
+  if (privateWithdraw || (nearPrivateSource && (!canSpendPrivate || !intentTransfer))) {
     return (
       <PrivateWithdrawStatus
         loading={loadingSendAssets || canWithdrawToShield}

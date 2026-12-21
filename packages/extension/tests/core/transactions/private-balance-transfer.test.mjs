@@ -2708,7 +2708,8 @@ test('keeps the selected Quantum-Safe receiver across Confidential Send and retu
 })
 
 test('rejects a Quantum-Safe destination before requesting a Public Send privately quote', () => {
-  const recipient = 'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
+  const recipient =
+    'tu1ej886rq24fpfl53k0ku55z7a7fzeddvp3yksmxzupx4n867j60gzwax6kw8s5g8ukmlhc2g6h4vcq68r95p8a6zy'
   expect(() =>
     buildPublicPrivateSendPath({ ...zcashSendScope, recipient, amount: '0.002' })
   ).toThrow(/Invalid/)
@@ -2778,9 +2779,11 @@ test('swap catalog lists enabled EVM, ZEC, and NEAR assets from a single-chain p
     expect(chainIds(withCatalogNear)).toEqual(
       expect.arrayContaining([ethereumId, baseId, 'near:mainnet', ZCASH_CHAIN_IDS.mainnet])
     )
-    expect(withCatalogNear.every(item => item.chain.chain.capabilities.transaction.status === 'available')).toBe(
-      true
-    )
+    expect(
+      withCatalogNear.every(
+        item => item.chain.chain.capabilities.transaction.status === 'available'
+      )
+    ).toBe(true)
     expect(
       withCatalogNear.find(item => item.managed.protocolAssetId === usdcProtocolId)?.asset.balance
         .confidentialRaw

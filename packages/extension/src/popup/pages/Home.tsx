@@ -35,7 +35,8 @@ import {
 } from '@/popup/services/quantum-safe-migration'
 import { getPortfolioSwitchPreview } from '@/store/balance'
 import { getAccountDisplayName } from '@/lib/format'
-import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
+import { resolveShieldLoginKind } from '@/core/accounts/confidential-identity'
 import { useSpeedUp } from '../hooks/useSpeedUp'
 import { useHomeZcashTipProbe } from '../hooks/useHomeZcashTipProbe'
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover'
@@ -94,7 +95,6 @@ import {
 import { buildShieldActionPath, selectHomeActions } from '../services/shield-action-selection'
 import { canSwapNativeShieldZec } from '../services/shield-swap-zec-sources'
 import { resolveHomeActionAvailability } from '../services/home-action-availability'
-import { nearShieldKeyUnsupported } from '../services/shield-login'
 import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
 import { NearKeyUnsupportedHint } from '@/popup/components/near/NearKeyUnsupportedHint'
 import { prewarmInitialSwapCatalog } from '../services/swap-catalog-loading'
@@ -351,7 +351,8 @@ export function Home({
       : null
   )
   const nearMessageKey = useNearMessageKeyFacts(storageV2Account)
-  const nearKeyUnsupported = nearShieldKeyUnsupported(storageV2Account, nearMessageKey)
+  const nearKeyUnsupported =
+    resolveShieldLoginKind(storageV2Account, nearMessageKey) === 'near-key-unsupported'
   const moveAndSwapActions = resolveHomeActionAvailability({
     account: storageV2Account ?? null,
     mainnet: currentNetwork === 'mainnet',
@@ -364,9 +365,10 @@ export function Home({
       ['zcash', 'evm', 'bitcoin', 'near'].includes(network.chain.family)
     ) ??
     (Boolean(currentAccount) || accountNetworksLoading)
-  const hardwareWallet =
-    storageV2Account?.walletSource.kind === 'hardware' ||
-    isZcashHardwareKeySource(currentWallet?.keySource)
+  const { interactionRequired, zcash } = getAccountExecutionCapabilities(
+    storageV2Account?.walletSource,
+    currentWallet?.keySource
+  )
   const modeActionsReady =
     !accountContextChanging && (!supportsDAppExecutionMode || dappExecutionMode.ready)
   const modeSelectionDisabled = accountContextChanging || (!modeActionsReady && !modeSwitchPending)
@@ -389,7 +391,7 @@ export function Home({
   )
   const incognitoEnabled =
     switchingTo && !storageV2Account
-      ? !hardwareWallet && Boolean(enabledIncognito)
+      ? Boolean(currentWallet && !interactionRequired && enabledIncognito)
       : (!contextChanging || Boolean(switchingTo)) && presentation.enabled
   const requestedAssetDomain = resolveHomeAssetDomain(location.search)
   const assetDomain =
@@ -439,12 +441,12 @@ export function Home({
     active: isShieldView && shieldBalanceScope !== null,
     enabled: homeActions.canManageNear,
     scope: shieldBalanceScope,
-    hardware: hardwareWallet,
+    hardware: interactionRequired,
     authorizationPath: '/shield-provider?provider=near-confidential'
   })
   const showShieldBalanceLoading = shieldBalances.balances === null && shieldBalances.loading
   const showNearConfidentialSetup =
-    hardwareWallet &&
+    interactionRequired &&
     shieldBalances.balances === null &&
     !shieldBalances.loading &&
     shieldBalances.errorCode === 'authorization_required'
@@ -454,7 +456,7 @@ export function Home({
     account: storageV2Account,
     network: currentNetwork,
     enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__,
-    keySource: currentWallet?.keySource
+    keySource: zcash.keySource
   }
   const canSwapNativeZec = canSwapNativeShieldZec(nativeZecSwapContext)
   const shieldSendProviders = homeActions.providersFor('send')
@@ -1262,11 +1264,7 @@ export function Home({
                     storageV2Account?.active &&
                     storageV2Account.walletId === effectiveWalletId &&
                     storageV2Account.accountId === effectiveAccountId &&
-                    (assetDomain === 'public' ||
-                      (assetDomain === 'private' &&
-                        incognito.transactionNetworks.some(
-                          entry => entry.chain.family === 'evm'
-                        ))) && (
+                    !isShieldView && (
                       <EvmActivityRecovery
                         key={JSON.stringify([modeScopeKey, assetDomain])}
                         scope={{
@@ -1275,7 +1273,11 @@ export function Home({
                         }}
                         network={currentNetwork}
                         executionMode={assetDomain === 'private' ? 'private' : 'main'}
-                        accountNetworks={storageV2Account.networks}
+                        accountNetworks={
+                          assetDomain === 'private'
+                            ? incognito.transactionNetworks
+                            : storageV2Account.networks
+                        }
                         onItemClick={handleMultichainActivityClick}
                       />
                     )

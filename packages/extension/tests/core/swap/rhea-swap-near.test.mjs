@@ -1707,8 +1707,10 @@ test('refreshes NEAR chain balances after a direct wrap is accepted', async () =
   ])
 })
 
-test('does not refresh NEAR chain balances when a direct wrap is waiting to broadcast', async () => {
+test('refreshes only after recovering a timed-out direct wrap without rebroadcasting', async () => {
   const refreshes = []
+  let status = 'unknown'
+  let broadcasts = 0
   const harness = createHarness({
     directPending: createStore(),
     refreshChainBalances: async request => {
@@ -1716,10 +1718,11 @@ test('does not refresh NEAR chain balances when a direct wrap is waiting to broa
     },
     rpc: {
       async broadcastSignedTransactionAndWait() {
+        broadcasts += 1
         throw new Error('broadcast failed')
       },
       async getTransactionStatus() {
-        return { status: 'unknown' }
+        return { status }
       }
     }
   })
@@ -1728,6 +1731,12 @@ test('does not refresh NEAR chain balances when a direct wrap is waiting to broa
     harness.coordinator.direct.confirm(review.quoteHandle, review.payloadFingerprint)
   ).rejects.toThrow('NEAR wrap exchange is signed and waiting to broadcast')
   expect(refreshes).toEqual([])
+  harness.setNow(6_000)
+  status = 'executed'
+  expect(await harness.coordinator.direct.recoverSigned()).toBe(1)
+  expect(broadcasts).toBe(1)
+  expect(harness.calls.filter(call => call.startsWith('confirm:'))).toHaveLength(1)
+  expect(refreshes).toEqual([{ scope: accountScope(), chainIds: ['near:mainnet'] }])
 })
 
 test('resolves a direct wrap when the chain balance refresh rejects', async () => {

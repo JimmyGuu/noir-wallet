@@ -56,6 +56,8 @@ import { TransactionNotice } from '@/popup/components/transaction/TransactionNot
 import { QuoteFeeAmount } from '@/popup/components/transaction/QuoteFeeAmount'
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
 import { needsShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
+import { resolveShieldLoginKind } from '@/core/accounts/confidential-identity'
 import { AmountDisplay } from '@/popup/components/common/AmountDisplay'
 import { TokenIcon } from '@/popup/components/tokens/TokenIcon'
 import { TokenSelectorDialog } from '@/popup/components/tokens/TokenSelectorDialog'
@@ -161,10 +163,7 @@ import {
   shieldCreditDisplaySymbol,
   shieldQuoteFeeRaw
 } from '@/popup/services/shield-transfer'
-import {
-  canAuthorizeNearConfidentialShield,
-  nearShieldKeyUnsupported
-} from '@/popup/services/shield-login'
+import { canAuthorizeNearConfidentialShield } from '@/popup/services/shield-login'
 import { useNearMessageKeyFacts } from '@/popup/hooks/useNearMessageKeyFacts'
 import { NearKeyUnsupportedHint } from '@/popup/components/near/NearKeyUnsupportedHint'
 import { TransactionReviewView } from '@/popup/components/transaction/TransactionReviewView'
@@ -186,7 +185,6 @@ import {
   fixedTransferSide,
   normalizePrivateBalanceTransferInput,
   getNearMoveChainIds,
-  getPrivateTransferChainIds,
   getTransferDomainBalanceRaw,
   resolvePrivateBalanceTransferAmount,
   resolvePrivateBalanceTransferSource,
@@ -238,7 +236,6 @@ import {
 import { NEAR_CONFIDENTIAL_CHAIN_ASSET_ID } from '@/background/confidential-near-quote'
 import {
   nearDirectQuoteAsset,
-  nearIncognitoWalletSource,
   nearWrappedClusterAsset,
   resolveNearIncognitoMove
 } from '@/core/chains/near/near-incognito-move'
@@ -697,6 +694,10 @@ function DepositWithdrawForm({
     nativeAccount: activeAccount
   })
   const incognito = getIncognito(activeAccount, currentNetwork)
+  const { interactionRequired, zcash } = getAccountExecutionCapabilities(
+    activeAccount?.walletSource,
+    currentWallet?.keySource
+  )
   const scopeKey = `${currentNetwork}:${effective?.walletId ?? ''}:${effective?.accountId ?? ''}:${endpointRuntimeKey}`
   const preferenceKey =
     shieldEntry && !receiveEntry && !fixedDirection && effective
@@ -813,18 +814,17 @@ function DepositWithdrawForm({
     [activeAccount, currentNetwork]
   )
   const privateChainIds = useMemo(
-    () => getPrivateTransferChainIds(activeAccount, currentNetwork === 'mainnet'),
-    [activeAccount, currentNetwork]
+    () => incognito.transferNetworks.map(item => item.chain.id),
+    [incognito]
   )
   const nearMessageKey = useNearMessageKeyFacts(activeAccount)
   const blockIntentWithdraw =
-    nearShieldKeyUnsupported(activeAccount, nearMessageKey) &&
+    resolveShieldLoginKind(activeAccount, nearMessageKey) === 'near-key-unsupported' &&
     (fixedDirection === 'unshield' || intent === 'withdraw')
   const canLoadShield =
     shieldChainIds.length > 0 ||
-    privateChainIds.length > 0 ||
     canAuthorizeNearConfidentialShield(activeAccount, currentNetwork === 'mainnet', nearMessageKey)
-  const hardwareShield = canLoadShield && activeAccount?.walletSource.kind === 'hardware'
+  const hardwareShield = canLoadShield && interactionRequired
   const shieldPickerOpen =
     domainPicker !== null &&
     !receiveEntry &&
@@ -1197,9 +1197,9 @@ function DepositWithdrawForm({
   const fundingOptions = useZcashFundingOptions(
     zcashBalance,
     currentZcashAccount?.addresses,
-    currentWallet?.keySource,
+    zcash.keySource,
     currentNetwork,
-    !currentWallet?.privateKeyScope && preferredReceiveProvider !== 'near-confidential'
+    zcash.bonsai && preferredReceiveProvider !== 'near-confidential'
   )
   const shieldSources =
     fixedDirection === 'shield' ? getZcashShieldSources(fundingOptions, zcashBalance) : []
@@ -1221,8 +1221,7 @@ function DepositWithdrawForm({
       )
     : null
   const fixedZcashNativeAvailable = Boolean(
-    fixedZcashSelfTransfer &&
-    !getFundingSourceUnavailableReason(currentWallet?.keySource, fixedZcashSource)
+    fixedZcashSelfTransfer && !getFundingSourceUnavailableReason(zcash.keySource, fixedZcashSource)
   )
   const fixedZcashAvailable =
     fixedDirection === 'unshield'
@@ -1240,8 +1239,7 @@ function DepositWithdrawForm({
         )
       : null
   const canSpendPublicZec = Boolean(
-    zcashPublicAddress &&
-    !getFundingSourceUnavailableReason(currentWallet?.keySource, 'transparent')
+    zcashPublicAddress && !getFundingSourceUnavailableReason(zcash.keySource, 'transparent')
   )
   const supportsConfidentialZec =
     (receiveEntry || fixedDirection === 'shield') &&
@@ -1251,13 +1249,13 @@ function DepositWithdrawForm({
       account: activeAccount,
       network: currentNetwork,
       enabledFlags: __ENABLED_CHAIN_FEATURE_FLAGS__,
-      keySource: currentWallet?.keySource,
+      keySource: zcash.keySource,
       fundingSource: fixedDirection === 'shield' ? fixedZcashSource : receiveFundingSource
     })
   const canSpendShieldedZec = Boolean(
     zcashReceiveAddress &&
     supportsConfidentialZec &&
-    !getFundingSourceUnavailableReason(currentWallet?.keySource, 'shielded')
+    !getFundingSourceUnavailableReason(zcash.keySource, 'shielded')
   )
   const defaultReceiveZec =
     zcashReceiveAddress && (preferredReceiveProvider === 'zcash-shield' || !canLoadShield)
@@ -1628,9 +1626,7 @@ function DepositWithdrawForm({
       : null
   const supportedPair = isClusterTransferRoute(from, to)
   const nearPublicPrivate = Boolean(
-    selected?.chain.chain.family === 'near' &&
-    nearMoveChainIds.includes(selected.chain.chain.id) &&
-    supportedPair
+    selected && nearMoveChainIds.includes(selected.chain.chain.id) && supportedPair
   )
   const nearMove = nearPublicPrivate
     ? resolveNearIncognitoMove({
@@ -1642,16 +1638,12 @@ function DepositWithdrawForm({
         mainAccountId: mainAddress,
         peaAccountId: privateAddress || null,
         accountIndex: activeAccount?.accountIndex ?? 0,
-        walletSource: activeAccount
-          ? nearIncognitoWalletSource({
-              kind: activeAccount.walletSource.kind,
-              chainFamily:
-                activeAccount.walletSource.kind === 'private-key'
-                  ? activeAccount.walletSource.chainFamily
-                  : undefined,
-              accountIndex: activeAccount.accountIndex
-            })
-          : null
+        walletSource:
+          activeAccount?.walletSource.kind === 'private-key'
+            ? { ...activeAccount.walletSource, accountIndex: activeAccount.accountIndex }
+            : activeAccount
+              ? { kind: activeAccount.walletSource.kind }
+              : null
       })
     : null
   const source =
@@ -1688,7 +1680,7 @@ function DepositWithdrawForm({
     ((selected && shieldChainIds.includes(selected.chain.chain.id)) ||
       fixedNearZecWithdraw ||
       fixedSolanaWithdraw ||
-      (selected?.chain.chain.family === 'near' &&
+      (selected &&
         nearMoveChainIds.includes(selected.chain.chain.id) &&
         (selected.asset.asset.id === NEAR_CONFIDENTIAL_CHAIN_ASSET_ID ||
           resolveShieldManagedAsset(

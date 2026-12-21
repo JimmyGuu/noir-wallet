@@ -213,7 +213,6 @@ type ExecutionOptions<Pending extends StoredReview, Review, Result, Input> = {
   joinConfirmation?: boolean
   hasProgress?: (pending: Pending) => boolean
   beforeSign?: (pending: Pending) => Promise<void>
-  beforeSubmit?: (pending: Pending) => Promise<void>
   service?: Pick<RheaSwapService, 'discard'>
   build: (handle: string, input: Input) => Promise<{ pending: Pending; review: Review }>
   remaining: (pending: Pending) => number
@@ -353,10 +352,6 @@ export function createSwapExecution<Pending extends StoredReview, Review, Result
           if (approval || signal.aborted) await store.delete(quoteHandle)
           throw error
         }
-      }
-      if (options.beforeSubmit) {
-        await options.beforeSubmit(pending)
-        await validate()
       }
       return await options.submit(pending, recovering, validate)
     } finally {

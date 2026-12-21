@@ -89,7 +89,7 @@ test('opens NEAR imported index 0 actions only when a privacy address exists', (
   })
 })
 
-test('keeps later NEAR key indexes closed and lets hardware enter public swap', () => {
+test('requires a supported signer for Public NEAR independently of Private support', () => {
   expect(
     availability(
       account({
@@ -115,7 +115,7 @@ test('keeps later NEAR key indexes closed and lets hardware enter public swap', 
     ).toEqual({
       canDepositWithdraw: false,
       canDepositWithdrawNear: false,
-      canSwapPublic: true,
+      canSwapPublic: vendor === 'ledger',
       canSwapPrivate: false
     })
   }
@@ -179,4 +179,21 @@ test('blocks incognito deposit and swap when an ML-DSA-only NEAR key cannot sign
   )
   expect(evmAccount.canDepositWithdraw).toBe(true)
   expect(evmAccount.canSwapPrivate).toBe(true)
+})
+
+test('requires a distinct enabled Private identity and keeps Public-only networks executable', () => {
+  const walletSource = { kind: 'software' }
+  const source = network => account({ walletSource, networks: [network] })
+  expect(availability(source(nearNetwork({ receive: PEA }))).canSwapPrivate).toBe(false)
+  expect(availability(source(nearNetwork()), { enabledFlags: [] }).canSwapPrivate).toBe(false)
+  const solana = chains.list().find(chain => chain.family === 'solana')
+  expect(
+    availability(
+      account({
+        walletSource: { kind: 'private-key', chainFamily: 'solana' },
+        networks: [{ chain: solana, addresses: [{ value: '11111111111111111111111111111111' }] }]
+      }),
+      { enabledFlags: ['chain.solana'] }
+    )
+  ).toMatchObject({ canSwapPublic: true, canSwapPrivate: false })
 })

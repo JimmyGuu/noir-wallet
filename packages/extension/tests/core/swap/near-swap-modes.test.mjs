@@ -19,7 +19,6 @@ import {
 import { resolveIntentsWalletAsset } from '../../../src/core/services/intents-wallet-assets.ts'
 import { nearPeaRequestJson } from '../../../src/infrastructure/keyring/multichain/raw-wallet-engine.ts'
 import {
-  nearPrivateSwapExecutionAvailable,
   projectNearPublicSendAsset,
   readNearSendSpendableRaw,
   readNearSwapBalanceRaw,
@@ -224,45 +223,6 @@ test('uses the wallet-owned NEAR leaf for Main and Incognito execution', () => {
   expect(portfolio.assets[0].asset.id).toBe('near:mainnet/slip44:397')
   expect(targets.targets[0].address).toBe(MAIN)
   expect(token.assetId).toBe('nep141:wrap.near')
-})
-
-test('allows Incognito NEAR only for a distinct PEA, including imported keys at index 0', () => {
-  const pea = { privateExecutionAddress: PEA, mainAddresses: [MAIN] }
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'software' },
-      ...pea
-    })
-  ).toBe(true)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'private-key', chainFamily: 'near', accountIndex: 0 },
-      ...pea
-    })
-  ).toBe(true)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'private-key', chainFamily: 'near', accountIndex: 1 },
-      ...pea
-    })
-  ).toBe(false)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: [],
-      walletSource: { kind: 'software' },
-      ...pea
-    })
-  ).toBe(false)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'hardware' },
-      ...pea
-    })
-  ).toBe(false)
 })
 
 test('accepts an Incognito NEAR destination at the persisted PEA', () => {

@@ -1,11 +1,8 @@
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
-import { getEvmNetworkConfigs, getNearNetworkConfig } from '@/config/networks'
+import { getEvmNetworkConfigs } from '@/config/networks'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import { getZcashChainId } from '@/core/chains/registry'
-import {
-  supportsEvmPrivateExecution,
-  supportsLedgerNativeZecConfidentialSwap
-} from '@/core/chains/evm/execution-capability'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import {
   isNewWalletFamilyEnabled,
   resolveEvmFeatureRuntimePolicy,
@@ -27,6 +24,7 @@ import { parseDisplayUnitAmount } from '@/lib/number-format'
 import { bonsaiFundingLabels } from './account-network-presentation'
 import { getZcashFundingReceivers } from './zcash-send-validation'
 import type { AccountNetworksView } from './account-networks-client'
+import { accountShieldLoginKind, canAuthorizeNearConfidentialShield } from './shield-login'
 import type { ShieldFundingAsset } from './shield-transfer'
 import { getZcashTokenPickerChain, shieldFundingAvailableRaw } from './shield-transfer'
 
@@ -103,24 +101,26 @@ export function hasNativeZecConfidentialSwapRoute(
   network: Network,
   enabledFlags: readonly ChainFeatureFlagValue[]
 ): boolean {
-  const settlementChainId = getEvmNetworkConfigs(network)[0]?.chainId
   if (!account) return false
-  const evmEnabled = resolveEvmFeatureRuntimePolicy(enabledFlags).newOperationsEnabled
-  if (supportsEvmPrivateExecution(account.walletSource)) {
-    return evmEnabled && account.networks.some(entry => entry.chain.id === settlementChainId)
-  }
+  const { interactionRequired, zcash } = getAccountExecutionCapabilities(account.walletSource)
   if (
-    network !== 'mainnet' ||
-    !supportsLedgerNativeZecConfidentialSwap(account.walletSource) ||
+    !zcash.supported ||
     !account.networks.some(entry => entry.chain.id === getZcashChainId(network))
   )
     return false
-  const nearEnabled = resolveNearFeatureRuntimePolicy(enabledFlags).newOperationsEnabled
-  const nearChainId = getNearNetworkConfig(network).chainId
-  return account.networks.some(
-    ({ chain }) =>
-      (evmEnabled && chain.family === 'evm') || (nearEnabled && chain.id === nearChainId)
+  const evmEnabled = resolveEvmFeatureRuntimePolicy(enabledFlags).newOperationsEnabled
+  if (!interactionRequired) {
+    const settlementChainId = getEvmNetworkConfigs(network)[0]?.chainId
+    return evmEnabled && account.networks.some(entry => entry.chain.id === settlementChainId)
+  }
+  if (
+    !zcash.restrictedDestinations ||
+    !canAuthorizeNearConfidentialShield(account, network === 'mainnet')
   )
+    return false
+  return accountShieldLoginKind(account) === 'evm'
+    ? evmEnabled
+    : resolveNearFeatureRuntimePolicy(enabledFlags).newOperationsEnabled
 }
 
 export function canFundNativeZecConfidential(input: {
@@ -131,14 +131,18 @@ export function canFundNativeZecConfidential(input: {
   readonly fundingSource: FundingSource
 }): boolean {
   const { account, network, enabledFlags, keySource, fundingSource } = input
+  const { zcash } = getAccountExecutionCapabilities(account?.walletSource, keySource)
   return (
-    !getFundingSourceUnavailableReason(keySource, fundingSource) &&
+    zcash.supported &&
+    (fundingSource !== 'bonsai' || zcash.bonsai) &&
+    !getFundingSourceUnavailableReason(zcash.keySource, fundingSource) &&
     (network === 'testnet' || hasNativeZecConfidentialSwapRoute(account, network, enabledFlags)) &&
     resolveShieldNativeZecSwapAvailable({
       network,
       portfolio: null,
       enabledFlags,
-      zcashAccountEnabled: account?.networks.some(entry => entry.chain.family === 'zcash') ?? false
+      zcashAccountEnabled:
+        account?.networks.some(entry => entry.chain.id === getZcashChainId(network)) ?? false
     })
   )
 }

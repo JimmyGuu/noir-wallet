@@ -1,7 +1,6 @@
 import { isDevelopmentBuild } from '@/config/build-channel'
 import {
   getHardwareSigningCapabilities,
-  supportsNativeZecViewerAuthorization,
   type AccountExecutionSource
 } from '@/core/wallet/execution-capability'
 import type { Network } from '@/types/wallet'
@@ -64,10 +63,6 @@ export function privateIdentityKind(source: AccountExecutionSource) {
 
 export function supportsEvmConfidentialShield(source: AccountExecutionSource): boolean {
   return hasEvmSoftwareKey(source) || getHardwareSigningCapabilities(source).evm
-}
-
-export function supportsLedgerNativeZecConfidentialSwap(source: AccountExecutionSource): boolean {
-  return supportsNativeZecViewerAuthorization(source)
 }
 
 export function isPrivateEvmAddress(

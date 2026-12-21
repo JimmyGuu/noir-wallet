@@ -5,7 +5,11 @@ import { isZcashHardwareKeySource } from './hardware-wallet-data'
 
 export type AccountExecutionSource =
   | KeyDomainSource
-  | Readonly<{ kind: 'hardware'; hardware?: HardwareCredentialMetadata }>
+  | Readonly<{
+      kind: 'hardware'
+      hardware?: HardwareCredentialMetadata
+      confidentialPrincipal?: 'evm' | 'near'
+    }>
   | null
   | undefined
 
@@ -46,8 +50,7 @@ export function requiresSigningInteraction(source: AccountExecutionSource): bool
   return source?.kind === 'hardware'
 }
 
-export function getHardwareSigningCapabilities(source: AccountExecutionSource) {
-  const device = source?.kind === 'hardware' ? hardwareMetadata(source) : undefined
+function signingCapabilities(device: DeviceFacts | undefined) {
   const evm = supportsAddress(device, 'evm')
   const zcash = supportsAddress(device, 'zcash')
   const ledger = device?.vendor === 'ledger'
@@ -59,23 +62,33 @@ export function getHardwareSigningCapabilities(source: AccountExecutionSource) {
   })
 }
 
+export function getHardwareSigningCapabilities(source: AccountExecutionSource) {
+  return signingCapabilities(source?.kind === 'hardware' ? hardwareMetadata(source) : undefined)
+}
+
 export function getHardwareShieldCapabilities(
   source: HardwareSource | Readonly<{ kind: 'software' | 'hardware' }>
 ) {
   const device = 'vendor' in source || 'hardware' in source ? hardwareMetadata(source) : undefined
-  const ledger = device?.vendor === 'ledger'
+  const signing = signingCapabilities(device)
   const principal = 'confidentialPrincipal' in source ? source.confidentialPrincipal : undefined
   return {
     storedPrincipal:
-      (!device || ledger) && (principal === 'evm' || principal === 'near') ? principal : undefined,
-    near: ledger && supportsAddress(device, 'near'),
-    evm: ('hardware' in source || 'firmwareProfile' in source) && supportsAddress(device, 'evm')
+      (!device || device.vendor === 'ledger') && (principal === 'evm' || principal === 'near')
+        ? principal
+        : undefined,
+    near: signing.nearMessage,
+    evm: ('hardware' in source || 'firmwareProfile' in source) && signing.evm
   }
 }
 
 export function supportsNativeZecViewerAuthorization(source: AccountExecutionSource): boolean {
+  if (source?.kind !== 'hardware') return false
   const device = getHardwareSigningCapabilities(source)
-  return device.zcash && (device.evmTypedData || device.nearMessage)
+  if (!device.zcash) return false
+  if (source.confidentialPrincipal === 'evm') return device.evmTypedData
+  if (source.confidentialPrincipal === 'near') return device.nearMessage
+  return device.evmTypedData || device.nearMessage
 }
 
 export function getAccountExecutionCapabilities(

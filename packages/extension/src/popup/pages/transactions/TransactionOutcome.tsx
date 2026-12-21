@@ -36,6 +36,7 @@ import { evmWalletClient } from '@/popup/services/evm-wallet-client'
 import { resolveSwapStatusPollingProvider } from '@/popup/services/swap-page-model'
 import { homeActivityPath } from '@/lib/wallet-entry'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { requiresSigningInteraction } from '@/core/wallet/execution-capability'
 import {
   confidentialFundingClient,
   getConfidentialFundingResult
@@ -752,7 +753,7 @@ export function TransactionOutcome() {
         current.accountId !== activeAccount.accountId
       )
         return
-      if (needsShieldHardwareTab(activeAccount?.walletSource.kind === 'hardware')) {
+      if (needsShieldHardwareTab(requiresSigningInteraction(activeAccount.walletSource))) {
         await openShieldHardwareTab(homeActivityPath('shield', current.transactionId))
         return
       }

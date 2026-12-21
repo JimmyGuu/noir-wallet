@@ -8,7 +8,6 @@ import {
   getAccountExecutionCapabilities,
   supportsNativeZecViewerAuthorization
 } from '../../../src/core/wallet/execution-capability.ts'
-import { supportsLedgerNativeZecConfidentialSwap } from '../../../src/core/chains/evm/execution-capability.ts'
 
 test('Ledger Zcash credentials can use Zcash accounts without claiming other chains', () => {
   const source = {
@@ -39,12 +38,22 @@ test('native ZEC owner authorization requires Ledger Zcash and a Shield principa
     const source = { kind: 'hardware', vendor, capabilities }
     const projected = { kind: 'hardware', hardware: source }
     expect(supportsNativeZecViewerAuthorization(source)).toBe(expected)
-    expect(supportsLedgerNativeZecConfidentialSwap(projected)).toBe(expected)
     expect(getAccountExecutionCapabilities(projected, 'software').zcash).toMatchObject({
       keySource: vendor,
       restrictedDestinations: expected,
       messageSigning: false,
       bonsai: false
     })
+  }
+  for (const [confidentialPrincipal, other] of [
+    ['near', 'evm'],
+    ['evm', 'near']
+  ]) {
+    const source = {
+      kind: 'hardware',
+      confidentialPrincipal,
+      hardware: { vendor: 'ledger', capabilities: ['zcash', other] }
+    }
+    expect(supportsNativeZecViewerAuthorization(source)).toBe(false)
   }
 })

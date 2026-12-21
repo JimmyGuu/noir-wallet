@@ -645,6 +645,7 @@ function lockHarness({
     privateSetupCancelled: false,
     keystoneSigningCancelled: false,
     ledgerSigningCancelled: false,
+    swapsInvalidated: false,
     zcashLocked: false,
     sessionLocked: false,
     workerRecreateAttempted: false,
@@ -666,6 +667,11 @@ function lockHarness({
     },
     async cancelAllLedgerSigning() {
       state.ledgerSigningCancelled = true
+    },
+    swapActions: {
+      async invalidate() {
+        state.swapsInvalidated = true
+      }
     },
     pendingRequestsManager: { cancelAll() {} },
     syncScheduler: {
@@ -752,6 +758,7 @@ for (const functionName of lockFunctionNames) {
     assert.equal(state.sessionLocked, true)
     assert.equal(state.workerRecreated, true)
     if (functionName === 'performWalletLockState') {
+      assert.equal(state.swapsInvalidated, true)
       assert.equal(state.privateSetupCancelled, true)
       assert.equal(state.keystoneSigningCancelled, true)
       assert.equal(state.ledgerSigningCancelled, true)

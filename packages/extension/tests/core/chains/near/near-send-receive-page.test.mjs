@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
+import { createInitialProductChainRegistry } from '../../../../src/core/chains/registry/index.ts'
+import { getIncognito } from '../../../../src/popup/services/account-networks-client.ts'
+import {
+  incognitoPresentation,
+  receivingAddresses
+} from '../../../../src/popup/services/account-network-presentation.ts'
 import { describeNearPrivateSendRoute } from '../../../../src/popup/services/near-send-routing.ts'
 import {
   NEAR_PRIVATE_SEND_TOGGLE_MESSAGE,
@@ -10,11 +14,8 @@ import {
   decideNearSendPage,
   guardNearPublicPrepare,
   isNearPrivateSendAsset,
-  nearIncognitoReceiveUnavailableMessage,
   nearPrivatePreparationMatches,
   readNearSendAccount,
-  revealNearIncognitoAddress,
-  selectNearReceiveAddress,
   selectNearSendCatalogAccount
 } from '../../../../src/popup/services/near-send-receive-page.ts'
 
@@ -142,98 +143,42 @@ describe('NEAR send and receive page decisions', () => {
     )
   })
 
-  it('selects the Main account id for public receive', () => {
-    assert.deepEqual(
-      selectNearReceiveAddress({
-        mode: 'public',
-        keySource: 'software',
-        mainAccountId: main,
-        persistedPeaAccountId: pea
-      }),
-      { status: 'address', mode: 'public', address: main }
-    )
-    assert.deepEqual(
-      selectNearReceiveAddress({
-        mode: 'public',
-        keySource: 'imported',
-        mainAccountId: implicitMain
-      }),
-      { status: 'address', mode: 'public', address: implicitMain }
-    )
-    const labeled = { label: 'Incognito', role: 'incognito', address: main }
-    assert.equal(
-      selectNearReceiveAddress({
-        mode: 'public',
-        keySource: 'software',
-        mainAccountId: labeled.address
-      }).address,
-      main
-    )
-  })
-
-  it('selects the persisted PEA for incognito receive and hides hardware', () => {
-    const incognito = selectNearReceiveAddress({
-      mode: 'incognito',
-      keySource: 'software',
-      mainAccountId: main,
-      persistedPeaAccountId: pea
-    })
-    assert.deepEqual(incognito, {
-      status: 'address',
-      mode: 'incognito',
-      address: pea
-    })
-    for (const persistedPeaAccountId of [undefined, null, pea.toUpperCase(), 'not-a-pea', main]) {
-      assert.deepEqual(
-        selectNearReceiveAddress({
-          mode: 'incognito',
-          keySource: 'software',
-          mainAccountId: main,
-          persistedPeaAccountId
-        }),
-        { status: 'unavailable', mode: 'incognito' }
+  it('keeps named and implicit Public receive addresses distinct from the confirmed PEA', () => {
+    const chain = createInitialProductChainRegistry('mainnet').resolve('near:mainnet')
+    for (const value of [main, implicitMain]) {
+      const network = {
+        chain,
+        addresses: [{ value, scheme: 'near', preferredForReceive: true }],
+        privateExecutionAddress: pea
+      }
+      const view = { accountIndex: 0, walletSource: { kind: 'software' }, networks: [network] }
+      assert.equal(receivingAddresses(network).addresses[0].value, value)
+      const incognito = getIncognito(view, 'mainnet')
+      assert.equal(incognitoPresentation(incognito, 'available').showAddresses, false)
+      assert.equal(incognitoPresentation(incognito, 'complete').showAddresses, true)
+      assert.equal(incognito.networks[0].privateExecutionAddress, pea)
+      for (const privateExecutionAddress of [
+        undefined,
+        null,
+        pea.toUpperCase(),
+        'not-a-pea',
+        value
+      ]) {
+        const invalid = getIncognito(
+          { ...view, networks: [{ ...network, privateExecutionAddress }] },
+          'mainnet'
+        )
+        assert.equal(incognitoPresentation(invalid, 'complete').showAddresses, false)
+      }
+      const device = getIncognito(
+        {
+          ...view,
+          walletSource: { kind: 'hardware', hardware: { vendor: 'ledger', capabilities: ['near'] } }
+        },
+        'mainnet'
       )
+      assert.equal(incognitoPresentation(device, 'complete').showAddresses, false)
     }
-    assert.deepEqual(
-      selectNearReceiveAddress({
-        mode: 'incognito',
-        keySource: 'hardware',
-        mainAccountId: main,
-        persistedPeaAccountId: pea
-      }),
-      { status: 'unavailable', mode: 'incognito' }
-    )
-    assert.match(nearIncognitoReceiveUnavailableMessage('hardware'), /hardware account has no/)
-    assert.match(nearIncognitoReceiveUnavailableMessage('software'), /no Incognito NEAR address/)
-  })
-
-  it('reveals the NEAR Incognito address only after the shared account confirmation', () => {
-    const selection = selectNearReceiveAddress({
-      mode: 'incognito',
-      keySource: 'software',
-      mainAccountId: main,
-      persistedPeaAccountId: pea
-    })
-    const hidden = revealNearIncognitoAddress({ selection, setupCompleted: false })
-    assert.deepEqual(hidden, { status: 'setup' })
-    assert.equal(JSON.stringify(hidden).includes(pea), false)
-    assert.deepEqual(revealNearIncognitoAddress({ selection, setupCompleted: true }), {
-      status: 'address',
-      address: pea
-    })
-    assert.equal(revealNearIncognitoAddress({ selection: null, setupCompleted: true }), null)
-    assert.deepEqual(
-      revealNearIncognitoAddress({
-        selection: selectNearReceiveAddress({
-          mode: 'incognito',
-          keySource: 'hardware',
-          mainAccountId: main,
-          persistedPeaAccountId: pea
-        }),
-        setupCompleted: true
-      }),
-      { status: 'unavailable' }
-    )
   })
 
   it('does not turn a failed private route into a public transfer', () => {
@@ -350,57 +295,6 @@ describe('NEAR send and receive page decisions', () => {
     )
     const described = describeNearPrivateSendRoute(route())
     assert.equal(described.ok, true)
-  })
-
-  it('does not add a second wrap or a public prepare fallback in the private form', () => {
-    const page = readFileSync(
-      fileURLToPath(
-        new URL('../../../../src/popup/services/near-send-receive-page.ts', import.meta.url)
-      ),
-      'utf8'
-    )
-    const form = readFileSync(
-      fileURLToPath(
-        new URL(
-          '../../../../src/popup/components/transaction/NearPrivateSendForm.tsx',
-          import.meta.url
-        )
-      ),
-      'utf8'
-    )
-    for (const source of [page, form]) {
-      assert.equal(source.includes('prependRheaSwapNearWrap'), false)
-      assert.equal(source.includes('console.'), false)
-    }
-    assert.equal(form.includes('.prepareTransfer'), false)
-    assert.equal(form.includes('prepareTransfer('), false)
-    assert.equal(form.includes('preparePrivateSend'), true)
-    assert.equal(form.includes('decideNearSendPage'), true)
-    const networkForm = readFileSync(
-      fileURLToPath(
-        new URL('../../../../src/popup/components/transaction/NetworkSendForm.tsx', import.meta.url)
-      ),
-      'utf8'
-    )
-    const addresses = readFileSync(
-      fileURLToPath(
-        new URL('../../../../src/popup/pages/account/AddressesList.tsx', import.meta.url)
-      ),
-      'utf8'
-    )
-    const accountSwitcher = readFileSync(
-      fileURLToPath(
-        new URL('../../../../src/popup/components/account/AccountSwitcher.tsx', import.meta.url)
-      ),
-      'utf8'
-    )
-    assert.equal(networkForm.includes('guardNearPublicPrepare'), true)
-    assert.equal(networkForm.includes('prependRheaSwapNearWrap'), false)
-    assert.equal(addresses.includes('selectNearReceiveAddress'), true)
-    assert.equal(addresses.includes('revealNearIncognitoAddress'), true)
-    assert.equal(accountSwitcher.includes('selectNearReceiveAddress'), true)
-    assert.equal(accountSwitcher.includes('revealNearIncognitoAddress'), true)
-    assert.equal(accountSwitcher.includes('nearIncognitoReceiveUnavailableMessage'), true)
   })
 
   it('keeps a public send to this account PEA stopped while the route cannot fund it', () => {

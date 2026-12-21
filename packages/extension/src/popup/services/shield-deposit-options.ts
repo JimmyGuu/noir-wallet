@@ -166,24 +166,25 @@ export function defaultDepositRefundAddress(
   network: ChainDefinition | null,
   accountNetworks: readonly AccountNetworkView[]
 ): string {
-  if (network?.family === 'near') {
-    const near = accountNetworks.find(item => item.chain.id === network.id)
+  if (!network) return ''
+  const accountNetwork = accountNetworks.find(item => item.chain.id === network.id)
+  if (!accountNetwork) return ''
+  const transparent = accountNetwork.addresses.find(address => address.privacy === 'transparent')
+  if (network.family === 'near') {
     const value =
-      near?.addresses.find(address => address.preferredForReceive)?.value ??
-      near?.addresses.find(address => address.privacy === 'transparent')?.value ??
-      ''
+      accountNetwork.addresses.find(address => address.preferredForReceive)?.value ??
+      transparent?.value
     try {
       return value ? parseNearOriginRefundAccount(value) : ''
     } catch {
       return ''
     }
   }
-  const accountNetwork = accountNetworks.find(item => item.chain.id === network?.id)
-  if (network && network.family !== 'zcash' && accountNetwork?.privateExecutionAddress) {
+  if (network.family === 'evm' && accountNetwork.privateExecutionAddress) {
     const address = accountNetwork.privateExecutionAddress
     return depositRefundAddressError(address, network) ? '' : address
   }
-  return accountNetwork?.addresses.find(address => address.privacy === 'transparent')?.value ?? ''
+  return transparent?.value ?? ''
 }
 
 export function depositRefundAddressError(

@@ -84,7 +84,7 @@ export function getNetworkExecutionCapabilities(
         entry.chain,
         mode,
         network,
-        Boolean(entry.privateExecutionAddress)
+        mode === 'private' && hasPrivateAddress(entry)
       )
     : unavailable
 }
@@ -92,7 +92,12 @@ export function getNetworkExecutionCapabilities(
 type PrivateNetwork = AccountNetworkView & { readonly privateExecutionAddress: string }
 
 function hasPrivateAddress(entry: AccountNetworkView): entry is PrivateNetwork {
-  return Boolean(entry.privateExecutionAddress)
+  return (
+    privateIdentityPolicy(entry.chain)?.isAddress(
+      entry.privateExecutionAddress,
+      entry.addresses
+    ) === true
+  )
 }
 
 function projectIncognito(account: AccountNetworksView | null | undefined, network: Network) {
@@ -112,7 +117,6 @@ function projectIncognito(account: AccountNetworksView | null | undefined, netwo
       const kind = policy.kind(account)
       requiresBinding ||= kind === 'bound'
       if (kind === 'unavailable' || !hasPrivateAddress(entry)) continue
-      if (!policy.isAddress(entry.privateExecutionAddress, entry.addresses)) continue
       networks.push(entry)
       if (
         policy.transfer === 'direct' &&

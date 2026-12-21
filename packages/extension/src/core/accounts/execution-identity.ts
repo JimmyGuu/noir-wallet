@@ -7,7 +7,7 @@ import {
 } from '@/core/chains/evm/execution-capability'
 import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
 import {
-  hardwareSupportsAddressFamily,
+  hardwareSupportsChainFamily,
   type AccountExecutionSource
 } from '@/core/wallet/execution-capability'
 import type { Network } from '@/types'
@@ -88,7 +88,7 @@ export function executionCapabilities(
       (chain.family === 'near' && account.accountIndex !== 0))
   )
     return unavailable
-  if (source.kind === 'hardware' && !hardwareSupportsAddressFamily(source, chain.family))
+  if (source.kind === 'hardware' && !hardwareSupportsChainFamily(source, chain.family))
     return unavailable
   const evm =
     chain.family === 'evm' ? getEvmExecutionCapabilities(source, { network, mode, bound }) : null

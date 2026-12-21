@@ -1,3 +1,4 @@
+import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import type { PortfolioReadModel } from '@/core/portfolio'
 import type { SavedSwapTokenSelection } from '@/store/swap-store'
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
@@ -12,7 +13,7 @@ import type { IntentsManagedAsset } from '@/core/services/intents-managed-assets
 import { getEvmNetworkConfigs } from '@/config/networks'
 import { resolveIntentsEvmAssets } from '@/core/services/intents-evm-assets'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
-import { getSwapChainCatalog, getSwapDisplayChains } from './swap-catalog-loading'
+import { getSwapChainCatalog, isSwapNetworkEnabled } from './swap-catalog-loading'
 import { sortTokenSelectorNetworks } from './token-selector-chain-order'
 import type { getIncognito } from './account-networks-client'
 import {
@@ -132,13 +133,9 @@ export function resolveSwapResultReturnPaths(input: {
 
 export function resolveSwapPrivateNetworks(
   networks: ReturnType<typeof getIncognito>['transactionNetworks'],
-  enabledFlags: readonly string[]
+  enabledFlags: readonly ChainFeatureFlagValue[]
 ): ReadonlyMap<string, string> {
-  const eligible = networks.filter(
-    ({ chain }) =>
-      (chain.family !== 'near' || enabledFlags.includes('chain.near')) &&
-      getSwapDisplayChains([chain]).length > 0
-  )
+  const eligible = networks.filter(({ chain }) => isSwapNetworkEnabled(chain, enabledFlags))
   const ordered = sortTokenSelectorNetworks(eligible, ({ chain }) => ({
     id: chain.id,
     name: chain.displayName

@@ -21,7 +21,7 @@ import {
   type NearWrapExchangePlan
 } from '@/core/chains/near'
 import { parseAssetId } from '@/core/chains/registry'
-import { hardwareSupportsChainFamily } from '@/core/wallet/execution-capability'
+import { keySourceSupportsChainFamily } from '@/core/accounts/application/key-source-chain-policy'
 import { parseKeyDomainId } from '@/core/keyring/domain'
 import { parseSigningCommandId, type SigningCommandId } from '@/core/keyring/ports'
 import type {
@@ -363,6 +363,7 @@ function parseBatch(record: Record<string, unknown>): PendingBatch {
     signedTransactions: Object.freeze(signedTransactions)
   }
 }
+
 function parsePending(value: unknown): PendingNearExecution {
   const { record, review } = parseRheaReview(
     value,
@@ -885,6 +886,7 @@ export function createBatchExecution(options: BatchOptions) {
       }
     ])
   }
+
   async function buildQuoted(
     quoteHandle: string,
     binding: RheaSwapTransactionBinding,
@@ -1389,8 +1391,7 @@ export function createBatchExecution(options: BatchOptions) {
     const context = await options.loadContext()
     if (
       !context ||
-      (context.keyDomainSource.kind === 'hardware' &&
-        !hardwareSupportsChainFamily(context.keyDomainSource, 'near')) ||
+      !keySourceSupportsChainFamily(context.keyDomainSource, 'near') ||
       context.chainAccount.identity.kind !== 'account-identifier'
     ) {
       throw new Error('RHEA Swap NEAR execution requires an active signing Account')
@@ -1705,6 +1706,7 @@ export function createBatchExecution(options: BatchOptions) {
     readDirectExchangeSpendable
   }
 }
+
 export function createBackgroundBatchExecution(
   service: RheaSwapService,
   settings?: ChainEndpointSettings,
