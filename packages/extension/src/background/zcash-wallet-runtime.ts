@@ -1,3 +1,4 @@
+import { zcashDeviceOperations } from '@/core/keyring/domain/hardware-capabilities'
 import {
   ZcashWalletCore,
   isRetryableWalletRpcError,
@@ -855,12 +856,14 @@ export class BackgroundZcashWalletRuntime {
   ): Promise<void> {
     try {
       if (credential.kind === 'hardware') {
+        const source = this.store.getWallet(walletId)?.keySource
+        if (!isZcashHardwareKeySource(source)) throw new Error('Hardware wallet changed')
         await core.createAccountFromUfvk({
           accountName: account.name,
           ufvk: credential.hw.ufvk,
           seedFingerprintHex: credential.hw.seedFingerprintHex,
           accountHdIndex: account.derivationIndex,
-          keySource: this.store.getWallet(walletId)?.keySource === 'ledger' ? 'ledger' : 'keystone',
+          keySource: zcashDeviceOperations(source).pcztFormat,
           birthdayHeight: getRetainedZcashHardwareBirthdayHeight(
             account.birthdayHeight,
             this.network

@@ -1,3 +1,8 @@
+import {
+  zcashDeviceOperations,
+  isZcashHardwareKeySource,
+  type ZcashDeviceVendor
+} from '@/core/keyring/domain/hardware-capabilities'
 /**
  * Hardware wallet flows run in a full browser tab instead of the popup:
  * camera access prompts close popups, and long signing flows must survive
@@ -66,7 +71,7 @@ export interface HardwareSignRequest {
 export interface PreparedHardwareSignRequest {
   readonly request: HardwareSignRequest
   readonly fullPcztBase64: string
-  readonly vendor?: 'keystone' | 'ledger'
+  readonly vendor?: ZcashDeviceVendor
   readonly redactedPcztBase64?: string
 }
 
@@ -456,7 +461,7 @@ export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwa
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ['request', 'fullPcztBase64'], ['vendor', 'redactedPcztBase64']) ||
-    (value.vendor !== undefined && value.vendor !== 'keystone' && value.vendor !== 'ledger')
+    (value.vendor !== undefined && !isZcashHardwareKeySource(value.vendor))
   ) {
     throw new Error('Invalid prepared hardware signing request')
   }
@@ -476,7 +481,9 @@ export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwa
       ? undefined
       : parseString(value.redactedPcztBase64, 'redacted hardware PCZT', MAX_PCZT_BASE64_LENGTH)
   if (
-    (value.vendor === 'ledger' && redactedPcztBase64 === undefined) ||
+    (value.vendor !== undefined &&
+      zcashDeviceOperations(value.vendor).pcztFormat === 'ledger' &&
+      redactedPcztBase64 === undefined) ||
     (redactedPcztBase64 !== undefined &&
       (redactedPcztBase64.length % 4 !== 0 ||
         !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
@@ -488,7 +495,7 @@ export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwa
   return {
     request: parseHardwareSignRequest(value.request),
     fullPcztBase64,
-    ...(value.vendor === undefined ? {} : { vendor: value.vendor as 'keystone' | 'ledger' }),
+    ...(value.vendor === undefined ? {} : { vendor: value.vendor }),
     ...(redactedPcztBase64 === undefined ? {} : { redactedPcztBase64 })
   }
 }

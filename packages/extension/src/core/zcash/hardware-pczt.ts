@@ -1,3 +1,7 @@
+import {
+  zcashDeviceOperations,
+  type ZcashDeviceVendor
+} from '@/core/keyring/domain/hardware-capabilities'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { safeBig } from '@/lib/big'
 import { formatBaseUnitDecimalAmount } from '@/lib/number-format'
@@ -53,7 +57,7 @@ export async function buildHardwarePczt(
     | 'pcztLedgerPayload'
   >,
   params: PcztBuildInput,
-  vendor: 'ledger' | 'keystone',
+  vendor: ZcashDeviceVendor,
   index: number,
   readCredential: (id: string) => Promise<DeviceCredential>
 ) {
@@ -70,7 +74,8 @@ export async function buildHardwarePczt(
   } = params
   const unavailable = fundingSource && getFundingSourceUnavailableReason(vendor, fundingSource)
   if (unavailable) throw new Error(unavailable)
-  const credential = vendor === 'ledger' ? await readCredential(walletId) : undefined
+  const { pcztFormat } = zcashDeviceOperations(vendor)
+  const credential = pcztFormat === 'ledger' ? await readCredential(walletId) : undefined
   let effectiveAmount = amount
   if (maxTransfer) {
     if (kind !== 'send' || !to) throw new Error('Maximum transfer requires a recipient')
@@ -97,10 +102,10 @@ export async function buildHardwarePczt(
           fundingSource,
           marginalFeeZats,
           feeQuoteId,
-          signer: vendor
+          signer: pcztFormat
         })
   const ledgerPayload =
-    vendor === 'ledger' ? await walletCore.pcztLedgerPayload(pair.redacted, index) : undefined
+    pcztFormat === 'ledger' ? await walletCore.pcztLedgerPayload(pair.redacted, index) : undefined
   const feeEstimate = await (kind === 'shield'
     ? walletCore.estimateShieldFee(marginalFeeZats, feeQuoteId)
     : walletCore.estimateTransferFee(
@@ -150,7 +155,11 @@ export function bindHardwarePcztSubmission(
   prepared: PreparedHardwareSignRequest | null
 ) {
   if (message.type === 'SUBMIT_LEDGER_SIGNATURES') {
-    if (prepared?.vendor !== 'ledger' || !prepared.redactedPcztBase64) {
+    if (
+      !prepared?.vendor ||
+      zcashDeviceOperations(prepared.vendor).pcztFormat !== 'ledger' ||
+      !prepared.redactedPcztBase64
+    ) {
       return {
         retryable: true,
         error: new Error('Ledger signing request expired or does not match this transaction.')
@@ -175,7 +184,7 @@ export function bindHardwarePcztSubmission(
     }
   }
   const vendor = prepared.vendor ?? 'keystone'
-  if (vendor !== 'keystone') {
+  if (zcashDeviceOperations(vendor).pcztFormat !== 'keystone') {
     return { retryable: false, error: new Error('This request requires Ledger signing') }
   }
   return {

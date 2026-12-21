@@ -851,7 +851,7 @@ test('keeps the hardware Private sender through signing, broadcast retries and r
         : { ...binding, masterFingerprintHex: '12345678' }
     active = other
     await expect(controller.submitExternalSignature(id, fingerprint, signature)).rejects.toThrow(
-      /signer changed/
+      'Hardware signing account changed'
     )
     expect(broadcasts).toBe(0)
     active = binding
@@ -859,7 +859,7 @@ test('keeps the hardware Private sender through signing, broadcast retries and r
       controller.submitExternalSignature(id, fingerprint, signature)
     ).resolves.toMatchObject({ status: 'signed-pending-broadcast' })
     active = other
-    await expect(controller.resumeBroadcast(id)).rejects.toThrow(/signer changed/)
+    await expect(controller.resumeBroadcast(id)).rejects.toThrow('Hardware signing account changed')
     expect(broadcasts).toBe(1)
     active = binding
     await expect(controller.resumeBroadcast(id)).resolves.toMatchObject({ status: 'broadcast' })

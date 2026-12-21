@@ -8,6 +8,7 @@ type HardwareOperations = Readonly<{
   privateAccount?: boolean
   transparent?: boolean
   legacyProfile?: string
+  pcztFormat?: 'ledger' | 'keystone'
   accountDiscovery?: boolean
 }>
 
@@ -23,7 +24,7 @@ const adapters = {
     near: { transaction: true, message: true },
     solana: { transaction: true },
     bitcoin: { transaction: true, message: true, accountDiscovery: true },
-    zcash: { transaction: true, transparent: true, legacyProfile: 'zcash' }
+    zcash: { transaction: true, transparent: true, legacyProfile: 'zcash', pcztFormat: 'ledger' }
   },
   keystone: {
     evm: {
@@ -37,7 +38,12 @@ const adapters = {
     solana: {},
     tron: {},
     bitcoin: { transaction: true },
-    zcash: { transaction: true, transparent: false, legacyProfile: 'cypherpunk' }
+    zcash: {
+      transaction: true,
+      transparent: false,
+      legacyProfile: 'cypherpunk',
+      pcztFormat: 'keystone'
+    }
   }
 } as const satisfies Record<string, Partial<Record<HardwareChainCapability, HardwareOperations>>>
 
@@ -52,7 +58,8 @@ type DeviceFor<Family extends HardwareChainCapability> = {
 export type EvmDeviceVendor = DeviceFor<'evm'>
 export type ZcashDeviceVendor = DeviceFor<'zcash'>
 export function zcashDeviceOperations(vendor: ZcashDeviceVendor) {
-  return adapters[vendor].zcash
+  if (!isZcashHardwareKeySource(vendor)) throw new Error('Unsupported Zcash signing device')
+  return Object.freeze(adapters[vendor].zcash)
 }
 export function isZcashHardwareKeySource(value: unknown): value is ZcashDeviceVendor {
   return (
