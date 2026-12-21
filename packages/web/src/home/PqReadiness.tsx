@@ -1,7 +1,7 @@
 /**
  * The quantum tracker, /BN254Monitor's post-quantum tab (?view=pq): whether each chain can protect
  * coins from a quantum computer today, what Noir does about it on its own chains, and what to do.
- * The figures and the board cover the whole market; the cards cover Noir. A chain opens in a side
+ * The board covers the whole market; the cards cover Noir. A chain opens in a side
  * panel (PqChainPanel.tsx) with its own address, ?view=pq#chain-zcash.
  *
  * Where each chain stands is ours, checked by hand against its own sources
@@ -15,13 +15,7 @@ import { Coin } from './PqLogos'
 import { Bars, ChainName, Chevron } from './PqMarks'
 import { formatDayFirst } from './privacy/format'
 import { quantumSafeZec, type QuantumSafeZec } from './privacy/pq'
-import {
-  MARKET_GROUPS,
-  PQ_MARKET,
-  countOf,
-  isNoirChain,
-  type MarketChain
-} from './privacy/pq-market'
+import { MARKET_GROUPS, PQ_MARKET, isNoirChain, type MarketChain } from './privacy/pq-market'
 import {
   NOIR_PQ,
   PQ_CHAINS,
@@ -701,43 +695,7 @@ export function PqReadiness({
         </div>
       </section>
 
-      <section aria-label="Summary">
-        <ul className="pq-stats">
-          <li className="pq-card">
-            <b className="is-first">
-              {countOf('available')} of {PQ_MARKET.length}
-            </b>
-            <span>
-              chains let you use a quantum-safe key on the live network today. Some limit it to new
-              wallets or smart contract accounts.
-            </span>
-            <a className="pq-link" href="#pq-market">
-              See which chains →
-            </a>
-          </li>
-          <li className="pq-card">
-            <b>
-              {countOf('testing', 'planned')} of {PQ_MARKET.length}
-            </b>
-            <span>
-              chains are on the way: {countOf('testing')} run it on test networks and{' '}
-              {countOf('planned')} have specs in draft.
-            </span>
-            <a className="pq-link" href="#pq-upcoming">
-              See the dates to watch →
-            </a>
-          </li>
-          <li className="pq-card">
-            <b>0 of {PQ_MARKET.length}</b>
-            <span>
-              chains protect every account by default. Where a quantum-safe key is available, you
-              have to switch yourself.
-            </span>
-            <a className="pq-link" href="#pq-chains">
-              What Noir does about it →
-            </a>
-          </li>
-        </ul>
+      <section aria-label="How to read the status">
         <div className="pq-legend">
           <span className="pq-lbl">How to read the status</span>
           {([...PQ_STEPS, 'none'] as const).map(status => (

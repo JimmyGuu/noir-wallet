@@ -344,41 +344,17 @@
   padding-top: 12px;
 }
 
-/* ---------- Figures and the legend ---------- */
-.pq-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 16px;
-  padding-top: 48px;
-}
-.pq .pq-stats {
-  padding-top: 48px;
-}
-.pq-stats li {
-  gap: 6px;
-}
-.pq-stats b,
+/* ---------- The legend ---------- */
 .pq-tip-num {
   font-family: 'Doto', ui-monospace, monospace;
   font-weight: 700;
-}
-.pq-stats b {
-  font-size: 44px;
-  line-height: 1.1;
-}
-.pq .is-first {
-  color: var(--acc);
-}
-.pq-stats li > span {
-  color: var(--body);
-  font-size: 15px;
 }
 .pq-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 22px;
-  padding-top: 22px;
+  padding-top: 40px;
   color: var(--body);
   font-size: 14px;
 }

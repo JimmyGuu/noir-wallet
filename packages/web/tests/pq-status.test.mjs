@@ -16,7 +16,7 @@ import {
 } from '../src/home/privacy/pq-notes.ts'
 import { CHECKED_ON } from '../src/home/privacy/pq-checked.ts'
 import { OTHER_PQ } from '../src/home/privacy/pq-others.ts'
-import { MARKET_GROUPS, PQ_MARKET, countOf, isNoirChain } from '../src/home/privacy/pq-market.ts'
+import { MARKET_GROUPS, PQ_MARKET, isNoirChain } from '../src/home/privacy/pq-market.ts'
 import { PQ_VALUES } from '../src/home/privacy/pq-values.ts'
 import {
   PQ_STEPS,
@@ -165,7 +165,10 @@ test('the market holds every chain once, with Noir’s first at each step', () =
   const listed = MARKET_GROUPS.flatMap(group => group.chains.map(chain => chain.id))
   assert.deepEqual(listed.sort(), PQ_MARKET.map(chain => chain.id).sort())
   for (const { status, chains } of MARKET_GROUPS) {
-    assert.equal(chains.length, countOf(status))
+    assert.ok(
+      chains.every(chain => chain.status === status),
+      status
+    )
     const noir = chains.filter(isNoirChain)
     assert.deepEqual(chains.slice(0, noir.length), noir, status)
   }

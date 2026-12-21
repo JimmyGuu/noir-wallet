@@ -32,7 +32,3 @@ export const MARKET_GROUPS: readonly MarketGroup[] = [...PQ_STEPS]
       chains: [...chains.filter(isNoirChain), ...chains.filter(chain => !isNoirChain(chain))]
     }
   })
-
-export function countOf(...statuses: readonly PqStatus[]): number {
-  return PQ_MARKET.filter(chain => statuses.includes(chain.status)).length
-}
