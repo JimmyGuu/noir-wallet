@@ -48,7 +48,11 @@ export interface AccountNetworksView {
         readonly chainFamily: 'eip155' | 'bip122' | 'solana' | 'near'
         readonly bitcoinNetwork?: 'mainnet' | 'testnet'
       }>
-    | Readonly<{ readonly kind: 'hardware'; readonly hardware: HardwareCredentialMetadata }>
+    | Readonly<{
+        readonly kind: 'hardware'
+        readonly hardware: HardwareCredentialMetadata
+        readonly confidentialPrincipal?: 'evm' | 'near'
+      }>
   readonly accountId: AccountId
   readonly accountDisplayName: string
   readonly accountIndex: number
@@ -349,10 +353,29 @@ function parseCatalog(
           })
         }
       } else if (source.kind === 'hardware') {
-        assertExactKeys(source, ['kind', 'hardware'], 'Account network Wallet source')
+        const principalPresent = Object.prototype.hasOwnProperty.call(
+          source,
+          'confidentialPrincipal'
+        )
+        assertExactKeys(
+          source,
+          principalPresent ? ['kind', 'hardware', 'confidentialPrincipal'] : ['kind', 'hardware'],
+          'Account network Wallet source'
+        )
+        const confidentialPrincipal = source.confidentialPrincipal
+        if (
+          principalPresent &&
+          confidentialPrincipal !== 'evm' &&
+          confidentialPrincipal !== 'near'
+        ) {
+          throw new Error('Invalid Account network Wallet source')
+        }
         walletSource = Object.freeze({
           kind: 'hardware',
-          hardware: parseHardwareCredentialMetadata(source.hardware)
+          hardware: parseHardwareCredentialMetadata(source.hardware),
+          ...(principalPresent
+            ? { confidentialPrincipal: confidentialPrincipal as 'evm' | 'near' }
+            : {})
         })
       } else {
         throw new Error('Invalid Account network Wallet source')

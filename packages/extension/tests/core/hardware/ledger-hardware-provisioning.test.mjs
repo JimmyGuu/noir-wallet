@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
+import { secp256k1 } from '@noble/curves/secp256k1'
 import { ed25519 } from '@noble/curves/ed25519'
 import { utils } from 'near-api-js'
+import { publicKeyToAddress } from 'viem/accounts'
 import { createLedgerMultichainHardwareCredential } from '../../../src/core/wallet/ledger-hardware-credential.ts'
 import { getZcashChainId } from '../../../src/core/chains/registry/index.ts'
 import { encodeSolanaBase58 } from '../../../src/infrastructure/chains/solana/solana-rpc-codecs.ts'
@@ -49,6 +51,14 @@ class MemoryStorage {
 const solanaBytes = ed25519.getPublicKey(new Uint8Array(32).fill(7))
 const solanaKey = encodeSolanaBase58(solanaBytes)
 const nearBytes = ed25519.getPublicKey(new Uint8Array(32).fill(8))
+const evmPublicKey = `0x${secp256k1.getPublicKey(new Uint8Array(32).fill(3), false).reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')}`
+const evmAccount = {
+  family: 'evm',
+  accountIndex: 0,
+  derivationPath: "m/44'/60'/7'/0/2",
+  publicKey: evmPublicKey,
+  address: publicKeyToAddress(evmPublicKey).toLowerCase()
+}
 const solanaAccount = {
   family: 'solana',
   accountIndex: 0,
@@ -105,6 +115,7 @@ it('adds a chain to the same Ledger KeyDomain and keeps the original account ID'
   assert.equal(target.chainAccounts.length, 2)
   assert.equal(target.keyDomains.length, 1)
   assert.deepEqual(target.keyDomains[0].source.capabilities, ['solana', 'near'])
+  assert.equal(target.keyDomains[0].source.confidentialPrincipal, 'near')
   assert.equal(
     (
       await coordinator.provision({
@@ -458,4 +469,75 @@ it('names a new NEAR-only account with its chain identity and keeps other names'
     ).value,
     nearAccount.address
   )
+})
+
+function ledgerCoordinator(storageRepository = new MemoryStorage()) {
+  return {
+    storageRepository,
+    coordinator: new LedgerHardwareProvisioningCoordinator({
+      credentialRepository: new InMemoryCredentialRepository(),
+      storageRepository,
+      now: () => 1_700_000_000_000
+    })
+  }
+}
+
+it('stores the EVM Confidential principal when a new Ledger includes EVM and NEAR', async () => {
+  const { storageRepository, coordinator } = ledgerCoordinator()
+  const committed = await coordinator.provision(input(credential([evmAccount, nearAccount])))
+  const snapshot = await storageRepository.getSnapshot(committed.generationId)
+  assert.equal(snapshot.keyDomains[0].source.confidentialPrincipal, 'evm')
+  assert.deepEqual(snapshot.keyDomains[0].source.capabilities, ['evm', 'near'])
+})
+
+it('stores the NEAR Confidential principal when a new Ledger has NEAR and no EVM', async () => {
+  const { storageRepository, coordinator } = ledgerCoordinator()
+  const committed = await coordinator.provision(input(credential([nearAccount])))
+  const snapshot = await storageRepository.getSnapshot(committed.generationId)
+  assert.equal(snapshot.keyDomains[0].source.confidentialPrincipal, 'near')
+  assert.deepEqual(snapshot.keyDomains[0].source.capabilities, ['near'])
+})
+
+it('keeps the EVM principal when NEAR is appended to that Ledger', async () => {
+  const { storageRepository, coordinator } = ledgerCoordinator()
+  const first = await coordinator.provision(input(credential([evmAccount])))
+  const second = await coordinator.provision({
+    ...input(credential([evmAccount, nearAccount])),
+    existingKeyDomainId: first.keyDomainId,
+    anchorProof: evmAccount
+  })
+  const snapshot = await storageRepository.getSnapshot(second.generationId)
+  assert.equal(snapshot.keyDomains[0].source.confidentialPrincipal, 'evm')
+  assert.deepEqual(snapshot.keyDomains[0].source.capabilities, ['evm', 'near'])
+})
+
+it('keeps the NEAR principal when EVM is appended to that Ledger', async () => {
+  const { storageRepository, coordinator } = ledgerCoordinator()
+  const first = await coordinator.provision(input(credential([nearAccount])))
+  const second = await coordinator.provision({
+    ...input(credential([nearAccount, evmAccount])),
+    existingKeyDomainId: first.keyDomainId,
+    anchorProof: nearAccount
+  })
+  const snapshot = await storageRepository.getSnapshot(second.generationId)
+  assert.equal(snapshot.keyDomains[0].source.confidentialPrincipal, 'near')
+  assert.deepEqual(snapshot.keyDomains[0].source.capabilities, ['evm', 'near'])
+})
+
+it('freezes a legacy EVM and NEAR Ledger on the NEAR principal when another chain is appended', async () => {
+  const { storageRepository, coordinator } = ledgerCoordinator()
+  const first = await coordinator.provision(input(credential([evmAccount, nearAccount])))
+  const legacy = structuredClone(await storageRepository.getSnapshot(first.generationId))
+  delete legacy.keyDomains[0].source.confidentialPrincipal
+  storageRepository.snapshots.set(first.generationId, legacy)
+  const second = await coordinator.provision({
+    ...input(credential([evmAccount, nearAccount, solanaAccount])),
+    existingKeyDomainId: first.keyDomainId,
+    anchorProof: evmAccount
+  })
+  const snapshot = await storageRepository.getSnapshot(second.generationId)
+  assert.equal(snapshot.keyDomains[0].source.confidentialPrincipal, 'near')
+  assert.ok(snapshot.keyDomains[0].source.capabilities.includes('evm'))
+  assert.ok(snapshot.keyDomains[0].source.capabilities.includes('near'))
+  assert.ok(snapshot.keyDomains[0].source.capabilities.includes('solana'))
 })

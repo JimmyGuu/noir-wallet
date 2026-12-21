@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer'
 import { HDKey } from '@scure/bip32'
 import { networks, payments } from 'bitcoinjs-lib'
+import { retainLedgerConfidentialPrincipal } from '@/core/accounts/confidential-identity'
 import {
   parseAccountId,
   parseAccountIndex,
@@ -388,16 +389,32 @@ function buildSnapshot(
       })
     }
   }
+  const hardwareMetadata = metadata(credential)
+  const previousSource = sourceDomain?.source
+  const confidentialPrincipal = retainLedgerConfidentialPrincipal(
+    previousSource?.kind === 'hardware' ? (previousSource.confidentialPrincipal ?? null) : null,
+    sourceDomain === undefined
+      ? null
+      : previousSource?.kind === 'hardware'
+        ? previousSource.capabilities
+        : [],
+    hardwareMetadata.capabilities
+  )
+  const hardwareSource = {
+    kind: 'hardware' as const,
+    ...hardwareMetadata,
+    ...(confidentialPrincipal === null ? {} : { confidentialPrincipal })
+  }
   const keyDomain = sourceDomain
     ? {
         ...sourceDomain,
         credentialRef: identity.credentialSetRef,
-        source: { kind: 'hardware' as const, ...metadata(credential) }
+        source: hardwareSource
       }
     : {
         id: identity.keyDomainId,
         credentialRef: identity.credentialSetRef,
-        source: { kind: 'hardware' as const, ...metadata(credential) },
+        source: hardwareSource,
         displayName,
         createdAt: timestamp
       }

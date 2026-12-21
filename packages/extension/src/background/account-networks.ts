@@ -53,7 +53,11 @@ export interface AccountNetworksSummary {
         readonly chainFamily: 'eip155' | 'bip122' | 'solana' | 'near'
         readonly bitcoinNetwork?: 'mainnet' | 'testnet'
       }>
-    | Readonly<{ readonly kind: 'hardware'; readonly hardware: HardwareCredentialMetadata }>
+    | Readonly<{
+        readonly kind: 'hardware'
+        readonly hardware: HardwareCredentialMetadata
+        readonly confidentialPrincipal?: 'evm' | 'near'
+      }>
   readonly accountId: AccountId
   readonly accountDisplayName: string
   readonly accountIndex: number
@@ -383,7 +387,12 @@ export class AccountNetworksCoordinator {
                       vendor: keyDomain.source.vendor,
                       firmwareProfile: keyDomain.source.firmwareProfile,
                       capabilities: keyDomain.source.capabilities
-                    })
+                    }),
+                    ...(keyDomain.source.vendor === 'ledger' &&
+                    (keyDomain.source.confidentialPrincipal === 'evm' ||
+                      keyDomain.source.confidentialPrincipal === 'near')
+                      ? { confidentialPrincipal: keyDomain.source.confidentialPrincipal }
+                      : {})
                   }),
           accountId: account.id,
           accountDisplayName: account.displayName,

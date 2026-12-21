@@ -234,7 +234,10 @@ export function createNearShieldDeposit(
         source.kind === 'software'
           ? { kind: 'software' }
           : source.kind === 'hardware'
-            ? { kind: 'hardware' }
+            ? source.vendor === 'ledger' &&
+              (source.confidentialPrincipal === 'evm' || source.confidentialPrincipal === 'near')
+              ? { kind: 'hardware', confidentialPrincipal: source.confidentialPrincipal }
+              : { kind: 'hardware' }
             : {
                 kind: 'private-key',
                 chainFamily: 'near',

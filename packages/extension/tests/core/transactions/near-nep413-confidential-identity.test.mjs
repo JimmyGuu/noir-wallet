@@ -685,6 +685,33 @@ test('keeps the NEAR account for an imported NEAR-only cluster signer', () => {
   expect(hardware.signerId).toBe(NAMED)
   expect(hardware.deposit.refundTo).toBe(NAMED)
   expect(hardware.withdraw.recipient).toBe(PEA)
+
+  const frozenEvm = planNearIncognitoCluster(
+    clusterQuote({
+      walletSource: { kind: 'hardware', confidentialPrincipal: 'evm' },
+      confidentialPrincipal: EVM
+    })
+  )
+  expect(frozenEvm.ok).toBe(true)
+  if (!frozenEvm.ok) return
+  expect(frozenEvm.intentStandard).toBe('erc191')
+  expect(frozenEvm.signerChainFamily).toBe('evm')
+  expect(frozenEvm.signerId).toBe(EVM)
+  expect(frozenEvm.deposit.recipient).toBe(EVM)
+  expect(frozenEvm.deposit.refundTo).toBe(NAMED)
+
+  const frozenNear = planNearIncognitoCluster(
+    clusterQuote({
+      walletSource: { kind: 'hardware', confidentialPrincipal: 'near' },
+      confidentialPrincipal: EVM
+    })
+  )
+  expect(frozenNear.ok).toBe(true)
+  if (!frozenNear.ok) return
+  expect(frozenNear.intentStandard).toBe('nep413')
+  expect(frozenNear.signerId).toBe(NAMED)
+  expect(frozenNear.deposit.recipient).toBe(NAMED)
+  expect(frozenNear.deposit.refundTo).toBe(NAMED)
 })
 
 test('NEAR order-status signing uses the challenge recipient and a raw base64 signature', async () => {

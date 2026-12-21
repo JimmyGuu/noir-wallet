@@ -12,6 +12,8 @@ import {
   type NearPrivateExecutionWalletSource
 } from '@/core/chains/near/execution-capability'
 
+export type LedgerConfidentialPrincipal = 'evm' | 'near'
+
 export type ConfidentialIdentityWalletSource =
   | KeyDomainSource
   | NearPrivateExecutionWalletSource
@@ -21,6 +23,11 @@ export type ConfidentialIdentityWalletSource =
         vendor: string
         capabilities: readonly string[]
       }>
+      confidentialPrincipal?: LedgerConfidentialPrincipal
+    }>
+  | Readonly<{
+      kind: 'hardware'
+      confidentialPrincipal?: LedgerConfidentialPrincipal
     }>
 
 export type ConfidentialIdentityKind = 'evm' | 'near' | 'near-ledger' | 'unavailable'
@@ -45,8 +52,61 @@ function ledgerCapabilities(source: ConfidentialIdentityWalletSource): readonly 
   return null
 }
 
+function ledgerVendor(source: ConfidentialIdentityWalletSource): string | null {
+  if (source.kind !== 'hardware') return null
+  if ('hardware' in source && source.hardware) return source.hardware.vendor
+  if ('vendor' in source) return source.vendor
+  return null
+}
+
+function storedLedgerConfidentialPrincipal(
+  source: ConfidentialIdentityWalletSource
+): LedgerConfidentialPrincipal | null {
+  if (source.kind !== 'hardware') return null
+  const vendor = ledgerVendor(source)
+  // A stripped hardware source has no vendor. Funding only builds that shape
+  // for a Ledger NEAR account, so the stored field is the remaining fact.
+  if (vendor !== null && vendor !== 'ledger') return null
+  if (!('confidentialPrincipal' in source)) return null
+  const principal = source.confidentialPrincipal
+  return principal === 'evm' || principal === 'near' ? principal : null
+}
+
 function isNearLedgerAccount(source: ConfidentialIdentityWalletSource): boolean {
   return ledgerCapabilities(source)?.includes('near') === true
+}
+
+function principalFromCapabilities(
+  capabilities: readonly string[],
+  preferNear: boolean
+): LedgerConfidentialPrincipal | null {
+  if (preferNear) {
+    if (capabilities.includes('near')) return 'near'
+    if (capabilities.includes('evm')) return 'evm'
+    return null
+  }
+  if (capabilities.includes('evm')) return 'evm'
+  if (capabilities.includes('near')) return 'near'
+  return null
+}
+
+/**
+ * Keep a Ledger Confidential principal across create and chain append.
+ * `priorCapabilities === null` means create, not append. An already stored
+ * principal wins. An append to a wallet that has no stored field freezes
+ * today's capability rule before the new chains are written.
+ */
+export function retainLedgerConfidentialPrincipal(
+  existing: LedgerConfidentialPrincipal | null | undefined,
+  priorCapabilities: readonly string[] | null,
+  incomingCapabilities: readonly string[]
+): LedgerConfidentialPrincipal | null {
+  if (existing === 'evm' || existing === 'near') return existing
+  if (priorCapabilities !== null) {
+    const legacy = principalFromCapabilities(priorCapabilities, true)
+    if (legacy !== null) return legacy
+  }
+  return principalFromCapabilities(incomingCapabilities, false)
 }
 
 export function resolveConfidentialIdentity(
@@ -70,6 +130,13 @@ export function resolveConfidentialIdentity(
   ) {
     return Object.freeze({ kind: 'near' })
   }
+  const storedPrincipal = storedLedgerConfidentialPrincipal(walletSource)
+  if (storedPrincipal === 'evm') {
+    return Object.freeze({ kind: 'evm' })
+  }
+  if (storedPrincipal === 'near') {
+    return Object.freeze({ kind: 'near-ledger' })
+  }
   if (isNearLedgerAccount(walletSource)) {
     return Object.freeze({ kind: 'near-ledger' })
   }
@@ -80,9 +147,10 @@ export type ShieldLoginKind = ConfidentialIdentityKind | 'near-key-unsupported'
 
 /**
  * Shield login principal. A mnemonic or imported EVM key keeps the shared EVM
- * account. An imported NEAR key at index 0, and a Ledger that can sign NEAR,
- * keep that NEAR account even when the Ledger can also sign EVM. EVM-only
- * Ledger and Keystone accounts stay on the EVM personal-sign account.
+ * account. An imported NEAR key at index 0 keeps that NEAR account. A stored
+ * Ledger `confidentialPrincipal` wins over current capabilities. A Ledger with
+ * no stored principal still prefers NEAR when that capability is present.
+ * EVM-only Ledger and Keystone accounts stay on the EVM personal-sign account.
  * An ML-DSA-only NEAR principal stays visible and cannot start Shield login.
  */
 export function resolveShieldLoginKind(

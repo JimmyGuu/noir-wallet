@@ -3,7 +3,8 @@ import { describe, it } from 'node:test'
 
 import {
   resolveConfidentialIdentity,
-  resolveShieldLoginKind
+  resolveShieldLoginKind,
+  retainLedgerConfidentialPrincipal
 } from '../../../src/core/accounts/confidential-identity.ts'
 
 function identity(walletSource, accountIndex = 0) {
@@ -114,6 +115,55 @@ describe('Confidential identity dispatch', () => {
       'evm'
     )
     assert.equal(resolveShieldLoginKind(null), 'unavailable')
+  })
+
+  it('keeps a stored Ledger Confidential principal ahead of current capabilities', () => {
+    const frozenEvm = {
+      kind: 'hardware',
+      vendor: 'ledger',
+      firmwareProfile: 'multi-app',
+      capabilities: ['evm', 'near'],
+      confidentialPrincipal: 'evm'
+    }
+    const frozenNear = { ...frozenEvm, confidentialPrincipal: 'near' }
+    const wrappedEvm = {
+      kind: 'hardware',
+      hardware: { vendor: 'ledger', capabilities: ['evm', 'near'] },
+      confidentialPrincipal: 'evm'
+    }
+    assert.equal(identity(frozenEvm), 'evm')
+    assert.equal(resolveShieldLoginKind({ walletSource: frozenEvm, accountIndex: 0 }), 'evm')
+    assert.equal(identity(frozenNear), 'near-ledger')
+    assert.equal(
+      resolveShieldLoginKind({ walletSource: frozenNear, accountIndex: 0 }),
+      'near-ledger'
+    )
+    assert.equal(identity(wrappedEvm), 'evm')
+    assert.equal(resolveShieldLoginKind({ walletSource: wrappedEvm, accountIndex: 0 }), 'evm')
+    assert.equal(identity({ kind: 'hardware', confidentialPrincipal: 'evm' }), 'evm')
+    assert.equal(identity({ kind: 'hardware', confidentialPrincipal: 'near' }), 'near-ledger')
+    const keystone = {
+      kind: 'hardware',
+      vendor: 'keystone',
+      firmwareProfile: 'multi-coin',
+      capabilities: ['evm'],
+      confidentialPrincipal: 'near'
+    }
+    assert.equal(identity(keystone), 'unavailable')
+    assert.equal(resolveShieldLoginKind({ walletSource: keystone, accountIndex: 0 }), 'evm')
+  })
+
+  it('retains a Ledger Confidential principal across create and append', () => {
+    assert.equal(retainLedgerConfidentialPrincipal(null, null, ['evm', 'near']), 'evm')
+    assert.equal(retainLedgerConfidentialPrincipal(null, null, ['near']), 'near')
+    assert.equal(retainLedgerConfidentialPrincipal(null, null, ['evm']), 'evm')
+    assert.equal(retainLedgerConfidentialPrincipal(null, null, ['solana']), null)
+    assert.equal(retainLedgerConfidentialPrincipal('evm', ['evm'], ['evm', 'near']), 'evm')
+    assert.equal(retainLedgerConfidentialPrincipal('near', ['near'], ['evm', 'near']), 'near')
+    assert.equal(retainLedgerConfidentialPrincipal(null, ['evm'], ['evm', 'near']), 'evm')
+    assert.equal(retainLedgerConfidentialPrincipal(null, ['near'], ['evm', 'near']), 'near')
+    assert.equal(retainLedgerConfidentialPrincipal(null, ['zcash'], ['evm', 'near']), 'evm')
+    assert.equal(retainLedgerConfidentialPrincipal(null, ['solana'], ['solana', 'near']), 'near')
   })
 
   it('keeps an ML-DSA-only NEAR principal from starting Shield login', () => {
