@@ -1110,6 +1110,67 @@ test('disposing the background Portfolio rejects a pending refresh and disables 
   expect(published).toHaveLength(0)
 })
 
+test('schedules exact chain deadlines, prioritizes detail, and stops confirmation checks at inclusion', async () => {
+  const scope = { network: 'mainnet', generationId, keyDomainId, accountId, runtimeKey: 'rpc-1' }
+  const chainId = 'eip155:1'
+  const cached = serviceModel(scope, new Set([chainId, 'near:mainnet']))
+  let now = 38_000
+  let height = 99
+  let focused = false
+  let deadline = Infinity
+  const requests = []
+  const service = new BackgroundPortfolioService({
+    coordinator: {
+      readCachedActive: async () => cached,
+      refreshActive: async (ids, options) => {
+        requests.push(ids)
+        for (const id of ids)
+          options.onChainRefreshed(
+            id,
+            cached.chains.find(item => item.chain.id === id),
+            options.trackBlockHeight(id) ? height : undefined
+          )
+        return cached
+      }
+    },
+    readScope: async () => scope,
+    enrich: async model => model,
+    onUpdated: () => {},
+    markStale: async () => {},
+    ...emptyInvalidations,
+    now: () => now,
+    schedule: {
+      isFocused: (_, id) => focused && id === chainId,
+      wakeAt: time => {
+        deadline = Math.min(deadline, time)
+      }
+    }
+  })
+  const refresh = async (ids, confirmed) => {
+    deadline = Infinity
+    await service.refreshActive(ids, { automatic: true, confirmed })
+    return deadline
+  }
+  expect(await refresh()).toBe(40_000)
+  expect(requests).toEqual([])
+  now = deadline
+  focused = true
+  expect(await refresh([chainId])).toBe(50_000)
+  expect(requests).toEqual([[chainId]])
+  await refresh()
+  expect(requests.at(-1)).toEqual(['near:mainnet'])
+  now = deadline
+  expect(await refresh()).toBe(60_000)
+  expect(requests.at(-1)).toEqual([chainId])
+  focused = false
+  expect(await refresh([chainId], { chainId, blockHeight: 100 })).toBe(53_000)
+  now = deadline
+  expect(await refresh()).toBe(58_000)
+  now = deadline
+  height = 100
+  expect(await refresh([chainId])).toBe(88_000)
+})
+
 test('background Portfolio retains cached balances and backs off after a failed automatic refresh', async () => {
   const scope = { network: 'mainnet', generationId, keyDomainId, accountId, runtimeKey: 'rpc-1' }
   const cached = serviceModel(scope)
@@ -1137,9 +1198,15 @@ test('background Portfolio retains cached balances and backs off after a failed 
   await expect(service.refreshActive(['eip155:1'], { automatic: true })).resolves.toEqual(cached)
   await expect(service.refreshActive(['eip155:1'], { automatic: true })).resolves.toEqual(cached)
   expect({ requests, published }).toEqual({ requests: 1, published: 0 })
-  now += 10_001
-  await service.refreshActive(['eip155:1'], { automatic: true })
-  expect(requests).toBe(2)
+  for (const delay of [5_000, 10_000, 20_000, 30_000, 30_000]) {
+    const before = requests
+    now += delay - 1
+    await service.refreshActive(['eip155:1'], { automatic: true })
+    expect(requests).toBe(before)
+    now++
+    await service.refreshActive(['eip155:1'], { automatic: true })
+    expect(requests).toBe(before + 1)
+  }
 })
 
 test('background Portfolio rechecks confirmed-empty chains after the automatic TTL', async () => {
@@ -1169,7 +1236,7 @@ test('background Portfolio rechecks confirmed-empty chains after the automatic T
   await service.refreshActive(undefined, { automatic: true })
   await service.refreshActive(undefined, { automatic: true })
   expect(requests).toBe(1)
-  now += 60_000
+  now += 30_000
   await service.refreshActive(undefined, { automatic: true })
   expect(requests).toBe(2)
 })

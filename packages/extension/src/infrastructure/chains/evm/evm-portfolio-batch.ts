@@ -1,4 +1,10 @@
-import { decodeFunctionResult, encodeFunctionData, erc20Abi, multicall3Abi } from 'viem'
+import {
+  decodeFunctionResult,
+  encodeFunctionData,
+  erc20Abi,
+  multicall3Abi,
+  toFunctionSelector
+} from 'viem'
 import { findBuiltinEvmNetworkConfig } from '@/config/networks'
 import {
   findChainEndpointOverride,
@@ -54,9 +60,11 @@ export async function readPreferredEvmPortfolioBalances(
   rpc: EvmContractRpc,
   assets: readonly AssetRegistryEntry[],
   addresses: readonly `0x${string}`[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onBlockHeight?: (height: number) => void
 ): Promise<ReadonlyMap<string, ReadonlyMap<string, string>>> {
   const balances = new Map<string, Map<string, string>>()
+  let lowestBlock = Infinity
   const deadline = AbortSignal.timeout(PREFERRED_BALANCE_TIMEOUT_MS)
   const preferredSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
   const throwIfCancelled = () => {
@@ -93,9 +101,21 @@ export async function readPreferredEvmPortfolioBalances(
                 })
               : encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [address] })
         }))
+        if (onBlockHeight)
+          calls.push({
+            target: MULTICALL3,
+            allowFailure: true,
+            callData: toFunctionSelector('getBlockNumber()')
+          })
         try {
           const items = await readEvmMulticall(rpc, calls, preferredSignal)
           items.forEach(({ success, returnData }, index) => {
+            if (index === batch.length) {
+              const height =
+                success && /^0x[0-9a-fA-F]{64}$/.test(returnData) ? Number(returnData) : NaN
+              lowestBlock = Math.min(lowestBlock, height)
+              return
+            }
             if (success && /^0x[0-9a-fA-F]{64}$/.test(returnData)) {
               accountBalances.set(batch[index].asset.id, BigInt(returnData).toString())
             }
@@ -107,5 +127,12 @@ export async function readPreferredEvmPortfolioBalances(
     })
   )
   throwIfCancelled()
+  if (
+    onBlockHeight &&
+    Number.isSafeInteger(lowestBlock) &&
+    addresses.every(address => balances.get(address)?.size === assets.length)
+  ) {
+    onBlockHeight(lowestBlock)
+  }
   return balances
 }

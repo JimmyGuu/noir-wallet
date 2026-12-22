@@ -33,7 +33,12 @@ interface PortfolioRefreshOptions {
   readonly awaitBitcoin?: boolean
   readonly requireNewBitcoinScan?: boolean
   readonly claimChainRefresh?: (chainId: string) => boolean
-  readonly onChainRefreshed?: (chainId: string, chain?: PortfolioChainView) => void
+  readonly trackBlockHeight?: (chainId: string) => boolean
+  readonly onChainRefreshed?: (
+    chainId: string,
+    chain?: PortfolioChainView,
+    blockHeight?: number
+  ) => void
 }
 
 export interface ZcashPortfolioRuntimeState {
@@ -45,7 +50,9 @@ export interface ZcashPortfolioRuntimeState {
 
 export interface EvmPortfolioSourceReader {
   readonly readCachedActiveSource: () => Promise<ActiveEvmPortfolioSource | null>
-  readonly refreshActiveSource: () => Promise<ActiveEvmPortfolioSource | null>
+  readonly refreshActiveSource: (
+    trackBlockHeight?: boolean
+  ) => Promise<ActiveEvmPortfolioSource | null>
 }
 
 export interface EvmPortfolioSourceRegistration {
@@ -292,7 +299,7 @@ export class UnifiedPortfolioCoordinator {
                   : this.options.nearPortfolio
             if (!portfolio) throw new Error(`Enabled ${family} Portfolio source is unavailable`)
             source = refresh
-              ? await portfolio.refreshActiveSource()
+              ? await portfolio.refreshActiveSource(options.trackBlockHeight?.(chain.id))
               : await portfolio.readCachedActiveSource()
           }
         } catch (error) {
@@ -321,7 +328,12 @@ export class UnifiedPortfolioCoordinator {
             this.options.chains,
             this.options.assets
           ).chains
-          options.onChainRefreshed(chain.id, result)
+          const height = 'blockHeight' in source ? source.blockHeight : undefined
+          options.onChainRefreshed(
+            chain.id,
+            result,
+            typeof height === 'number' ? height : undefined
+          )
         }
         return source.source
       }

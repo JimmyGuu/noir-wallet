@@ -1256,7 +1256,7 @@ function SendAssetFlow() {
       selectAssetFromPublicZcash(cached)
       return
     }
-    await refresh(false, { chainIds: [chainId], additionalChainIds: [chainId] })
+    await refresh(false, { chainIds: [chainId] })
     const latest = await readLatest()
     if (!isPortfolioModelForScope(latest, effectiveWalletId, effectiveAccountId)) return
     const chain = latest?.chains.find(item => item.chain.id === chainId)

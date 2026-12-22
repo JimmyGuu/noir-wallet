@@ -1958,10 +1958,7 @@ function SwapWorkflow({
   const swapRefreshChainId = resolveSwapRefreshChainId(swap.tokenIn, receiveTargets)
   useEffect(() => {
     if (!swapRefreshChainId || !walletSourcesScope) return
-    void portfolioSnapshot.refresh(false, {
-      chainIds: [swapRefreshChainId],
-      additionalChainIds: [swapRefreshChainId]
-    })
+    void portfolioSnapshot.refresh(false, { chainIds: [swapRefreshChainId] })
   }, [swapRefreshChainId, walletSourcesScope, portfolioSnapshot.refresh])
   const walletDestinationTarget = useMemo(
     () =>

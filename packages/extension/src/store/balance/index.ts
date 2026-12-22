@@ -60,7 +60,6 @@ interface ConfidentialBalanceState {
 
 export interface PortfolioRefreshOptions {
   readonly chainIds?: readonly string[]
-  readonly additionalChainIds?: readonly string[]
   readonly forceDiscovery?: boolean
   readonly refreshConfidential?: boolean
 }
@@ -70,6 +69,7 @@ interface Entry {
   snapshot: PortfolioSnapshot
   initialChainBalancesPending?: boolean
   readonly listeners: Set<() => void>
+  readonly focusedChains: Map<() => void, string>
   read?: Promise<PortfolioReadModel | null>
   queuedRead?: Promise<PortfolioReadModel | null>
   readonly refreshes: Map<string, Promise<PortfolioReadModel | null>>
@@ -432,6 +432,7 @@ function getEntry(key: string, scope?: PortfolioSnapshotScope): Entry | undefine
       ? { ...sharedSnapshot, confidential: emptyConfidentialState }
       : loadingSnapshot,
     listeners: new Set(),
+    focusedChains: new Map(),
     refreshes: new Map(),
     initialRefreshes: new Set(),
     confidentialListeners: new Set(),
@@ -620,6 +621,13 @@ function watchBalanceVisibility(): () => void {
       const confidential = active.flatMap(entry => [...entry.confidentialRecovery.values()])
       port.postMessage({
         visible: isWalletPageActive(),
+        focused: active.flatMap(entry =>
+          [...new Set(entry.focusedChains.values())].map(chainId => ({
+            walletId: entry.scope.walletId,
+            accountId: entry.scope.accountId,
+            chainId
+          }))
+        ),
         confidential:
           confidential.length && active[0]
             ? {
@@ -786,6 +794,7 @@ export function subscribePortfolioSnapshot(
   listener: () => void,
   options: {
     autoRefresh: boolean
+    focusedChainId?: string
     refreshConfidential: boolean
     confidentialAuthorize?: boolean
     retryConfidentialInBackground?: boolean
@@ -794,6 +803,7 @@ export function subscribePortfolioSnapshot(
   const entry = entries.get(key)
   if (!entry) return () => {}
   entry.listeners.add(listener)
+  if (options.focusedChainId) entry.focusedChains.set(listener, options.focusedChainId)
   entry.unsubscribeUpdates ??= subscribePortfolioUpdates(entry.scope, () => {
     void readPortfolioSnapshot(key, true)
   })
@@ -839,7 +849,8 @@ export function subscribePortfolioSnapshot(
         publish(entry, { ...entry.snapshot, confidential: emptyConfidentialState })
       }
     }
-    if (entry.confidentialRecovery.delete(listener)) reportBalanceDemand?.()
+    const removedFocus = entry.focusedChains.delete(listener)
+    if (entry.confidentialRecovery.delete(listener) || removedFocus) reportBalanceDemand?.()
     stopWatchingIfIdle()
   }
 }
@@ -962,9 +973,7 @@ function refreshChainBalances(
 ): Promise<PortfolioReadModel | null> {
   const entry = entries.get(key)
   if (!entry || !scopeIsActive(entry)) return Promise.resolve(null)
-  const chainIds = [
-    ...new Set([...(options.chainIds ?? []), ...(options.additionalChainIds ?? [])])
-  ].sort()
+  const chainIds = [...new Set(options.chainIds)].sort()
   const automatic = !force && !options.forceDiscovery
   if (automatic && !isWalletPageActive()) return Promise.resolve(entry.snapshot.model)
   const requestKey = JSON.stringify([
