@@ -899,10 +899,8 @@ self.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => {
 
     async function getBroadcastWallet(walletId: string): Promise<WebWallet> {
       const wallet = getWallet(walletId)
-      if ('set_broadcast_policy' in wallet && typeof wallet.set_broadcast_policy === 'function') {
-        const privateRoute = await workerTransport?.usesPrivateBroadcast()
-        wallet.set_broadcast_policy(privateRoute ? { maxEndpoints: 1 } : BROADCAST_POLICY)
-      }
+      const privateRoute = await workerTransport?.usesPrivateBroadcast()
+      wallet.set_broadcast_policy(privateRoute ? { maxEndpoints: 1 } : BROADCAST_POLICY)
       return wallet
     }
 
