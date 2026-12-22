@@ -278,7 +278,6 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
           })
         ) === 'choose-near-account'
       const selection = await openSoftwareAccountForm({
-        walletId,
         network: currentNetwork === 'testnet' ? 'testnet' : 'mainnet',
         nearFlow,
         derivationIndex: draft.derivationIndex,

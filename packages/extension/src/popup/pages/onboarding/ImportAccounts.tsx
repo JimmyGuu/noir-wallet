@@ -4,6 +4,11 @@ import { PageHeader } from '../../components/common/PageHeader'
 import { useNavigate } from '../../provider/Router'
 import { useOnboardingStore } from '@/store/onboarding-store'
 import { getDefaultImportNetworkFamilies } from '@/core/wallet/account-network-selection'
+import {
+  isSoftwareAccountPathFamily,
+  softwareAccountPath
+} from '@/core/wallet/software-account-path'
+import { DEFAULT_NETWORK } from '@/lib/runtime-network'
 import { availableSoftwareAccountFamilies } from '@/popup/services/account-network-selection-client'
 import { AccountNetworkFamilyChoices } from '@/popup/components/account/AccountNetworkFamilyChoices'
 import { useTranslation } from '@/i18n'
@@ -37,6 +42,15 @@ export function ImportAccounts() {
     error
   } = useOnboardingStore()
   const availableFamilies = useMemo(() => availableSoftwareAccountFamilies(), [])
+  const pathPreviews = useMemo(() => {
+    const network = DEFAULT_NETWORK === 'testnet' ? 'testnet' : 'mainnet'
+    const previews: Partial<Record<AccountNetworkFamily, string>> = {}
+    for (const family of availableFamilies) {
+      if (!isSoftwareAccountPathFamily(family)) continue
+      previews[family] = softwareAccountPath(family, network, 0)
+    }
+    return previews
+  }, [availableFamilies])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [addressPreviews, setAddressPreviews] = useState<
     Partial<Record<AccountNetworkFamily, string>>
@@ -189,6 +203,7 @@ export function ImportAccounts() {
               onChange={setSelectedNetworkFamilies}
               disabled={isLoading}
               addressPreviews={displayedAddressPreviews}
+              pathPreviews={pathPreviews}
               addressesLoading={addressesLoading}
               hideMissingAddressPreviews
             />

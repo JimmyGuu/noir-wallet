@@ -1,38 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { Icon } from '@iconify/react'
 
 import { useTranslation } from '@/i18n'
 import { accountNetworkFamiliesWithoutSelection } from '@/core/wallet/account-network-selection'
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import { getAccountNameValidationError, normalizeAccountName } from '@/core/wallet/account-name'
-import {
-  MAX_SELECTABLE_ACCOUNT_INDEX,
-  softwareAccountPageForIndex,
-  softwareAccountPageIndexes
-} from '@/core/wallet/account-index'
+import { MAX_SELECTABLE_ACCOUNT_INDEX } from '@/core/wallet/account-index'
 import {
   parseSoftwareAccountIndex,
   SOFTWARE_ACCOUNT_INDEX_ERROR,
-  SOFTWARE_ACCOUNT_PATH_LOCKED_MESSAGE,
   softwareAccountPath,
-  softwareAccountPathEditor,
   isSoftwareAccountPathFamily,
   type SoftwareAccountPathFamily,
   type SoftwareAccountPathNetwork
 } from '@/core/wallet/software-account-path'
-import { LEDGER_PAGE_COUNT, parseLedgerPageNumber } from '@/core/wallet/ledger-account-page'
 import { availableSoftwareAccountFamilies } from '@/popup/services/account-network-selection-client'
-import { zcashWalletRuntimeClient } from '@/popup/services/zcash-wallet-runtime-client'
 import { openModal } from '@/popup/provider/ModalManager'
+import { cn } from '@/lib/utils'
 
 import { ChainIcon } from '../common/ChainIcon'
-import { InlineError } from '../common/InlineError'
-import { DerivationAddressRow } from '../derivation/DerivationAddressRow'
-import { DerivationIndexPager } from '../derivation/DerivationIndexPager'
-import { DerivationPathEditor, type DerivationEditResult } from '../derivation/DerivationPathEditor'
 import { DialogHeader, DialogTitle } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { Skeleton } from '../ui/skeleton'
 
 const SHEET_CLASS =
   'flex max-h-[calc(100%-16px)] flex-col gap-6 rounded-t-[20px] border-0 bg-popover px-4 pb-10 pt-5 [&>[data-slot=dialog-close]]:right-3 [&>[data-slot=dialog-close]]:top-4 [&>[data-slot=dialog-close]]:opacity-100 [&>[data-slot=dialog-close]>svg]:size-6'
@@ -78,7 +67,6 @@ function defaultAccountName(index: number): string {
 }
 
 export function openSoftwareAccountForm(input: {
-  readonly walletId: string
   readonly network: SoftwareAccountPathNetwork
   readonly nearFlow: boolean
   readonly derivationIndex: number
@@ -89,7 +77,6 @@ export function openSoftwareAccountForm(input: {
     className: SHEET_CLASS,
     body: resolve => (
       <AddSoftwareAccountForm
-        walletId={input.walletId}
         network={input.network}
         nearFlow={input.nearFlow}
         derivationIndex={input.derivationIndex}
@@ -101,7 +88,6 @@ export function openSoftwareAccountForm(input: {
 }
 
 function AddSoftwareAccountForm(props: {
-  readonly walletId: string
   readonly network: SoftwareAccountPathNetwork
   readonly nearFlow: boolean
   readonly derivationIndex: number
@@ -121,16 +107,13 @@ function AddSoftwareAccountForm(props: {
     if (!nameEdited.current) setName(defaultAccountName(next))
   }
 
-  const editPath = async (family: SoftwareAccountPathFamily) => {
+  const editPathIndex = async () => {
     const picked = await openModal<number | undefined>({
       position: 'bottom',
       className: SHEET_CLASS,
       onOpenAutoFocus: event => event.preventDefault(),
       body: resolve => (
-        <SoftwareAccountPathSheet
-          walletId={props.walletId}
-          family={family}
-          network={props.network}
+        <AccountPathIndexSheet
           derivationIndex={index}
           occupiedIndexes={props.occupiedIndexes}
           onConfirm={resolve}
@@ -161,6 +144,16 @@ function AddSoftwareAccountForm(props: {
           {nameError !== null && <span className="block text-xs text-danger">{nameError}</span>}
         </label>
         <div className="space-y-1">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-sm text-muted">Networks</span>
+            <button
+              type="button"
+              className="shrink-0 text-sm font-medium text-primary"
+              onClick={() => void editPathIndex()}
+            >
+              Edit path index
+            </button>
+          </div>
           {families.map(family => {
             const label = familyLabel(family, evmLabel)
             const path = softwareAccountPath(family, props.network, index)
@@ -173,13 +166,6 @@ function AddSoftwareAccountForm(props: {
                     {path}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className="shrink-0 text-sm font-medium text-primary"
-                  onClick={() => void editPath(family)}
-                >
-                  Edit path
-                </button>
               </div>
             )
           })}
@@ -204,142 +190,92 @@ function AddSoftwareAccountForm(props: {
   )
 }
 
-function SoftwareAccountPathSheet(props: {
-  readonly walletId: string
-  readonly family: SoftwareAccountPathFamily
-  readonly network: SoftwareAccountPathNetwork
+function AccountPathIndexSheet(props: {
   readonly derivationIndex: number
   readonly occupiedIndexes: readonly number[]
   readonly onConfirm: (index: number) => void
 }) {
-  const { t } = useTranslation()
   const occupied = useRef(new Set(props.occupiedIndexes)).current
-  const [index, setIndex] = useState(props.derivationIndex)
-  const [page, setPage] = useState(() => softwareAccountPageForIndex(props.derivationIndex))
-  const [addresses, setAddresses] = useState<ReadonlyMap<number, string> | null>(null)
-  const [previewError, setPreviewError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  const indexes = softwareAccountPageIndexes(page)
-  const editor = softwareAccountPathEditor(props.family, props.network, index)
-  const label = familyLabel(props.family, t('onboarding.evmNetworks'))
-  const indexTaken = occupied.has(index)
+  const [indexDraft, setIndexDraft] = useState(String(props.derivationIndex))
+  const parsed = parseSoftwareAccountIndex(indexDraft)
+  const indexError = parsed.ok ? '' : parsed.message || SOFTWARE_ACCOUNT_INDEX_ERROR
+  const indexTaken = parsed.ok && occupied.has(parsed.index)
+  const atMin = parsed.ok && parsed.index === 0
+  const atMax = parsed.ok && parsed.index === MAX_SELECTABLE_ACCOUNT_INDEX
+  const confirmDisabled = !parsed.ok || indexTaken
 
-  useEffect(() => {
-    let cancelled = false
-    const requested = softwareAccountPageIndexes(page)
-    setAddresses(null)
-    setPreviewError('')
-    void zcashWalletRuntimeClient
-      .previewSoftwareAccountAddresses(props.walletId, props.family, requested)
-      .then(rows => {
-        if (cancelled) return
-        setAddresses(new Map(rows.map(row => [row.index, row.address])))
-      })
-      .catch(error => {
-        if (cancelled) return
-        setPreviewError(
-          error instanceof Error ? error.message : 'Unable to preview account addresses'
-        )
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [props.walletId, props.family, page, attempt])
-
-  const applyIndex = (next: number) => {
-    setIndex(next)
-    setPage(softwareAccountPageForIndex(next))
-  }
-
-  const commitIndex = (indexDraft: string): DerivationEditResult => {
-    const parsed = parseSoftwareAccountIndex(indexDraft)
-    if (!parsed.ok) return { ok: false, message: parsed.message }
-    applyIndex(parsed.index)
-    return { ok: true }
-  }
-
-  const stepIndex = (direction: -1 | 1, indexText: string): DerivationEditResult => {
-    const parsed = parseSoftwareAccountIndex(indexText)
-    if (!parsed.ok) return { ok: false, message: SOFTWARE_ACCOUNT_INDEX_ERROR }
-    const next = parsed.index + direction
-    const stepped = parseSoftwareAccountIndex(String(next))
-    if (!stepped.ok) return { ok: true }
-    applyIndex(stepped.index)
-    return { ok: true }
+  const stepIndex = (direction: -1 | 1) => {
+    const current = parseSoftwareAccountIndex(indexDraft)
+    if (!current.ok) return
+    const next = parseSoftwareAccountIndex(String(current.index + direction))
+    if (!next.ok) return
+    setIndexDraft(String(next.index))
   }
 
   return (
     <>
       <DialogHeader className="relative flex min-h-6 shrink-0 flex-row items-center justify-start pr-8 text-left">
         <DialogTitle className="text-left text-base font-medium leading-6">
-          {label} path
+          Account path index
         </DialogTitle>
       </DialogHeader>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
-        <div className="space-y-1.5">
-          {previewError !== '' ? (
-            <InlineError message={previewError} onRetry={() => setAttempt(value => value + 1)} />
-          ) : addresses === null ? (
-            indexes.map(rowIndex => <Skeleton key={rowIndex} className="h-12 w-full rounded-xl" />)
-          ) : (
-            indexes.map(rowIndex => {
-              const address = addresses.get(rowIndex)
-              if (!address) return <Skeleton key={rowIndex} className="h-12 w-full rounded-xl" />
-              const taken = occupied.has(rowIndex)
-              return (
-                <DerivationAddressRow
-                  key={rowIndex}
-                  pathText={softwareAccountPath(props.family, props.network, rowIndex).slice(2)}
-                  address={address}
-                  trailingText={taken ? 'Added' : undefined}
-                  selected={rowIndex === index}
-                  disabled={taken}
-                  onSelect={() => applyIndex(rowIndex)}
-                />
-              )
-            })
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+        <div
+          className={cn(
+            'flex h-8 w-full items-stretch overflow-hidden rounded-md border bg-card',
+            parsed.ok ? 'border-input focus-within:border-ring' : 'border-destructive'
           )}
+        >
+          <Input
+            aria-label="Index"
+            inputMode="numeric"
+            autoComplete="off"
+            className="h-8 min-w-0 flex-1 border-0 bg-transparent px-2 font-mono text-xs shadow-none focus-visible:ring-0 md:text-xs"
+            value={indexDraft}
+            aria-invalid={!parsed.ok}
+            onChange={event => setIndexDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || confirmDisabled) return
+              const next = parseSoftwareAccountIndex(indexDraft)
+              if (!next.ok || occupied.has(next.index)) return
+              props.onConfirm(next.index)
+            }}
+          />
+          <span className="flex w-6 flex-col border-l border-input">
+            <button
+              type="button"
+              className="flex min-h-0 flex-1 items-center justify-center text-muted enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Increase index"
+              disabled={!parsed.ok || atMax}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => stepIndex(1)}
+            >
+              <Icon icon="lucide:chevron-up" width={12} />
+            </button>
+            <button
+              type="button"
+              className="flex min-h-0 flex-1 items-center justify-center border-t border-input text-muted enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label="Decrease index"
+              disabled={!parsed.ok || atMin}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => stepIndex(-1)}
+            >
+              <Icon icon="lucide:chevron-down" width={12} />
+            </button>
+          </span>
         </div>
-        <DerivationIndexPager
-          page={page}
-          pageCount={LEDGER_PAGE_COUNT}
-          disabled={false}
-          parsePage={text => {
-            const parsed = parseLedgerPageNumber(text)
-            return parsed.ok
-              ? { ok: true, page: parsed.page }
-              : { ok: false, message: parsed.message }
-          }}
-          onPage={nextPage => {
-            const first = softwareAccountPageIndexes(nextPage)[0]
-            if (first === undefined) return
-            setPage(nextPage)
-            setIndex(first)
-          }}
-        />
-        <DerivationPathEditor
-          prefix={editor.prefix}
-          suffix={editor.suffix}
-          indexText={editor.indexText}
-          prefixLocked
-          indexLocked={false}
-          stepMin={0}
-          stepMax={MAX_SELECTABLE_ACCOUNT_INDEX}
-          disabled={false}
-          confirmPrefix={() => ({ ok: false, message: SOFTWARE_ACCOUNT_PATH_LOCKED_MESSAGE })}
-          commitIndex={indexDraft => commitIndex(indexDraft)}
-          stepIndex={(direction, indexText) => stepIndex(direction, indexText)}
-        />
+        {indexError !== '' && <p className="text-xs text-danger">{indexError}</p>}
         {indexTaken && <p className="text-xs text-danger">{ADDED_INDEX_MESSAGE}</p>}
       </div>
       <Button
         type="button"
         size="wallet"
         className="w-full text-background"
-        disabled={indexTaken}
+        disabled={confirmDisabled}
         onClick={() => {
-          if (occupied.has(index)) return
-          props.onConfirm(index)
+          const next = parseSoftwareAccountIndex(indexDraft)
+          if (!next.ok || occupied.has(next.index)) return
+          props.onConfirm(next.index)
         }}
       >
         Confirm
