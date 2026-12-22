@@ -4,9 +4,16 @@ import { publicKeyToAddress } from 'viem/accounts'
 import {
   cancelIncognitoDeviceRequests,
   confirmLedgerIncognito,
+  getLedgerIncognitoRequest,
   registerIncognitoDeviceTabLifecycle,
-  requestKeystoneIncognitoExport
+  requestKeystoneIncognitoExport,
+  submitLedgerIncognitoResponse
 } from '../../../src/background/hardware-private-account.ts'
+import {
+  registerLedgerWalletHost,
+  runWithInternalLedgerHost,
+  unregisterLedgerWalletHost
+} from '../../../src/background/ledger-wallet-host.ts'
 import { INCOGNITO_DEVICE_PORT } from '../../../src/lib/hardware-incognito-device.ts'
 
 function event() {
@@ -23,18 +30,83 @@ const onRemoved = event()
 const onUpdated = event()
 let nextId = 1
 let opened
+let createdTabs = 0
+const tabMessages = []
+const runtimeMessages = []
 globalThis.chrome = {
-  runtime: { id: 'wallet', getURL: path => `chrome-extension://wallet/${path}`, onConnect },
+  runtime: {
+    id: 'wallet',
+    getURL: path => `chrome-extension://wallet/${path}`,
+    onConnect,
+    sendMessage: async message => {
+      runtimeMessages.push(message)
+    }
+  },
   tabs: {
     onRemoved,
     onUpdated,
-    create: async () => ({ id: nextId++ }),
+    create: async () => {
+      createdTabs += 1
+      return { id: nextId++ }
+    },
     update: async (id, { url }) => opened.resolve({ id, url }),
-    remove: async id => onRemoved.fire(id)
+    remove: async id => onRemoved.fire(id),
+    sendMessage: async (tabId, message) => {
+      tabMessages.push({ tabId, message })
+    }
   }
 }
 registerIncognitoDeviceTabLifecycle()
-afterEach(() => cancelIncognitoDeviceRequests('Test cleanup'))
+
+const hostSender = {
+  id: 'wallet',
+  frameId: 0,
+  url: 'chrome-extension://wallet/index.html?surface=hardware-wallet',
+  tab: {
+    id: 7,
+    url: 'chrome-extension://wallet/index.html?surface=hardware-wallet'
+  }
+}
+const otherTabSender = {
+  id: 'wallet',
+  frameId: 0,
+  url: 'chrome-extension://wallet/index.html?surface=hardware-wallet',
+  tab: {
+    id: 8,
+    url: 'chrome-extension://wallet/index.html?surface=hardware-wallet'
+  }
+}
+const documentHostSender = {
+  id: 'wallet',
+  frameId: 0,
+  url: 'chrome-extension://wallet/index.html?surface=side-panel',
+  documentId: 'wallet-doc'
+}
+const otherDocumentSender = {
+  id: 'wallet',
+  frameId: 0,
+  url: 'chrome-extension://wallet/index.html?surface=side-panel',
+  documentId: 'other-doc'
+}
+const incognitoTabSender = {
+  id: 'wallet',
+  frameId: 0,
+  url: 'chrome-extension://wallet/index.html',
+  tab: {
+    id: 9,
+    url: 'chrome-extension://wallet/index.html#/hardware/incognito?requestId=old'
+  }
+}
+
+afterEach(() => {
+  cancelIncognitoDeviceRequests('Test cleanup')
+  unregisterLedgerWalletHost(hostSender)
+  unregisterLedgerWalletHost(otherTabSender)
+  unregisterLedgerWalletHost(documentHostSender)
+  unregisterLedgerWalletHost(otherDocumentSender)
+  tabMessages.length = 0
+  runtimeMessages.length = 0
+})
 
 function connect(tab, overrides = {}) {
   const requestId = new URLSearchParams(tab.url.split('?')[1]).get('requestId')
@@ -53,6 +125,37 @@ function connect(tab, overrides = {}) {
   }
   onConnect.fire(port)
   return port
+}
+
+async function waitFor(predicate) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const value = predicate()
+    if (value) return value
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  throw new Error('Timed out waiting for Ledger Incognito delivery')
+}
+
+async function beginLedgerConfirm(sender = hostSender) {
+  registerLedgerWalletHost(sender)
+  const beforeTabs = createdTabs
+  const beforeTabMessages = tabMessages.length
+  const beforeRuntimeMessages = runtimeMessages.length
+  const result = runWithInternalLedgerHost(sender, () =>
+    confirmLedgerIncognito("m/44'/60'/0'/0/4", primary.address, async () => {})
+  )
+  void result.catch(() => {})
+  const delivered = await waitFor(() =>
+    sender.tab?.id !== undefined
+      ? tabMessages
+          .slice(beforeTabMessages)
+          .find(entry => entry.message?.type === 'LEDGER_INLINE_INCOGNITO')
+      : runtimeMessages
+          .slice(beforeRuntimeMessages)
+          .find(message => message?.type === 'LEDGER_INLINE_INCOGNITO')
+  )
+  const requestId = delivered.message?.requestId ?? delivered.requestId
+  return { result, requestId, beforeTabs }
 }
 
 const primary = {
@@ -77,22 +180,63 @@ const accountExport = {
   ]
 }
 
-it('confirms a Ledger pair only from its own top-level setup tab and consumes the request', async () => {
-  opened = Promise.withResolvers()
-  const result = confirmLedgerIncognito("m/44'/60'/0'/0/4", primary.address, async () => {})
-  const tab = await opened.promise
-  assert.ok(!tab.url.includes(primary.address))
-  assert.ok(connect(tab, { tab: { ...tab, id: 99 } }).disconnected)
-  assert.ok(connect(tab, { frameId: 1 }).disconnected)
-  assert.ok(connect(tab, { tab: { ...tab, url: tab.url + '0' } }).disconnected)
-  const port = connect(tab)
-  const view = await port.view
+it('confirms a Ledger pair on the registered wallet host without opening a setup tab', async () => {
+  const { result, requestId, beforeTabs } = await beginLedgerConfirm()
+  assert.equal(createdTabs, beforeTabs)
+  const view = await getLedgerIncognitoRequest(requestId, hostSender)
   assert.equal(view.publicAddress, primary.address)
   assert.equal(view.incognitoPath, "m/44'/60'/1000000'/0/4")
-  assert.ok(connect(tab).disconnected)
-  port.onMessage.fire({ kind: 'ledger', primary, incognito })
+  await submitLedgerIncognitoResponse(requestId, { kind: 'ledger', primary, incognito }, hostSender)
   assert.deepEqual(await result, { ...incognito, derivationPath: view.incognitoPath })
-  assert.ok(connect(tab).disconnected)
+})
+
+it('rejects Ledger confirmation when no wallet host is bound', async () => {
+  const beforeTabs = createdTabs
+  await assert.rejects(
+    confirmLedgerIncognito("m/44'/60'/0'/0/4", primary.address, async () => {}),
+    /wallet/
+  )
+  assert.equal(createdTabs, beforeTabs)
+})
+
+it('rejects Ledger Incognito submit from a non-host or unbound tab or document', async () => {
+  const tabSession = await beginLedgerConfirm()
+  registerLedgerWalletHost(otherTabSender)
+  await assert.rejects(
+    submitLedgerIncognitoResponse(
+      tabSession.requestId,
+      { kind: 'ledger', primary, incognito },
+      otherTabSender
+    ),
+    /does not match|Unauthorized|host/
+  )
+  await assert.rejects(
+    submitLedgerIncognitoResponse(
+      tabSession.requestId,
+      { kind: 'ledger', primary, incognito },
+      incognitoTabSender
+    ),
+    /does not match|host/
+  )
+  cancelIncognitoDeviceRequests('Test cleanup')
+  await assert.rejects(tabSession.result, /interrupted|cleanup/)
+
+  const documentSession = await beginLedgerConfirm(documentHostSender)
+  registerLedgerWalletHost(otherDocumentSender)
+  await assert.rejects(
+    getLedgerIncognitoRequest(documentSession.requestId, otherDocumentSender),
+    /does not match|host/
+  )
+  await assert.rejects(
+    submitLedgerIncognitoResponse(
+      documentSession.requestId,
+      { kind: 'ledger', primary, incognito },
+      otherDocumentSender
+    ),
+    /does not match|host/
+  )
+  cancelIncognitoDeviceRequests('Test cleanup')
+  await assert.rejects(documentSession.result, /interrupted|cleanup/)
 })
 
 it('rejects mismatched Ledger Public accounts and invalid target keys', async () => {
@@ -101,11 +245,11 @@ it('rejects mismatched Ledger Public accounts and invalid target keys', async ()
     { primary, incognito: { ...incognito, publicKey: primary.publicKey } },
     { primary, incognito: primary }
   ]) {
-    opened = Promise.withResolvers()
-    const result = confirmLedgerIncognito("m/44'/60'/0'/4", primary.address, async () => {})
-    const port = connect(await opened.promise)
-    await port.view
-    port.onMessage.fire({ kind: 'ledger', ...response })
+    const { result, requestId } = await beginLedgerConfirm()
+    await assert.rejects(
+      submitLedgerIncognitoResponse(requestId, { kind: 'ledger', ...response }, hostSender),
+      /verify|match/
+    )
     await assert.rejects(result, /verify/)
   }
 })
@@ -139,6 +283,17 @@ it('rejects an expired response even when the expiry timer has not fired', async
   await assert.rejects(result, /expired/)
 })
 
+it('rejects an expired Ledger Incognito response even when the expiry timer has not fired', async context => {
+  const { result, requestId } = await beginLedgerConfirm()
+  const view = await getLedgerIncognitoRequest(requestId, hostSender)
+  context.mock.method(Date, 'now', () => view.expiresAt)
+  await assert.rejects(
+    submitLedgerIncognitoResponse(requestId, { kind: 'ledger', primary, incognito }, hostSender),
+    /expired/
+  )
+  await assert.rejects(result, /expired/)
+})
+
 it('discards a response if the tab closes, navigates or the wallet locks during validation', async () => {
   for (const scenario of ['removed', 'disconnected', 'navigated', 'locked']) {
     opened = Promise.withResolvers()
@@ -160,4 +315,23 @@ it('discards a response if the tab closes, navigates or the wallet locks during 
     await assert.rejects(result, /interrupted|locked/)
     assert.ok(port.disconnected)
   }
+})
+
+it('cancels a pending Ledger Incognito confirmation when the wallet locks', async () => {
+  const { result } = await beginLedgerConfirm()
+  cancelIncognitoDeviceRequests('Wallet locked')
+  await assert.rejects(result, /locked/)
+})
+
+it('still opens the Keystone Incognito setup tab', async () => {
+  opened = Promise.withResolvers()
+  const beforeTabs = createdTabs
+  const result = requestKeystoneIncognitoExport(async () => {})
+  const tab = await opened.promise
+  assert.equal(createdTabs, beforeTabs + 1)
+  assert.match(tab.url, /\/hardware\/incognito\?requestId=/)
+  const port = connect(tab)
+  assert.equal((await port.view).kind, 'keystone')
+  cancelIncognitoDeviceRequests('Test cleanup')
+  await assert.rejects(result, /interrupted|cleanup/)
 })

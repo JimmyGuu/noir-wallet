@@ -10,12 +10,18 @@ export function LedgerSignDrawer({
   open,
   steps,
   error,
-  onClose
+  onClose,
+  onRetry,
+  title,
+  description
 }: {
   readonly open: boolean
   readonly steps: readonly LedgerDrawerStep[]
   readonly error?: string | null
   readonly onClose: () => void
+  readonly onRetry?: () => void
+  readonly title?: string
+  readonly description?: string
 }) {
   const { t } = useTranslation()
   if (!open) return null
@@ -32,7 +38,7 @@ export function LedgerSignDrawer({
         onPointerDownOutside={event => event.preventDefault()}
         onInteractOutside={event => event.preventDefault()}
       >
-        <DialogTitle>{t('ledgerApproval.signWithLedger')}</DialogTitle>
+        <DialogTitle>{title ?? t('ledgerApproval.signWithLedger')}</DialogTitle>
         <div className="flex flex-col items-center gap-4 py-2">
           <Icon
             icon="lucide:loader-circle"
@@ -42,7 +48,7 @@ export function LedgerSignDrawer({
             aria-hidden="true"
           />
           <DialogDescription className="text-center text-lg font-semibold text-foreground">
-            {t('ledgerApproval.confirmUsingHardware')}
+            {description ?? t('ledgerApproval.confirmUsingHardware')}
           </DialogDescription>
         </div>
         {steps.length > 0 ? (
@@ -126,6 +132,11 @@ export function LedgerSignDrawer({
           <p className="text-sm text-destructive" role="alert">
             {error}
           </p>
+        ) : null}
+        {error && onRetry ? (
+          <Button variant="outline" size="wallet" className="w-full" onClick={onRetry}>
+            {t('common.retry')}
+          </Button>
         ) : null}
         <Button variant="ghost" size="wallet" className="w-full" onClick={onClose}>
           {t('ledgerApproval.reject')}

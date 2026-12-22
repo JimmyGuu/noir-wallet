@@ -67,7 +67,8 @@ export function LedgerSigningHost() {
     const unsubscribe = subscribeLedgerWalletSession(sync)
     const listener = (message: unknown) => {
       if (!message || typeof message !== 'object') return
-      if (Reflect.get(message, 'type') === 'LEDGER_INLINE_SIGNING') {
+      const type = Reflect.get(message, 'type')
+      if (type === 'LEDGER_INLINE_SIGNING' || type === 'LEDGER_INLINE_INCOGNITO') {
         rememberLedgerInlineRequest(message)
         setActive(true)
       }

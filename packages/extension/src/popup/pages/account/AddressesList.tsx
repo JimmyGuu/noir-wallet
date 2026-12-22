@@ -50,6 +50,7 @@ import { manageableSoftwareAccountFamilies } from '@/popup/services/account-netw
 import { isAccountNetworkEnabled } from '@/core/wallet/account-network-selection'
 import { useDAppExecutionMode } from '@/popup/hooks/useDAppExecutionMode'
 import { useIncognitoSetup } from '@/popup/hooks/useIncognitoSetup'
+import { useIncognitoSetupResume } from '@/popup/hooks/useIncognitoSetupResume'
 import { IncognitoSetupButton } from '@/popup/components/account/IncognitoSetupButton'
 import { getZcashChainId } from '@/core/chains/registry'
 import type { ActiveAccountIdentity } from '@/popup/lib/effective-active-account'
@@ -558,6 +559,7 @@ function AccountAddressesList({
 
   const incognitoSetup = useIncognitoSetup(network, walletId, accountId, incognito.canSetup)
   const { showAddresses, canStartSetup } = incognitoPresentation(incognito, incognitoSetup.status)
+  const resumeIncognitoSetup = useIncognitoSetupResume(!loading)
   const addressMode = showAddresses ? (selectedMode ?? defaultMode) : 'public'
   useEffect(() => {
     if (showAddresses) return
@@ -740,6 +742,7 @@ function AccountAddressesList({
                     ) : canStartSetup ? (
                       <IncognitoSetupButton
                         complete={incognitoSetup.complete}
+                        autoOpen={resumeIncognitoSetup && canStartSetup}
                         onCompleted={
                           incognito.requiresBinding
                             ? () => setLoadAttempt(value => value + 1)

@@ -8,9 +8,6 @@ import {
   type IncognitoDeviceView
 } from '@/lib/hardware-incognito-device'
 import { parseMultiAccounts, type UR } from '@/lib/keystone'
-import { discoverLedger, type LedgerTransport } from '@/lib/ledger/device'
-import { confirmLedgerEvmIncognitoAccounts } from '@/lib/ledger/evm'
-import { ledgerUserErrorMessage } from '@/lib/ledger/user-error'
 import { PageHeader } from '../../components/common/PageHeader'
 import { HardwareWalletLogo } from '../../components/hardware/HardwareWalletLogo'
 import { QRScanner } from '../../components/hardware/QRScanner'
@@ -22,10 +19,8 @@ export default function HardwareIncognito() {
   const [view, setView] = useState<IncognitoDeviceView>()
   const [failure, setFailure] = useState<MessageKey>()
   const [error, setError] = useState('')
-  const [interaction, setInteraction] = useState<MessageKey>()
   const [scannerKey, setScannerKey] = useState(0)
   const port = useRef<chrome.runtime.Port | undefined>(undefined)
-  const device = useRef<AbortController | undefined>(undefined)
 
   useEffect(() => {
     let disposed = false
@@ -35,7 +30,6 @@ export default function HardwareIncognito() {
       disposed = true
       clearTimeout(expiry)
       clearInterval(heartbeat)
-      device.current?.abort()
       port.current?.disconnect()
       port.current = undefined
     }
@@ -64,6 +58,7 @@ export default function HardwareIncognito() {
           window.close()
           return
         }
+        if (message.kind !== 'keystone') return fail('hardware.requestCancelled')
         const remaining = message.expiresAt - Date.now()
         if (remaining <= 0) return fail('hardware.requestExpired')
         expiry = setTimeout(() => fail('hardware.requestExpired'), remaining)
@@ -81,13 +76,11 @@ export default function HardwareIncognito() {
   }, [])
 
   const close = () => {
-    device.current?.abort()
     port.current?.disconnect()
     window.close()
   }
   const submit = (response: IncognitoDeviceResponse) => {
     if (!view || !port.current || Date.now() >= view.expiresAt) return
-    setInteraction('common.loading')
     port.current.postMessage(response)
   }
   const scan = (ur: UR) => {
@@ -102,32 +95,6 @@ export default function HardwareIncognito() {
       setScannerKey(previous => previous + 1)
     }
   }
-  const confirm = async (transport: LedgerTransport) => {
-    if (view?.kind !== 'ledger' || device.current || Date.now() >= view.expiresAt) return
-    const controller = new AbortController()
-    device.current = controller
-    const { signal } = controller
-    setError('')
-    setInteraction('hardware.selectLedgerDialog')
-    try {
-      const selected = await discoverLedger(transport, signal)
-      signal.throwIfAborted()
-      setInteraction('hardware.openLedgerApp')
-      const accounts = await confirmLedgerEvmIncognitoAccounts(view, {
-        transport,
-        device: selected,
-        signal,
-        onInteraction: () => setInteraction('hardware.confirmAddress')
-      })
-      signal.throwIfAborted()
-      submit({ kind: 'ledger', ...accounts })
-    } catch (cause) {
-      if (signal.aborted) return
-      device.current = undefined
-      setInteraction(undefined)
-      setError(ledgerUserErrorMessage(cause) ?? t('hardware.ledgerAccountUnavailable'))
-    }
-  }
 
   return (
     <div className="page-container page-container--tab">
@@ -137,32 +104,16 @@ export default function HardwareIncognito() {
           <p role="alert" className="text-sm text-danger">
             {t(failure)}
           </p>
-        ) : !view || interaction ? (
+        ) : !view ? (
           <>
             <Icon icon="lucide:loader-2" width={32} className="animate-spin text-primary" />
-            <p role="status">
-              {interaction
-                ? t(interaction, { app: 'Ethereum' })
-                : t('portfolio.loadingIncognitoSetup')}
-            </p>
+            <p role="status">{t('portfolio.loadingIncognitoSetup')}</p>
           </>
         ) : (
           <>
-            <HardwareWalletLogo vendor={view.kind} />
-            {view.kind === 'keystone' ? (
-              <>
-                <p className="text-sm">{t('hardware.multiCoinGuide')}</p>
-                <QRScanner key={scannerKey} onScan={scan} className="w-full max-w-72" />
-              </>
-            ) : (
-              <>
-                <p>{t('hardware.openLedgerApp', { app: 'Ethereum' })}</p>
-                <div className="space-y-1">
-                  <p className="text-xs text-muted">{t('account.publicAccount')}</p>
-                  <p className="break-all font-mono text-sm">{view.publicAddress}</p>
-                </div>
-              </>
-            )}
+            <HardwareWalletLogo vendor="keystone" />
+            <p className="text-sm">{t('hardware.multiCoinGuide')}</p>
+            <QRScanner key={scannerKey} onScan={scan} className="w-full max-w-72" />
             {error && (
               <p className="text-sm text-danger" role="alert">
                 {error}
@@ -172,16 +123,6 @@ export default function HardwareIncognito() {
         )}
       </div>
       <div className="page-footer space-y-2">
-        {view?.kind === 'ledger' && !interaction && (
-          <>
-            <Button className="w-full" onClick={() => void confirm('usb')}>
-              {t('hardware.connectUsb')}
-            </Button>
-            <Button className="w-full" variant="outline" onClick={() => void confirm('bluetooth')}>
-              {t('hardware.connectBluetooth')}
-            </Button>
-          </>
-        )}
         <Button className="w-full" variant="outline" onClick={close}>
           {failure ? t('common.close') : t('common.cancel')}
         </Button>

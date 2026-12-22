@@ -27,6 +27,7 @@ import {
   completeLedgerWalletWork,
   completeRemoteLedgerWalletWork,
   enqueueCoordinatorLedgerWork,
+  enqueueIncognitoLedgerWork,
   failLedgerWalletWork,
   getLedgerWalletSession,
   ledgerInlineHostMatches,
@@ -38,6 +39,8 @@ import {
   type LedgerHostBinding,
   type LedgerWalletWork
 } from '@/popup/services/ledger-wallet-session'
+import { confirmLedgerEvmIncognitoAccounts } from '@/lib/ledger/evm'
+import { ledgerUserErrorMessage } from '@/lib/ledger/user-error'
 import { loadLedgerSigningView } from '@/popup/services/ledger-signing-view'
 import { resolveLedgerSigningNetworkPresentation } from '@/popup/services/ledger-signing-network'
 import { useSettingsStore } from '@/store/settings-store'
@@ -467,6 +470,10 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       )
       return
     }
+    if (work.kind === 'incognito') {
+      rememberExpectedApp('Ethereum')
+      return
+    }
     rememberExpectedApp('Zcash')
   }
 
@@ -481,6 +488,10 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       let hash: string | undefined
       if (work.kind === 'zcash') {
         hash = await signZcash(work)
+      } else if (work.kind === 'incognito') {
+        if (!(await confirmLedgerDevice())) return
+        if (step.status === 'waiting') applyLedgerWalletSession({ type: 'signing', id: work.id })
+        await confirmIncognito(work)
       } else {
         if (!(await confirmLedgerDevice())) return
         if (step.status === 'waiting') applyLedgerWalletSession({ type: 'signing', id: work.id })
@@ -518,11 +529,26 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
         return
       }
       if (approvalRef.current.sheet) return
-      const message = cause instanceof Error ? cause.message : 'Ledger signing failed'
+      const message =
+        work.kind === 'incognito'
+          ? (ledgerUserErrorMessage(cause) ??
+            (cause instanceof Error ? cause.message : 'Ledger Incognito confirmation failed'))
+          : cause instanceof Error
+            ? cause.message
+            : 'Ledger signing failed'
       setError(message)
       try {
         applyLedgerWalletSession({ type: 'failed', id: work.id })
       } catch {}
+      if (work.kind === 'incognito') {
+        try {
+          await loadLedgerIncognitoView(work.requestId)
+          return
+        } catch {
+          failLedgerWalletWork(work.id, cause instanceof Error ? cause : new Error(message))
+          return
+        }
+      }
       failLedgerWalletWork(work.id, cause instanceof Error ? cause : new Error(message))
     } finally {
       if (!options?.nested) signingFlight.current = false
@@ -539,6 +565,89 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       void processWork(pending)
     }
   }, [approval.phase, session])
+
+  async function loadLedgerIncognitoView(requestId: string) {
+    const response: unknown = await chrome.runtime.sendMessage({
+      type: 'GET_LEDGER_INCOGNITO_REQUEST',
+      requestId
+    })
+    if (!response || typeof response !== 'object') {
+      throw new Error('Ledger Incognito request unavailable')
+    }
+    if (typeof Reflect.get(response, 'error') === 'string') {
+      throw new Error(String(Reflect.get(response, 'error')))
+    }
+    const view = Reflect.get(response, 'result')
+    if (
+      !view ||
+      typeof view !== 'object' ||
+      Reflect.get(view, 'kind') !== 'ledger' ||
+      typeof Reflect.get(view, 'publicPath') !== 'string' ||
+      typeof Reflect.get(view, 'publicAddress') !== 'string' ||
+      typeof Reflect.get(view, 'incognitoPath') !== 'string' ||
+      typeof Reflect.get(view, 'expiresAt') !== 'number'
+    ) {
+      throw new Error('Ledger Incognito request unavailable')
+    }
+    return {
+      requestId,
+      publicPath: String(Reflect.get(view, 'publicPath')),
+      publicAddress: String(Reflect.get(view, 'publicAddress')),
+      incognitoPath: String(Reflect.get(view, 'incognitoPath')),
+      expiresAt: Number(Reflect.get(view, 'expiresAt'))
+    }
+  }
+
+  async function confirmIncognito(
+    work: Extract<LedgerWalletWork, { kind: 'incognito' }>
+  ): Promise<void> {
+    const view = await loadLedgerIncognitoView(work.requestId)
+    const device = deviceRef.current
+    if (!device) throw new Error('Ledger device disconnected')
+    const accounts = await confirmLedgerEvmIncognitoAccounts(view, {
+      transport: USB,
+      device,
+      signal: lifetime.current.signal,
+      onInteraction: () => {}
+    })
+    const submission: unknown = await chrome.runtime.sendMessage({
+      type: 'SUBMIT_LEDGER_INCOGNITO_RESPONSE',
+      requestId: work.requestId,
+      response: { kind: 'ledger', ...accounts }
+    })
+    if (
+      !submission ||
+      typeof submission !== 'object' ||
+      typeof Reflect.get(submission, 'error') === 'string'
+    ) {
+      throw new Error(
+        submission &&
+          typeof submission === 'object' &&
+          typeof Reflect.get(submission, 'error') === 'string'
+          ? String(Reflect.get(submission, 'error'))
+          : 'Ledger Incognito confirmation failed'
+      )
+    }
+  }
+
+  async function acceptIncognitoRequest(requestId: string): Promise<void> {
+    if (readLedgerWalletWork(requestId)) return
+    try {
+      await loadLedgerIncognitoView(requestId)
+      rememberExpectedApp('Ethereum')
+      await enqueueIncognitoLedgerWork({
+        requestId,
+        title: t('hardware.confirmAddress'),
+        network: 'Ethereum'
+      })
+    } catch (cause) {
+      if (cause instanceof Error && /cancelled|interrupted/i.test(cause.message)) return
+      await chrome.runtime
+        .sendMessage({ type: 'CANCEL_LEDGER_INCOGNITO_REQUEST', requestId })
+        .catch(() => {})
+      setError(cause instanceof Error ? cause.message : t('hardware.confirmAddress'))
+    }
+  }
 
   async function acceptCoordinatorRequest(requestId: string): Promise<void> {
     if (readLedgerWalletWork(requestId)) return
@@ -568,7 +677,8 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
   useEffect(() => {
     if (!host) return
     for (const pending of takeLedgerInlineRequests(host)) {
-      void acceptCoordinatorRequest(pending.requestId)
+      if (pending.kind === 'incognito') void acceptIncognitoRequest(pending.requestId)
+      else void acceptCoordinatorRequest(pending.requestId)
     }
   }, [chainEndpointSettings, host, networkMode, session, t])
 
@@ -578,14 +688,15 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       if (getOwnExtensionSenderContext(sender, chrome.runtime.id) !== 'service-worker') return
       if (!message || typeof message !== 'object') return
       const type = Reflect.get(message, 'type')
-      if (type === 'LEDGER_INLINE_SIGNING') {
+      if (type === 'LEDGER_INLINE_SIGNING' || type === 'LEDGER_INLINE_INCOGNITO') {
         if (!ledgerInlineHostMatches(message, hostRef.current)) {
           rememberLedgerInlineRequest(message)
           return
         }
         const requestId = Reflect.get(message, 'requestId')
         if (typeof requestId !== 'string' || requestId.length === 0) return
-        void acceptCoordinatorRequest(requestId)
+        if (type === 'LEDGER_INLINE_INCOGNITO') void acceptIncognitoRequest(requestId)
+        else void acceptCoordinatorRequest(requestId)
         return
       }
       if (type === 'INLINE_SIGNING_FAILED') {
@@ -685,7 +796,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
 
   async function cancelActive(): Promise<void> {
     const active = getLedgerWalletSession().steps.find(
-      step => step.status === 'waiting' || step.status === 'signing'
+      step => step.status === 'waiting' || step.status === 'signing' || step.status === 'failed'
     )
     const work = active ? readLedgerWalletWork(active.id) : undefined
     lifetime.current.abort()
@@ -693,6 +804,10 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     if (work?.kind === 'coordinator') {
       await chrome.runtime
         .sendMessage({ type: 'CANCEL_LEDGER_SIGNING_REQUEST', requestId: work.requestId })
+        .catch(() => {})
+    } else if (work?.kind === 'incognito') {
+      await chrome.runtime
+        .sendMessage({ type: 'CANCEL_LEDGER_INCOGNITO_REQUEST', requestId: work.requestId })
         .catch(() => {})
     } else if (work?.kind === 'durable') {
       const client = await import('@/popup/services/ledger-signing-client')
@@ -716,6 +831,10 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     )
     const work = active ? readLedgerWalletWork(active.id) : listLedgerWalletWork()[0]
     if (!work || handoffRef.current) return
+    if (work.kind === 'incognito') {
+      setError('Connect your Ledger over USB to confirm this address.')
+      return
+    }
     handoffRef.current = { workId: work.id }
     setHandoffActive(true)
     lifetime.current.abort()
@@ -777,6 +896,29 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
         open={session.open && approval.sheet === null && !handoffActive}
         steps={session.steps}
         error={approval.sheet === null ? error : null}
+        title={
+          listLedgerWalletWork().some(work => work.kind === 'incognito')
+            ? t('hardware.confirmAddress')
+            : undefined
+        }
+        description={
+          listLedgerWalletWork().some(work => work.kind === 'incognito')
+            ? t('hardware.confirmAddress')
+            : undefined
+        }
+        onRetry={
+          error && listLedgerWalletWork().some(work => work.kind === 'incognito')
+            ? () => {
+                const pending = listLedgerWalletWork().find(work => work.kind === 'incognito')
+                if (!pending) return
+                setError(null)
+                try {
+                  applyLedgerWalletSession({ type: 'retry', id: pending.id })
+                } catch {}
+                void processWork(pending)
+              }
+            : undefined
+        }
         onClose={() => void cancelActive()}
       />
       <LedgerDeviceSheets
@@ -808,7 +950,14 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
         }}
         onSignAgain={() => {
           const pending = listLedgerWalletWork()[0]
-          if (pending) void processWork(pending)
+          if (!pending) return
+          if (pending.kind === 'incognito') {
+            setError(null)
+            try {
+              applyLedgerWalletSession({ type: 'retry', id: pending.id })
+            } catch {}
+          }
+          void processWork(pending)
         }}
         onOpenApp={() => {
           const expected = expectedAppRef.current

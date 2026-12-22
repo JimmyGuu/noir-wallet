@@ -12,6 +12,7 @@ import { AccountTotalValue } from '../components/account/AccountTotalValue'
 import { resolveAccountPortfolioValue } from '../services/account-list-model'
 import { selectZcashUsdPrice } from '../hooks/useAssetPrices'
 import { useIncognitoSetup } from '@/popup/hooks/useIncognitoSetup'
+import { useIncognitoSetupResume } from '@/popup/hooks/useIncognitoSetupResume'
 import {
   addIncognitoNetworkPath,
   incognitoPresentation
@@ -385,6 +386,7 @@ export function Home({
   )
   const existingIncognito = !incognito.requiresBinding && incognitoSetup.status === 'complete'
   const presentation = incognitoPresentation(incognito, incognitoSetup.status, enabledIncognito)
+  const resumeIncognitoSetup = useIncognitoSetupResume(true)
   const { region: homeScrollRegion, nextPosition: nextHomeScrollPosition } = useHomeScrollPosition(
     location.key,
     modeScopeKey
@@ -907,6 +909,7 @@ export function Home({
                 : undefined
             }
             onEnableIncognito={presentation.canStartSetup ? incognitoSetup.complete : undefined}
+            autoOpenIncognitoSetup={resumeIncognitoSetup && presentation.canStartSetup}
             modeSelectionDisabled={
               accountContextChanging || !effectiveAccountId || !effectiveWalletId
             }

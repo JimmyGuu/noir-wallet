@@ -1,8 +1,12 @@
 import '@/lib/buffer-polyfill'
 import {
   cancelIncognitoDeviceRequests,
+  cancelLedgerIncognitoRequest,
+  cancelLedgerIncognitoRequestsForHost,
+  getLedgerIncognitoRequest,
   registerIncognitoDeviceTabLifecycle,
-  isBoundPrivateMove
+  isBoundPrivateMove,
+  submitLedgerIncognitoResponse
 } from './hardware-private-account'
 import { lookupTokenContractIcon } from './token-contract-icon'
 import {
@@ -527,6 +531,7 @@ import {
 import {
   registerLedgerWalletHost,
   runWithInternalLedgerHost,
+  registeredLedgerWalletHost,
   senderIsRegisteredLedgerWalletHost,
   unregisterLedgerWalletHost
 } from './ledger-wallet-host'
@@ -3754,6 +3759,9 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       'GET_LEDGER_SIGNING_REQUEST',
       'SUBMIT_LEDGER_SIGNING_RESPONSE',
       'CANCEL_LEDGER_SIGNING_REQUEST',
+      'GET_LEDGER_INCOGNITO_REQUEST',
+      'SUBMIT_LEDGER_INCOGNITO_RESPONSE',
+      'CANCEL_LEDGER_INCOGNITO_REQUEST',
       'OPEN_LEDGER_SIGNING_TAB',
       'REGISTER_LEDGER_WALLET_HOST',
       'UNREGISTER_LEDGER_WALLET_HOST',
@@ -3784,7 +3792,14 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       if (message.type === 'REGISTER_LEDGER_WALLET_HOST') {
         sendResponse({ result: registerLedgerWalletHost(sender) })
       } else {
+        const host = registeredLedgerWalletHost(sender)
         unregisterLedgerWalletHost(sender)
+        if (host) {
+          cancelLedgerIncognitoRequestsForHost(
+            host,
+            'Incognito setup was interrupted. Review this action again.'
+          )
+        }
         sendResponse({ result: true })
       }
     } catch (error) {
@@ -3829,6 +3844,30 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       .then(result => sendResponse({ result: result ?? true }))
       .catch(error =>
         sendResponse({ error: error instanceof Error ? error.message : 'Ledger signing failed' })
+      )
+    return true
+  }
+  if (
+    message.type === 'GET_LEDGER_INCOGNITO_REQUEST' ||
+    message.type === 'SUBMIT_LEDGER_INCOGNITO_RESPONSE' ||
+    message.type === 'CANCEL_LEDGER_INCOGNITO_REQUEST'
+  ) {
+    if (!senderIsRegisteredLedgerWalletHost(sender)) {
+      sendResponse({ error: 'Unauthorized Ledger Incognito sender' })
+      return true
+    }
+    const operation =
+      message.type === 'GET_LEDGER_INCOGNITO_REQUEST'
+        ? getLedgerIncognitoRequest(message.requestId, sender)
+        : message.type === 'SUBMIT_LEDGER_INCOGNITO_RESPONSE'
+          ? submitLedgerIncognitoResponse(message.requestId, message.response, sender)
+          : cancelLedgerIncognitoRequest(message.requestId, sender)
+    void operation
+      .then(result => sendResponse({ result: result ?? true }))
+      .catch(error =>
+        sendResponse({
+          error: error instanceof Error ? error.message : 'Ledger Incognito confirmation failed'
+        })
       )
     return true
   }
@@ -5831,7 +5870,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
       })
       .then(async result => {
         if (typeof result !== 'function') return result
-        const completed = await result()
+        const completed = await runWithInternalLedgerHost(sender, () => result())
         void balanceStore.refreshActive(undefined, { automatic: true }).catch(() => {})
         return completed
       })

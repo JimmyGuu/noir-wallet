@@ -44,3 +44,14 @@ export function currentWalletRoute(): string {
   const hash = window.location.hash.slice(1)
   return hash.startsWith('/') ? hash : `/${hash}`
 }
+
+export function walletRouteWithQuery(route: string, key: string, value: string): string {
+  const hash = route.startsWith('#') ? route.slice(1) : route
+  const normalized = hash.startsWith('/') ? hash : `/${hash}`
+  const queryIndex = normalized.indexOf('?')
+  const path = queryIndex === -1 ? normalized : normalized.slice(0, queryIndex)
+  const params = new URLSearchParams(queryIndex === -1 ? '' : normalized.slice(queryIndex + 1))
+  params.set(key, value)
+  const query = params.toString()
+  return query ? `${path}?${query}` : path
+}

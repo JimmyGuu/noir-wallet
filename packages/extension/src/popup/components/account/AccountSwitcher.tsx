@@ -10,7 +10,7 @@ import {
 import { Icon } from '@iconify/react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import type { DAppExecutionModeScope } from '@/core/dapp/dapp-execution-mode'
-import { useIncognitoSetupStore } from '@/store/incognito-setup-store'
+import { completeIncognitoSetup } from '@/popup/services/incognito-setup'
 import { useWalletStore } from '@/store/wallet-store'
 import { useBonsaiAddress } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSettingsStore } from '@/store/settings-store'
@@ -714,7 +714,7 @@ export function AccountSwitcher({
       />
       {activeSetupScope && (
         <IncognitoSetupDialog
-          complete={() => useIncognitoSetupStore.getState().complete(activeSetupScope)}
+          complete={() => completeIncognitoSetup(activeSetupScope)}
           onClose={() => setSetupScope(null)}
           returnFocus={() => addressTrigger.current?.focus()}
         />

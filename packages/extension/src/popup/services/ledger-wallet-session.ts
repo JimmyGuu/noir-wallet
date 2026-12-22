@@ -28,6 +28,7 @@ export type LedgerWalletSessionAction =
   | { readonly type: 'signing'; readonly id: string }
   | { readonly type: 'confirmed'; readonly id: string; readonly hash?: string }
   | { readonly type: 'failed'; readonly id: string }
+  | { readonly type: 'retry'; readonly id: string }
   | { readonly type: 'close' }
 
 export function initialLedgerWalletSession(): LedgerWalletSession {
@@ -108,6 +109,15 @@ export function reduceLedgerWalletSession(
     }
   }
 
+  if (action.type === 'retry') {
+    if (current.status !== 'failed') illegal('retry', 'step is not failed')
+    return {
+      open: true,
+      steps: replaceStep(session, { ...current, status: 'waiting' }),
+      activeId: session.activeId
+    }
+  }
+
   if (current.status !== 'waiting' && current.status !== 'signing') {
     illegal('failed', 'step is already settled')
   }
@@ -169,6 +179,13 @@ export type LedgerWalletWork =
       readonly title: string
       readonly network: string
     }
+  | {
+      readonly kind: 'incognito'
+      readonly id: string
+      readonly requestId: string
+      readonly title: string
+      readonly network: string
+    }
 
 type SessionListener = () => void
 type WorkWaiter = {
@@ -179,6 +196,7 @@ type WorkWaiter = {
 export type PendingLedgerInlineRequest = {
   readonly requestId: string
   readonly hostDocumentId?: string
+  readonly kind?: 'incognito'
 }
 
 let session = initialLedgerWalletSession()
@@ -265,9 +283,12 @@ export function rememberLedgerInlineRequest(message: unknown): void {
   if (typeof requestId !== 'string' || requestId.length === 0) return
   if (pendingInline.some(item => item.requestId === requestId)) return
   const hostDocumentId = Reflect.get(message, 'hostDocumentId')
-  pendingInline.push(
-    typeof hostDocumentId === 'string' ? { requestId, hostDocumentId } : { requestId }
-  )
+  const kind = Reflect.get(message, 'type') === 'LEDGER_INLINE_INCOGNITO' ? 'incognito' : undefined
+  pendingInline.push({
+    requestId,
+    ...(typeof hostDocumentId === 'string' ? { hostDocumentId } : {}),
+    ...(kind ? { kind } : {})
+  })
   notify()
 }
 
@@ -372,6 +393,20 @@ export async function enqueueCoordinatorLedgerWork(input: {
 }): Promise<string | undefined> {
   return enqueueWork({
     kind: 'coordinator',
+    id: input.requestId,
+    requestId: input.requestId,
+    title: input.title,
+    network: input.network
+  })
+}
+
+export async function enqueueIncognitoLedgerWork(input: {
+  readonly requestId: string
+  readonly title: string
+  readonly network: string
+}): Promise<string | undefined> {
+  return enqueueWork({
+    kind: 'incognito',
     id: input.requestId,
     requestId: input.requestId,
     title: input.title,

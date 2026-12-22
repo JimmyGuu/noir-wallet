@@ -88,6 +88,15 @@ it('clears the session when it is closed', () => {
   assert.deepEqual(session, initialLedgerWalletSession())
 })
 
+it('returns a failed step to waiting so confirmation can retry', () => {
+  let session = append(initialLedgerWalletSession(), 'step-1')
+  session = reduceLedgerWalletSession(session, { type: 'signing', id: 'step-1' })
+  session = reduceLedgerWalletSession(session, { type: 'failed', id: 'step-1' })
+  session = reduceLedgerWalletSession(session, { type: 'retry', id: 'step-1' })
+  assert.equal(session.steps[0].status, 'waiting')
+  assert.equal(session.activeId, null)
+})
+
 it('ignores a failed step after the session is already closed', () => {
   let session = append(initialLedgerWalletSession(), 'step-1')
   session = reduceLedgerWalletSession(session, { type: 'signing', id: 'step-1' })
