@@ -123,10 +123,8 @@ export function UnlockForm({
 
     try {
       const result = await zcashWalletRuntimeClient.unlock(password)
-      if (result.needsWalletImport) {
-        await rehydrateWalletStore()
-        setPassword('')
-        replace('/onboarding')
+      if (result.needsHardwareReconnect) {
+        window.location.reload()
         return
       }
       if (result.success) {

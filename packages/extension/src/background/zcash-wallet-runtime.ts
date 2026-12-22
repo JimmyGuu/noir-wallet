@@ -61,7 +61,6 @@ import {
   useWalletStore
 } from '@/store/wallet-store'
 import {
-  commitWalletMetadataDeletion,
   getDeletedAccountIndexes,
   markWalletBackupVerified,
   readWalletMetadata
@@ -89,12 +88,7 @@ import { safeBig } from '@/lib/big'
 import { normalizeTxHash } from '@/lib/tx-history-dedup'
 import { reconcileMempoolReceives } from './zcash-mempool-activity'
 import { notifyBalanceChanged } from '@/store/balance/updates'
-import {
-  isMnemonicWordCount,
-  WALLET_CONFIG,
-  ZEC_DECIMALS,
-  type MnemonicWordCount
-} from '@/config/wallet'
+import { isMnemonicWordCount, WALLET_CONFIG, ZEC_DECIMALS } from '@/config/wallet'
 import { assertNewPassword } from '@/core/wallet/password-policy'
 import { getZcashConfirmationHeight, resolveMinedTransactionStatus } from '@/lib/transaction-status'
 import { formatAmount, parseDisplayUnitAmount } from '@/lib/number-format'
@@ -170,7 +164,7 @@ import {
   type V1PlaintextCredential
 } from '@/core/wallet/v1-password-change'
 import { credentialSession } from './credential-session'
-import { generateCanonicalMnemonic } from '@/infrastructure/keyring/multichain/canonical-mnemonic-generator'
+import { credentialLifecycle } from './credential-lifecycle'
 import {
   getFullZcashRecoveryBirthdayHeight,
   getRetainedZcashHardwareBirthdayHeight,
@@ -1503,6 +1497,7 @@ export class BackgroundZcashWalletRuntime {
       !session.canApply()
     )
       return
+    const previous = this.store.wallets
     for (const receiver of receivers) {
       const wallet = this.store.getWallet(receiver.walletId)
       if (!wallet || !eligible(wallet)) continue
@@ -1512,6 +1507,7 @@ export class BackgroundZcashWalletRuntime {
         addresses: { ...account.addresses, bonsai: receiver.bonsai }
       })
     }
+    if (previous !== this.store.wallets) await flushWalletStore()
   }
 
   async refreshBonsaiBalance(walletId: string, signal: AbortSignal) {
@@ -1612,6 +1608,7 @@ export class BackgroundZcashWalletRuntime {
       this.store.updateAccountInWallets(walletId, accountId, {
         addresses: { ...addresses, bonsai: projection.defaultAddress }
       })
+      await flushWalletStore()
     }
     await this.publishBonsaiBalance(session, projection)
     if (!canApply()) return
@@ -1776,18 +1773,17 @@ export class BackgroundZcashWalletRuntime {
     await this.refreshBalances(walletId, { canApply })
   }
 
-  // Helper to create a wallet item
   private async internalCreateWalletItem(
     seedPhrase: string,
     password: string,
     secretPhraseOrigin: 'created' | 'imported',
     accountName: string,
-    walletName?: string,
-    shouldReset = false,
-    skipInit = false,
+    walletName: string,
+    isPrimary: boolean,
     birthdayHeight?: number,
     selectedNetworkFamilies?: readonly AccountNetworkFamily[]
   ): Promise<WalletItem> {
+    const skipInit = !isPrimary || selectedNetworkFamilies?.includes('zcash') === false
     const walletId = crypto.randomUUID()
     const previousWalletId = this.currentWalletId
 
@@ -1821,10 +1817,8 @@ export class BackgroundZcashWalletRuntime {
       if (skipInit) {
         addresses = await core.getAddresses(seedPhrase, this.network)
       } else {
-        if (shouldReset) {
-          await core.reset()
-          await core.initialize()
-        }
+        await core.reset()
+        await core.initialize()
 
         logger.log(`Creating account with birthday: ${effectiveBirthdayHeight}`, walletId)
         await withRetry(() => core.createAccount(seedPhrase, 0, effectiveBirthdayHeight), {
@@ -1852,9 +1846,10 @@ export class BackgroundZcashWalletRuntime {
         isHidden: false
       }
 
+      if (isPrimary) await credentialLifecycle.assertWalletSetupAvailable(`seed_${walletId}`)
       return {
         id: walletId,
-        name: walletName || 'Wallet 1',
+        name: walletName,
         seedPhraseKey: `seed_${walletId}`,
         secretPhraseOrigin,
         ...(secretPhraseOrigin === 'created' ? { secretPhraseCreationRevision: 1 } : {}),
@@ -1877,7 +1872,8 @@ export class BackgroundZcashWalletRuntime {
     password: string,
     startSync = true
   ): Promise<void> {
-    this.store.setWallets([wallet])
+    if (this.store.wallets.length) throw new Error('Wallet setup is no longer available')
+    this.store.addWallet(wallet)
     this.store.setCurrentAccount(wallet.id, wallet.accounts[0].id)
     this.store.setCurrentNetwork(this.network)
 
@@ -1888,42 +1884,6 @@ export class BackgroundZcashWalletRuntime {
     if (startSync) this.startSyncFor(wallet.id)
 
     logger.refreshCache(this.store.wallets)
-  }
-
-  async generateNewWalletMnemonic(
-    wordCount: MnemonicWordCount,
-    password?: string
-  ): Promise<string[]> {
-    const credentialPassword = password ?? this.password
-    if (!credentialPassword) throw new Error('Password not set')
-    const mnemonic = await generateCanonicalMnemonic(wordCount, credentialPassword)
-    if (!(await MnemonicGenerator.validate(mnemonic))) {
-      throw new Error('Generated recovery phrase failed Zcash validation')
-    }
-    return mnemonic.split(' ')
-  }
-
-  async createNewWallet(password: string, accountName: string = 'Account 1'): Promise<string> {
-    if (!this.isInitialized) {
-      throw new Error('Zcash wallet runtime not initialized')
-    }
-    assertNewPassword(password)
-
-    const seedPhrase = await this.generateNewWalletMnemonic(WALLET_CONFIG.MNEMONIC_LENGTH, password)
-    const seedString = seedPhrase.join(' ')
-
-    const wallet = await this.internalCreateWalletItem(
-      seedString,
-      password,
-      'created',
-      accountName,
-      'Wallet 1',
-      true
-    )
-
-    await this.setPrimaryWalletState(wallet, password)
-
-    return seedString
   }
 
   async importWallet(
@@ -1944,23 +1904,8 @@ export class BackgroundZcashWalletRuntime {
       throw new Error('Invalid seed phrase')
     }
 
-    for (const existingWallet of this.store.wallets) {
-      const existingSeedPhrase = await SecureStorage.loadWalletSeedPhrase(
-        existingWallet.id,
-        password
-      )
-      if (existingSeedPhrase === normalizedSeedPhrase) {
-        await this.switchWallet(existingWallet.id)
-        return
-      }
-    }
-
-    const preImportWalletId = this.store.currentWalletId
-    if (preImportWalletId) {
-      await this.ensureSingleWalletSyncTarget(preImportWalletId)
-    } else {
-      this.onSyncAbortRequested?.()
-    }
+    await credentialLifecycle.assertWalletSetupAvailable()
+    this.onSyncAbortRequested?.()
 
     const wallet = await this.internalCreateWalletItem(
       normalizedSeedPhrase,
@@ -1969,7 +1914,6 @@ export class BackgroundZcashWalletRuntime {
       accountName,
       'Wallet 1',
       true,
-      selectedNetworkFamilies?.includes('zcash') === false, // skipInit
       birthdayHeight,
       selectedNetworkFamilies
     )
@@ -2411,6 +2355,7 @@ export class BackgroundZcashWalletRuntime {
                 if (JSON.stringify(storedAccount.addresses) !== JSON.stringify(addresses)) {
                   logger.log('Updating stored addresses', storeWalletId)
                   this.store.updateAccountInWallets(cwid, caid, { addresses })
+                  await flushWalletStore()
                 }
               }
             }
@@ -2610,6 +2555,7 @@ export class BackgroundZcashWalletRuntime {
         ...w,
         accounts: [...w.accounts, account]
       }))
+      await flushWalletStore()
 
       logger.log(
         `New account added (derivation ${account.derivationIndex}) and successfully registered to WASM DB.`,
@@ -2617,8 +2563,6 @@ export class BackgroundZcashWalletRuntime {
         account.id
       )
     })
-
-    await flushWalletStore()
 
     return newAccountId
   }
@@ -2730,6 +2674,7 @@ export class BackgroundZcashWalletRuntime {
           [this.network]: shieldedAddressHistory
         }
       })
+      await flushWalletStore()
       logger.log('Rotated shielded receive address', wid, aid)
     })
 
@@ -2783,6 +2728,7 @@ export class BackgroundZcashWalletRuntime {
         this.store.updateAccountInWallets(walletId, accountId, {
           birthdayHeight: effectiveBirthday
         })
+        await flushWalletStore()
         logger.log(
           `Persisted effective birthday ${effectiveBirthday} for account`,
           walletId,
@@ -4306,6 +4252,8 @@ export class BackgroundZcashWalletRuntime {
       )
     }
 
+    if (wallet.accounts.some(item => item.birthdayHeight !== birthdayHeight))
+      await flushWalletStore()
     if (!(await core.restoreFromDB(account.derivationIndex))) {
       throw new Error('Active Zcash account could not be restored after resync')
     }
@@ -4387,8 +4335,7 @@ export class BackgroundZcashWalletRuntime {
       'created',
       accountName,
       walletName || `Wallet ${Date.now()}`,
-      false, // shouldReset (ignored if skipInit)
-      true, // skipInit
+      false,
       birthdayHeight,
       selectedNetworkFamilies
     )
@@ -4442,8 +4389,7 @@ export class BackgroundZcashWalletRuntime {
       'imported',
       accountName,
       walletName || `Wallet ${Date.now()}`,
-      false, // shouldReset (ignored if skipInit)
-      true, // skipInit
+      false,
       birthdayHeight,
       selectedNetworkFamilies
     )
@@ -4528,7 +4474,11 @@ export class BackgroundZcashWalletRuntime {
     }
 
     const walletId = params.existingLedgerWalletId ?? crypto.randomUUID()
-    if (this.store.getWallet(walletId)) {
+    if (
+      this.store.getWallet(walletId) ||
+      (params.existingLedgerWalletId &&
+        (await chrome.storage.local.get(`hw_${walletId}`))[`hw_${walletId}`] !== undefined)
+    ) {
       throw new Error('Ledger Zcash projection conflicts with a retained Wallet')
     }
     if (params.keySource === 'ledger') {
@@ -4595,6 +4545,8 @@ export class BackgroundZcashWalletRuntime {
 
       const startSync = params.existingLedgerWalletId === undefined
       if (isFirstWallet) {
+        if (params.enforceNewPasswordPolicy ?? true)
+          await credentialLifecycle.assertWalletSetupAvailable(`hw_${walletId}`)
         await this.setPrimaryWalletState(wallet, password, startSync)
       } else {
         await this.addWalletToList(wallet)
@@ -4614,8 +4566,7 @@ export class BackgroundZcashWalletRuntime {
       } catch {
         // Unknown commit state must retain the credential for a later recovery attempt.
       }
-      if (!persisted) {
-        await commitWalletMetadataDeletion(walletId)
+      if (!persisted && !params.existingLedgerWalletId) {
         await SecureStorage.removeHardwareWalletData(walletId)
         this.walletCores.delete(walletId)
         this.walletCoreLastUsed.delete(walletId)
@@ -4624,46 +4575,32 @@ export class BackgroundZcashWalletRuntime {
     }
   }
 
-  getAllWallets(): WalletItem[] {
-    return this.store.wallets
-  }
-
   async removeAccountAuthoritatively(
     walletId: string,
     accountId: string
-  ): Promise<'account' | 'wallet' | 'missing'> {
+  ): Promise<'account' | 'missing'> {
     const wallet = this.store.getWallet(walletId)
-    if (!wallet) return 'missing'
+    const account = wallet?.accounts.find(item => item.id === accountId)
+    if (!wallet || !account) return 'missing'
+    if (wallet.accounts.length === 1) throw new Error('Cannot remove the last account')
 
-    const accountIndex = wallet.accounts.findIndex(a => a.id === accountId)
-    if (accountIndex === -1) return 'missing'
-
-    const totalAccounts = this.store.wallets.reduce((sum, w) => sum + w.accounts.length, 0)
-    if (totalAccounts <= 1) {
-      throw new Error('Cannot remove the last account')
-    }
-
-    const remainingAccounts = wallet.accounts.filter(a => a.id !== accountId)
-
-    if (remainingAccounts.length === 0) {
-      await this.removeWalletAuthoritatively(walletId)
-      return 'wallet'
-    } else {
-      const derivationIndex = wallet.accounts[accountIndex].derivationIndex
-      const core = this.walletCores.get(walletId)
-      const wasmAccountId = await resolveAccountIdForRemoval(
-        this.getAccountMapping(walletId, accountId),
-        derivationIndex,
-        core?.hasWasmInitialized()
-          ? () => this.resolveWasmAccountId(walletId, accountId, core)
-          : undefined
-      )
-      await this.finishAccountRemovalCleanup(walletId, accountId, derivationIndex, wasmAccountId)
-      this.store.removeAccount(walletId, accountId)
-      this.currentWalletId = this.store.currentWalletId
-      await flushWalletStore()
-      return 'account'
-    }
+    const core = this.walletCores.get(walletId)
+    const wasmAccountId = await resolveAccountIdForRemoval(
+      this.getAccountMapping(walletId, accountId),
+      account.derivationIndex,
+      core?.hasWasmInitialized()
+        ? () => this.resolveWasmAccountId(walletId, accountId, core)
+        : undefined
+    )
+    await this.finishAccountRemovalCleanup(
+      walletId,
+      accountId,
+      account.derivationIndex,
+      wasmAccountId
+    )
+    this.store.removeAccount(walletId, accountId)
+    this.currentWalletId = this.store.currentWalletId
+    return 'account'
   }
 
   private async discardWalletSnapshotsForAccountRemoval(walletId: string): Promise<void> {
@@ -4690,7 +4627,7 @@ export class BackgroundZcashWalletRuntime {
   async finishAccountRemovalCleanup(
     walletId: string,
     accountId: string,
-    derivationIndex?: number,
+    derivationIndex: number,
     wasmAccountId?: number | null
   ): Promise<void> {
     this.recipientRecovery.cancel(walletId, accountId)
@@ -4698,7 +4635,7 @@ export class BackgroundZcashWalletRuntime {
       blockAccountRecords('mainnet', walletId, accountId),
       blockAccountRecords('testnet', walletId, accountId)
     ])
-    if (wasmAccountId === undefined && derivationIndex !== undefined) {
+    if (wasmAccountId === undefined) {
       const core = this.walletCores.get(walletId)
       wasmAccountId = await resolveAccountIdForRemoval(
         this.getAccountMapping(walletId, accountId),
@@ -4800,6 +4737,7 @@ export class BackgroundZcashWalletRuntime {
       }
     }
 
+    await flushWalletStore()
     logger.refreshCache(this.store.wallets)
   }
 
@@ -4848,11 +4786,8 @@ export class BackgroundZcashWalletRuntime {
 
   async removeWalletAuthoritatively(
     walletId: string,
-    removedAccountIds?: readonly string[]
+    accountIds: readonly string[]
   ): Promise<void> {
-    const wallet = this.store.getWallet(walletId)
-    const accountIds = removedAccountIds ?? wallet?.accounts.map(account => account.id) ?? []
-    await commitWalletMetadataDeletion(walletId, accountIds)
     await this.purgeWalletData(walletId)
     if (accountIds.length > 0) {
       await this.accountDataStore.deleteWalletData('mainnet', walletId, [...accountIds])
@@ -4863,7 +4798,6 @@ export class BackgroundZcashWalletRuntime {
     await SecureStorage.removeHardwareWalletData(walletId)
     this.store.removeWallet(walletId)
     this.currentWalletId = this.store.currentWalletId
-    await flushWalletStore()
   }
 
   async changePasswordAuthoritatively(currentPassword: string, newPassword: string): Promise<void> {

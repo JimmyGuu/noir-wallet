@@ -193,6 +193,17 @@ const isFiniteNumber: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isFinite(value)
 const isShortString: RuntimeFieldValidator = value =>
   typeof value === 'string' && value.length > 0 && value.length <= 4_096
+const isRemovalId: RuntimeFieldValidator = value =>
+  typeof value === 'string' && value.length > 0 && value.length <= 512 && value.trim() === value
+const isRemovalAccountIds: RuntimeFieldValidator = value => {
+  if (!Array.isArray(value) || !value.length) return false
+  const ids = new Set<string>()
+  for (const id of value) {
+    if (!isRemovalId(id) || ids.has(id)) return false
+    ids.add(id)
+  }
+  return true
+}
 const isWalletBackupVerification: RuntimeFieldValidator = value => {
   if (!isRuntimeRecord(value) || !hasExactRuntimeKeys(value, ['wordIndices', 'words'])) return false
   const { wordIndices, words } = value
@@ -396,8 +407,9 @@ const isPrivateKeyChainFamily: RuntimeFieldValidator = value =>
   value === 'eip155' || value === 'bip122' || value === 'solana' || value === 'near'
 const isBitcoinAddressType: RuntimeFieldValidator = value =>
   value === 'p2pkh' || value === 'p2sh-p2wpkh' || value === 'p2wpkh' || value === 'p2tr'
-const isBirthdayHeight: RuntimeFieldValidator = value =>
+const isNonNegativeSafeInteger: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const isBirthdayHeight = isNonNegativeSafeInteger
 const isPositiveBirthdayHeight: RuntimeFieldValidator = value =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const isPositiveSafeInteger: RuntimeFieldValidator = value =>
@@ -1096,7 +1108,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     optional: {
       accountName: isShortString,
       birthdayHeight: isPositiveBirthdayHeight,
-      expectedDerivationIndex: isBirthdayHeight
+      expectedDerivationIndex: isNonNegativeSafeInteger
     }
   },
   SET_ACCOUNT_NETWORK_SELECTION: {
@@ -1112,8 +1124,11 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     required: { walletId: isShortString, accountId: isShortString }
   },
   REMOVE_ACCOUNT: {
-    required: { walletId: isShortString, accountId: isShortString },
-    optional: { verification: isWalletBackupVerification }
+    required: {
+      walletId: isRemovalId,
+      accountId: isRemovalId,
+      derivationIndex: isNonNegativeSafeInteger
+    }
   },
   GET_WALLET_BACKUP_WORD_INDICES: {
     required: { walletId: isShortString }
@@ -1134,7 +1149,7 @@ const TRUSTED_RUNTIME_SCHEMAS: Readonly<
     required: { walletId: isShortString, displayName: isShortString }
   },
   REMOVE_WALLET: {
-    required: { walletId: isShortString },
+    required: { walletId: isRemovalId, accountIds: isRemovalAccountIds },
     optional: { verification: isWalletBackupVerification }
   },
   RESET_WALLET_DATA: {},

@@ -165,7 +165,8 @@ export class CredentialRemovalCoordinator {
 
   async resumePendingAccountReplacement(
     password?: string | null,
-    network: Network = 'mainnet'
+    network: Network = 'mainnet',
+    verifyRemoval?: (walletId: string, accountId: string) => void
   ): Promise<void> {
     const journal = await this.credentialRepository.findIncompleteJournal('remove')
     if (!journal || journal.transitions[0]?.kind !== 'replace') return
@@ -189,6 +190,7 @@ export class CredentialRemovalCoordinator {
       const target: AccountRemovalTarget = { kind: 'account', keyDomainId, accountId: account.id }
       const fingerprint = await this.removalFingerprint(snapshot, target)
       if (`storage-v2:remove:${fingerprint}` === journal.targetMetadataGenerationId) {
+        verifyRemoval?.(keyDomainId, account.id)
         await this.removeAccount(keyDomainId, account.id, password, network)
         return
       }
@@ -266,7 +268,7 @@ export class CredentialRemovalCoordinator {
           transactionId: pending.transactionId
         })
       }
-      if (!pendingSnapshot) {
+      if (pointer.generationId !== pending.targetMetadataGenerationId) {
         if (!snapshotContainsRemovalTarget(source, target)) {
           throw new Error('Pending removal Storage V2 generation is missing')
         }
@@ -284,6 +286,9 @@ export class CredentialRemovalCoordinator {
           timestamp
         )
         await this.storageRepository.stage(pendingSnapshot)
+      }
+      if (!pendingSnapshot || snapshotContainsRemovalTarget(pendingSnapshot, target)) {
+        throw new Error('Pending removal snapshot is invalid')
       }
       await this.finishWalletRemoval(pointer.generationId, pendingSnapshot, pending)
       return Object.freeze({

@@ -99,6 +99,7 @@ async function provisionLedgerMultichain(
   const activeWalletSetMode = await credentialLifecycle.getActiveWalletSetMode()
   const isFirstWallet =
     useWalletStore.getState().wallets.length === 0 && activeWalletSetMode === 'inactive'
+  if (isFirstWallet) await credentialLifecycle.assertWalletSetupAvailable()
   const isInterruptedFirstWalletRecovery =
     useWalletStore.getState().wallets.length === 0 &&
     activeWalletSetMode === 'native-v2-hardware-only' &&
@@ -257,6 +258,8 @@ async function provisionLedgerMultichain(
       }
     }
   }
+  if (isFirstWallet && !zcashProjection && !existingKeyDomainId)
+    await credentialLifecycle.assertWalletSetupAvailable()
   const result = await credentialLifecycle.provisionLedgerHardware({
     credential: provisionCredential,
     displayName: input.displayName,
@@ -392,6 +395,7 @@ export async function provisionHardwareWallet(
   const hasRetainedV1Wallet = useWalletStore.getState().wallets.length > 0
   const activeWalletSetMode = await credentialLifecycle.getActiveWalletSetMode()
   const isFirstWallet = !hasRetainedV1Wallet && activeWalletSetMode === 'inactive'
+  if (isFirstWallet) await credentialLifecycle.assertWalletSetupAvailable()
   const isInterruptedFirstWalletRecovery =
     !hasRetainedV1Wallet &&
     activeWalletSetMode === 'native-v2-hardware-only' &&

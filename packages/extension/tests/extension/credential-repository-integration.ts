@@ -861,20 +861,23 @@ async function runRetainedV1Reconciliation(
       .filter(keyDomain => !desiredWalletIds.has(keyDomain.id))
       .map(keyDomain => credentialRepository.getCredentialSet(keyDomain.credentialRef))
   )
-  const result = await new RetainedV1ReconciliationCoordinator({
+  const coordinator = new RetainedV1ReconciliationCoordinator({
     credentialRepository,
     storageRepository
-  }).synchronize({
-    discovery,
-    credentialEnvelopes: desired,
-    password,
-    chains: {
-      zcashNetwork: 'mainnet',
-      zcashChainId: 'bip122:00040fe8ec8471911baa1db1266ea15d',
-      evmChainId: 'eip155:1',
-      bitcoinChainId: 'bip122:000000000019d6689c085ae165831e93'
-    }
   })
+  const result = await coordinator
+    .synchronize({
+      discovery,
+      credentialEnvelopes: desired,
+      password,
+      chains: {
+        zcashNetwork: 'mainnet',
+        zcashChainId: 'bip122:00040fe8ec8471911baa1db1266ea15d',
+        evmChainId: 'eip155:1',
+        bitcoinChainId: 'bip122:000000000019d6689c085ae165831e93'
+      }
+    })
+    .catch(error => ({ error: error instanceof Error ? error.message : 'UNKNOWN' }))
   const pointer = await storageRepository.getActivePointer()
   const snapshot = pointer ? await storageRepository.getSnapshot(pointer.generationId) : null
   const retiredCredentialStates = await Promise.all(
@@ -892,17 +895,15 @@ async function runRetainedV1Reconciliation(
                   credentialSet.manifest.keyDomainId
                 )
               ).status,
-              envelopesPresent:
+              envelopePresence:
                 credentialSet.manifest.source === 'software'
-                  ? (
-                      await Promise.all(
-                        Object.values(credentialSet.manifest.engines)
-                          .filter(engine => engine !== undefined)
-                          .map(async engine =>
-                            Boolean(await credentialRepository.getEnvelope(engine.credentialRef))
-                          )
-                      )
-                    ).some(Boolean)
+                  ? await Promise.all(
+                      Object.values(credentialSet.manifest.engines)
+                        .filter(engine => engine !== undefined)
+                        .map(async engine =>
+                          Boolean(await credentialRepository.getEnvelope(engine.credentialRef))
+                        )
+                    )
                   : null
             }))()
           ]
@@ -911,6 +912,7 @@ async function runRetainedV1Reconciliation(
   )
   return {
     result,
+    generationUnchanged: pointer?.generationId === sourcePointer.generationId,
     counts: snapshot?.manifest.counts ?? null,
     activeAccount: snapshot?.manifest.activeAccount ?? null,
     keyDomainIds: snapshot?.keyDomains.map(keyDomain => keyDomain.id) ?? null,

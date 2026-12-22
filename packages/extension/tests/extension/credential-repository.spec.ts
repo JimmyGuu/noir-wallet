@@ -1534,7 +1534,8 @@ for (const kind of ['account', 'wallet'] as const) {
             return chrome.runtime.sendMessage({
               type: 'REMOVE_ACCOUNT',
               walletId: target.walletId,
-              accountId: target.accountId
+              accountId: target.accountId,
+              derivationIndex: 1
             })
           }
           const seed = await chrome.runtime.sendMessage({
@@ -1558,6 +1559,7 @@ for (const kind of ['account', 'wallet'] as const) {
           return chrome.runtime.sendMessage({
             type: 'REMOVE_WALLET',
             walletId: target.walletId,
+            accountIds: [target.accountId],
             verification: {
               wordIndices: challenge.wordIndices,
               words: challenge.wordIndices.map((index: number) => phraseWords[index])
@@ -1693,16 +1695,62 @@ for (const kind of ['account', 'wallet'] as const) {
       { credentialDatabaseName, storageDatabaseName, fixture, password }
     )
 
-    const reconciled = await popup.evaluate(
-      ({ credentialDatabaseName, storageDatabaseName, fixture, password }) =>
-        window.credentialRepositoryIntegration!.runRetainedV1Reconciliation(
-          credentialDatabaseName,
-          storageDatabaseName,
-          fixture.initial,
-          password
-        ),
-      { credentialDatabaseName, storageDatabaseName, fixture, password }
-    )
+    const reconcile = (desired: Readonly<Record<string, unknown>>) =>
+      popup.evaluate(
+        ({ credentialDatabaseName, storageDatabaseName, desired, password }) =>
+          window.credentialRepositoryIntegration!.runRetainedV1Reconciliation(
+            credentialDatabaseName,
+            storageDatabaseName,
+            desired,
+            password
+          ),
+        { credentialDatabaseName, storageDatabaseName, desired, password }
+      )
+    await expect(reconcile(fixture.initial)).resolves.toMatchObject({
+      result: { error: expect.stringMatching(/matching deletion evidence/) },
+      generationUnchanged: true,
+      keyDomainIds: expect.arrayContaining([fixture.walletId]),
+      accountIds: expect.arrayContaining([fixture.accountId]),
+      retiredCredentialStates:
+        kind === 'wallet'
+          ? [{ retired: false, active: 'active', envelopePresence: [true, true] }]
+          : [],
+      pendingRemoval: null,
+      pendingInventory: null
+    })
+    const desired = {
+      ...fixture.initial,
+      ...(kind === 'wallet'
+        ? { wallet_deleted_ids: [fixture.walletId] }
+        : { wallet_deleted_account_keys: [`mainnet_${fixture.walletId}_${fixture.accountId}`] })
+    }
+    const stale = { credentialGenerationId: 'previous-generation' }
+    await expect(
+      reconcile({
+        ...desired,
+        ...(kind === 'wallet'
+          ? {
+              wallet_deleted_records: {
+                [fixture.walletId]: { ...stale, accountIds: [fixture.accountId] }
+              }
+            }
+          : {
+              wallet_pending_account_cleanup: {
+                [`mainnet_${fixture.walletId}_${fixture.accountId}`]: {
+                  ...stale,
+                  derivationIndex: 1
+                }
+              }
+            })
+      })
+    ).resolves.toMatchObject({
+      result: { error: expect.stringMatching(/active credential/) },
+      generationUnchanged: true,
+      keyDomainIds: expect.arrayContaining([fixture.walletId]),
+      accountIds: expect.arrayContaining([fixture.accountId]),
+      pendingRemoval: null
+    })
+    const reconciled = await reconcile(desired)
     expect(reconciled).toMatchObject({
       result: {
         status: 'synchronized',
@@ -1723,7 +1771,7 @@ for (const kind of ['account', 'wallet'] as const) {
               {
                 retired: true,
                 active: 'retired',
-                envelopesPresent: false
+                envelopePresence: [false, false]
               }
             ]
           : [],
@@ -1731,18 +1779,7 @@ for (const kind of ['account', 'wallet'] as const) {
       pendingInventory: null
     })
 
-    await expect(
-      popup.evaluate(
-        ({ credentialDatabaseName, storageDatabaseName, fixture, password }) =>
-          window.credentialRepositoryIntegration!.runRetainedV1Reconciliation(
-            credentialDatabaseName,
-            storageDatabaseName,
-            fixture.initial,
-            password
-          ),
-        { credentialDatabaseName, storageDatabaseName, fixture, password }
-      )
-    ).resolves.toMatchObject({
+    await expect(reconcile(desired)).resolves.toMatchObject({
       result: {
         status: 'already-synchronized',
         removedKeyDomainIds: [],

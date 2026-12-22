@@ -13,9 +13,14 @@ import {
   excludeNativeV2HardwareShadows
 } from '@/infrastructure/persistence/migrations'
 import {
+  CREDENTIAL_REPOSITORY_DATABASE,
   IndexedDbCredentialRepository,
   IndexedDbStorageV2Repository
 } from '@/infrastructure/persistence/repositories'
+import {
+  hasPersistedRecords,
+  STORAGE_V2_DATABASE
+} from '@/infrastructure/persistence/repositories/indexed-db-storage-v2-database'
 import type { StorageV2Snapshot } from '@/ports/repositories'
 import { parseAccountId } from '@/core/accounts/domain'
 import { keySourceSupportsChainFamily, resolveKeyDomain } from '@/core/accounts/application'
@@ -84,9 +89,10 @@ import type { KeyringCommandBinding, KeyringCommandPayload } from '@/core/keyrin
 import { BackgroundMultichainTransport } from '@/infrastructure/keyring/multichain/background-transport'
 import { parseRawExportedPrivateKey } from '@/infrastructure/keyring/multichain/raw-wallet-engine'
 import {
-  detachIncompatibleRetainedHardwareWallet,
   isStoredAccountNetworkEnabled,
-  reconcileReimportedNativeWallets,
+  markIncompatibleRetainedHardwareWallet,
+  reconcileReimportedWallets,
+  withMetadataLock,
   WALLET_STATE_KEY
 } from '@/lib/wallet-metadata-storage'
 import { ChromeConfidentialFundingStore } from './confidential-funding-store'
@@ -111,7 +117,7 @@ export type RetainedV1SynchronizationStatus =
 export interface RetainedV1SynchronizationResult {
   readonly status: RetainedV1SynchronizationStatus
   readonly generationId?: string
-  readonly detachedHardwareWallet?: boolean
+  readonly hardwareNeedsReconnect?: boolean
 }
 
 interface ActiveMultichainCredentialRecord {
@@ -447,7 +453,7 @@ export class CredentialLifecycleCoordinator {
         ...input,
         evmChainIds: await this.readPersistedEvmNetworkChainIds()
       })
-      await this.reconcileNativeWalletDeletions(result.keyDomainId)
+      await this.reconcileWalletDeletions(result.keyDomainId)
       return result
     })
     this.synchronizationQueue = operation.then(
@@ -463,7 +469,7 @@ export class CredentialLifecycleCoordinator {
         ...input,
         evmChainIds: await this.readPersistedEvmNetworkChainIds()
       })
-      await this.reconcileNativeWalletDeletions(result.keyDomainId)
+      await this.reconcileWalletDeletions(result.keyDomainId)
       return result
     })
     this.synchronizationQueue = operation.then(
@@ -481,7 +487,7 @@ export class CredentialLifecycleCoordinator {
         ...input,
         evmChainIds: await this.readPersistedEvmNetworkChainIds()
       })
-      await this.reconcileNativeWalletDeletions(result.keyDomainId)
+      await this.reconcileWalletDeletions(result.keyDomainId)
       return result
     })
     this.synchronizationQueue = operation.then(
@@ -491,9 +497,14 @@ export class CredentialLifecycleCoordinator {
     return operation
   }
 
-  reconcileNativeWalletDeletions(targetWalletId?: string): Promise<void> {
-    return reconcileReimportedNativeWallets(async deleted => {
-      if (targetWalletId !== undefined && !deleted.has(targetWalletId)) return []
+  reconcileWalletDeletions(targetWalletId?: string): Promise<void> {
+    return reconcileReimportedWallets(async (deleted, pending) => {
+      if (
+        targetWalletId !== undefined &&
+        !deleted.has(targetWalletId) &&
+        !pending.has(targetWalletId)
+      )
+        return []
       const pointer = await this.storageRepository.getActivePointer()
       if (!pointer) return []
       const snapshot = await this.storageRepository.getSnapshot(pointer.generationId)
@@ -506,23 +517,42 @@ export class CredentialLifecycleCoordinator {
         return []
       }
       const verified: string[] = []
+      const removal = pending.size
+        ? await this.credentialRepository.findIncompleteJournal('remove')
+        : null
       for (const domain of snapshot.keyDomains) {
-        if (
-          !deleted.has(domain.id) ||
-          (targetWalletId !== undefined && domain.id !== targetWalletId) ||
-          !isNativeV2CredentialKeyDomain(domain) ||
-          !snapshot.accounts.some(account => account.keyDomainId === domain.id)
-        ) {
-          continue
+        if (targetWalletId !== undefined && domain.id !== targetWalletId) continue
+        const task = pending.get(domain.id)
+        if (!task && !deleted.has(domain.id)) continue
+        const accounts = snapshot.accounts.filter(account => account.keyDomainId === domain.id)
+        if (!accounts.length || (task && removal)) continue
+        if (!isNativeV2CredentialKeyDomain(domain)) {
+          const wallet = task?.wallet
+          if (
+            !wallet ||
+            wallet.accounts.length !== accounts.length ||
+            !accounts.every(account =>
+              wallet.accounts.some(
+                item => item.id === account.id && item.derivationIndex === account.accountIndex
+              )
+            )
+          )
+            continue
         }
         const credential = await this.credentialRepository.validateForActivation(
           domain.credentialRef,
           domain.id
         )
-        if (credential.status === 'active') verified.push(domain.id)
+        if (
+          credential.status === 'active' &&
+          credential.record &&
+          credential.record.manifest.credentialGenerationId !== task?.credentialGenerationId
+        )
+          verified.push(domain.id)
       }
-      if (verified.length > 0) {
-        await new ChromeConfidentialFundingStore().deletePreparedPlansForWallets(new Set(verified))
+      const completed = verified.filter(id => deleted.has(id))
+      if (completed.length > 0) {
+        await new ChromeConfidentialFundingStore().deletePreparedPlansForWallets(new Set(completed))
       }
       return verified
     })
@@ -540,6 +570,31 @@ export class CredentialLifecycleCoordinator {
       () => undefined
     )
     return operation
+  }
+
+  async assertWalletSetupAvailable(stagedKey?: string): Promise<void> {
+    await withMetadataLock(async () => {
+      const local = await chrome.storage.local.get(null)
+      const discovery = discoverV1Metadata(local)
+      if (
+        discovery.status !== 'empty' ||
+        discovery.reconnectWalletIds?.length ||
+        local.walletData ||
+        (WALLET_STATE_KEY in local && discovery.source !== 'wallet_state') ||
+        Object.keys(local).some(
+          key => key !== stagedKey && (key.startsWith('seed_') || key.startsWith('hw_'))
+        ) ||
+        [
+          local.wallet_deleted_records,
+          local.wallet_pending_account_cleanup,
+          local.wallet_cleanup_pending_ids
+        ].some(records => records != null && Object.keys(records).length > 0) ||
+        (await hasPersistedRecords(STORAGE_V2_DATABASE.name)) ||
+        (await hasPersistedRecords(CREDENTIAL_REPOSITORY_DATABASE.name))
+      ) {
+        throw new Error('Wallet setup is unavailable while existing wallet data is present')
+      }
+    })
   }
 
   async hasActiveWalletSet(): Promise<boolean> {
@@ -584,18 +639,14 @@ export class CredentialLifecycleCoordinator {
   private async runRetainedV1Synchronization(
     password: string
   ): Promise<RetainedV1SynchronizationResult> {
-    let detachedHardwareWallet = false
+    let markedHardwareWallet = false
     const changedWallets = new Set<string>()
     while (true) {
       const local = await chrome.storage.local.get(null)
       try {
-        const result = await this.synchronizeRetainedV1Inventory(
-          local,
-          password,
-          detachedHardwareWallet
-        )
-        return detachedHardwareWallet
-          ? Object.freeze({ ...result, detachedHardwareWallet })
+        const result = await this.synchronizeRetainedV1Inventory(local, password)
+        return markedHardwareWallet || result.status === 'no-compatible-wallets'
+          ? Object.freeze({ ...result, hardwareNeedsReconnect: true })
           : result
       } catch (error) {
         if (!(error instanceof IncompatibleRetainedHardwareWalletError)) throw error
@@ -606,14 +657,14 @@ export class CredentialLifecycleCoordinator {
           const snapshot = await this.storageRepository.getSnapshot(pointer.generationId)
           if (!snapshot || snapshot.keyDomains.some(domain => domain.id === wallet.id)) throw error
         }
-        const detached = await detachIncompatibleRetainedHardwareWallet(
+        const marked = await markIncompatibleRetainedHardwareWallet(
           wallet.id,
           wallet.keySource,
           local[WALLET_STATE_KEY],
           local[wallet.credentialStorageKey]
         )
-        if (detached) {
-          detachedHardwareWallet = true
+        if (marked) {
+          markedHardwareWallet = true
         } else {
           if (changedWallets.has(wallet.id)) throw error
           changedWallets.add(wallet.id)
@@ -624,12 +675,11 @@ export class CredentialLifecycleCoordinator {
 
   private async synchronizeRetainedV1Inventory(
     local: Readonly<Record<string, unknown>>,
-    password: string,
-    detachedHardwareWallet: boolean
+    password: string
   ): Promise<RetainedV1SynchronizationResult> {
     let discovery = discoverV1Metadata(local)
     const pointer = await this.storageRepository.getActivePointer()
-    if (discovery.status === 'empty' && !pointer && detachedHardwareWallet) {
+    if (discovery.status === 'empty' && !pointer && discovery.reconnectWalletIds?.length) {
       return Object.freeze({ status: 'no-compatible-wallets' })
     }
     if (pointer && discovery.status === 'ready') {

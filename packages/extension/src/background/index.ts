@@ -14,7 +14,7 @@ import {
   parseSelectedChainIds,
   parseSelectedNetworkFamilies
 } from '@/core/wallet/account-network-selection'
-import { setAccountNetworkSelection } from '@/lib/wallet-metadata-storage'
+import { readWalletMetadata, setAccountNetworkSelection } from '@/lib/wallet-metadata-storage'
 import { COMBINED_EVM_SWAP_ALARM, CombinedEvmSwap } from './combined-evm-swap'
 import {
   saveSwapApprovalContinuation,
@@ -2467,7 +2467,7 @@ const multichainStartupReady = runtimeNetworkReady.then(async () => {
   void backgroundSwapTokenCatalog.prepareCacheStorage().catch(console.error)
   await prepareWalletStoreForUse()
   await accountContextTransition
-    .runActiveOperation(() => credentialLifecycle.reconcileNativeWalletDeletions())
+    .runActiveOperation(() => credentialLifecycle.reconcileWalletDeletions())
     .catch(error => {
       logger.error(
         '[Wallet] Reimported wallet metadata recovery failed',
@@ -6202,7 +6202,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 
   if (message.type === 'REMOVE_ACCOUNT') {
     walletCleanupCoordinator
-      .removeAccount(message.walletId, message.accountId, message.verification)
+      .removeAccount(message.walletId, message.accountId, message.derivationIndex)
       .then(() => sendResponse({ success: true }))
       .catch(error =>
         sendResponse({
@@ -6262,7 +6262,7 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
 
   if (message.type === 'REMOVE_WALLET') {
     walletCleanupCoordinator
-      .removeWallet(message.walletId, message.verification)
+      .removeWallet(message.walletId, message.accountIds, message.verification)
       .then(() => sendResponse({ success: true }))
       .catch(error =>
         sendResponse({
@@ -7009,7 +7009,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: 'Unauthorized runtime message sender' })
       return true
     }
-    void credentialLifecycle.hasActiveWalletSet().then(
+    void enqueueWalletSessionTransition(async () => {
+      await prepareWalletStoreForUse()
+      if (
+        (await readWalletMetadata())?.state.wallets.length ||
+        (await credentialLifecycle.hasActiveWalletSet())
+      )
+        return true
+      await credentialLifecycle.assertWalletSetupAvailable()
+      return false
+    }).then(
       hasWallet => sendResponse({ hasWallet }),
       () => sendResponse({ error: 'Wallet status unavailable' })
     )
@@ -7394,7 +7403,6 @@ async function performWalletUnlock(password: string): Promise<any> {
     const canRecoverIncompatibleHardware =
       result.failure === 'credential_invalid' &&
       previousWallet !== undefined &&
-      previousWallet !== null &&
       isZcashHardwareKeySource(previousWallet.keySource) &&
       !isNativeHardwareWalletId(previousWallet.id)
     if (!result.success && !canRecoverIncompatibleHardware) {
@@ -7409,12 +7417,12 @@ async function performWalletUnlock(password: string): Promise<any> {
             result.recoveredWalletId
           )
         : await credentialLifecycle.synchronizeRetainedV1(password)
-    if (!result.success && !credentials.detachedHardwareWallet) return result
-    if (credentials.detachedHardwareWallet) {
+    if (!result.success && !credentials.hardwareNeedsReconnect) return result
+    if (credentials.hardwareNeedsReconnect) {
       await rehydrateWalletStore()
       if (credentials.status === 'no-compatible-wallets') {
         await performWalletLockState()
-        return { success: false, needsWalletImport: true }
+        return { success: false, needsHardwareReconnect: true }
       }
       if (useWalletStore.getState().currentWalletId !== previousWalletId) {
         await backgroundZcashWalletRuntime.lock()

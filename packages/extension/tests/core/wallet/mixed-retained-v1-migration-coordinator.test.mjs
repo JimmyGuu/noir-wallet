@@ -6,10 +6,8 @@ import {
   unwrapSoftwareCredentialEnvelopePair
 } from '../../../src/infrastructure/keyring/credential-envelope-authentication.ts'
 import { MixedRetainedV1MigrationCoordinator } from '../../../src/infrastructure/keyring/migration/mixed-retained-v1-migration-coordinator.ts'
-import {
-  isNativeV2CredentialKeyDomain,
-  RetainedV1ReconciliationCoordinator
-} from '../../../src/infrastructure/keyring/migration/retained-v1-reconciliation-coordinator.ts'
+import { isNativeV2CredentialKeyDomain } from '../../../src/core/wallet/native-hardware-identity.ts'
+import { RetainedV1ReconciliationCoordinator } from '../../../src/infrastructure/keyring/migration/retained-v1-reconciliation-coordinator.ts'
 import { decodeV1EncryptedCredentialEnvelope } from '../../../src/infrastructure/keyring/migration/v1-credential-envelope.ts'
 import { discoverV1Metadata } from '../../../src/infrastructure/persistence/migrations/v1-metadata-discovery.ts'
 import { InMemoryCredentialRepository } from '../../../src/infrastructure/persistence/repositories/in-memory-credential-repository.ts'

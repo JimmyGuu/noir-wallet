@@ -220,6 +220,15 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
   }
 
   const handleNativeWalletRemove = async (account: AccountNetworksView) => {
+    const accountIds = Object.freeze(
+      (networkCatalog?.accounts ?? [])
+        .filter(item => item.walletId === account.walletId)
+        .map(item => item.accountId)
+    )
+    if (!accountIds.includes(account.accountId)) {
+      await loadCatalog()
+      return
+    }
     const ok = await confirm({
       title: t('account.removeWallet'),
       message: t('account.removeHardwareWarning', { name: account.walletDisplayName }),
@@ -229,14 +238,14 @@ export function AccountList({ onSwitchAccount }: AccountSwitchProps) {
     if (!ok) return
     setRemovingWalletId(account.walletId)
     try {
-      await nativeHardwareWalletClient.removeWallet(account.walletId)
-      await loadCatalog()
+      await nativeHardwareWalletClient.removeWallet(account.walletId, accountIds)
     } catch (error) {
       await alert({
         title: t('account.removeWalletFailed'),
         message: error instanceof Error ? error.message : t('account.walletNotRemoved')
       })
     } finally {
+      await loadCatalog()
       setRemovingWalletId(null)
     }
   }

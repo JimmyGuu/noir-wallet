@@ -103,9 +103,9 @@ export const accountMessages = {
     '要從這部裝置移除「{name}」嗎？若要重新新增，您必須再次連接硬體錢包。'
   ],
   removeAccountWarning: [
-    'Remove "{name}"? This cannot be undone. If this is the only account in the wallet, the wallet will also be removed.',
-    '“{name}” 계정을 제거할까요? 이 작업은 취소할 수 없습니다. 지갑에 이 계정만 있으면 지갑도 함께 제거됩니다.',
-    '要移除「{name}」嗎？此操作無法復原。如果這是錢包中唯一的帳戶，錢包也會一併移除。'
+    'Remove "{name}"? This cannot be undone.',
+    '“{name}” 계정을 제거할까요? 이 작업은 취소할 수 없습니다.',
+    '要移除「{name}」嗎？此操作無法復原。'
   ],
   removeImportedWarning: [
     'Remove "{name}" from this device? You will need its private key to import it again.',
