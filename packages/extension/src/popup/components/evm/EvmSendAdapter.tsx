@@ -117,6 +117,7 @@ function getEvmSendFields(state: EvmSendTransferState, t: Translator): SendFormA
   const recipientInvalid = Boolean(state.recipient && !state.validRecipient)
   const insufficientBalance =
     state.coverDebitExceedsBalance ||
+    Boolean(state.previewBalanceError) ||
     (state.domainAvailableRaw !== null &&
       state.amountRaw !== null &&
       !(sendPrivately && state.feeCoverage === 'cover') &&
@@ -199,6 +200,7 @@ function getEvmSendActions(
     disabled:
       !state.validAmount ||
       !state.validRecipient ||
+      Boolean(state.previewBalanceError) ||
       state.maximumPending ||
       !state.sourceAddress ||
       route === 'pending' ||

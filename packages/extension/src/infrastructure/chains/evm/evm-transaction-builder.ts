@@ -940,7 +940,8 @@ async function estimatePreparedCallFee(
     | 'stationPaysGas'
   >,
   transactionCall: PreparedEvmCall,
-  includeTiers = false
+  includeTiers = false,
+  estimateOnly = false
 ) {
   const [nativeBalanceRaw, blockFee] = await Promise.all([
     input.rpc.getNativeBalance(transactionCall.call.from, input.signal),
@@ -948,26 +949,61 @@ async function estimatePreparedCallFee(
   ])
   const nativeBalance = parseRpcUint256(nativeBalanceRaw, 'EVM native balance')
   const transactionValue = BigInt(transactionCall.transactionValue)
-  if (nativeBalance < transactionValue) {
+  const stationPaysGas = input.stationPaysGas === true
+  // Token and contract calls still need native gas unless Gas Station is paying it.
+  if (
+    nativeBalance < transactionValue ||
+    (!stationPaysGas && nativeBalance === 0n && transactionCall.kind !== 'native-transfer')
+  ) {
     insufficientFunds(minimumFundingDetails(nativeBalance, transactionValue))
   }
-  const stationPaysGas = input.stationPaysGas === true
-  const stateOverride = stationPaysGas
-    ? Object.freeze({
-        address: transactionCall.call.from,
-        balanceRaw: evmStationEstimateOverrideBalance(nativeBalance, transactionValue)
-      })
-    : undefined
-  const simulation = withStationStateOverride(stateOverride, override =>
-    input.rpc.simulateCall(transactionCall.call, input.signal, override)
+  const fundedSenderOverride = Object.freeze({
+    address: transactionCall.call.from,
+    balanceRaw: evmStationEstimateOverrideBalance(nativeBalance, transactionValue)
+  })
+  const stateOverride = stationPaysGas ? fundedSenderOverride : undefined
+  // Fee quotes must still succeed when a native Max spend leaves no room for gas.
+  const quoteCall = async (
+    run: (call: EvmRpcCall, override?: EvmSenderBalanceOverride) => Promise<string>
+  ): Promise<string> => {
+    try {
+      return await withStationStateOverride(stateOverride, override =>
+        run(transactionCall.call, override)
+      )
+    } catch (error) {
+      if (!estimateOnly || !isInsufficientFundsRpcError(error)) throw error
+      if (!stateOverride) {
+        try {
+          return await run(transactionCall.call, fundedSenderOverride)
+        } catch (overrideError) {
+          if (
+            !isEvmStateOverrideUnsupported(overrideError) &&
+            !isInsufficientFundsRpcError(overrideError)
+          ) {
+            throw overrideError
+          }
+        }
+      }
+      if (
+        transactionCall.kind === 'native-transfer' &&
+        nativeBalance > 0n &&
+        transactionCall.call.valueRaw !== '0'
+      ) {
+        return await run(Object.freeze({ ...transactionCall.call, valueRaw: '0' }))
+      }
+      throw error
+    }
+  }
+  const simulation = quoteCall((call, override) =>
+    input.rpc.simulateCall(call, input.signal, override)
   ).catch(error => {
     const cause = error instanceof EvmRpcError ? (error.cause ?? error) : undefined
     if (isInsufficientFundsRpcError(error)) insufficientFunds(undefined, cause)
     if (error instanceof EvmRpcError && error.code !== 'rpc-error') throw error
     throw preflightError(error, 'EVM transaction simulation failed', cause)
   })
-  const gas = withStationStateOverride(stateOverride, override =>
-    input.rpc.estimateGas(transactionCall.call, input.signal, override)
+  const gas = quoteCall((call, override) =>
+    input.rpc.estimateGas(call, input.signal, override)
   ).catch(error => {
     if (error instanceof EvmRpcError && error.code === 'rpc-error') {
       const cause = error.cause ?? error
@@ -1126,7 +1162,7 @@ async function estimatePreparedCallFee(
   })
   const totalFee = BigInt(addEvmL1FeeWei(maximumGasCost.toString(), l1FeeWei))
   const requiredNativeBalance = transactionValue + totalFee
-  if (!stationPaysGas && nativeBalance < requiredNativeBalance) {
+  if (!estimateOnly && !stationPaysGas && nativeBalance < requiredNativeBalance) {
     const shortfall = requiredNativeBalance - nativeBalance
     throw new EvmTransactionError(
       'insufficient-funds',
@@ -1173,7 +1209,7 @@ async function estimateEvmCall(
         )
       : Promise.resolve(false)
   const [fee, recipientHasNoCode] = await Promise.all([
-    estimatePreparedCallFee(input, call, true),
+    estimatePreparedCallFee(input, call, true, true),
     codeIsEmpty
   ])
   const { gasLimit, feeQuote, transactionType, tierMaximumFeeWei, l1FeeWei } = fee

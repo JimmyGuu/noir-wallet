@@ -1,4 +1,5 @@
 import { HistoryExternalIcon } from '../icons/history-external'
+import { HistoryFailedIcon } from '../icons/history-failed'
 import { HistoryLoadingIcon } from '../icons/history-loading'
 
 type HistoryItemProps = {
@@ -8,6 +9,7 @@ type HistoryItemProps = {
   detail: string
   date: string
   loading?: boolean
+  failed?: boolean
   explorerUrl?: string
 }
 
@@ -18,12 +20,18 @@ export function GasStationHistoryItem({
   detail,
   date,
   loading = false,
+  failed = false,
   explorerUrl = ''
 }: HistoryItemProps) {
+  const marked = loading || failed
   return (
     <li className="wallet-interactive relative -mx-1 flex h-[74px] flex-col justify-center gap-2 rounded-md border-b border-white/[0.08] px-[7px] text-sm font-medium leading-[18px] hover:bg-white/[0.05] active:bg-white/10">
       <div className="flex items-center justify-between gap-2">
-        <span className={`min-w-0 truncate ${loading ? 'pl-[19px] text-[#6284F5]' : ''}`}>
+        <span
+          className={`min-w-0 truncate ${
+            loading ? 'pl-[19px] text-[#6284F5]' : failed ? 'pl-[19px] text-danger' : ''
+          }`}
+        >
           {title}
           {chain ? <span className="text-[#8B8E93]">{` · ${chain.toUpperCase()}`}</span> : null}
         </span>
@@ -46,13 +54,13 @@ export function GasStationHistoryItem({
           ) : null}
         </span>
       </div>
-      {loading && (
+      {marked && (
         <span
-          className="absolute left-1 top-[17px] text-[#6284F5]"
+          className={`absolute left-1 top-[17px] ${loading ? 'text-[#6284F5]' : 'text-danger'}`}
           role="status"
-          aria-label="Loading transaction"
+          aria-label={loading ? 'Loading transaction' : 'Failed transaction'}
         >
-          <HistoryLoadingIcon />
+          {loading ? <HistoryLoadingIcon /> : <HistoryFailedIcon />}
         </span>
       )}
     </li>

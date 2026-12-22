@@ -1937,8 +1937,13 @@ function DepositWithdrawForm({
     estimateAmountRaw &&
     !preparedShield
   )
+  // Quote only the selected method so the form does not prefetch the other route.
+  const quoteDirectMethod = Boolean(
+    canEstimateMethods && methodAvailable && (!clusterPair || method === 'directly')
+  )
+  const quoteClusterMethod = Boolean(canEstimateMethods && clusterAvailable && clusterSelected)
   const directEstimate = useBalanceTransferEstimate({
-    enabled: canEstimateMethods && methodAvailable,
+    enabled: quoteDirectMethod,
     requestKey: `${methodEstimateKey}:${quoteMode}:${JSON.stringify(evmMoveFee)}`,
     estimate: signal =>
       estimateDirectTransfer({
@@ -1960,7 +1965,7 @@ function DepositWithdrawForm({
   })
   const clusterEstimateKey = `${methodEstimateKey}:${managedAsset?.protocolAssetId ?? ''}`
   const clusterEstimate = useBalanceTransferEstimate({
-    enabled: canEstimateMethods && clusterAvailable,
+    enabled: quoteClusterMethod,
     requestKey: clusterEstimateKey,
     estimate: async signal => {
       const preview = await confidentialFundingClient.preview(
@@ -2120,7 +2125,7 @@ function DepositWithdrawForm({
     if (method === 'cluster' && clusterUnavailable && methodAvailable) {
       userPickedMethod.current = clusterEstimate.error
       setMethod('directly')
-    } else if (method === 'directly' && directUnavailable && clusterQuoted) {
+    } else if (method === 'directly' && directUnavailable && clusterAvailable) {
       userPickedMethod.current = false
       setMethod('cluster')
     }
@@ -2128,7 +2133,7 @@ function DepositWithdrawForm({
     method,
     clusterUnavailable,
     directUnavailable,
-    clusterQuoted,
+    clusterAvailable,
     methodAvailable,
     clusterEstimate.error
   ])
@@ -3572,7 +3577,7 @@ function DepositWithdrawForm({
                   disabled={clusterUnavailable}
                   unavailableReason={clusterMinimumError}
                   estimate={clusterEstimate.value}
-                  loading={canEstimateMethods && clusterEstimate.loading}
+                  loading={quoteClusterMethod && clusterEstimate.loading}
                   fee={formatBalanceTransferFee(clusterEstimateWithFee, selected.asset)}
                   onClick={() => {
                     userPickedMethod.current = true
@@ -3586,7 +3591,7 @@ function DepositWithdrawForm({
                   selected={!clusterSelected}
                   disabled={!methodAvailable || directUnavailable}
                   estimate={directEstimate.value}
-                  loading={canEstimateMethods && methodAvailable && directEstimate.loading}
+                  loading={quoteDirectMethod && directEstimate.loading}
                   fee={formatBalanceTransferFee(directEstimate.value, selected.asset)}
                   onClick={() => {
                     userPickedMethod.current = true

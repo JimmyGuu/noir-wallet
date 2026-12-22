@@ -1620,15 +1620,24 @@ test.describe('confidential funding persisted recovery', () => {
       minimumOutputRaw: '60',
       timeEstimateSeconds: 25
     })
+    expect(h.state.quoteCalls.length).toBeGreaterThan(0)
+    expect(h.state.quoteCalls.every(quote => quote.refundTo?.toLowerCase() === peaAddress)).toBe(
+      true
+    )
 
     h.coordinator.rpcByChain.set('eip155:1', rpc)
     const changedAmount = {
       ...privateCluster,
       source: { ...privateCluster.source, amountRaw: '63' }
     }
+    h.state.quoteCalls.length = 0
     const changedReview = await h.coordinator.prepare(changedAmount)
     expect(changedReview.sourceAmountRaw).toBe('63')
     expect(h.state.formalQuotes).toBe(5)
+    expect(h.state.quoteCalls.length).toBeGreaterThan(0)
+    expect(h.state.quoteCalls.every(quote => quote.refundTo?.toLowerCase() === peaAddress)).toBe(
+      true
+    )
     const review = await h.coordinator.prepare({ ...privateCluster, dedupKey: 'review-cluster' })
     expect(review.sourceNetworkFee).toEqual({
       raw: fees[0].raw,

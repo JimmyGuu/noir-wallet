@@ -20,6 +20,10 @@ import {
   gasStationWithdrawAmountRaw,
   resolveGasStationWithdrawPair
 } from '../../../src/popup/pages/gas-station/withdraw-modal/quote.ts'
+import {
+  gasStationWithdrawDestinationError,
+  normalizeGasStationWithdrawDestination
+} from '../../../src/popup/pages/gas-station/withdraw-modal/destination-address.ts'
 import { isCurrentGasStationDepositIntent } from '../../../src/popup/pages/gas-station/deposit-modal/intent.ts'
 
 const origin = 'https://apinoir.refburrow.top'
@@ -316,6 +320,36 @@ test('Gas Station withdrawal quote matches NEAR USDC to the selected destination
     fetchGasStationWithdrawQuote({ ...input, amount: '0', recipient: input.recipient }),
     /unavailable/
   )
+})
+
+test('Gas Station withdrawal destination rejects invalid addresses for the selected family', () => {
+  const evm = '0x' + 'ab'.repeat(20)
+  const solana = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+  assert.equal(gasStationWithdrawDestinationError('evm', ''), null)
+  assert.equal(gasStationWithdrawDestinationError('evm', evm), null)
+  assert.equal(gasStationWithdrawDestinationError('evm', evm.toUpperCase()), null)
+  assert.equal(
+    gasStationWithdrawDestinationError('evm', '0x' + '00'.repeat(20)),
+    'Enter a valid EVM address'
+  )
+  assert.equal(
+    gasStationWithdrawDestinationError('evm', 'not-an-address'),
+    'Enter a valid EVM address'
+  )
+  assert.equal(gasStationWithdrawDestinationError('solana', solana), null)
+  assert.equal(
+    gasStationWithdrawDestinationError('solana', '0x' + 'ab'.repeat(20)),
+    'Enter a valid Solana address'
+  )
+  assert.equal(gasStationWithdrawDestinationError('near', recipient), null)
+  assert.equal(gasStationWithdrawDestinationError('near', 'Alice.near'), null)
+  assert.equal(
+    gasStationWithdrawDestinationError('near', 'invalid..near'),
+    'Enter a valid NEAR account ID'
+  )
+  assert.equal(normalizeGasStationWithdrawDestination('evm', `  ${evm.toUpperCase()}  `), evm)
+  assert.equal(normalizeGasStationWithdrawDestination('near', ' Alice.near '), 'alice.near')
+  assert.equal(normalizeGasStationWithdrawDestination('solana', ` ${solana} `), solana)
 })
 
 test('Gas Station send refuses changed scope, unsupported memo and stale quotes before preparing', async () => {

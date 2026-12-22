@@ -827,14 +827,28 @@ export function useEvmSendTransfer({
         loading: false
       }
     : calculatedFeePreview
-  const previewFee = feePreview.amountRaw
-    ? formatBaseUnitAmount(
-        feePreview.details?.l1FeeWei
-          ? (BigInt(feePreview.amountRaw) + BigInt(feePreview.details.l1FeeWei)).toString()
-          : feePreview.amountRaw,
-        nativeDecimals
-      )
-    : '—'
+  const previewFeeRaw =
+    feePreview.amountRaw === null
+      ? null
+      : feePreview.details?.l1FeeWei
+        ? (BigInt(feePreview.amountRaw) + BigInt(feePreview.details.l1FeeWei)).toString()
+        : feePreview.amountRaw
+  const previewFee = previewFeeRaw ? formatBaseUnitAmount(previewFeeRaw, nativeDecimals) : '—'
+  const previewBalanceError =
+    previewFeeRaw &&
+    amountRaw &&
+    domainAvailableRaw !== null &&
+    domainNativeAvailableRaw !== null &&
+    route === 'onchain'
+      ? getEvmTransferBalanceError({
+          assetKind: asset.asset.kind,
+          transferAmountRaw: amountRaw,
+          maximumFeeRaw: gas.payer === 'station' ? '0' : previewFeeRaw,
+          assetAvailableRaw: availableRaw,
+          nativeAvailableRaw,
+          nativeSymbol: nativeCurrencySymbol
+        })
+      : null
   const reviewedSummary = review?.value.review.summary
   const reviewedFeeEstimate =
     reviewedSummary?.schema === 'evm.transaction.v1'
@@ -880,6 +894,7 @@ export function useEvmSendTransfer({
       !validAmount ||
       !validRecipient ||
       coverDebitExceedsBalance ||
+      previewBalanceError ||
       maximumPending ||
       preparing ||
       approving
@@ -1377,6 +1392,7 @@ export function useEvmSendTransfer({
     feePreview,
     loadTierPreviews,
     previewFee,
+    previewBalanceError,
     confirmationTime,
     maximumError,
     validAmount,

@@ -8,6 +8,7 @@ import type { HistoryPage } from '../api/endpoints'
 import { gasStationApi } from '../api/popup-client'
 import { useChains } from '../hooks/use-chains'
 import { gasStationHistoryExplorerUrl } from '../history-explorer'
+import { isGasStationHistoryFailed, isGasStationHistoryPending } from '../history-status'
 
 import { GasStationHistoryItem } from './history-item'
 
@@ -85,10 +86,8 @@ export function GasStationHistory({
         <>
           <ul className="border-t border-white/[0.08]">
             {result?.list.map(item => {
-              const pending =
-                item.type === 'deposit'
-                  ? item.status === 'REPORTED'
-                  : !['SETTLED', 'REJECTED', 'RELEASED'].includes(item.status)
+              const pending = isGasStationHistoryPending(item)
+              const failed = isGasStationHistoryFailed(item)
               const label =
                 item.type === 'gas_request'
                   ? 'Gas'
@@ -101,17 +100,22 @@ export function GasStationHistory({
                   title={`${label}${item.symbol ? ` ${item.symbol}` : ''}`}
                   chain={item.chain}
                   amount={
-                    item.type === 'deposit' && item.status === 'REPORTED'
-                      ? 'Pending'
-                      : `${item.direction === 'in' ? '+' : '-'}$${item.amount_usd}`
+                    failed
+                      ? 'Failed'
+                      : item.type === 'deposit' && item.status === 'REPORTED'
+                        ? 'Pending'
+                        : `${item.direction === 'in' ? '+' : '-'}$${item.amount_usd}`
                   }
                   detail={
-                    item.counterparty
-                      ? `${item.direction === 'in' ? 'From' : 'To'}: ${formatSortAddress(item.counterparty)}`
-                      : ''
+                    failed && item.error
+                      ? item.error
+                      : item.counterparty
+                        ? `${item.direction === 'in' ? 'From' : 'To'}: ${formatSortAddress(item.counterparty)}`
+                        : ''
                   }
                   date={formatTimestamp(item.created_at)}
                   loading={pending}
+                  failed={failed}
                   explorerUrl={gasStationHistoryExplorerUrl(
                     item.chain,
                     item.tx_hash,

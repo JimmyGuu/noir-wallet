@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog'
 import { useWalletStore } from '@/store/wallet-store'
 import { gasStationBalanceScope, gasStationWalletScope } from '@/store/gas-station-store'
@@ -12,6 +12,10 @@ import { useWithdrawQuote } from '../hooks/use-withdraw-quote'
 import { HistoryLoadingIcon } from '../icons/history-loading'
 import { GasStationWithdrawAmount } from './amount'
 import { GasStationWithdrawDestination } from './destination'
+import {
+  gasStationWithdrawDestinationError,
+  normalizeGasStationWithdrawDestination
+} from './destination-address'
 import { GasStationWithdrawReview } from './review'
 
 const units = (value: string): bigint => {
@@ -22,8 +26,7 @@ const units = (value: string): bigint => {
     BigInt((fraction + '000000').slice(0, 6))
   return negative ? -magnitude : magnitude
 }
-const normalize = (family: string, address: string) =>
-  family === 'evm' || family === 'near' ? address.toLowerCase() : address
+const normalize = normalizeGasStationWithdrawDestination
 
 export function GasStationWithdrawDialog({
   open,
@@ -57,6 +60,7 @@ export function GasStationWithdrawDialog({
   const [chainName, setChainName] = useState('')
   const [asset, setAsset] = useState<'USDT' | 'USDC'>('USDT')
   const [recipient, setRecipient] = useState('')
+  const destinationEdited = useRef(false)
   const [bindings, setBindings] = useState<Binding[] | null>(null)
   const [error, setError] = useState('')
   const eligible = useMemo(
@@ -123,7 +127,29 @@ export function GasStationWithdrawDialog({
       item => item.bound && item.chain_family === chain?.chain_family && item.address === address
     )
   )
-  const destination = bound.includes(recipient) ? recipient : (bound[0] ?? '')
+  const defaultDestination = bound[0] ?? ''
+  const destinationFormatError = chain
+    ? gasStationWithdrawDestinationError(chain.chain_family, recipient)
+    : recipient.trim()
+      ? 'Select a withdrawal network'
+      : null
+  const normalizedRecipient =
+    chain && recipient.trim() && !destinationFormatError
+      ? normalize(chain.chain_family, recipient)
+      : ''
+  const destinationBoundError =
+    normalizedRecipient && bindings && !bound.includes(normalizedRecipient)
+      ? 'Enter a bound address of this account'
+      : null
+  const destinationError = recipient.trim()
+    ? (destinationFormatError ?? destinationBoundError)
+    : null
+  const destination =
+    normalizedRecipient && bound.includes(normalizedRecipient) ? normalizedRecipient : ''
+  useEffect(() => {
+    if (!open || destinationEdited.current || recipient || !defaultDestination) return
+    setRecipient(defaultDestination)
+  }, [open, recipient, defaultDestination])
   const validAmount = /^\d+(?:\.\d{1,6})?$/.test(amount) && /[1-9]/.test(amount)
   const quote = useWithdrawQuote({
     open,
@@ -206,12 +232,16 @@ export function GasStationWithdrawDialog({
               chains={eligible}
               chain={chain}
               onChainChange={value => {
+                destinationEdited.current = false
                 setChainName(value)
                 setRecipient('')
               }}
-              destinations={bound}
-              destination={destination}
-              onDestinationChange={setRecipient}
+              destination={recipient}
+              destinationError={destinationError}
+              onDestinationChange={value => {
+                destinationEdited.current = true
+                setRecipient(value)
+              }}
             />
             <div className="mt-[13px] flex items-center justify-between text-sm leading-[18px]">
               <span className="text-[#A7A9AF]">Est. Receive</span>

@@ -113,7 +113,7 @@ export class NoirApiClient {
       signal?: AbortSignal
       validate: (data: unknown) => data is T
     }
-  ): Promise<any> {
+  ): Promise<T> {
     this.validatePath(path)
     const publicRequest = this.isPublicRequest(method, path)
     if (!publicRequest && this.origin.protocol !== 'https:') {
@@ -171,7 +171,11 @@ export class NoirApiClient {
     if (!response.ok || !envelope || envelope.code !== 0 || !('data' in envelope)) {
       throw new NoirApiError(messageFor(response.status, code), response.status, code)
     }
-    return envelope.data
+    const data = envelope.data
+    if (!options.validate(data)) {
+      throw new NoirApiError('Invalid Noir API response data', response.status, code)
+    }
+    return data
   }
 
   get<T>(

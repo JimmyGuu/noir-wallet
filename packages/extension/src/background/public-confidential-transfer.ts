@@ -15,7 +15,6 @@ import { isEvmNativeQuoteAddress, resolveRheaSwapCanonicalAssetId } from '@/core
 import type { PublicConfidentialBuildScope } from './rhea-swap-catalog-client'
 import {
   getRheaSwapTokenRouteAddress,
-  isPrivateWithdrawPurpose,
   publicConfidentialRefundViewer,
   rheaFeePurpose,
   RHEA_SWAP_CHAIN_CATALOG
@@ -35,10 +34,6 @@ import {
 import type { queryOneClickOrderStatus, resolveZcashOneClickViewer } from './one-click-status'
 
 const ROUTER = 'nearintents'
-export type ResolvePrivateWithdrawRefundAddress = (
-  scope: Pick<PublicConfidentialBuildScope, 'walletId' | 'accountId'>
-) => Promise<string>
-
 function resolveAsset(asset: AssetRef, tokens: readonly SwapToken[]): SwapToken {
   const evm = /^[1-9]\d*$/.test(asset.chain)
   const identity = evm
@@ -84,8 +79,7 @@ export class PublicConfidentialTransfer {
     private readonly queryStatus: typeof queryOneClickOrderStatus,
     private readonly getTokens: () => Promise<readonly SwapToken[]> = () =>
       backgroundSwapTokenCatalog.refresh().catch(() => []),
-    private readonly resolveZcashViewer?: typeof resolveZcashOneClickViewer,
-    private readonly resolvePrivateWithdrawRefundAddress?: ResolvePrivateWithdrawRefundAddress
+    private readonly resolveZcashViewer?: typeof resolveZcashOneClickViewer
   ) {}
 
   async quote(
@@ -137,10 +131,9 @@ export class PublicConfidentialTransfer {
       throw new Error('Confidential transfer assets changed. Get a new quote.')
     }
     const bonsaiRefund = quote.fromChain === 'zcash' && scope?.zcashFundingSource === 'bonsai'
-    const directViewer =
-      bonsaiRefund || isPrivateWithdrawPurpose(scope?.purpose)
-        ? undefined
-        : publicConfidentialRefundViewer(quote.fromChain, request.sender, scope?.purpose)
+    const directViewer = bonsaiRefund
+      ? undefined
+      : publicConfidentialRefundViewer(quote.fromChain, request.sender, scope?.purpose)
     const refundScheme =
       quote.fromChain === 'zcash' && !bonsaiRefund
         ? parseZcashAddress(request.sender, 'mainnet').scheme
@@ -269,23 +262,6 @@ export class PublicConfidentialTransfer {
       swapType: request.swapType ?? 'EXACT_INPUT',
       requireConfidentiality: publicExactOutput ? false : undefined
     } as const
-    if (scope && isPrivateWithdrawPurpose(scope.purpose)) {
-      const refundAddress = await this.resolvePrivateWithdrawRefundAddress?.(scope)
-      if (!refundAddress || refundAddress.toLowerCase() === request.sender.toLowerCase()) {
-        throw new Error('Shield refund account is unavailable')
-      }
-      signal?.throwIfAborted()
-      return this.api.quote(
-        {
-          ...binding,
-          signerId: refundAddress.toLowerCase(),
-          dry: ownership.dry,
-          refundType: 'CONFIDENTIAL_INTENTS',
-          settlement: 'private-withdrawal'
-        },
-        signal
-      )
-    }
     return this.api.quote(
       {
         ...binding,

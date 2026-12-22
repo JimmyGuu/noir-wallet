@@ -348,6 +348,13 @@ function clusterDepositBinding(input: ClusterFundingInput, identity: Confidentia
   }
 }
 
+function clusterWithdrawRefundTo(
+  sourceDomain: string | undefined,
+  refundAddress: string
+): string | undefined {
+  return sourceDomain === 'private' ? refundAddress.toLowerCase() : undefined
+}
+
 export interface ConfidentialFundingCoordinatorOptions {
   readonly network: Network
   readonly api: ConfidentialFundingApi
@@ -1864,6 +1871,10 @@ export class ConfidentialFundingCoordinator {
     destinationIdentity: ConfidentialSigningIdentity,
     sourceSigningChain: ChainId
   ): Promise<ConfidentialFundingPreview> {
+    const sourceAddress =
+      input.sourceDomain === 'private'
+        ? requireConfidentialPea(sourceIdentity).toLowerCase()
+        : sourceIdentity.address
     const destinationAddress =
       input.destinationDomain === 'private'
         ? requireConfidentialPea(destinationIdentity)
@@ -1879,7 +1890,8 @@ export class ConfidentialFundingCoordinator {
       signerId: sourceIdentity.address,
       recipient: destinationAddress,
       slippageBps: input.slippageBps,
-      settlement: 'cluster'
+      settlement: 'cluster',
+      refundTo: clusterWithdrawRefundTo(input.sourceDomain, sourceAddress)
     })
     const currentIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
     this.assertSameAccount(sourceIdentity, currentIdentity)
@@ -2738,7 +2750,8 @@ export class ConfidentialFundingCoordinator {
       signerId: sourceIdentity.address,
       recipient: destinationAddress,
       slippageBps: input.slippageBps,
-      settlement: 'cluster'
+      settlement: 'cluster',
+      refundTo: clusterWithdrawRefundTo(input.sourceDomain, sourceAddress)
     })
     const prepared = depositQuote
       ? await buildEvmTransfer({
@@ -4350,6 +4363,7 @@ export class ConfidentialFundingCoordinator {
     readonly recipient: string
     readonly slippageBps: number
     readonly settlement?: 'cluster'
+    readonly refundTo?: string
   }): Promise<Readonly<{ amounts: readonly string[]; quotes: readonly ConfidentialQuote[] }>> {
     const attempt = async (count: number) => {
       const amounts = splitConfidentialFundingAmount(input.spendRaw, count)
@@ -4367,7 +4381,8 @@ export class ConfidentialFundingCoordinator {
             recipientType: 'DESTINATION_CHAIN',
             slippageBps: input.slippageBps,
             settlement: input.settlement,
-            dry: true
+            dry: true,
+            ...(input.refundTo ? { refundTo: input.refundTo } : {})
           })
         )
       )
@@ -4383,7 +4398,8 @@ export class ConfidentialFundingCoordinator {
             depositType: 'CONFIDENTIAL_INTENTS',
             refundType: 'CONFIDENTIAL_INTENTS',
             recipientType: 'DESTINATION_CHAIN',
-            slippageBps: input.slippageBps
+            slippageBps: input.slippageBps,
+            ...(input.refundTo ? { refundTo: input.refundTo } : {})
           },
           this.now()
         )
@@ -4561,6 +4577,7 @@ export class ConfidentialFundingCoordinator {
   }
 
   private async quoteClusterWithdraws(plan: ConfidentialFundingPlan, slippageBps: number) {
+    const refundTo = clusterWithdrawRefundTo(plan.sourceDomain, plan.source.address)
     const quotes = await Promise.all(
       plan.splitSourceAmounts.map(sourceAmountRaw =>
         this.options.api.quote({
@@ -4575,7 +4592,8 @@ export class ConfidentialFundingCoordinator {
           recipientType: 'DESTINATION_CHAIN',
           slippageBps,
           settlement: 'cluster',
-          dry: false
+          dry: false,
+          ...(refundTo ? { refundTo } : {})
         })
       )
     )
@@ -4592,7 +4610,8 @@ export class ConfidentialFundingCoordinator {
           depositType: 'CONFIDENTIAL_INTENTS',
           refundType: 'CONFIDENTIAL_INTENTS',
           recipientType: 'DESTINATION_CHAIN',
-          slippageBps
+          slippageBps,
+          ...(refundTo ? { refundTo } : {})
         },
         this.now()
       )

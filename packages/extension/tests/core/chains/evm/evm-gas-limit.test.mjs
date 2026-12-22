@@ -5,6 +5,7 @@ import {
   createEvmBitcoinChainRegistry,
   getBundledEvmAssetDefinitions
 } from '../../../../src/core/chains/registry/index.ts'
+import { EvmRpcError } from '../../../../src/infrastructure/chains/evm/evm-rpc-client.ts'
 import {
   buildEvmContractCall,
   buildEvmTransfer,
@@ -288,19 +289,106 @@ it('includes the OP Stack L1 data fee in Base estimates and funding checks', asy
     estimate.maximumFeeWei,
     (BigInt(estimate.gasLimit) * BigInt(estimate.maxFeePerGasWei)).toString()
   )
-  await assert.rejects(
+  const tightBalance = (BigInt(estimate.maximumFeeWei) + 1n).toString()
+  const tightRpc = rpc({
+    getNativeBalance: async () => tightBalance,
+    estimateGas: async () => '21000',
+    getOpStackL1FeeUpperBound: async () => '7'
+  })
+  const tightIntent = { assetId: 'eip155:8453/slip44:60', recipient, amountRaw: '1' }
+  await assert.doesNotReject(
     estimateEvmTransferFee({
       chainId: baseChainId,
       chainAccount: baseAccount,
       assets,
-      intent: { assetId: 'eip155:8453/slip44:60', recipient, amountRaw: '1' },
-      rpc: rpc({
-        getNativeBalance: async () => (BigInt(estimate.maximumFeeWei) + 1n).toString(),
-        estimateGas: async () => '21000',
-        getOpStackL1FeeUpperBound: async () => '7'
-      })
+      intent: tightIntent,
+      rpc: tightRpc
+    })
+  )
+  await assert.rejects(
+    buildEvmTransfer({
+      chainId: baseChainId,
+      chainAccount: baseAccount,
+      assets,
+      intent: tightIntent,
+      rpc: tightRpc
     }),
     error => error.code === 'insufficient-funds'
+  )
+})
+
+it('quotes a native Max fee when the transfer value leaves no room for gas', async () => {
+  const balanceRaw = '1000000000000000000'
+  const insufficientFunds = method => {
+    throw new EvmRpcError(
+      'rpc-error',
+      'rpc failed',
+      { code: -32000, message: 'insufficient funds for gas * price + value' },
+      method
+    )
+  }
+  const intent = { assetId: 'eip155:1/slip44:60', recipient, amountRaw: balanceRaw }
+  const overrideRpc = rpc({
+    getNativeBalance: async () => balanceRaw,
+    simulateCall: async (call, _signal, override) => {
+      if (!override && call.valueRaw === balanceRaw) insufficientFunds('eth_call')
+      return '0x'
+    },
+    estimateGas: async (call, _signal, override) => {
+      if (!override && call.valueRaw === balanceRaw) insufficientFunds('eth_estimateGas')
+      return '21000'
+    }
+  })
+  const estimate = await estimateEvmTransferFee({
+    chainId,
+    chainAccount,
+    assets,
+    intent,
+    rpc: overrideRpc
+  })
+  assert.equal(estimate.gasLimit, '21000')
+  await assert.rejects(
+    buildEvmTransfer({
+      chainId,
+      chainAccount,
+      assets,
+      intent,
+      rpc: overrideRpc
+    }),
+    error => error.code === 'insufficient-funds'
+  )
+
+  const probeRpc = rpc({
+    getNativeBalance: async () => balanceRaw,
+    simulateCall: async (call, _signal, override) => {
+      if (override) {
+        throw new EvmRpcError('rpc-error', 'rpc failed', {
+          code: -32602,
+          message: 'invalid params'
+        })
+      }
+      if (call.valueRaw === balanceRaw) insufficientFunds('eth_call')
+      return '0x'
+    },
+    estimateGas: async (call, _signal, override) => {
+      if (override) {
+        throw new EvmRpcError('rpc-error', 'rpc failed', {
+          code: -32602,
+          message: 'invalid params'
+        })
+      }
+      if (call.valueRaw === balanceRaw) insufficientFunds('eth_estimateGas')
+      return '21000'
+    }
+  })
+  await assert.doesNotReject(
+    estimateEvmTransferFee({
+      chainId,
+      chainAccount,
+      assets,
+      intent,
+      rpc: probeRpc
+    })
   )
 })
 

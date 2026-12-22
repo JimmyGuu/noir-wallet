@@ -1,5 +1,9 @@
 import type { PortfolioAssetView, PortfolioChainView, PortfolioReadModel } from '@/core/portfolio'
-import type { EvmFeeEstimate, EvmFeeSelection } from '@/infrastructure/chains/evm'
+import {
+  addEvmL1FeeWei,
+  type EvmFeeEstimate,
+  type EvmFeeSelection
+} from '@/infrastructure/chains/evm'
 import type { NetworkFeeTier, TransactionGraph } from '@/core/transactions/domain'
 import {
   parseNearIntentsTransactionBinding,
@@ -651,6 +655,10 @@ function assertAmountRaw(value: string): string {
   return value
 }
 
+function evmMaximumFeeRaw(estimate: Pick<EvmFeeEstimate, 'maximumFeeWei' | 'l1FeeWei'>): bigint {
+  return BigInt(addEvmL1FeeWei(estimate.maximumFeeWei, estimate.l1FeeWei))
+}
+
 export function createQuoteDepositTransferClient(options: {
   readonly evm: Pick<
     EvmWalletClient,
@@ -724,7 +732,7 @@ export function createQuoteDepositTransferClient(options: {
                 prepareOptions
               )
         if (isNative && !transaction && estimate.amountIndependent !== true) {
-          const initialFee = BigInt(estimate.maximumFeeWei)
+          const initialFee = evmMaximumFeeRaw(estimate)
           const initialMaximum = availableRaw - initialFee - (initialFee + 3n) / 4n
           let candidate = initialMaximum < availableRaw / 2n ? initialMaximum : availableRaw / 2n
           let settled = false
@@ -738,7 +746,7 @@ export function createQuoteDepositTransferClient(options: {
               },
               prepareOptions
             )
-            const fee = BigInt(checked.maximumFeeWei)
+            const fee = evmMaximumFeeRaw(checked)
             const next = availableRaw - fee - (fee + 3n) / 4n
             if (next === candidate) {
               estimate = checked
@@ -749,7 +757,7 @@ export function createQuoteDepositTransferClient(options: {
           }
           if (!settled) throw new Error('Unable to calculate a spendable EVM maximum')
         }
-        const feeRaw = BigInt(estimate.maximumFeeWei)
+        const feeRaw = evmMaximumFeeRaw(estimate)
         // Max needs room for a fresh RHEA quote and EVM fee calculation before signing.
         const feeHeadroomRaw = (feeRaw + 3n) / 4n
         const amountRaw = isNative
