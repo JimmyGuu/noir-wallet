@@ -1,11 +1,9 @@
 import { sha256 } from '@noble/hashes/sha256'
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
 import { parseKeyDomainId } from '@/core/keyring/domain'
-import { forwardKeyringRpcToOffscreen } from '@/core/worker/client'
-import type { RPCSchema } from '@/core/worker/types'
 import { getEvmNetworkConfigs, getSolanaNetworkConfig } from '@/config/networks'
+import { supportsEvmPrivateExecution } from '@/core/chains/evm'
 import { parseEvmAccountBinding } from '@/infrastructure/chains/evm/evm-account'
-import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
 import { SolanaMultichainSigningClient } from '@/infrastructure/keyring/multichain/solana-signing-client'
 import { IndexedDbStorageV2Repository } from '@/infrastructure/persistence/repositories'
 import { bytesToHex } from '@/lib/bytes'
@@ -21,6 +19,13 @@ import {
 import { NoirApiError } from '@/services/noir-api-client'
 import { getNoirAccountToken } from './noir-account-token'
 import { credentialSession } from './credential-session'
+import {
+  deriveEvmGasStationPrivateAddress,
+  gasStationSignerFields,
+  signEvmGasStationMessage,
+  signGasStationIdentity,
+  supportsGasStationSigning
+} from './gas-station-signer'
 
 const scopedApis = new Map<string, GasStationApi>()
 
@@ -58,6 +63,8 @@ const inFlight = new Map<string, Promise<Submission>>()
 let submittingId: string | null = null
 const RECOVERY_KEY = 'gas_station_withdrawal_recovery_v1'
 const RECOVERY_MS = 24 * 60 * 60_000
+const ZEC_SIGNATURE = /^[a-zA-Z0-9+/]{86}==$/
+const EVM_SIGNATURE = /^(?:0x)?[0-9a-fA-F]{130}$/
 interface Recovery {
   id: string
   scope: Scope
@@ -66,6 +73,21 @@ interface Recovery {
   signed: CreateWithdrawalRequest
   expiresAt: number
   result?: Submission
+}
+function isSignedWithdrawal(
+  signed: CreateWithdrawalRequest | undefined
+): signed is CreateWithdrawalRequest {
+  if (!signed || typeof signed.signature !== 'string') return false
+  const hasFamily = signed.signer_family !== undefined
+  const hasAddress = signed.signer_address !== undefined
+  if (hasFamily !== hasAddress) return false
+  if (!hasFamily) return ZEC_SIGNATURE.test(signed.signature)
+  return (
+    signed.signer_family === 'evm' &&
+    typeof signed.signer_address === 'string' &&
+    /^0x[0-9a-f]{40}$/.test(signed.signer_address) &&
+    EVM_SIGNATURE.test(signed.signature)
+  )
 }
 function isRecovery(value: unknown): value is Recovery {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -82,8 +104,7 @@ function isRecovery(value: unknown): value is Recovery {
       typeof record.signed.idempotency_key !== 'string' ||
       !/^[a-zA-Z0-9_-]{1,64}$/.test(record.signed.idempotency_key) ||
       !Number.isSafeInteger(record.signed.time) ||
-      typeof record.signed.signature !== 'string' ||
-      !/^[a-zA-Z0-9+/]{86}==$/.test(record.signed.signature) ||
+      !isSignedWithdrawal(record.signed) ||
       typeof record.expiresAt !== 'number' ||
       !Number.isSafeInteger(record.expiresAt) ||
       (record.result !== undefined &&
@@ -247,7 +268,8 @@ export function handleGasStationWithdrawal(
       const keyDomain = (
         await readActiveStorageV2Snapshot(dependencies.repository)
       )?.keyDomains.find(item => item.id === scope.keyDomainId)
-      if (keyDomain?.source.kind !== 'software') throw new Error('Software wallet required')
+      if (!supportsGasStationSigning(keyDomain?.source))
+        throw new Error('Gas Station signing account required')
       const unlockEpoch = (await credentialSession.getCredentialBinding(scope.keyDomainId))
         .globalUnlockEpoch
       const entry: Pending | null = intent
@@ -328,16 +350,20 @@ export function handleGasStationWithdrawal(
         await validate(entry, api, dependencies)
         const time = Date.now()
         const idempotency_key = crypto.randomUUID()
-        const proof = await forwardKeyringRpcToOffscreen<
-          RPCSchema['noir-identity.sign']['response']
-        >('noir-identity.sign', {
+        const proof = await signGasStationIdentity({
           walletId: entry.scope.keyDomainId,
           network: entry.scope.network,
           globalUnlockEpoch: entry.unlockEpoch,
           intent: { kind: 'withdrawal', time, idempotency_key, ...entry.intent }
         })
         await assertScope(entry, dependencies)
-        const signed = { ...entry.intent, idempotency_key, time, signature: proof.signature }
+        const signed = {
+          ...entry.intent,
+          idempotency_key,
+          time,
+          signature: proof.signature,
+          ...gasStationSignerFields(proof)
+        }
         const expiresAt = Date.now() + RECOVERY_MS
         await chrome.storage.session.set({
           [RECOVERY_KEY]: {
@@ -397,8 +423,31 @@ export function handleGasStationWithdrawal(
 }
 
 const bindingRepository = new IndexedDbStorageV2Repository()
-const evmSigner = new EvmMultichainSigningClient({ credentials: credentialSession })
 const solanaSigner = new SolanaMultichainSigningClient({ credentials: credentialSession })
+
+async function signBindingBatch(
+  scope: Scope,
+  epoch: string,
+  time: number,
+  itemsHash: string
+): Promise<{
+  base: string
+  base_signature: string
+  signer_family?: 'evm'
+  signer_address?: string
+}> {
+  const proof = await signGasStationIdentity({
+    walletId: scope.keyDomainId,
+    network: scope.network,
+    globalUnlockEpoch: epoch,
+    intent: { kind: 'binding', time, itemsHash }
+  })
+  return {
+    base: proof.address.toLowerCase(),
+    base_signature: proof.signature,
+    ...gasStationSignerFields(proof)
+  }
+}
 
 async function signAddress(scope: Scope, family: ChainFamily, address: string, message: string) {
   const key = parseKeyDomainId(scope.keyDomainId)
@@ -407,48 +456,59 @@ async function signAddress(scope: Scope, family: ChainFamily, address: string, m
   const account = snapshot?.accounts.find(
     item => item.id === scope.accountId && item.keyDomainId === scope.keyDomainId
   )
-  if (!wallet || wallet.source.kind !== 'software' || !account)
-    throw new Error('Software account required for address binding')
+  if (!wallet || !account || !supportsGasStationSigning(wallet.source))
+    throw new Error('Gas Station signing account required for address binding')
+  if (wallet.source.kind === 'private-key' && family !== 'evm')
+    throw new Error('Imported account cannot bind this address family')
   if (family === 'evm') {
+    const expected = address.toLowerCase()
     const eligible = new Set(getEvmNetworkConfigs(scope.network).map(item => item.chainId))
-    const chain = snapshot?.chainAccounts.find(
-      item =>
-        item.scope.keyDomainId === scope.keyDomainId &&
-        item.scope.accountId === scope.accountId &&
-        eligible.has(item.scope.chainId as `eip155:${string}`) &&
-        item.identity.kind === 'account-identifier' &&
-        item.identity.value.toLowerCase() === address
-    )
-    if (!chain) throw new Error('Refund address does not belong to active EVM account')
-    const binding = parseEvmAccountBinding(chain, chain.scope.chainId)
-    const prepared = await evmSigner.prepare(key, {
-      kind: 'evm-personal-message',
-      chainId: chain.scope.chainId,
-      addressIndex: binding.addressIndex,
-      message: new TextEncoder().encode(message)
-    })
-    let consumed = false
-    try {
-      if (
-        prepared.execution.kind !== 'internal' ||
-        prepared.summary.schema !== 'evm.personal-message.v1' ||
-        prepared.summary.fields.signer.toLowerCase() !== address ||
-        prepared.summary.review.level === 'blocked' ||
-        prepared.expiresAt <= Date.now()
-      )
-        throw new Error('EVM address binding signature unavailable')
-      const signed = await evmSigner.confirm(key, prepared.commandId)
-      consumed = true
-      if (
-        signed.kind !== 'signature' ||
-        signed.signature.encoding !== 'hex' ||
-        signed.address?.toLowerCase() !== address
-      )
-        throw new Error('Wrong EVM binding signer')
-      return { signature: signed.signature.value }
-    } finally {
-      if (!consumed) await evmSigner.cancel(key, prepared.commandId).catch(() => {})
+    const accounts =
+      snapshot?.chainAccounts.filter(
+        item =>
+          item.scope.keyDomainId === scope.keyDomainId &&
+          item.scope.accountId === scope.accountId &&
+          eligible.has(item.scope.chainId as `eip155:${string}`) &&
+          item.identity.kind === 'account-identifier'
+      ) ?? []
+    const publicChain = accounts.find(item => item.identity.value.toLowerCase() === expected)
+    if (publicChain) {
+      const binding = parseEvmAccountBinding(publicChain, publicChain.scope.chainId)
+      return {
+        signature: await signEvmGasStationMessage({
+          keyDomainId: scope.keyDomainId,
+          chainId: publicChain.scope.chainId,
+          addressIndex: binding.addressIndex,
+          address,
+          message
+        })
+      }
     }
+    // Incognito withdrawals and swaps pay Gas Station from the PEA, so binding must sign that address.
+    if (supportsEvmPrivateExecution(wallet.source)) {
+      const seen = new Set<number>()
+      for (const chain of accounts) {
+        const binding = parseEvmAccountBinding(chain, chain.scope.chainId)
+        if (seen.has(binding.addressIndex)) continue
+        seen.add(binding.addressIndex)
+        const privateAddress = await deriveEvmGasStationPrivateAddress(
+          scope.keyDomainId,
+          binding.addressIndex
+        )
+        if (privateAddress.toLowerCase() !== expected) continue
+        return {
+          signature: await signEvmGasStationMessage({
+            keyDomainId: scope.keyDomainId,
+            chainId: chain.scope.chainId,
+            addressIndex: binding.addressIndex,
+            address,
+            message,
+            privateExecution: true
+          })
+        }
+      }
+    }
+    throw new Error('Refund address does not belong to active EVM account')
   }
   if (family === 'solana') {
     const chainId = getSolanaNetworkConfig(scope.network).chainId
@@ -530,22 +590,16 @@ export async function bindActiveGasStationAddress(input: {
   await assertActive()
   const time = Date.now()
   const itemsHash = bytesToHex(sha256(new TextEncoder().encode(`${input.family}:${input.address}`)))
-  const proof = await forwardKeyringRpcToOffscreen<RPCSchema['noir-identity.sign']['response']>(
-    'noir-identity.sign',
-    {
-      walletId: scope.keyDomainId,
-      network: scope.network,
-      globalUnlockEpoch: epoch,
-      intent: { kind: 'binding', time, itemsHash }
-    }
-  )
-  const base = proof.address.toLowerCase()
-  const ownMessage = `Noir Gas Station Bind\nVersion: 1\nBase: ${base}\nFamily: ${input.family}\nAddress: ${input.address}\nTime: ${time}`
+  const batch = await signBindingBatch(scope, epoch, time, itemsHash)
+  const ownMessage = `Noir Gas Station Bind\nVersion: 1\nBase: ${batch.base}\nFamily: ${input.family}\nAddress: ${input.address}\nTime: ${time}`
   const signed = await signAddress(scope, input.family, input.address, ownMessage)
   await assertActive()
   await api.bind({
     time,
-    base_signature: proof.signature,
+    base_signature: batch.base_signature,
+    ...(batch.signer_family
+      ? { signer_family: batch.signer_family, signer_address: batch.signer_address }
+      : {}),
     items: [
       {
         chain_family: input.family,
@@ -626,22 +680,16 @@ export function handleGasStationBinding(
     await assertActive()
     const time = Date.now()
     const itemsHash = bytesToHex(sha256(new TextEncoder().encode(`${family}:${address}`)))
-    const proof = await forwardKeyringRpcToOffscreen<RPCSchema['noir-identity.sign']['response']>(
-      'noir-identity.sign',
-      {
-        walletId: scope.keyDomainId,
-        network: scope.network,
-        globalUnlockEpoch: epoch,
-        intent: { kind: 'binding', time, itemsHash }
-      }
-    )
-    const base = proof.address.toLowerCase()
-    const ownMessage = `Noir Gas Station Bind\nVersion: 1\nBase: ${base}\nFamily: ${family}\nAddress: ${address}\nTime: ${time}`
+    const batch = await signBindingBatch(scope, epoch, time, itemsHash)
+    const ownMessage = `Noir Gas Station Bind\nVersion: 1\nBase: ${batch.base}\nFamily: ${family}\nAddress: ${address}\nTime: ${time}`
     const signed = await signAddress(scope, family, address, ownMessage)
     await assertActive()
     await api.bind({
       time,
-      base_signature: proof.signature,
+      base_signature: batch.base_signature,
+      ...(batch.signer_family
+        ? { signer_family: batch.signer_family, signer_address: batch.signer_address }
+        : {}),
       items: [
         {
           chain_family: family,

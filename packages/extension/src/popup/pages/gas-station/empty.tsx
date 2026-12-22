@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { GasStationDepositDialog } from './deposit-modal/dialog'
 import { GasStationDepositButton } from './deposit-modal/button'
 import { GasStationHeader } from './components/header'
+import { GasStationIndependentAccountHint } from './components/independent-account-hint'
 import { GasStationCheckIcon } from './icons/check'
 import { GasStationIcon } from './icons/pump'
+import { useIndependentAccountHint } from './hooks/use-independent-account-hint'
 
 const benefits = [
   'No extra fees to pay gas',
@@ -14,12 +16,18 @@ const benefits = [
 
 export function GasStationEmpty({ onUpdate }: { onUpdate?: () => void }) {
   const [depositOpen, setDepositOpen] = useState(false)
+  const showIndependentAccountHint = useIndependentAccountHint(true)
 
   return (
     <>
       <div className="flex h-full min-h-0 w-full flex-col bg-[#12121C] text-white">
         <GasStationHeader />
         <main className="min-h-0 flex-1 overflow-y-auto px-[21px]">
+          {showIndependentAccountHint && (
+            <div className="mt-4">
+              <GasStationIndependentAccountHint />
+            </div>
+          )}
           <div className="mt-11 flex flex-col items-center">
             <div className="flex size-14 items-center justify-center rounded-full bg-[#00D18A]/20 text-[#00D18A]">
               <GasStationIcon />

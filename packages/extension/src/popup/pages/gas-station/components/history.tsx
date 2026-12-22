@@ -107,15 +107,14 @@ export function GasStationHistory({
                         : `${item.direction === 'in' ? '+' : '-'}$${item.amount_usd}`
                   }
                   detail={
-                    failed && item.error
-                      ? item.error
-                      : item.counterparty
-                        ? `${item.direction === 'in' ? 'From' : 'To'}: ${formatSortAddress(item.counterparty)}`
-                        : ''
+                    item.counterparty
+                      ? `${item.direction === 'in' ? 'From' : 'To'}: ${formatSortAddress(item.counterparty)}`
+                      : ''
                   }
                   date={formatTimestamp(item.created_at)}
                   loading={pending}
                   failed={failed}
+                  failureReason={failed ? (item.error ?? '') : ''}
                   explorerUrl={gasStationHistoryExplorerUrl(
                     item.chain,
                     item.tx_hash,

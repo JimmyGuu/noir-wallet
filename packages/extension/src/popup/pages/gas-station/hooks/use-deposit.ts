@@ -7,11 +7,12 @@ import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-clie
 import { gasStationApi } from '../api/popup-client'
 import { useChains } from './use-chains'
 import { findAssetPrice } from '@/core/prices'
-import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
 import { usePortfolioSnapshot, useZcashBalance } from '@/popup/hooks/usePortfolioSnapshot'
 import { toast } from '@/store/toast-store'
 import { useWalletStore } from '@/store/wallet-store'
+import { readGasStationAccountIdentitySync } from '../account-scope'
+import { useGasStationAccountScope } from './use-gas-station-account-scope'
 import {
   gasStationBalanceScope,
   selectGasStationDepositTarget,
@@ -65,10 +66,8 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     accountId: string
     context: string
   } | null>(null)
-  const { activeAccount, contextChanging } = useActiveAccountNetworks()
-  const network = useWalletStore(state => state.currentNetwork)
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
+  const { network, walletId, accountId, activeAccount, contextChanging } =
+    useGasStationAccountScope()
   const validScope =
     !contextChanging &&
     activeAccount?.walletId === walletId &&
@@ -154,16 +153,23 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     (selectedInContext &&
       selectedAsset.walletId === walletId &&
       selectedAsset.accountId === accountId)
-  const pair =
+  const pairInput =
     ownedSelection && asset && portfolio.model && depositTarget && catalog.length
-      ? resolveGasStationDepositPair({
+      ? {
           assetId: asset.assetId,
           network,
           portfolio: portfolio.model,
           catalog,
           target: depositTarget
-        })
+        }
       : null
+  const pair = pairInput ? resolveGasStationDepositPair(pairInput) : null
+  // Route matching can ignore freshness so a stale balance still counts as quote-ready.
+  const routePair = pairInput
+    ? resolveGasStationDepositPair({ ...pairInput, requireFresh: false })
+    : null
+  const assetFresh =
+    portfolio.model?.assets.find(item => item.asset.id === asset?.assetId)?.freshness === 'fresh'
   const target =
     receiveTargets?.scope === scope
       ? receiveTargets.targets?.targets.find(item => item.chain.id === asset?.chainId)
@@ -196,7 +202,7 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     Date.parse(quoteState.quote.quoteSuccessResult?.quote.deadline ?? '') > Date.now()
       ? quoteState.quote.quoteSuccessResult?.quote
       : null
-  const quoteEligible = Boolean(
+  const quoteInputsReady = Boolean(
     open &&
     scope &&
     ownedSelection &&
@@ -204,7 +210,7 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     portfolio.model &&
     chains &&
     depositTarget &&
-    pair &&
+    routePair &&
     family &&
     normalizedRefund &&
     quoteAmount &&
@@ -212,11 +218,14 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     target &&
     (family === 'evm' || family === 'solana' || family === 'near')
   )
+  // Stale balances are not quoted; wait for a fresh snapshot instead of skipping the request.
+  const waitingForFreshQuote = quoteInputsReady && !assetFresh
+  const quoteEligible = quoteInputsReady && Boolean(pair) && assetFresh
   const quoteLoading = Boolean(
-    quoteEligible &&
     !shownQuote &&
     quoteError?.key !== quoteKey &&
-    (quoteLoadingKey === quoteKey || quoteState?.key !== quoteKey)
+    (waitingForFreshQuote ||
+      (quoteEligible && (quoteLoadingKey === quoteKey || quoteState?.key !== quoteKey)))
   )
   const source =
     pair && portfolio.model && receiveTargets?.scope === scope
@@ -272,12 +281,32 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     }
   }, [open, scope, selectedWalletId, selectedAccountId])
 
+  useEffect(() => {
+    if (!waitingForFreshQuote) return
+    let cancelled = false
+    // Refresh the stale chain balance; quoting starts only after the asset is fresh again.
+    void portfolio.refresh().then(async ok => {
+      if (cancelled) return
+      const latest = await portfolio.readLatest()
+      if (cancelled) return
+      const freshness = latest?.assets.find(item => item.asset.id === asset?.assetId)?.freshness
+      if (!ok || freshness !== 'fresh') {
+        setQuoteError({ key: quoteKey, message: 'Deposit quote unavailable' })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [waitingForFreshQuote, portfolio.refresh, portfolio.readLatest, asset?.assetId, quoteKey])
+
   // Quote requests are keyed by the reviewed inputs, not by changing portfolio/catalog object identity.
   // A failed request is not automatically retried on every render; changing inputs permits a fresh quote.
   useEffect(() => {
     if (!quoteEligible) return
     const controller = new AbortController()
     setQuoteLoadingKey(quoteKey)
+    // A previous failure for this quoteKey must not keep showing while a new quote is in flight.
+    setQuoteError(null)
     const timer = window.setTimeout(() => {
       void fetchGasStationDepositQuote({
         assetId: asset!.assetId,
@@ -336,12 +365,13 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
 
   async function report(address: string, expectedScope: string) {
     const state = useWalletStore.getState()
+    const identity = readGasStationAccountIdentitySync()
     if (
       !validScope ||
       expectedScope !== scope ||
       state.currentNetwork !== network ||
-      state.currentWalletId !== walletId ||
-      state.currentAccountId !== accountId
+      identity?.walletId !== walletId ||
+      identity?.accountId !== accountId
     )
       throw new Error('Wallet changed; return to this account before reporting')
     return gasStationApi.reportDeposit({ deposit_address: address })
@@ -349,11 +379,12 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
 
   function readDepositIntent(): GasStationDepositIntent {
     const state = useWalletStore.getState()
+    const identity = readGasStationAccountIdentitySync()
     const selected = selectedAssetRef.current
     return {
       network: state.currentNetwork,
-      walletId: state.currentWalletId,
-      accountId: state.currentAccountId,
+      walletId: identity?.walletId ?? null,
+      accountId: identity?.accountId ?? null,
       amount: amountRef.current,
       selectedAssetId: selected?.asset.assetId ?? null,
       selectedFundingSource: selected?.asset.fundingSource ?? null,
@@ -413,10 +444,11 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
           boundRefundAddress: boundSource.refundAddress,
           isActive: () => {
             const state = useWalletStore.getState()
+            const identity = readGasStationAccountIdentitySync()
             return (
               state.currentNetwork === network &&
-              state.currentWalletId === selectedWalletId &&
-              state.currentAccountId === selectedAccountId
+              identity?.walletId === selectedWalletId &&
+              identity?.accountId === selectedAccountId
             )
           }
         },

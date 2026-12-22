@@ -55,6 +55,8 @@ export interface BindRequest {
   time: number
   base_signature: string
   items: BindItem[]
+  signer_family?: ChainFamily
+  signer_address?: string
 }
 export interface BindResult {
   bound: Array<{ chain_family: string; address: string }>
@@ -103,6 +105,8 @@ export interface CreateWithdrawalRequest {
   amount: string
   time: number
   signature: string
+  signer_family?: ChainFamily
+  signer_address?: string
 }
 export interface Withdrawal {
   id: string
@@ -301,6 +305,19 @@ function positive(value: string): void {
 function time(value: number): void {
   if (!num(value) || value < 0) throw new TypeError('Invalid timestamp')
 }
+function optionalSigner(body: { signer_family?: unknown; signer_address?: unknown }): void {
+  const hasFamily = body.signer_family !== undefined
+  const hasAddress = body.signer_address !== undefined
+  if (hasFamily !== hasAddress) throw new TypeError('Invalid Gas Station signer')
+  if (!hasFamily) return
+  if (
+    !['evm', 'solana', 'near', 'zec'].includes(String(body.signer_family)) ||
+    !str(body.signer_address) ||
+    !body.signer_address
+  ) {
+    throw new TypeError('Invalid Gas Station signer')
+  }
+}
 
 /** Transport only: callers obtain credentials, review amounts and sign externally. */
 export class GasStationApi extends GasStationClient {
@@ -335,6 +352,7 @@ export class GasStationApi extends GasStationClient {
     return this.get('/v1/account/bindings', bindings, { address: addresses }, signal)
   }
   bind(body: BindRequest, signal?: AbortSignal): Promise<BindResult> {
+    if (obj(body)) optionalSigner(body)
     if (
       !obj(body) ||
       !Array.isArray(body.items) ||
@@ -399,6 +417,7 @@ export class GasStationApi extends GasStationClient {
     required(body.recipient)
     required(body.signature)
     time(body.time)
+    optionalSigner(body)
     if (body.token !== 'USDC' && body.token !== 'USDT') throw new TypeError('Invalid token')
     if (
       !str(body.amount) ||

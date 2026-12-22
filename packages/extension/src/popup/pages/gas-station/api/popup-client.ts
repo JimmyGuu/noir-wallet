@@ -1,10 +1,11 @@
-import { useWalletStore } from '@/store/wallet-store'
 import { GasStationApi } from './endpoints'
+import { resolvePopupGasStationAccountIdentity } from '../account-scope'
 
 /** Popup pages ask Background for the current wallet session token. */
 async function readPopupAccountToken(): Promise<string | null> {
-  const walletId = useWalletStore.getState().currentWalletId
-  if (!walletId) return null
+  const identity = await resolvePopupGasStationAccountIdentity()
+  if (!identity) return null
+  const walletId = identity.walletId
   const response: unknown = await chrome.runtime.sendMessage({
     type: 'GET_NOIR_ACCOUNT_TOKEN',
     walletId
@@ -18,7 +19,8 @@ async function readPopupAccountToken(): Promise<string | null> {
   ) {
     throw new Error('Gas Station account sign-in unavailable')
   }
-  if (useWalletStore.getState().currentWalletId !== walletId) {
+  const latest = await resolvePopupGasStationAccountIdentity()
+  if (latest?.walletId !== walletId) {
     throw new Error('Wallet changed during Gas Station account sign-in')
   }
   return response.result

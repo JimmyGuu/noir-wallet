@@ -138,7 +138,9 @@ function combinedSwapFixture(t, executionMode) {
     binding,
     ...(executionMode ? { executionMode } : {}),
     feeBudgetWei: '550000',
-    feeSelection: 'standard'
+    feeSelection: 'standard',
+    existingTransactionId: 'transaction:evm:gas-station',
+    existingSegmentId: 'segment:evm:gas-station'
   }
   const account = {
     network: 'mainnet',
@@ -227,9 +229,20 @@ function combinedSwapFixture(t, executionMode) {
         ? { status: 'signed-pending-broadcast', graph: setStatus(id, 'swap', 'signed', swapHash) }
         : { status: 'broadcast', graph: setStatus(id, 'swap', 'broadcast', swapHash) }
     },
-    prepareContractCall: async (_intent, _fee, reviewedBinding, mode, _debugId, reviewedBudget) => {
+    prepareContractCall: async (
+      _intent,
+      _fee,
+      reviewedBinding,
+      mode,
+      _debugId,
+      reviewedBudget,
+      existingTransactionId,
+      existingSegmentId
+    ) => {
       assert.equal(mode, executionMode ?? 'main')
       assert.equal(reviewedBinding.sender, owner)
+      assert.equal(existingTransactionId, 'transaction:evm:gas-station')
+      assert.equal(existingSegmentId, 'segment:evm:gas-station')
       calls.push('prepare-swap')
       if (preparationError) throw preparationError
       return {

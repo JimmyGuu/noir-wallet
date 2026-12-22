@@ -3,7 +3,7 @@ import { formatFiatAmount } from '@/lib/number-format'
 import { Popover, PopoverContent, PopoverTrigger } from '@/popup/components/ui/popover'
 import { useSettingsStore } from '@/store/settings-store'
 import { gasStationBalanceScope } from '@/store/gas-station-store'
-import { useWalletStore } from '@/store/wallet-store'
+import { useGasStationAccountScope } from '../hooks/use-gas-station-account-scope'
 import { GasStationIcon } from '../icons/pump'
 import { PriorityInfoIcon } from '../icons/priority-info'
 
@@ -45,9 +45,7 @@ function PriorityUseHelp() {
 }
 
 export function GasStationBalance({ available }: { available: string }) {
-  const network = useWalletStore(state => state.currentNetwork)
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
+  const { network, walletId, accountId } = useGasStationAccountScope()
   const scope = walletId && accountId ? gasStationBalanceScope(network, walletId, accountId) : null
   const priorityUse = useSettingsStore(state =>
     Boolean(scope && state.gasStationPriorityUseScopes[scope])

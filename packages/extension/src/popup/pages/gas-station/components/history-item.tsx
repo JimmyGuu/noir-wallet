@@ -1,3 +1,5 @@
+import { Tooltip } from '@/popup/components/ui/tooltip'
+
 import { HistoryExternalIcon } from '../icons/history-external'
 import { HistoryFailedIcon } from '../icons/history-failed'
 import { HistoryLoadingIcon } from '../icons/history-loading'
@@ -10,6 +12,7 @@ type HistoryItemProps = {
   date: string
   loading?: boolean
   failed?: boolean
+  failureReason?: string
   explorerUrl?: string
 }
 
@@ -21,11 +24,16 @@ export function GasStationHistoryItem({
   date,
   loading = false,
   failed = false,
+  failureReason = '',
   explorerUrl = ''
 }: HistoryItemProps) {
   const marked = loading || failed
-  return (
-    <li className="wallet-interactive relative -mx-1 flex h-[74px] flex-col justify-center gap-2 rounded-md border-b border-white/[0.08] px-[7px] text-sm font-medium leading-[18px] hover:bg-white/[0.05] active:bg-white/10">
+  const showFailureReason = failed && Boolean(failureReason)
+  const item = (
+    <li
+      className="wallet-interactive relative -mx-1 flex h-[74px] flex-col justify-center gap-2 rounded-md border-b border-white/[0.08] px-[7px] text-sm font-medium leading-[18px] hover:bg-white/[0.05] active:bg-white/10"
+      tabIndex={showFailureReason ? 0 : undefined}
+    >
       <div className="flex items-center justify-between gap-2">
         <span
           className={`min-w-0 truncate ${
@@ -58,11 +66,30 @@ export function GasStationHistoryItem({
         <span
           className={`absolute left-1 top-[17px] ${loading ? 'text-[#6284F5]' : 'text-danger'}`}
           role="status"
-          aria-label={loading ? 'Loading transaction' : 'Failed transaction'}
+          aria-label={
+            loading
+              ? 'Loading transaction'
+              : showFailureReason
+                ? `Failed transaction: ${failureReason}`
+                : 'Failed transaction'
+          }
         >
           {loading ? <HistoryLoadingIcon /> : <HistoryFailedIcon />}
         </span>
       )}
     </li>
+  )
+
+  if (!showFailureReason) return item
+
+  return (
+    <Tooltip
+      content={failureReason}
+      side="top"
+      sideOffset={6}
+      className="max-w-[min(280px,calc(100vw-2rem))] rounded-md bg-[#313141] px-2 py-1.5 text-xs font-normal leading-[18px] text-white"
+    >
+      {item}
+    </Tooltip>
   )
 }

@@ -1,11 +1,10 @@
 import { readActiveStorageV2Snapshot } from '@/core/keyring/application/active-storage-v2-snapshot'
-import { forwardKeyringRpcToOffscreen } from '@/core/worker/client'
-import type { RPCSchema } from '@/core/worker/types'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import type { StorageV2ReadRepository } from '@/ports/repositories'
 import type { Network } from '@/types'
 import { AccountTokenClient } from '@/popup/pages/gas-station/api/account-token'
 import { credentialSession } from './credential-session'
+import { signGasStationIdentity, supportsGasStationSigning } from './gas-station-signer'
 
 const STORAGE_KEY = 'noir_account_token_session'
 const TOKEN_LIFETIME_MS = 24 * 60 * 60_000
@@ -35,26 +34,6 @@ function validRecord(value: unknown): value is TokenRecord {
   )
 }
 
-async function ensureZcashCredentialBound(
-  walletId: string,
-  binding: Awaited<ReturnType<typeof credentialSession.getCredentialBinding>>
-): Promise<void> {
-  const credentialState = await forwardKeyringRpcToOffscreen<'locked' | 'unlocked'>(
-    'credential.getState',
-    {
-      walletId,
-      keyDomainId: binding.keyDomainId,
-      credentialGenerationId: binding.credentialGenerationId,
-      globalUnlockEpoch: binding.globalUnlockEpoch
-    }
-  )
-  if (credentialState === 'unlocked') return
-  // Worker identity signing is bound to one software wallet at a time.
-  if (!(await credentialSession.bindZcashCredential(walletId))) {
-    throw new Error('Noir identity credential is unavailable')
-  }
-}
-
 export async function getNoirAccountToken(walletId: string, network: Network): Promise<string> {
   const binding = await credentialSession.getCredentialBinding(walletId)
   const generation = invalidation
@@ -73,17 +52,13 @@ export async function getNoirAccountToken(walletId: string, network: Network): P
   if (generation !== invalidation) throw new Error('Wallet session changed during account sign-in')
   if (pending?.scope === scope) return pending.promise
   const task = (async () => {
-    await ensureZcashCredentialBound(walletId, binding)
     const time = Date.now()
-    const proof = await forwardKeyringRpcToOffscreen<RPCSchema['noir-identity.sign']['response']>(
-      'noir-identity.sign',
-      {
-        walletId,
-        network,
-        globalUnlockEpoch: binding.globalUnlockEpoch,
-        intent: { kind: 'login', time }
-      }
-    )
+    const proof = await signGasStationIdentity({
+      walletId,
+      network,
+      globalUnlockEpoch: binding.globalUnlockEpoch,
+      intent: { kind: 'login', time }
+    })
     const token = await client.login({ ...proof, time })
     const current = await credentialSession.getCredentialBinding(walletId)
     if (current.globalUnlockEpoch !== binding.globalUnlockEpoch || generation !== invalidation) {
@@ -153,8 +128,8 @@ export function handleNoirAccountTokenMessage(
       const keyDomain = (await readActiveStorageV2Snapshot(repository))?.keyDomains.find(
         candidate => candidate.id === active.keyDomainId
       )
-      if (keyDomain?.source.kind !== 'software') {
-        throw new Error('Software signing account required')
+      if (!supportsGasStationSigning(keyDomain?.source)) {
+        throw new Error('Gas Station signing account required')
       }
       const result = await getNoirAccountToken(active.keyDomainId, network)
       const latest = await readActiveScope()

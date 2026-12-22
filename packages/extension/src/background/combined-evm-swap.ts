@@ -1,5 +1,9 @@
 import { createEvmWalletRuntimeError } from '@/core/chains/evm/runtime-contract'
-import { parseTransactionId, parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
+import {
+  parseTransactionId,
+  parseTransactionSegmentId,
+  parseRheaSwapTransactionBinding
+} from '@/core/transactions/domain'
 import type {
   RheaSwapTransactionBinding,
   TransactionAccountScope,
@@ -120,7 +124,8 @@ function parseInput(value: unknown): CombinedEvmSwapInput {
     !/^[1-9][0-9]{0,77}$/.test(input.feeBudgetWei) ||
     (input.executionMode !== undefined &&
       input.executionMode !== 'main' &&
-      input.executionMode !== 'private')
+      input.executionMode !== 'private') ||
+    (input.existingTransactionId === undefined) !== (input.existingSegmentId === undefined)
   )
     throw new CombinedEvmSwapReviewError('invalid-input')
   return {
@@ -129,7 +134,13 @@ function parseInput(value: unknown): CombinedEvmSwapInput {
     binding: parseRheaSwapTransactionBinding(input.binding),
     executionMode: input.executionMode ?? 'main',
     feeBudgetWei: input.feeBudgetWei,
-    feeSelection: parseEvmFeeSelection(input.feeSelection)
+    feeSelection: parseEvmFeeSelection(input.feeSelection),
+    ...(input.existingTransactionId === undefined
+      ? {}
+      : {
+          existingTransactionId: parseTransactionId(input.existingTransactionId),
+          existingSegmentId: parseTransactionSegmentId(input.existingSegmentId)
+        })
   }
 }
 

@@ -187,7 +187,7 @@ export function GasStationPanel({
                   tierRates={rateByTier}
                   customFee={customFee}
                   insufficient={insufficient}
-                  speeds={['custom']}
+                  speeds={insufficient ? [] : ['custom']}
                 />
               )}
             </>

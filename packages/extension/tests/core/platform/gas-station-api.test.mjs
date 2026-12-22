@@ -243,8 +243,31 @@ test('Gas Station deposit quote requires an exact wallet route and advertised de
     null
   )
   assert.equal(resolveGasStationDepositPair({ ...input, catalog: [...catalog, catalog[0]] }), null)
+  const stalePortfolio = {
+    ...portfolio,
+    assets: [{ ...portfolio.assets[0], freshness: 'stale' }]
+  }
+  assert.equal(resolveGasStationDepositPair({ ...input, portfolio: stalePortfolio }), null)
+  assert.deepEqual(
+    resolveGasStationDepositPair({ ...input, portfolio: stalePortfolio, requireFresh: false }),
+    {
+      origin: catalog[0],
+      destination: catalog[1],
+      recipient
+    }
+  )
   await assert.rejects(
     fetchGasStationDepositQuote({ ...input, amount: '1000001', refundTo: erc20, viewer: null }),
+    /unavailable/
+  )
+  await assert.rejects(
+    fetchGasStationDepositQuote({
+      ...input,
+      portfolio: stalePortfolio,
+      amount: '1000000',
+      refundTo: erc20,
+      viewer: { chainFamily: 'evm', walletAddress: erc20, signingMode: 'public' }
+    }),
     /unavailable/
   )
 })
@@ -591,6 +614,76 @@ test('Gas Station refuses incompatible retry inputs before sending', async () =>
   )
   assert.equal(requests, 0)
 })
+test('Gas Station bind and withdraw accept paired signer fields for imported EVM accounts', async () => {
+  const bodies = []
+  const client = new GasStationApi({
+    baseUrl: origin,
+    tokenProvider: () => 'abc',
+    fetch: async (_url, options) => {
+      bodies.push(JSON.parse(String(options.body)))
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data:
+            bodies.length === 1
+              ? { bound: [{ chain_family: 'evm', address: '0x' + 'ab'.repeat(20) }] }
+              : { id: 1, status: 'PENDING' }
+        }),
+        { status: 200 }
+      )
+    }
+  })
+  const address = '0x' + 'ab'.repeat(20)
+  await client.bind({
+    time: Date.now(),
+    base_signature: '0x' + 'cd'.repeat(65),
+    signer_family: 'evm',
+    signer_address: address,
+    items: [{ chain_family: 'evm', address, time: Date.now(), signature: '0x' + 'ef'.repeat(65) }]
+  })
+  await client.createWithdrawal({
+    idempotency_key: 'key-evm',
+    chain: 'eth',
+    token: 'USDC',
+    recipient: address,
+    amount: '10.5',
+    time: Date.now(),
+    signature: '0x' + 'cd'.repeat(65),
+    signer_family: 'evm',
+    signer_address: address
+  })
+  assert.equal(bodies[0].signer_family, 'evm')
+  assert.equal(bodies[0].signer_address, address)
+  assert.equal(bodies[1].signer_family, 'evm')
+  assert.equal(bodies[1].signer_address, address)
+  assert.throws(
+    () =>
+      client.bind({
+        time: Date.now(),
+        base_signature: 'sig',
+        signer_family: 'evm',
+        items: [
+          { chain_family: 'evm', address, time: Date.now(), signature: '0x' + 'ef'.repeat(65) }
+        ]
+      }),
+    /Invalid Gas Station signer/
+  )
+  assert.throws(
+    () =>
+      client.createWithdrawal({
+        idempotency_key: 'key-evm',
+        chain: 'eth',
+        token: 'USDC',
+        recipient: address,
+        amount: '10.5',
+        time: Date.now(),
+        signature: '0x' + 'cd'.repeat(65),
+        signer_address: address
+      }),
+    /Invalid Gas Station signer/
+  )
+})
+
 test('Gas Station refuses incomplete success envelopes', async () => {
   const client = new GasStationApi({
     baseUrl: origin,

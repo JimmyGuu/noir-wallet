@@ -82,6 +82,7 @@ export function resolveGasStationDepositPair(input: {
   readonly portfolio: PortfolioReadModel
   readonly catalog: readonly SwapToken[]
   readonly target: GasStationDepositTarget | null
+  readonly requireFresh?: boolean
 }): { origin: SwapToken; destination: SwapToken; recipient: string } | null {
   // Quote and send still settle through EVM, Solana, or NEAR; keep ZEC listed separately.
   if (input.assetId.startsWith(`${getZcashChainId('mainnet')}/`)) return null

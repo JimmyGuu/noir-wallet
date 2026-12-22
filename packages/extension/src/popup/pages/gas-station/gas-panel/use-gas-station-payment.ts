@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSettingsStore } from '@/store/settings-store'
 import { currentGasStationChains, gasStationBalanceScope } from '@/store/gas-station-store'
-import { useWalletStore } from '@/store/wallet-store'
+import { useGasStationAccountScope } from '../hooks/use-gas-station-account-scope'
 import { gasStationApi } from '../api/popup-client'
 import { useChains } from '../hooks/use-chains'
 import { confirmWithGasStation } from './confirm'
@@ -32,6 +32,7 @@ export function useGasStationPayment(input: {
   readonly chainId: string
   readonly preferStation?: boolean
   readonly requestedPayer?: 'token' | 'station' | null
+  readonly initialPayer?: 'token' | 'station' | null
 }) {
   const [payer, setPayerState] = useState<'token' | 'station'>(input.requestedPayer ?? 'token')
   const [review, setReview] = useState<GasStationReview | null>(null)
@@ -40,9 +41,7 @@ export function useGasStationPayment(input: {
   const [settingsHydrated, setSettingsHydrated] = useState(() =>
     useSettingsStore.persist.hasHydrated()
   )
-  const network = useWalletStore(state => state.currentNetwork)
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
+  const { network, walletId, accountId } = useGasStationAccountScope()
   const priorityScope =
     walletId && accountId ? gasStationBalanceScope(network, walletId, accountId) : null
   const priorityUse = useSettingsStore(state =>
@@ -93,6 +92,11 @@ export function useGasStationPayment(input: {
       setPayerState(input.requestedPayer)
       return
     }
+    if (input.initialPayer && !userPayer.current) {
+      userPayer.current = input.initialPayer
+      setPayerState(input.initialPayer)
+      return
+    }
     if (userPayer.current) {
       setPayerState(userPayer.current)
       return
@@ -114,6 +118,7 @@ export function useGasStationPayment(input: {
     input.active,
     input.preferStation,
     input.requestedPayer,
+    input.initialPayer,
     review,
     frozen
   ])

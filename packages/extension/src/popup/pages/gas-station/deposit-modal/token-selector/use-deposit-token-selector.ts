@@ -3,12 +3,11 @@ import Big from '@/lib/big'
 import { findAssetPrice } from '@/core/prices'
 import { getZcashChainId } from '@/core/chains/registry'
 import { formatFiatAmount, formatTokenQuantity } from '@/lib/number-format'
-import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import { useGasStationAccountScope } from '../../hooks/use-gas-station-account-scope'
 import { useAssetPrices } from '@/popup/hooks/useAssetPrices'
 import { usePortfolioSnapshot } from '@/popup/hooks/usePortfolioSnapshot'
 import { swapTokenCatalogClient } from '@/popup/services/swap-token-catalog-client'
 import { sortTokenPickerRows } from '@/popup/services/token-selector-visibility'
-import { useWalletStore } from '@/store/wallet-store'
 import type { SwapToken } from '@/core/services/intents-api'
 import type { DepositAsset } from '../deposit-assets'
 import { listDepositAssets, resolveDepositAssetAvailable } from '../deposit-assets'
@@ -39,15 +38,15 @@ function usdValue(amount: string, price: string | undefined): string {
 }
 
 export function useDepositTokenSelector(open: boolean) {
-  const network = useWalletStore(state => state.currentNetwork)
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
   const {
+    network,
+    walletId,
+    accountId,
     activeAccount,
     contextChanging,
     error: accountError,
     refresh: refreshAccounts
-  } = useActiveAccountNetworks()
+  } = useGasStationAccountScope()
   const validScope = Boolean(
     open &&
     walletId &&

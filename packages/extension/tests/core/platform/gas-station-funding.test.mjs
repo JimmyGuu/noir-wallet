@@ -724,3 +724,177 @@ test('Request gas marks the same Activity record failed when gas is released', a
   assert.equal(graphs.length, 1)
   assert.equal(graphs[0].root.status, 'failed')
 })
+
+test('Gas Station combined Swap starts from the pending Incognito approval', async () => {
+  const { continueGasStationFunding } =
+    await import('../../../src/background/gas-station-funding-continuation.ts')
+  const owner = `0x${'2'.repeat(40)}`
+  const token = `0x${'3'.repeat(40)}`
+  const target = `0x${'4'.repeat(40)}`
+  const approvalId = 'transaction:evm:approval'
+  const binding = {
+    schemaVersion: 1,
+    provider: 'rhea-cross-chain-dex',
+    kind: 'swap',
+    quoteHandle: 'rhea-quote:incognito',
+    executionId: 'execution:incognito',
+    router: 'test-router',
+    sourceTarget: target,
+    sender: owner,
+    originAmountRaw: '1000',
+    expiresAt: 10_000,
+    isCrossChain: false,
+    origin: {
+      chainId: 'eip155:1',
+      assetId: `eip155:1/erc20:${token}`,
+      protocolChainId: '1',
+      protocolAssetId: token
+    },
+    destination: {
+      chainId: 'eip155:1',
+      assetId: 'eip155:1/slip44:60',
+      protocolChainId: '1',
+      protocolAssetId: 'native',
+      recipient: owner,
+      expectedAmountRaw: '900',
+      minimumAmountRaw: '850'
+    }
+  }
+  const calls = []
+  const result = await continueGasStationFunding(
+    {
+      id: 'gas-task',
+      idempotencyKey: 'gas-key',
+      network: 'mainnet',
+      keyDomainId: 'wallet',
+      accountId: 'account',
+      unlockEpoch: 'epoch',
+      chainId: 'eip155:1',
+      chain: 'eth',
+      recipient: owner,
+      amount: '20',
+      intentKey: binding.quoteHandle,
+      expiresAt: 10_000,
+      transactionId: 'transaction:evm:gas-station',
+      segmentId: 'segment:evm:gas-station',
+      continuation: {
+        kind: 'swap',
+        quoteHandle: binding.quoteHandle,
+        binding,
+        executionMode: 'private',
+        feeSelection: { kind: 'tier', tier: 'standard' },
+        allowCombinedApproval: true,
+        isHardwareWallet: false,
+        isLedgerWallet: false,
+        sourceChainId: 'eip155:1',
+        sourceAssetId: binding.origin.assetId,
+        sourceAddress: owner,
+        sourceAssetKind: 'token',
+        nativeBalanceRaw: '0',
+        amountIn: '1000',
+        destinationAssetId: binding.destination.assetId,
+        recipientAddress: owner,
+        destinationMode: 'main',
+        customRecipient: false
+      },
+      activity: {
+        kind: 'swap',
+        senderAddress: owner,
+        recipientAddress: owner,
+        recipientChainId: 'eip155:1',
+        assetId: binding.origin.assetId,
+        amountRaw: '1000',
+        feeAssetId: 'eip155:1/slip44:60',
+        feeLimitRaw: '20'
+      },
+      createdAt: 1,
+      updatedAt: 1,
+      status: 'submitting',
+      gasStatus: 'SETTLED',
+      gasRequestId: 'gas-1',
+      error: null,
+      result: null
+    },
+    {
+      now: () => 1_000,
+      isUnlocked: async () => true,
+      readActiveScope: async () => ({
+        network: 'mainnet',
+        keyDomainId: 'wallet',
+        accountId: 'account'
+      }),
+      router: () => ({
+        getTokenAllowance: async (_chain, _token, _spender, allowanceOwner, mode) => {
+          assert.equal(allowanceOwner, owner)
+          assert.equal(mode, 'private')
+          return '0'
+        },
+        prepareContractCall: async (_intent, _fee, reviewedBinding, mode) => {
+          assert.equal(reviewedBinding, undefined)
+          assert.equal(mode, 'private')
+          calls.push('prepare-approval')
+          return {
+            graph: { root: { id: approvalId } },
+            review: {
+              payloadFingerprint: { digestHex: 'a'.repeat(64) },
+              summary: {
+                schema: 'evm.transaction.v1',
+                fields: {
+                  maximumFeeWei: '50000',
+                  maxFeePerGasWei: '1',
+                  gasPriceWei: null
+                }
+              }
+            }
+          }
+        },
+        approve: async () => {
+          calls.push('approve-approval')
+          throw new Error('combined Swap must keep the approval pending')
+        }
+      }),
+      rhea: {
+        readQuoteView: async () => ({}),
+        readEvmTransactionPlan: async () => ({
+          executionId: binding.executionId,
+          transaction: { chainId: 1, to: target, data: '0x1234', value: '0' },
+          approval: {
+            transaction: { chainId: 1, to: token, data: '0xdeadbeef', value: '0' },
+            spender: target,
+            amountRaw: '1000'
+          },
+          walletGasLimit: '500000'
+        }),
+        estimateEvmTransactionPlan: async () => ({
+          executionId: binding.executionId,
+          transaction: { chainId: 1, to: target, data: '0x1234', value: '0' },
+          approval: {
+            transaction: { chainId: 1, to: token, data: '0xdeadbeef', value: '0' },
+            spender: target,
+            amountRaw: '1000'
+          },
+          walletGasLimit: '500000'
+        })
+      },
+      combined: {
+        start: async input => {
+          assert.equal(input.approvalId, approvalId)
+          assert.equal(input.executionMode, 'private')
+          assert.equal(input.existingTransactionId, 'transaction:evm:gas-station')
+          assert.equal(input.existingSegmentId, 'segment:evm:gas-station')
+          calls.push('start-combined')
+          return { status: 'approving', approvalId }
+        }
+      },
+      confidential: () => null,
+      openHardwareSignTab: async () => {}
+    }
+  )
+  assert.deepEqual(result, {
+    kind: 'swap',
+    transactionId: 'transaction:evm:gas-station',
+    status: 'approving',
+    combined: true
+  })
+  assert.deepEqual(calls, ['prepare-approval', 'start-combined'])
+})

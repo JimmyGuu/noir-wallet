@@ -31,20 +31,27 @@ import {
   type NetworkFeePreviews
 } from '@/popup/services/network-fee-presentation'
 
-export function ordinarySwapFormFeeEnabled(input: {
+export function swapFormFeeEnabled(input: {
   readonly ordinarySwap: boolean
+  readonly crossChainSend?: boolean
   readonly shieldConfidentialSwap: boolean
   readonly viewStep: 'input' | 'review' | 'approval-pending'
   readonly recoveringApproval: boolean
   readonly preparingReview: boolean
 }): boolean {
   return (
-    input.ordinarySwap &&
+    (input.ordinarySwap || input.crossChainSend === true) &&
     !input.shieldConfidentialSwap &&
     input.viewStep === 'input' &&
     !input.recoveringApproval &&
     !input.preparingReview
   )
+}
+
+export function ordinarySwapFormFeeEnabled(
+  input: Parameters<typeof swapFormFeeEnabled>[0]
+): boolean {
+  return swapFormFeeEnabled(input)
 }
 
 export function swapFormFeeRequired(
@@ -132,6 +139,7 @@ export async function estimateOrdinarySwapFormEvmFee(input: {
   readonly feeTier: NetworkFeeTier
   readonly customFee: Readonly<{ approval: boolean; selection: EvmFeeSelection }> | null
   readonly stationPaysGas: boolean
+  readonly allowCombinedApproval?: boolean
   readonly isCurrent: () => boolean
 }): Promise<
   | { kind: 'estimated'; preview: SwapFormEvmFeePreview }
@@ -152,7 +160,7 @@ export async function estimateOrdinarySwapFormEvmFee(input: {
     executionMode: input.executionMode,
     isHardwareWallet: input.isHardwareWallet,
     isLedgerWallet: input.isLedgerWallet,
-    allowCombinedApproval: true,
+    allowCombinedApproval: input.allowCombinedApproval !== false,
     feeTier: input.feeTier,
     feeEdit: undefined,
     customFee: input.customFee,

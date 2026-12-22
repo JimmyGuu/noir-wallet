@@ -170,8 +170,7 @@ import {
 } from '@/popup/components/transaction/TransactionModeDropdown'
 import {
   balanceTransferLabel,
-  resolveCrossChainPrivateWithdrawRoute,
-  resolveGasStationFundingAddress
+  resolveCrossChainPrivateWithdrawRoute
 } from '@/popup/services/private-balance-transfer'
 import { getShieldTransferChainIds } from '@/popup/services/shield-transfer'
 import { supportsEvmPrivateExecution } from '@/core/chains/evm'
@@ -724,13 +723,21 @@ function SwapWorkflow({
     gasPayer?: unknown
   } | null
   const requestedActivityDomain = withdrawConfirmState?.activityDomain
+  const lockedIncognitoTransferConfirm =
+    privateBalanceTransferRequested &&
+    ((privateTransferRequested && !publicPrivacySendRequested) || isPrivateFunding)
   const lockedWithdrawFeeSelection = (() => {
-    if (
-      !privateBalanceTransferRequested ||
-      !privateTransferRequested ||
-      publicPrivacySendRequested ||
-      withdrawConfirmState?.feeSelection === undefined
-    ) {
+    if (!lockedIncognitoTransferConfirm || withdrawConfirmState?.feeSelection === undefined) {
+      return null
+    }
+    try {
+      return parseEvmFeeSelection(withdrawConfirmState.feeSelection)
+    } catch {
+      return null
+    }
+  })()
+  const publicPrivacySendFeeSelection = (() => {
+    if (!publicPrivacySendRequested || withdrawConfirmState?.feeSelection === undefined) {
       return null
     }
     try {
@@ -740,9 +747,12 @@ function SwapWorkflow({
     }
   })()
   const lockedWithdrawGasPayer =
-    privateBalanceTransferRequested &&
-    privateTransferRequested &&
-    !publicPrivacySendRequested &&
+    lockedIncognitoTransferConfirm &&
+    (withdrawConfirmState?.gasPayer === 'token' || withdrawConfirmState?.gasPayer === 'station')
+      ? withdrawConfirmState.gasPayer
+      : null
+  const publicPrivacySendGasPayer =
+    publicPrivacySendRequested &&
     (withdrawConfirmState?.gasPayer === 'token' || withdrawConfirmState?.gasPayer === 'station')
       ? withdrawConfirmState.gasPayer
       : null
@@ -937,7 +947,13 @@ function SwapWorkflow({
     quoteHandle: string
     message: string
   } | null>(null)
-  const [networkFeeTier, setNetworkFeeTier] = useState<NetworkFeeTier>(DEFAULT_NETWORK_FEE_TIER)
+  const [networkFeeTier, setNetworkFeeTier] = useState<NetworkFeeTier>(() =>
+    lockedWithdrawFeeSelection?.kind === 'tier'
+      ? lockedWithdrawFeeSelection.tier
+      : publicPrivacySendFeeSelection?.kind === 'tier'
+        ? publicPrivacySendFeeSelection.tier
+        : DEFAULT_NETWORK_FEE_TIER
+  )
   const [customReviewFee, setCustomReviewFee] = useState<{
     scope: string
     approval: boolean
@@ -1636,19 +1652,7 @@ function SwapWorkflow({
         ? privateWalletOwnedSource
         : mainWalletOwnedSource
   const gasStationSourceAddress =
-    walletOwnedSource?.family === 'evm'
-      ? resolveGasStationFundingAddress({
-          from:
-            privateTransferRequested &&
-            !publicPrivacySendRequested &&
-            executionSourceMode === 'private'
-              ? 'private'
-              : 'public',
-          to: 'public',
-          sender: walletOwnedSource.refundAddress,
-          publicAddress: mainWalletOwnedSource?.refundAddress ?? ''
-        })
-      : ''
+    walletOwnedSource?.family === 'evm' ? walletOwnedSource.refundAddress : ''
   const gasStationChainId =
     walletOwnedSource?.family === 'evm' ? walletOwnedSource.chain.chain.id : ''
   const gasStationSupported = useGasStationSupport({
@@ -1658,11 +1662,20 @@ function SwapWorkflow({
   const gas = useGasStationPayment({
     active:
       viewStep === 'review' ||
-      (ordinarySwapRequested && !confidentialShieldSwapActive && viewStep === 'input'),
+      (((ordinarySwapRequested && !confidentialShieldSwapActive) ||
+        crossChainSendRequested ||
+        publicPrivacySendRequested) &&
+        viewStep === 'input'),
     intentKey: quoteResult?.quoteHandle ?? liveQuoteKey ?? '',
     chainId: gasStationChainId,
-    preferStation: lockedWithdrawGasPayer === 'station',
-    requestedPayer: lockedWithdrawGasPayer
+    preferStation:
+      lockedWithdrawGasPayer === 'station' ||
+      (crossChainSendRequested &&
+        walletOwnedSource?.family === 'evm' &&
+        walletOwnedSource.asset.asset.kind === 'token' &&
+        BigInt(walletOwnedSource.networkFeeAsset.balance.availableRaw) === 0n),
+    requestedPayer: lockedWithdrawGasPayer,
+    initialPayer: publicPrivacySendGasPayer
   })
   const maximumPriceUsd = swap.isZecSource
     ? walletZecPrice
@@ -3415,6 +3428,36 @@ function SwapWorkflow({
     : null
   const scopedCustomFee = customReviewFee?.scope === rheaReviewScope ? customReviewFee : null
   const reviewingApproval = pendingRheaEvmAfterApproval !== null
+  const appliedPublicPrivacyFee = useRef(false)
+  useEffect(() => {
+    if (!publicPrivacySendRequested || appliedPublicPrivacyFee.current) return
+    if (!publicPrivacySendFeeSelection || publicPrivacySendFeeSelection.kind === 'tier') {
+      appliedPublicPrivacyFee.current = true
+      return
+    }
+    if (!rheaReviewScope) return
+    setCustomReviewFee({
+      scope: rheaReviewScope,
+      approval: false,
+      selection: publicPrivacySendFeeSelection
+    })
+    appliedPublicPrivacyFee.current = true
+  }, [publicPrivacySendFeeSelection, publicPrivacySendRequested, rheaReviewScope])
+  const appliedLockedTransferFee = useRef(false)
+  useEffect(() => {
+    if (!lockedIncognitoTransferConfirm || appliedLockedTransferFee.current) return
+    if (!lockedWithdrawFeeSelection || lockedWithdrawFeeSelection.kind === 'tier') {
+      appliedLockedTransferFee.current = true
+      return
+    }
+    if (!rheaReviewScope) return
+    setCustomReviewFee({
+      scope: rheaReviewScope,
+      approval: false,
+      selection: lockedWithdrawFeeSelection
+    })
+    appliedLockedTransferFee.current = true
+  }, [lockedIncognitoTransferConfirm, lockedWithdrawFeeSelection, rheaReviewScope])
   const reviewedEvmFeeSelection =
     scopedCustomFee?.approval === reviewingApproval ? scopedCustomFee.selection : undefined
   const reviewedFeeTier = reviewedEvmFeeSelection ? undefined : networkFeeTier
@@ -3431,6 +3474,7 @@ function SwapWorkflow({
   )
   const formNetworkFee = useSwapFormNetworkFee({
     ordinarySwap: ordinarySwapRequested,
+    crossChainSend: crossChainSendRequested,
     shieldConfidentialSwap: confidentialShieldSwapActive,
     viewStep,
     recoveringApproval,
@@ -3856,12 +3900,23 @@ function SwapWorkflow({
               feeTier:
                 lockedWithdrawFeeSelection?.kind === 'tier'
                   ? lockedWithdrawFeeSelection.tier
-                  : (feeTierOverride ?? networkFeeTier),
+                  : publicPrivacySendFeeSelection?.kind === 'tier' &&
+                      feeTierOverride === undefined &&
+                      !evmFeeEdit
+                    ? publicPrivacySendFeeSelection.tier
+                    : (feeTierOverride ?? networkFeeTier),
               feeEdit: evmFeeEdit,
               customFee:
                 lockedWithdrawFeeSelection && lockedWithdrawFeeSelection.kind !== 'tier'
                   ? { approval: reviewingApproval, selection: lockedWithdrawFeeSelection }
-                  : scopedCustomFee,
+                  : publicPrivacySendFeeSelection &&
+                      publicPrivacySendFeeSelection.kind !== 'tier' &&
+                      !evmFeeEdit
+                    ? {
+                        approval: reviewingApproval,
+                        selection: publicPrivacySendFeeSelection
+                      }
+                    : scopedCustomFee,
               debugRequestId: requestId,
               isCurrent: () => requestSequence === quoteRequestSequence.current,
               measure,
@@ -4193,7 +4248,15 @@ function SwapWorkflow({
       !publicPrivacySendRecipientReady ||
       !publicPrivacySendFundingReady ||
       hasInsufficientFunds ||
-      (lockedWithdrawGasPayer !== null && gas.payer !== lockedWithdrawGasPayer)
+      (lockedWithdrawGasPayer !== null && gas.payer !== lockedWithdrawGasPayer) ||
+      (publicPrivacySendGasPayer !== null && gas.payer !== publicPrivacySendGasPayer) ||
+      (publicPrivacySendFeeSelection !== null &&
+        publicPrivacySendFeeSelection.kind !== 'tier' &&
+        JSON.stringify(scopedCustomFee?.selection) !==
+          JSON.stringify(publicPrivacySendFeeSelection)) ||
+      (lockedWithdrawFeeSelection !== null &&
+        lockedWithdrawFeeSelection.kind !== 'tier' &&
+        JSON.stringify(scopedCustomFee?.selection) !== JSON.stringify(lockedWithdrawFeeSelection))
     ) {
       return
     }
@@ -4247,7 +4310,11 @@ function SwapWorkflow({
     walletDestinationTarget,
     walletSourcesScope,
     gas.payer,
-    lockedWithdrawGasPayer
+    lockedWithdrawGasPayer,
+    publicPrivacySendGasPayer,
+    publicPrivacySendFeeSelection,
+    lockedWithdrawFeeSelection,
+    scopedCustomFee
   ])
 
   useResumeRheaSwapReview({
@@ -6754,22 +6821,21 @@ function SwapWorkflow({
             ? [
                 {
                   label: t('send.networkFee'),
-                  content:
-                    privateTransferRequested && !publicPrivacySendRequested ? (
+                  content: lockedIncognitoTransferConfirm ? (
+                    <AmountDisplay
+                      value={sourceNetworkFee.amount}
+                      symbol={sourceNetworkFee.symbol}
+                      profile="fee"
+                    />
+                  ) : (
+                    (sourceFeeControl ?? (
                       <AmountDisplay
                         value={sourceNetworkFee.amount}
                         symbol={sourceNetworkFee.symbol}
                         profile="fee"
                       />
-                    ) : (
-                      (sourceFeeControl ?? (
-                        <AmountDisplay
-                          value={sourceNetworkFee.amount}
-                          symbol={sourceNetworkFee.symbol}
-                          profile="fee"
-                        />
-                      ))
-                    )
+                    ))
+                  )
                 }
               ]
             : []),
@@ -7070,9 +7136,10 @@ function SwapWorkflow({
       )
     }
 
+    const inputFormFee =
+      (ordinarySwapRequested || crossChainSendRequested) && !confidentialShieldSwapActive
     const ordinaryFormFeePending =
-      ordinarySwapRequested &&
-      !confidentialShieldSwapActive &&
+      inputFormFee &&
       Boolean(quoteResult) &&
       (formNetworkFee.loading ||
         Boolean(formNetworkFee.error) ||
@@ -7125,7 +7192,7 @@ function SwapWorkflow({
             quoteResult !== null) &&
         Boolean(swap.depositAddress) &&
         displayedFeeLoading) ||
-      (ordinarySwapRequested && !confidentialShieldSwapActive && formNetworkFee.loading)
+      (inputFormFee && formNetworkFee.loading)
     if (crossChainSendRequested) {
       const activeQuote =
         liveQuoteRequest?.key === liveQuoteKey && quoteResult && isRheaSwapQuoteFresh(quoteResult)
@@ -7220,6 +7287,143 @@ function SwapWorkflow({
         crossChainSendScopeMatches && crossChainSendMode === 'public'
           ? crossChainSend?.localDestination
           : undefined
+      const formEvmFee = formNetworkFee.evm
+      const formFeeSelection = formEvmFee?.feeSelection ?? {
+        kind: 'tier' as const,
+        tier: networkFeeTier
+      }
+      const formTierMaximumFeeWei = formEvmFee
+        ? swapFormEvmTierMaximumFeeWei(formEvmFee)
+        : undefined
+      const formFeeDetails = formEvmFee
+        ? {
+            gasLimit: formEvmFee.feeEstimate.gasLimit,
+            maxFeePerGasWei: formEvmFee.feeEstimate.maxFeePerGasWei,
+            maxPriorityFeePerGasWei: formEvmFee.feeEstimate.maxPriorityFeePerGasWei,
+            gasPriceWei: formEvmFee.feeEstimate.gasPriceWei ?? null,
+            transactionType:
+              formEvmFee.feeEstimate.transactionType === 'legacy'
+                ? ('legacy' as const)
+                : ('eip1559' as const),
+            ...(formTierMaximumFeeWei ? { tierMaximumFeeWei: formTierMaximumFeeWei } : {}),
+            ...(formEvmFee.feeEstimate.l1FeeWei
+              ? { l1FeeWei: formEvmFee.feeEstimate.l1FeeWei }
+              : {})
+          }
+        : null
+      const crossChainNetworkFee = swap.isZecSource ? (
+        feeEstimate.fastAvailable ? (
+          <NetworkFeeTierPicker
+            chainFamily="zcash"
+            tier={feeTier}
+            onTierChange={setFeeTier}
+            feeByTier={displayedFeeByTier}
+            loadingByTier={displayedFeeLoadingByTier}
+            loading={displayedFeeLoading || formNetworkFee.loading || !swap.depositAddress}
+            hideLabel
+          />
+        ) : undefined
+      ) : formNetworkFee.loading && !formEvmFee && !formNetworkFee.bitcoin ? (
+        <span className="inline-block h-4 w-24 animate-pulse rounded bg-card" />
+      ) : formEvmFee && walletOwnedSource?.family === 'evm' ? (
+        gasStationSupported ? (
+          <GasStationFeeControl
+            preview={createGasStationPreview({
+              walletId: effectiveWalletId,
+              accountId: effectiveAccountId,
+              networkMode: currentNetwork,
+              chainId: walletOwnedSource.chain.chain.id,
+              feeSelection: formFeeSelection,
+              feePreview: {
+                amountRaw: formEvmFee.amountRaw,
+                loading: formNetworkFee.loading,
+                details: formFeeDetails
+              },
+              nativeDecimals: walletOwnedSource.networkFeeAsset.metadata.decimals,
+              nativeSymbol: walletOwnedSource.networkFeeAsset.metadata.symbol,
+              payer: gas.payer,
+              onPayerChange: gas.setPayer,
+              onSelectSpeed: tier => applyFormEvmFeeSelection({ kind: 'tier', tier }),
+              onFeeSelectionChange: applyFormEvmFeeSelection
+            })}
+          >
+            <GasStationFeeDisplay
+              amount={formEvmFee.amount}
+              symbol={formEvmFee.symbol}
+              feeSelection={formFeeSelection}
+              details={formFeeDetails}
+              loading={formNetworkFee.loading}
+              onTierChange={tier => applyFormEvmFeeSelection({ kind: 'tier', tier })}
+              onSelectionChange={applyFormEvmFeeSelection}
+              loadTierPreviews={() =>
+                Promise.resolve(
+                  swapFormEvmTierPreviews(
+                    formEvmFee,
+                    walletOwnedSource.networkFeeAsset.metadata.decimals,
+                    walletOwnedSource.networkFeeAsset.metadata.symbol,
+                    formFeeSelection.kind === 'tier' ? formFeeSelection.tier : undefined
+                  )
+                )
+              }
+            />
+          </GasStationFeeControl>
+        ) : (
+          <NetworkFeeTierPicker
+            chainFamily="evm"
+            tier={networkFeeTier}
+            selection={formFeeSelection.kind === 'tier' ? undefined : formFeeSelection}
+            feeModel={formFeeDetails?.transactionType ?? 'eip1559'}
+            amount={formEvmFee.amount}
+            symbol={formEvmFee.symbol}
+            customDefaults={formFeeDetails}
+            disabled={formNetworkFee.loading}
+            onTierChange={tier => applyFormEvmFeeSelection({ kind: 'tier', tier })}
+            onSelectionChange={applyFormEvmFeeSelection}
+            loadTierPreviews={() =>
+              Promise.resolve(
+                swapFormEvmTierPreviews(
+                  formEvmFee,
+                  walletOwnedSource.networkFeeAsset.metadata.decimals,
+                  walletOwnedSource.networkFeeAsset.metadata.symbol,
+                  networkFeeTier
+                )
+              )
+            }
+          />
+        )
+      ) : formNetworkFee.bitcoin ? (
+        <NetworkFeeTierPicker
+          chainFamily="bitcoin"
+          tier={networkFeeTier}
+          amount={formNetworkFee.bitcoin.amount}
+          symbol={formNetworkFee.bitcoin.symbol}
+          disabled={formNetworkFee.loading}
+          onTierChange={tier => setNetworkFeeTier(tier)}
+        />
+      ) : gasStationSupported && walletOwnedSource?.family === 'evm' ? (
+        <GasStationFeeControl
+          preview={createGasStationPreview({
+            walletId: effectiveWalletId,
+            accountId: effectiveAccountId,
+            networkMode: currentNetwork,
+            chainId: walletOwnedSource.chain.chain.id,
+            feeSelection: formFeeSelection,
+            feePreview: {
+              amountRaw: null,
+              loading: formNetworkFee.loading,
+              details: null
+            },
+            nativeDecimals: walletOwnedSource.networkFeeAsset.metadata.decimals,
+            nativeSymbol: walletOwnedSource.networkFeeAsset.metadata.symbol,
+            payer: gas.payer,
+            onPayerChange: gas.setPayer,
+            onSelectSpeed: tier => applyFormEvmFeeSelection({ kind: 'tier', tier }),
+            onFeeSelectionChange: applyFormEvmFeeSelection
+          })}
+        >
+          <span>—</span>
+        </GasStationFeeControl>
+      ) : undefined
       return (
         <CrossChainSendFormView
           shareForm={sharedSendLayout && crossChainSendMode === 'public'}
@@ -7357,6 +7561,10 @@ function SwapWorkflow({
                   : undefined
           }
           onReview={() => void reviewLiveQuote()}
+          networkFee={crossChainNetworkFee}
+          networkFeeNotice={
+            formNetworkFee.error ? { message: formNetworkFee.error, tone: 'warning' } : null
+          }
           feeCoverage={
             crossChainSendMode === 'public'
               ? {
@@ -7373,7 +7581,7 @@ function SwapWorkflow({
       )
     }
     const providerQuote = liveQuoteRequest?.key === liveQuoteKey ? quoteResult : null
-    const ordinarySwapFeeForm = ordinarySwapRequested && !confidentialShieldSwapActive
+    const ordinarySwapFeeForm = inputFormFee
     const formEvmFee = formNetworkFee.evm
     const formBitcoinFee = formNetworkFee.bitcoin
     const formFeeSelection = formEvmFee?.feeSelection ??

@@ -16,7 +16,7 @@ import {
 import {
   createOrdinarySwapFormBinding,
   estimateOrdinarySwapFormEvmFee,
-  ordinarySwapFormFeeEnabled,
+  swapFormFeeEnabled,
   prepareOrdinarySwapFormBitcoinFee,
   prepareOrdinarySwapFormReview,
   swapFormFeeErrorMessage,
@@ -47,6 +47,7 @@ const idleState: SwapFormNetworkFeeState = {
 
 export function useSwapFormNetworkFee(input: {
   readonly ordinarySwap: boolean
+  readonly crossChainSend?: boolean
   readonly shieldConfidentialSwap: boolean
   readonly viewStep: 'input' | 'review' | 'approval-pending'
   readonly recoveringApproval: boolean
@@ -70,7 +71,7 @@ export function useSwapFormNetworkFee(input: {
   readonly confidentiality?: 'basic'
   readonly setDepositAddress: (address: string) => void
 }): SwapFormNetworkFeeState {
-  const enabled = ordinarySwapFormFeeEnabled(input)
+  const enabled = swapFormFeeEnabled(input)
   const [state, setState] = useState<SwapFormNetworkFeeState>(idleState)
   const sequence = useRef(0)
   const bitcoinPrepared = useRef<SwapFormBitcoinFeePreview['prepared'] | null>(null)

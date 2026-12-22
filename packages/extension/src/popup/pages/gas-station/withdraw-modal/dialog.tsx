@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog'
-import { useWalletStore } from '@/store/wallet-store'
 import { gasStationBalanceScope, gasStationWalletScope } from '@/store/gas-station-store'
-import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import { useGasStationAccountScope } from '../hooks/use-gas-station-account-scope'
 import type { Binding, GasStationChain } from '../api/endpoints'
 import { gasStationApi } from '../api/popup-client'
 import { useBalance } from '../hooks/use-balance'
@@ -34,10 +33,8 @@ export function GasStationWithdrawDialog({
   onOpenChange: (open: boolean) => void
   onUpdate?: () => void
 }) {
-  const { activeAccount, contextChanging } = useActiveAccountNetworks()
-  const walletId = useWalletStore(state => state.currentWalletId)
-  const accountId = useWalletStore(state => state.currentAccountId)
-  const network = useWalletStore(state => state.currentNetwork)
+  const { activeAccount, contextChanging, walletId, accountId, network } =
+    useGasStationAccountScope()
   const scope =
     !contextChanging &&
     activeAccount?.walletId === walletId &&

@@ -264,6 +264,27 @@ async function continueSwap(
         }
       : null
 
+  // CombinedEvmSwap.start signs the still-pending approval. Broadcasting it first
+  // makes getPendingApproval return null and surfaces "Swap review is unavailable".
+  if (combined && deps.combined) {
+    await deps.combined.start({
+      approvalId: approvalReview.graph.root.id,
+      approvalFingerprint: approvalReview.review.payloadFingerprint.digestHex,
+      binding: combined.binding,
+      executionMode: continuation.executionMode,
+      feeBudgetWei: (combined.limit.approvalFeeWei + combined.limit.swapFeeWei).toString(),
+      feeSelection: combined.feeSelection,
+      existingTransactionId: task.transactionId,
+      existingSegmentId: task.segmentId
+    })
+    return {
+      kind: 'swap',
+      transactionId: task.transactionId,
+      status: 'approving',
+      combined: true
+    }
+  }
+
   const approved = await approvePrepared(
     deps,
     approvalReview.graph.root.id,
@@ -308,25 +329,6 @@ async function continueSwap(
     }
     await deps.openHardwareSignTab(approved.transactionId)
     return { kind: 'awaiting-signature', transactionId: approved.transactionId, family: 'evm' }
-  }
-
-  if (combined && deps.combined) {
-    await deps.combined.start({
-      approvalId: approvalReview.graph.root.id,
-      approvalFingerprint: approvalReview.review.payloadFingerprint.digestHex,
-      binding: combined.binding,
-      executionMode: continuation.executionMode,
-      feeBudgetWei: (combined.limit.approvalFeeWei + combined.limit.swapFeeWei).toString(),
-      feeSelection: combined.feeSelection,
-      existingTransactionId: task.transactionId,
-      existingSegmentId: task.segmentId
-    })
-    return {
-      kind: 'swap',
-      transactionId: task.transactionId,
-      status: 'approving',
-      combined: true
-    }
   }
 
   const started = deps.now()

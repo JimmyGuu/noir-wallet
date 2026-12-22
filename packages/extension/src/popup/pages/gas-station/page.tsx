@@ -2,18 +2,27 @@ import { GasStationEmpty } from './empty'
 import { GasStationNonEmpty } from './non-empty'
 import { HistorySkeleton } from './components/history'
 import { GasStationHeader } from './components/header'
-import { useWalletStore } from '@/store/wallet-store'
 import { gasStationWalletScope } from '@/store/gas-station-store'
 import { gasStationApi } from './api/popup-client'
 import { useBalance } from './hooks/use-balance'
 import { useHistory } from './hooks/use-history'
+import { useGasStationAccountScope } from './hooks/use-gas-station-account-scope'
 
 export function GasStation() {
-  const network = useWalletStore(state => state.currentNetwork)
-  const walletId = useWalletStore(state => state.currentWalletId)
+  const { network, walletId, loading: identityLoading } = useGasStationAccountScope()
   const scope = walletId ? gasStationWalletScope(network, walletId) : null
   const { balance, loading: balanceLoading } = useBalance(gasStationApi, scope)
   const history = useHistory(scope)
+  if (identityLoading) {
+    return (
+      <div className="flex h-full min-h-0 w-full flex-col bg-[#12121C] text-white">
+        <GasStationHeader />
+        <main className="min-h-0 flex-1 overflow-y-auto px-4">
+          <HistorySkeleton />
+        </main>
+      </div>
+    )
+  }
   if (!scope) return null
   if (!history.result && history.loading) {
     return (

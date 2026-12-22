@@ -185,22 +185,34 @@ export async function estimateDirectTransfer(input: {
         getTokenAllowance: evmWalletClient.getTokenAllowance
       })
       const calls = [...(approval ? [approval.transaction] : []), plan.transaction]
+      const feeOptions = {
+        executionMode: input.executionMode,
+        ...(input.feeSelection ? { feeSelection: input.feeSelection } : {})
+      }
       const fees: EvmFeeEstimate[] = []
       for (const call of calls) {
         input.signal.throwIfAborted()
+        const forApproval = call === approval?.transaction
+        // Same-chain native Direct plans are plain transfers with empty calldata.
         fees.push(
-          await evmWalletClient.estimateContractCallFee(
-            {
-              chainId: input.chain.chain.id,
-              contractAddress: call.to,
-              valueRaw: call.value,
-              calldata: call.data
-            },
-            {
-              executionMode: input.executionMode,
-              ...(input.feeSelection ? { feeSelection: input.feeSelection } : {})
-            }
-          )
+          input.asset.asset.kind === 'native' && call.data === '0x' && !forApproval
+            ? await evmWalletClient.estimateTransferFee(
+                {
+                  assetId: input.asset.asset.id,
+                  recipient: call.to,
+                  amountRaw: call.value
+                },
+                feeOptions
+              )
+            : await evmWalletClient.estimateContractCallFee(
+                {
+                  chainId: input.chain.chain.id,
+                  contractAddress: call.to,
+                  valueRaw: call.value,
+                  calldata: call.data
+                },
+                feeOptions
+              )
         )
       }
       input.signal.throwIfAborted()
