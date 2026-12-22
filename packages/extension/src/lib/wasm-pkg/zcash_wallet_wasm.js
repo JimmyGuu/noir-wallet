@@ -2562,6 +2562,8 @@ export class WebWallet {
     return takeObject(ret)
   }
   /**
+   * Omit the batch size for byte-based batching on historical CDN ranges.
+   * An explicit block limit, verification scans and lightwalletd keep their usual sizing.
    * @param {number | null | undefined} batch_size
    * @param {boolean} refresh
    * @param {AbortSignal} signal

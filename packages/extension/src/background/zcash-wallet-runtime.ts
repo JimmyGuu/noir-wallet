@@ -5634,6 +5634,7 @@ export class BackgroundZcashWalletRuntime {
       const syncBase = Math.max(fullyScannedHeight, birthdayBase)
       const totalRange = Math.max(0, latestHeight - syncBase)
       const scanBatchLimit = getScanBatchLimit(totalRange)
+      const adaptiveHistory = !options.routine && !!getNetworkConfig(syncNetwork).compactBlockCdn
       const isSmallRoutineSync =
         options.routine === true && totalRange <= WALLET_CONFIG.SYNC.SCAN_BATCH_MIN_BLOCKS
       const progressBase = replayProgressBase ?? resolveProgressBase(syncBase)
@@ -5719,7 +5720,7 @@ export class BackgroundZcashWalletRuntime {
       )
 
       logger.log(
-        `Serial sync: base=${syncBase} latest=${latestHeight} range=${totalRange} batchLimit=${scanBatchLimit}${isCurrentWallet ? ' (current)' : ''}`,
+        `Serial sync: base=${syncBase} latest=${latestHeight} range=${totalRange} fixedBatchLimit=${scanBatchLimit}${isCurrentWallet ? ' (current)' : ''}`,
         syncWalletId,
         syncAccountId
       )
@@ -5853,15 +5854,16 @@ export class BackgroundZcashWalletRuntime {
           // below the live tip, so the tail is re-queued and scanned in-session.
           const refreshBatch =
             !sessionSetupDone || forceRefreshNext || batchesSinceRefresh >= REFRESH_EVERY_N
-          const prepareBatchSize = getScanBatchSize(
-            latestHeight - lastSummaryHeight,
-            scanBatchLimit
-          )
+          const remaining = latestHeight - lastSummaryHeight
+          const prepareBatchSize =
+            adaptiveHistory && remaining > WALLET_CONFIG.SYNC.SCAN_BATCH_MAX_BLOCKS
+              ? undefined
+              : getScanBatchSize(remaining, scanBatchLimit)
           forceRefreshNext = false
           lastPrepareWasRefresh = refreshBatch
           logSyncBatch(
             syncLogPrefix,
-            `preparing batch ${preparingBatch} (size ${prepareBatchSize}${refreshBatch ? ', refresh' : ''})...`
+            `preparing batch ${preparingBatch} (size ${prepareBatchSize ?? 'auto'}${refreshBatch ? ', refresh' : ''})...`
           )
           if (isCancelled()) {
             aborted = true

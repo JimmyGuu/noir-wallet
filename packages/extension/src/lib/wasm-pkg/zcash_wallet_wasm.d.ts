@@ -1025,6 +1025,10 @@ export class WebWallet {
     batch_size: number | null | undefined,
     refresh: boolean
   ): Promise<Uint8Array | undefined>
+  /**
+   * Omit the batch size for byte-based batching on historical CDN ranges.
+   * An explicit block limit, verification scans and lightwalletd keep their usual sizing.
+   */
   prepare_sync_batch_interruptible(
     batch_size: number | null | undefined,
     refresh: boolean,
