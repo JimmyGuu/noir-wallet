@@ -157,9 +157,8 @@ import { resolveAccountIdForRemoval } from './account-removal-account-id'
 import { normalizeAccountName } from '@/core/wallet/account-name'
 import {
   isSoftwareAccountIndex,
-  selectNextZcashAccountIndex,
-  softwareAccountPreviewIndexes,
-  usableSoftwareAccountIndexes
+  planSoftwareAccountIndexes,
+  softwareAccountPreviewIndexes
 } from '@/core/wallet/account-index'
 import { clearIdentityCache } from '@/core/wallet/identity-cache'
 import type { BirthdayHeightSource } from '@/lib/zcash-birthday'
@@ -2515,7 +2514,8 @@ export class BackgroundZcashWalletRuntime {
     walletId: string,
     core: ZcashWalletCore
   ): Promise<{
-    readonly metadataIndexes: number[]
+    readonly liveIndexes: number[]
+    readonly reservedIndexes: number[]
     readonly wasmIndexes: (number | null)[]
   }> {
     const wallet = this.store.getWallet(walletId)
@@ -2525,8 +2525,8 @@ export class BackgroundZcashWalletRuntime {
       wasmAccountIds.map(accountId => core.getAccountHdIndex(accountId))
     )
     return {
-      metadataIndexes: [
-        ...wallet.accounts.map(account => account.derivationIndex),
+      liveIndexes: wallet.accounts.map(account => account.derivationIndex),
+      reservedIndexes: [
         ...(await getDeletedAccountIndexes(walletId)),
         ...(await getBlockedAccountIndexes(walletId))
       ],
@@ -2538,7 +2538,8 @@ export class BackgroundZcashWalletRuntime {
     walletId: string,
     core: ZcashWalletCore,
     read: (occupied: {
-      readonly metadataIndexes: number[]
+      readonly liveIndexes: number[]
+      readonly reservedIndexes: number[]
       readonly wasmIndexes: (number | null)[]
     }) => Promise<T>
   ): Promise<T> {
@@ -2583,19 +2584,9 @@ export class BackgroundZcashWalletRuntime {
     this.requireMutableSoftwareWallet(walletId)
     const core = this.getOrCreateWalletCore(walletId)
     return this.withWalletCoreLock(walletId, () =>
-      this.withOccupiedDerivationIndexes(walletId, core, async occupied => {
-        const occupiedIndexes = usableSoftwareAccountIndexes(
-          occupied.metadataIndexes,
-          occupied.wasmIndexes
-        )
-        return {
-          derivationIndex: selectNextZcashAccountIndex(
-            occupied.metadataIndexes,
-            occupied.wasmIndexes
-          ),
-          occupiedIndexes
-        }
-      })
+      this.withOccupiedDerivationIndexes(walletId, core, async occupied =>
+        planSoftwareAccountIndexes(occupied)
+      )
     )
   }
 
@@ -2641,10 +2632,7 @@ export class BackgroundZcashWalletRuntime {
       const dbKey = `${this.network}_${walletId}`
       await core.ensureInitialized(dbKey)
       const occupied = await this.collectOccupiedDerivationIndexes(walletId, core)
-      const derivationIndex = selectNextZcashAccountIndex(
-        occupied.metadataIndexes,
-        occupied.wasmIndexes
-      )
+      const derivationIndex = planSoftwareAccountIndexes(occupied).derivationIndex
       const addresses = await core.getAddresses(seedPhrase, this.network, derivationIndex)
       return { derivationIndex, transparentAddress: addresses.transparent }
     })
@@ -2677,17 +2665,12 @@ export class BackgroundZcashWalletRuntime {
 
     await this.withWalletCoreLock(walletId, async () => {
       const nextIndex = await this.withOccupiedDerivationIndexes(walletId, core, async occupied => {
-        if (options.expectedDerivationIndex === undefined) {
-          return selectNextZcashAccountIndex(occupied.metadataIndexes, occupied.wasmIndexes)
-        }
+        const plan = planSoftwareAccountIndexes(occupied)
+        if (options.expectedDerivationIndex === undefined) return plan.derivationIndex
         if (!isSoftwareAccountIndex(options.expectedDerivationIndex)) {
           throw new Error('Invalid Zcash account derivation index')
         }
-        const occupiedIndexes = usableSoftwareAccountIndexes(
-          occupied.metadataIndexes,
-          occupied.wasmIndexes
-        )
-        if (occupiedIndexes.includes(options.expectedDerivationIndex)) {
+        if (plan.occupiedIndexes.includes(options.expectedDerivationIndex)) {
           throw new Error('Account list changed. Please retry account setup.')
         }
         return options.expectedDerivationIndex
