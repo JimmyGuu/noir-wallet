@@ -61,6 +61,7 @@ export function getEvmChainDefinition(config: EvmNetworkConfig): ChainDefinition
     capabilities: {
       address: {
         status: 'available',
+        privateIdentity: 'evm',
         addressSchemes: ['evm'],
         derivationSchemes: ['bip44', 'imported'],
         supportsRotation: false,
@@ -187,6 +188,7 @@ export function getNearBetaChainDefinition(config: NearNetworkConfig): ChainDefi
     capabilities: {
       address: {
         status: 'available',
+        privateIdentity: 'near',
         addressSchemes: ['near'],
         derivationSchemes: ['slip10', 'imported'],
         supportsRotation: false,

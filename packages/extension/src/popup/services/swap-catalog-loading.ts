@@ -1,3 +1,5 @@
+import { isNewWalletFamilyEnabled } from '@/core/chains/feature-runtime-policy'
+import type { ChainFeatureFlagValue } from '@/config/multichain-feature-flags'
 import {
   RHEA_SWAP_CHAIN_CATALOG,
   getRheaSwapTokenRouteAddress,
@@ -171,6 +173,15 @@ export interface SwapInitialCatalogOptions {
 
 export function getEnabledSwapChains(enabledChains: readonly ChainDefinition[] = []) {
   return DEFAULT_NETWORK === 'mainnet' ? getSwapDisplayChains(enabledChains) : []
+}
+
+export function isSwapNetworkEnabled(
+  chain: ChainDefinition,
+  enabledFlags: readonly ChainFeatureFlagValue[]
+) {
+  return (
+    isNewWalletFamilyEnabled(chain.family, enabledFlags) && getSwapDisplayChains([chain]).length > 0
+  )
 }
 
 export function getSwapDisplayChains(enabledChains: readonly ChainDefinition[] = []) {

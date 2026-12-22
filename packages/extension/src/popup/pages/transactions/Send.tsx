@@ -14,6 +14,9 @@ import { TokenSelectorDialog } from '@/popup/components/tokens/TokenSelectorDial
 import { PageHeader } from '@/popup/components/common/PageHeader'
 import { ChainSelector, type ChainSelectorOption } from '@/popup/components/common/ChainSelector'
 import { TransactionNotice } from '@/popup/components/transaction/TransactionNotice'
+import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
+import { needsHardwareWalletTab } from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning } from '@/popup/services/wallet-signing'
 import { ListSkeleton } from '@/popup/components/ui/skeleton'
 import {
   sendModeLabels,
@@ -34,10 +37,11 @@ import {
   getFundingSourceUnavailableReason,
   type FundingSourceOption
 } from '@/core/wallet/funding-source'
-import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import { ZEC_ZCASH_ASSET } from '@/config/intents'
 import { ZEC_DECIMALS } from '@/config/wallet'
-import type { FundingSource, KeySource } from '@/types'
+import type { FundingSource } from '@/types'
 import { getAssetDomainRaw, type ShieldProvider } from '@/popup/services/asset-domains'
 import {
   ZcashTransferReview,
@@ -68,6 +72,10 @@ import { SendFormActions } from '@/popup/components/transaction/SendInputCards'
 import { openModal } from '@/popup/provider/ModalManager'
 import { useZcashTransfer } from '@/popup/hooks/useZcashTransfer'
 import { useActiveAccountNetworks } from '@/popup/hooks/useActiveAccountNetworks'
+import {
+  getIncognito,
+  getNetworkExecutionCapabilities
+} from '@/popup/services/account-networks-client'
 import { useSettingsStore } from '@/store/settings-store'
 import { getChainEndpointRuntimeKey } from '@/core/chains/chain-endpoint-settings'
 import { getZcashChainId } from '@/core/chains/registry'
@@ -104,6 +112,7 @@ import {
   type PublicSendNetworkChain
 } from '@/popup/services/public-send-networks'
 import {
+  getShieldTransferChainIds,
   getZcashTokenPickerChain,
   type ShieldTokenPickerItem
 } from '@/popup/services/shield-transfer'
@@ -368,10 +377,13 @@ function AssetSelection({
 
 export function Send({ multiChainEnabled }: { readonly multiChainEnabled: boolean }) {
   const [searchParams] = useSearchParams()
+  const requestedSourceMode = searchParams.get('sourceMode') ?? searchParams.get('mode')
   return (
     <SendFormLayout>
       {multiChainEnabled ? (
-        <SendAssetFlow />
+        <SendAssetFlow requestedSourceMode={requestedSourceMode} />
+      ) : requestedSourceMode === 'private' || searchParams.get('source') === 'incognito' ? (
+        <PrivateWithdrawStatus />
       ) : (
         <ZcashSendForm
           standalone
@@ -381,6 +393,20 @@ export function Send({ multiChainEnabled }: { readonly multiChainEnabled: boolea
         />
       )}
     </SendFormLayout>
+  )
+}
+
+function PrivateWithdrawStatus({ loading, onBack }: { loading?: boolean; onBack?: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <PageHeader title={t('portfolio.withdraw')} showBack onBack={onBack} />
+      {loading ? (
+        <ListSkeleton rows={1} label={t('portfolio.loadingAccount')} />
+      ) : (
+        <TransactionNotice message={t('swap.withdrawUnavailable')} />
+      )}
+    </>
   )
 }
 
@@ -639,11 +665,10 @@ function ZcashSendForm({
   )
 }
 
-function SendAssetFlow() {
+function SendAssetFlow({ requestedSourceMode }: { requestedSourceMode: string | null }) {
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const requestedAssetId = searchParams.get('assetId')
-  const requestedSourceMode = searchParams.get('sourceMode') ?? searchParams.get('mode')
   const requestedNetworkId = searchParams.get('networkId')
   const { goBack, navigate, replace } = useNavigate()
   const currentNetwork = useWalletStore(state => state.currentNetwork)
@@ -708,13 +733,10 @@ function SendAssetFlow() {
     refresh: refreshAccountCatalog,
     contextChanging
   } = useActiveAccountNetworks()
-  const zcashKeySource: KeySource | undefined = storageV2Account
-    ? storageV2Account.walletSource.kind === 'hardware'
-      ? isZcashHardwareKeySource(storageV2Account.walletSource.hardware.vendor)
-        ? storageV2Account.walletSource.hardware.vendor
-        : undefined
-      : storageV2Account.walletSource.kind
-    : currentWallet?.keySource
+  const { keySource: zcashKeySource, bonsai } = getAccountExecutionCapabilities(
+    storageV2Account?.walletSource,
+    currentWallet?.keySource
+  ).zcash
   const zcashEnabled =
     !contextChanging &&
     (storageV2Account?.networks.some(network => network.chain.family === 'zcash') ??
@@ -747,7 +769,8 @@ function SendAssetFlow() {
     zcashBalance,
     currentAccount?.addresses,
     zcashKeySource,
-    currentNetwork
+    currentNetwork,
+    bonsai
   )
   const publicZcashSource = zcashSources.find(
     source => source.type !== 'shielded' && !source.disabledReason
@@ -1012,6 +1035,21 @@ function SendAssetFlow() {
     setAssetPickerState(null)
   }, [effectiveWalletId, effectiveAccountId, chainEndpointRuntimeKey])
 
+  const incognito = getIncognito(storageV2Account, currentNetwork)
+  const nearPrivateSource = searchParams.get('source') === 'incognito'
+  const privateSource = nearPrivateSource || requestedSourceMode === 'private'
+  const mainSendChainIds = useMemo(
+    () =>
+      new Set(
+        storageV2Account?.networks.flatMap(({ chain }) =>
+          getNetworkExecutionCapabilities(storageV2Account, chain.id, 'main', currentNetwork)
+            .transaction
+            ? [chain.id]
+            : []
+        )
+      ),
+    [storageV2Account, currentNetwork]
+  )
   const assets = useMemo<readonly SendAsset[]>(() => {
     if (!visibleModel) return []
     const chainById = new Map(visibleModel.chains.map(chain => [chain.chain.id, chain]))
@@ -1023,11 +1061,13 @@ function SendAssetFlow() {
           chain.chain.family === 'bitcoin' ||
           chain.chain.family === 'solana' ||
           chain.chain.family === 'near') &&
-        chain.chain.capabilities.transaction.status === 'available'
+        (mainSendChainIds.has(chain.chain.id) ||
+          (privateSource &&
+            incognito.transactionNetworks.some(item => item.chain.id === chain.chain.id)))
         ? [{ asset, chain }]
         : []
     })
-  }, [visibleModel])
+  }, [visibleModel, mainSendChainIds, privateSource, incognito])
   const selectedSnapshot =
     selectionSnapshot?.scopeKey === scopeKey &&
     selectionSnapshot.entryKey === location.key &&
@@ -1040,7 +1080,9 @@ function SendAssetFlow() {
   const selection = resolveSendAssetSelection(
     assets,
     selectedAssetId,
-    selectedSnapshot?.value ?? null
+    selectedSnapshot?.value && mainSendChainIds.has(selectedSnapshot.value.chain.chain.id)
+      ? selectedSnapshot.value
+      : null
   )
   const zcashNetworkOption =
     zcashEnabled &&
@@ -1059,7 +1101,7 @@ function SendAssetFlow() {
     id: chain.id,
     family: chain.family,
     displayName: chain.displayName,
-    transactionAvailable: chain.capabilities.transaction.status === 'available'
+    transactionAvailable: mainSendChainIds.has(chain.id)
   }))
   const currentReturnedDraft =
     returnedDraft?.key === sendEntryKey &&
@@ -1134,8 +1176,7 @@ function SendAssetFlow() {
           id: selection.chain.chain.id,
           family: selection.chain.chain.family,
           displayName: selection.chain.chain.displayName,
-          transactionAvailable:
-            selection.chain.chain.capabilities.transaction.status === 'available'
+          transactionAvailable: mainSendChainIds.has(selection.chain.chain.id)
         },
         accountChains: accountSendChains,
         crossChainChains: destinationCandidates.map(item => ({
@@ -1249,7 +1290,7 @@ function SendAssetFlow() {
       !network ||
       (family !== 'evm' && family !== 'solana' && family !== 'near') ||
       !isSelectableChainFamily(family, __ENABLED_CHAIN_FEATURE_FLAGS__) ||
-      network.chain.capabilities.transaction.status !== 'available'
+      !mainSendChainIds.has(network.chain.id)
     )
       return
     const isNativeAsset = (entry: SendAsset['asset']) =>
@@ -1376,8 +1417,27 @@ function SendAssetFlow() {
     })
   }
 
+  const selectedChainId = selection?.chain.chain.id
+  const intentTransfer =
+    selection && privateIdentityPolicy(selection.chain.chain)?.transfer === 'intent'
+  const canFundPrivate = incognito.transferNetworks.some(item => item.chain.id === selectedChainId)
+  const canSpendPrivate =
+    entryScopeValid &&
+    !contextChanging &&
+    incognito.transactionNetworks.some(item => item.chain.id === selectedChainId)
+  const privateWithdraw =
+    requestedSourceMode === 'private' &&
+    !nearPrivateSource &&
+    (searchParams.has('sourceMode') || !intentTransfer)
+  const canWithdrawToShield =
+    privateWithdraw &&
+    canSpendPrivate &&
+    selectedChainId !== undefined &&
+    getShieldTransferChainIds(storageV2Account, currentNetwork === 'mainnet').includes(
+      selectedChainId
+    )
   useEffect(() => {
-    if (selection?.chain.chain.family !== 'evm' || requestedSourceMode !== 'private') return
+    if (!selection || !canWithdrawToShield) return
     replace(
       `/transfer?${new URLSearchParams({
         assetId: selection.asset.asset.id,
@@ -1387,7 +1447,7 @@ function SendAssetFlow() {
         intent: 'withdraw'
       })}`
     )
-  }, [replace, requestedSourceMode, selection])
+  }, [replace, canWithdrawToShield, selection])
 
   const leaveOnchainResult = useCallback(
     (activityPath: string | null, submitted: boolean) => {
@@ -1491,6 +1551,19 @@ function SendAssetFlow() {
     confidentialEnabled,
     nearPicker?.items
   ])
+
+  if (needsHardwareWalletTab(usesWalletSigning(storageV2Account?.walletSource))) {
+    const query = searchParams.toString()
+    return (
+      <>
+        <PageHeader title={t('common.send')} showBack onBack={returnToEntry} />
+        <ShieldHardwareTabNotice
+          path={query ? `/send?${query}` : '/send'}
+          surface="hardware-wallet"
+        />
+      </>
+    )
+  }
 
   if (submission && selection && submission.family === selection.chain.chain.family) {
     return (
@@ -1619,6 +1692,14 @@ function SendAssetFlow() {
     } else {
       switchSource('main', null, '', undefined, '')
     }
+  }
+  if (privateWithdraw || (nearPrivateSource && (!canSpendPrivate || !intentTransfer))) {
+    return (
+      <PrivateWithdrawStatus
+        loading={loadingSendAssets || canWithdrawToShield}
+        onBack={returnToEntry}
+      />
+    )
   }
   if (activeCrossChainSend) {
     return (
@@ -1813,7 +1894,7 @@ function SendAssetFlow() {
       {currentSession.publicVisited && selection && !currentSession.publicZcash && (
         <div className={shieldActive || assetPickerOpen ? 'hidden' : 'contents'}>
           {selection.chain.chain.family === 'evm' && visibleModel ? (
-            requestedSourceMode === 'private' ? null : storageV2Account ? (
+            storageV2Account ? (
               <NetworkSendForm
                 family="evm"
                 key={onchainFormKey}
@@ -1850,7 +1931,7 @@ function SendAssetFlow() {
                 priceUsd={availableUsdPrice(selection.asset, assetPrices)}
                 sourceMode="main"
                 onFundPrivate={
-                  currentNetwork === 'mainnet'
+                  canFundPrivate
                     ? () =>
                         navigate(
                           `/transfer?${new URLSearchParams({

@@ -31,7 +31,7 @@ import {
   isExtensionPromptOpen,
   isExtensionPromptPath
 } from '@/popup/services/extension-prompt-surface'
-import { isShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { isPersistentHardwareWalletSurface } from '@/popup/services/shield-hardware-tab'
 
 /**
  * Custom hook for application routing logic
@@ -63,7 +63,8 @@ export function useAppRouting() {
   // Hardware wallet flows (connect/sign) run in a dedicated full tab and must
   // keep their route across init and unlock redirects
   const isHardwareTab = useRef(window.location.hash.includes('/hardware/'))
-  const keepTabRoute = isHardwareTab.current || isShieldHardwareTab(window.location.search)
+  const keepTabRoute =
+    isHardwareTab.current || isPersistentHardwareWalletSurface(window.location.search)
   const isActivationDApp = useRef(window.location.hash.includes('from=dapp'))
   const walletEntryRoute = useRef(resolveWalletEntryRoute(window.location.hash))
 

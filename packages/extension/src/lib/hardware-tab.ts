@@ -1,3 +1,8 @@
+import {
+  zcashDeviceOperations,
+  isZcashHardwareKeySource,
+  type ZcashDeviceVendor
+} from '@/core/keyring/domain/hardware-capabilities'
 /**
  * Hardware wallet flows run in a full browser tab instead of the popup:
  * camera access prompts close popups, and long signing flows must survive
@@ -66,7 +71,7 @@ export interface HardwareSignRequest {
 export interface PreparedHardwareSignRequest {
   readonly request: HardwareSignRequest
   readonly fullPcztBase64: string
-  readonly vendor?: 'keystone' | 'ledger'
+  readonly vendor?: ZcashDeviceVendor
   readonly redactedPcztBase64?: string
 }
 
@@ -433,30 +438,11 @@ export function parseHardwareSignRequest(value: unknown): HardwareSignRequest {
   }
 }
 
-export function isHardwareDAppAuthorizationCurrent(
-  request: HardwareSignRequest,
-  authorization: {
-    readonly revision: number
-    readonly accounts: readonly Readonly<{ walletId: string; accountId: string }>[]
-  }
-): boolean {
-  return (
-    request.kind === 'send' &&
-    request.dappRequestId !== undefined &&
-    request.origin !== undefined &&
-    request.authorizationRevision !== undefined &&
-    authorization.revision === request.authorizationRevision &&
-    authorization.accounts.some(
-      account => account.walletId === request.walletId && account.accountId === request.accountId
-    )
-  )
-}
-
 export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwareSignRequest {
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ['request', 'fullPcztBase64'], ['vendor', 'redactedPcztBase64']) ||
-    (value.vendor !== undefined && value.vendor !== 'keystone' && value.vendor !== 'ledger')
+    (value.vendor !== undefined && !isZcashHardwareKeySource(value.vendor))
   ) {
     throw new Error('Invalid prepared hardware signing request')
   }
@@ -476,7 +462,9 @@ export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwa
       ? undefined
       : parseString(value.redactedPcztBase64, 'redacted hardware PCZT', MAX_PCZT_BASE64_LENGTH)
   if (
-    (value.vendor === 'ledger' && redactedPcztBase64 === undefined) ||
+    (value.vendor !== undefined &&
+      zcashDeviceOperations(value.vendor).pcztFormat === 'ledger' &&
+      redactedPcztBase64 === undefined) ||
     (redactedPcztBase64 !== undefined &&
       (redactedPcztBase64.length % 4 !== 0 ||
         !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
@@ -488,7 +476,7 @@ export function parsePreparedHardwareSignRequest(value: unknown): PreparedHardwa
   return {
     request: parseHardwareSignRequest(value.request),
     fullPcztBase64,
-    ...(value.vendor === undefined ? {} : { vendor: value.vendor as 'keystone' | 'ledger' }),
+    ...(value.vendor === undefined ? {} : { vendor: value.vendor }),
     ...(redactedPcztBase64 === undefined ? {} : { redactedPcztBase64 })
   }
 }
@@ -523,11 +511,22 @@ interface HardwareSignSession {
   tab: chrome.tabs.Tab & { id: number }
 }
 
+export async function storeHardwareSignRequest(
+  request: Omit<HardwareSignRequest, 'createdAt'>
+): Promise<string> {
+  const id = crypto.randomUUID()
+  const storedRequest = parseHardwareSignRequest({ ...request, createdAt: Date.now() })
+  await chrome.storage.session.set({
+    [SIGN_REQUEST_PREFIX + id]: storedRequest
+  })
+  return id
+}
+
 async function openHardwareSignSession(
   request: Omit<HardwareSignRequest, 'createdAt'>
 ): Promise<HardwareSignSession> {
-  const id = crypto.randomUUID()
   const storedRequest = parseHardwareSignRequest({ ...request, createdAt: Date.now() })
+  const id = crypto.randomUUID()
   await chrome.storage.session.set({
     [SIGN_REQUEST_PREFIX + id]: storedRequest
   })

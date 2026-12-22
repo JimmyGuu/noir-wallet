@@ -4,12 +4,12 @@ import {
   type TransactionAction
 } from '@/core/chains/registry'
 import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
-import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { getAccountExecutionCapabilities } from '@/core/wallet/execution-capability'
 import type { KeySource, Network } from '@/types/wallet'
 import type { AccountNetworksView } from './account-networks-client'
 import type { NearMessageKeyFacts } from '@/core/chains/near/key-capabilities'
 import { canAuthorizeNearConfidentialShield } from './shield-login'
-import { getShieldTransferChainIds, type ShieldTokenPickerItem } from './shield-transfer'
+import type { ShieldTokenPickerItem } from './shield-transfer'
 import type { ShieldProvider } from './asset-domains'
 import { shieldSwapZecSourceParam, type ShieldSwapZecSourceKind } from './shield-swap-zec-sources'
 import { hasTokenPickerBalance } from './token-selector-visibility'
@@ -102,22 +102,17 @@ export function selectHomeActions(
   network: Network,
   facts?: NearMessageKeyFacts | null
 ) {
-  const mainnet = network === 'mainnet'
-  const canManageNear =
-    getShieldTransferChainIds(account, mainnet).length > 0 ||
-    canAuthorizeNearConfidentialShield(account, mainnet, facts)
+  const canManageNear = canAuthorizeNearConfidentialShield(account, network === 'mainnet', facts)
   const chains = account?.networks.map(({ chain }) => chain) ?? []
-  const zcash = chains.find(chain => chain.id === getZcashChainId(network))
+  const { zcash } = getAccountExecutionCapabilities(account?.walletSource)
   const otherPublicChains = chains.filter(
     chain =>
       chain.network.kind === network &&
       (chain.family === 'evm' || chain.family === 'bitcoin' || chain.family === 'near')
   )
-  const vendor =
-    account?.walletSource.kind === 'hardware' ? account.walletSource.hardware.vendor : undefined
   const nativeZcash = selectNativeZcashActions(
-    zcash,
-    isZcashHardwareKeySource(vendor) ? vendor : undefined
+    zcash.supported ? chains.find(chain => chain.id === getZcashChainId(network)) : undefined,
+    zcash.keySource
   )
   const canSendPublic =
     nativeZcash.canSendPublic ||

@@ -165,10 +165,10 @@ export function parsePendingNearTransfer(value: unknown): PendingNearTransfer {
               return { kind: 'internal' as const }
             }
             assertExactKeys(execution, ['kind', 'request'], 'NEAR signing execution')
-            const request = readRecord(execution.request, 'NEAR Ledger signing request')
-            assertExactKeys(request, ['encoding', 'value'], 'NEAR Ledger signing request')
+            const request = readRecord(execution.request, 'NEAR external signing request')
+            assertExactKeys(request, ['encoding', 'value'], 'NEAR external signing request')
             if (execution.kind !== 'external' || request.encoding !== 'base64') {
-              throw new Error('Invalid pending NEAR Ledger signing request')
+              throw new Error('Invalid pending NEAR external signing request')
             }
             return {
               kind: 'external' as const,

@@ -65,7 +65,9 @@ async function sendNearApdu(
   signal?.throwIfAborted()
   if (response.statusCode[0] !== 0x90 || response.statusCode[1] !== 0x00) {
     const status = [...response.statusCode].map(byte => byte.toString(16).padStart(2, '0')).join('')
-    throw new Error(`Ledger NEAR app rejected the request (0x${status})`)
+    throw Object.assign(new Error(`Ledger NEAR app rejected the request (0x${status})`), {
+      statusCode: status
+    })
   }
   return response.data
 }
@@ -185,7 +187,6 @@ export async function signLedgerNearRequest(
     if (actualPublicKey !== expectedPublicKey) {
       throw new Error('Ledger NEAR public key does not match the registered account')
     }
-    // The NEAR app strips the NEP-413 domain prefix before parsing the message.
     const data = isMessage ? payload.subarray(4) : payload
     const allData = new Uint8Array(20 + data.byteLength)
     allData.set(ledgerNearPathBytes(path))

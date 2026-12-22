@@ -1,5 +1,6 @@
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
-import { supportsNearPrivateExecution } from '@/core/chains/near'
+import { privateAddressReaders } from './account-networks'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
+import { createInitialProductChainRegistry, type ChainFamily } from '@/core/chains/registry'
 import { dappExecutionModeCoordinator } from './dapp-execution-mode'
 import type { DAppExecutionModeScope } from '@/core/dapp/dapp-execution-mode'
 import {
@@ -45,7 +46,7 @@ function scopeKey(scope: DAppExecutionModeScope): string {
  * Derivation needs an unlocked credential. A miss leaves the address unknown
  * and must not erase a fingerprint already stored for this key.
  */
-async function derivedAddress(derive: () => Promise<string>): Promise<string | null> {
+async function derivedAddress(derive: () => Promise<string | null>): Promise<string | null> {
   try {
     return await derive()
   } catch {
@@ -73,27 +74,20 @@ async function collectIncognitoPublicAddresses(
   const addresses: string[] = []
   let complete = true
   const keyDomainId = parseKeyDomainId(walletId)
-  if (supportsEvmPrivateExecution(keyDomain.source)) {
-    const address = await derivedAddress(async () => {
-      const derived = await evmPeaDerivation.deriveGlobalPea(keyDomainId, account.accountIndex)
-      return derived.address
-    })
-    if (address) addresses.push(address)
-    else complete = false
-  }
-  const nearSource =
-    keyDomain.source.kind === 'private-key'
-      ? {
-          kind: 'private-key' as const,
-          chainFamily: keyDomain.source.chainFamily,
-          accountIndex: account.accountIndex
-        }
-      : { kind: keyDomain.source.kind }
-  if (supportsNearPrivateExecution(nearSource)) {
-    const address = await derivedAddress(async () => {
-      const derived = await nearPeaDerivation.deriveNearPea(keyDomainId, account.accountIndex)
-      return derived.address
-    })
+  const readers = privateAddressReaders({ evmPeaDerivation, nearPeaDerivation }, keyDomainId)
+  const seen = new Set<ChainFamily>()
+  for (const chain of createInitialProductChainRegistry(DEFAULT_NETWORK).list()) {
+    const policy = privateIdentityPolicy(chain)
+    if (
+      seen.has(chain.family) ||
+      policy?.kind({ walletSource: keyDomain.source, accountIndex: account.accountIndex }) !==
+        'derived'
+    )
+      continue
+    seen.add(chain.family)
+    const reader = readers[chain.family]
+    const address =
+      reader && (await derivedAddress(async () => (await reader(account.accountIndex)) ?? null))
     if (address) addresses.push(address)
     else complete = false
   }

@@ -1,5 +1,4 @@
 import type { RheaSwapEvmTransactionPlan } from '@/core/services/rhea-swap'
-import type { KeySource } from '@/types/wallet'
 import type { EvmWalletClient } from './evm-wallet-client'
 
 export async function requiredRheaEvmApproval(input: {
@@ -8,7 +7,6 @@ export async function requiredRheaEvmApproval(input: {
   readonly owner: string
   readonly executionMode: 'main' | 'private'
   readonly getTokenAllowance: EvmWalletClient['getTokenAllowance']
-  readonly keySource?: KeySource
 }): Promise<RheaSwapEvmTransactionPlan['approval']> {
   if (!input.approval) return null
   const allowanceRaw = await input.getTokenAllowance(
@@ -19,8 +17,5 @@ export async function requiredRheaEvmApproval(input: {
     input.executionMode
   )
   if (BigInt(allowanceRaw) >= BigInt(input.approval.amountRaw)) return null
-  if (input.keySource === 'keystone') {
-    throw new Error('ERC-20 approval Swap routes are not yet supported with Keystone')
-  }
   return input.approval
 }

@@ -1,3 +1,4 @@
+import { evmPathFields } from '@/core/chains/evm/derivation-path'
 import type {
   LedgerChainFamily,
   LedgerHardwareCredential,
@@ -9,7 +10,7 @@ import {
   type LedgerDerivationIndex,
   type LedgerPageNumber
 } from './ledger-account-page'
-import { evmFirstChainSharedIndex, evmPathFields } from './evm-ledger-selection'
+import { evmFirstChainSharedIndex, evmSelectionFromPath } from './evm-ledger-selection'
 import {
   ledgerSolanaDerivationPath,
   type LedgerDerivationMode,
@@ -75,9 +76,6 @@ const CHAIN_NAME: Record<LedgerChainFamily, string> = {
 }
 
 const SOLANA_ROOT = "m/44'/501'"
-const EVM_LEDGER_LIVE = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/0$/
-const EVM_STANDARD = /^m\/44'\/60'\/(0|[1-9]\d*)'\/0\/(0|[1-9]\d*)$/
-const EVM_LEGACY = /^m\/44'\/60'\/(0|[1-9]\d*)'\/(0|[1-9]\d*)$/
 const BITCOIN_MAINNET = /^m\/84'\/0'\/(0|[1-9]\d*)'$/
 const BITCOIN_TESTNET = /^m\/84'\/1'\/(0|[1-9]\d*)'$/
 const SOLANA_STANDARD = /^m\/44'\/501'\/(0|[1-9]\d*)'\/0'$/
@@ -101,15 +99,8 @@ function sharedAccountOrIndex(account: number, index: number): number {
 }
 
 function evmSharedIndex(path: string): number | null {
-  const live = matchedIndex(path, EVM_LEDGER_LIVE)
-  if (live !== null) return live
-  const standard = EVM_STANDARD.exec(path)
-  if (standard?.[1] !== undefined && standard[2] !== undefined) {
-    return sharedAccountOrIndex(Number(standard[1]), Number(standard[2]))
-  }
-  const legacy = EVM_LEGACY.exec(path)
-  if (legacy?.[1] === undefined || legacy[2] === undefined) return null
-  return sharedAccountOrIndex(Number(legacy[1]), Number(legacy[2]))
+  const fields = evmPathFields(path)
+  return fields ? sharedAccountOrIndex(fields.account, fields.addressIndex) : null
 }
 
 function bitcoinSharedIndex(path: string, network: Network): number | null {
@@ -148,13 +139,8 @@ export function ledgerNewImportAlignedIndex(input: {
   switch (input.family) {
     case 'evm': {
       if (input.evmMode === undefined) return null
-      const fields = evmPathFields(input.derivationPath)
-      if (!fields || fields.legacy !== (input.evmMode === 'legacy')) return null
-      return evmFirstChainSharedIndex({
-        mode: input.evmMode,
-        account: fields.account,
-        addressIndex: fields.addressIndex
-      })
+      const selection = evmSelectionFromPath(input.evmMode, input.derivationPath)
+      return selection ? evmFirstChainSharedIndex(selection) : null
     }
     case 'near':
       return nearFirstChainSharedIndex(input.derivationPath)

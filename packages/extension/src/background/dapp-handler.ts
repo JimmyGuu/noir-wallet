@@ -1,4 +1,6 @@
 import { isZcashHardwareKeySource } from '@/core/wallet/hardware-wallet-data'
+import { getFundingSourceUnavailableReason } from '@/core/wallet/funding-source'
+import { reportInlineSigningFailure } from '@/lib/inline-signing'
 import { backgroundZcashWalletRuntime } from './zcash-wallet-runtime'
 import {
   connectionAuthorizesAccount,
@@ -165,8 +167,8 @@ interface DAppApprovalDecision {
   selectedIds?: string[]
   selectedScopes?: Readonly<Record<string, readonly string[]>>
   transferPrivacyRevision?: number
-  ledgerHostTabId?: number
-  ledgerHostDocumentId?: string
+  signingHostTabId?: number
+  signingHostDocumentId?: string
 }
 
 const CONNECT_APPROVAL_ACTIONS = new Set([
@@ -1281,9 +1283,8 @@ export class DAppHandler {
     // Hardware wallets sign in a dedicated tab; the tab
     // records the transaction and reports the result back
     const wallet = useWalletStore.getState().getWallet(walletId)
-    if (wallet?.keySource === 'keystone' && fundingSource === 'transparent') {
-      throw new Error('Transparent funding is not supported by Keystone hardware wallets.')
-    }
+    const unavailable = getFundingSourceUnavailableReason(wallet?.keySource, fundingSource)
+    if (unavailable) throw new Error(unavailable)
     if (isZcashHardwareKeySource(wallet?.keySource)) {
       await this.ensureApprovedAccountContext(origin, walletId, accountId, authorizationRevision)
       return this.sendTransactionViaHardware(
@@ -2058,10 +2059,11 @@ export class DAppHandler {
     readonly selectedIds?: readonly string[]
     readonly selectedScopes?: Readonly<Record<string, readonly string[]>>
     readonly transferPrivacyRevision?: number
-    readonly ledgerHostTabId?: number
-    readonly ledgerHostDocumentId?: string
+    readonly signingHost?: { readonly hostTabId?: number; readonly hostDocumentId?: string }
+    readonly reportSigningFailure?: (error: unknown) => Promise<void>
   }> {
     const result = await this.requestUserApprovalWithId(origin, action, data, options)
+    const { signingHostTabId: hostTabId, signingHostDocumentId: hostDocumentId } = result
     return Object.freeze({
       approved: result.approved,
       requestId: result.requestId,
@@ -2074,10 +2076,15 @@ export class DAppHandler {
       ...(result.transferPrivacyRevision === undefined
         ? {}
         : { transferPrivacyRevision: result.transferPrivacyRevision }),
-      ...(result.ledgerHostTabId === undefined ? {} : { ledgerHostTabId: result.ledgerHostTabId }),
-      ...(result.ledgerHostDocumentId === undefined
+      ...(hostTabId === undefined && hostDocumentId === undefined
         ? {}
-        : { ledgerHostDocumentId: result.ledgerHostDocumentId })
+        : {
+            signingHost: Object.freeze(
+              hostTabId === undefined ? { hostDocumentId } : { hostTabId }
+            ),
+            reportSigningFailure: (error: unknown) =>
+              reportInlineSigningFailure(hostTabId, error, hostDocumentId)
+          })
     })
   }
 
@@ -2276,8 +2283,8 @@ export class DAppHandler {
                 selectedIds?: string[]
                 selectedScopes?: Readonly<Record<string, readonly string[]>>
                 transferPrivacyRevision?: number
-                ledgerHostTabId?: number
-                ledgerHostDocumentId?: string
+                signingHostTabId?: number
+                signingHostDocumentId?: string
               },
               failure?: Error
             ) => {
@@ -2306,8 +2313,8 @@ export class DAppHandler {
                 selectedIds: extras?.selectedIds,
                 selectedScopes: extras?.selectedScopes,
                 transferPrivacyRevision: extras?.transferPrivacyRevision,
-                ledgerHostTabId: extras?.ledgerHostTabId,
-                ledgerHostDocumentId: extras?.ledgerHostDocumentId
+                signingHostTabId: extras?.signingHostTabId,
+                signingHostDocumentId: extras?.signingHostDocumentId
               })
             }
 
@@ -2576,18 +2583,18 @@ export class DAppHandler {
                 sendResponse({ success: true })
                 return false
               }
-              const ledgerHostTabId =
-                result.ledgerInline && session.surface === 'popup' ? sender.tab?.id : undefined
-              const ledgerHostDocumentId =
-                result.ledgerInline && session.surface === 'side-panel'
+              const signingHostTabId =
+                result.inlineSigning && session.surface === 'popup' ? sender.tab?.id : undefined
+              const signingHostDocumentId =
+                result.inlineSigning && session.surface === 'side-panel'
                   ? session.documentId
                   : undefined
               if (
-                result.ledgerInline &&
-                ledgerHostTabId === undefined &&
-                ledgerHostDocumentId === undefined
+                result.inlineSigning &&
+                signingHostTabId === undefined &&
+                signingHostDocumentId === undefined
               ) {
-                sendResponse({ error: 'Ledger approval tab is unavailable' })
+                sendResponse({ error: 'Signing approval tab is unavailable' })
                 return false
               }
               if (shieldDeposit && result.feeZats === undefined) {
@@ -2619,8 +2626,8 @@ export class DAppHandler {
                     selectedIds: result.selectedIds ? [...result.selectedIds] : undefined,
                     selectedScopes: result.selectedScopes,
                     transferPrivacyRevision: result.transferPrivacyRevision,
-                    ...(ledgerHostTabId === undefined ? {} : { ledgerHostTabId }),
-                    ...(ledgerHostDocumentId === undefined ? {} : { ledgerHostDocumentId })
+                    ...(signingHostTabId === undefined ? {} : { signingHostTabId }),
+                    ...(signingHostDocumentId === undefined ? {} : { signingHostDocumentId })
                   })
                   sendResponse({ success: true })
                 })

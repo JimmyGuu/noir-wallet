@@ -1,3 +1,9 @@
+import {
+  executionCapabilities,
+  privateIdentityPolicy,
+  unavailable
+} from '@/core/accounts/execution-identity'
+import type { Network } from '@/types'
 import { parseAccountId, type AccountId } from '@/core/accounts/domain'
 import { parseSupportedBitcoinAddress } from '@/core/chains/bitcoin'
 import { parseNearAccountId } from '@/core/chains/near'
@@ -63,6 +69,102 @@ export interface AccountNetworksView {
 export interface AccountNetworksCatalogView {
   readonly generationId: StorageV2GenerationId
   readonly accounts: readonly AccountNetworksView[]
+}
+
+export function getNetworkExecutionCapabilities(
+  account: AccountNetworksView | null | undefined,
+  chainId: string | undefined,
+  mode: 'main' | 'private',
+  network: Network = DEFAULT_NETWORK
+) {
+  const entry = account?.networks.find(item => item.chain.id === chainId)
+  return account && entry
+    ? executionCapabilities(
+        account,
+        entry.chain,
+        mode,
+        network,
+        mode === 'private' && hasPrivateAddress(entry)
+      )
+    : unavailable
+}
+
+type PrivateNetwork = AccountNetworkView & { readonly privateExecutionAddress: string }
+
+function hasPrivateAddress(entry: AccountNetworkView): entry is PrivateNetwork {
+  return (
+    privateIdentityPolicy(entry.chain)?.isAddress(
+      entry.privateExecutionAddress,
+      entry.addresses
+    ) === true
+  )
+}
+
+function projectIncognito(account: AccountNetworksView | null | undefined, network: Network) {
+  const networks: PrivateNetwork[] = []
+  const transactionNetworks: PrivateNetwork[] = []
+  const transferNetworks: PrivateNetwork[] = []
+  let canSetup = false
+  let hasNetwork = false
+  let requiresBinding = false
+  if (account) {
+    for (const entry of account.networks) {
+      if (entry.chain.network.kind !== network) continue
+      const policy = privateIdentityPolicy(entry.chain)
+      if (!policy) continue
+      hasNetwork = true
+      canSetup ||= policy.canSetup(account, network)
+      const kind = policy.kind(account)
+      requiresBinding ||= kind === 'bound'
+      if (kind === 'unavailable' || !hasPrivateAddress(entry)) continue
+      networks.push(entry)
+      if (
+        policy.transfer === 'direct' &&
+        network === 'mainnet' &&
+        entry.addresses.some(address => address.preferredForReceive) &&
+        executionCapabilities(account, entry.chain, 'main', network, true).transaction
+      )
+        transferNetworks.push(entry)
+      if (executionCapabilities(account, entry.chain, 'private', network, true).transaction)
+        transactionNetworks.push(entry)
+    }
+  }
+  const addFamily =
+    !hasNetwork &&
+    account?.walletSource.kind === 'software' &&
+    account.networks.every(entry => entry.chain.network.kind === network)
+      ? createBuildAddressGatedChainRegistry(createInitialProductChainRegistry(network))
+          .list()
+          .find(chain => privateIdentityPolicy(chain)?.canSetup(account, network))?.family
+      : undefined
+  return Object.freeze({
+    canSetup,
+    available: networks.length > 0,
+    hasNetwork,
+    requiresBinding,
+    addFamily,
+    networks: Object.freeze(networks),
+    transactionNetworks: Object.freeze(transactionNetworks),
+    transferNetworks: Object.freeze(transferNetworks)
+  })
+}
+
+const projections = new WeakMap<
+  AccountNetworksView,
+  { network: Network; value: ReturnType<typeof projectIncognito> }
+>()
+const emptyIncognito = projectIncognito(null, DEFAULT_NETWORK)
+
+export function getIncognito(
+  account: AccountNetworksView | null | undefined,
+  network: Network = DEFAULT_NETWORK
+) {
+  if (!account) return emptyIncognito
+  const cached = projections.get(account)
+  if (cached?.network === network) return cached.value
+  const value = projectIncognito(account, network)
+  if (Object.isFrozen(account)) projections.set(account, { network, value })
+  return value
 }
 
 export type AccountNetworksRuntimeMessenger = (
@@ -221,28 +323,10 @@ function parseNetwork(value: unknown, chains: AddressGatedChainRegistry): Accoun
   }
   let privateExecutionAddress: string | undefined
   if (hasPrivateExecutionAddress) {
-    const rawPrivateExecutionAddress = network.privateExecutionAddress
-    if (chain.family === 'near') {
-      if (
-        typeof rawPrivateExecutionAddress !== 'string' ||
-        !/^[0-9a-f]{64}$/.test(rawPrivateExecutionAddress) ||
-        addresses.some(address => address.value === rawPrivateExecutionAddress)
-      ) {
-        throw new Error('Invalid Confidential address')
-      }
-      privateExecutionAddress = rawPrivateExecutionAddress
-    } else if (
-      chain.family !== 'evm' ||
-      typeof rawPrivateExecutionAddress !== 'string' ||
-      !/^0x[0-9a-fA-F]{40}$/.test(rawPrivateExecutionAddress) ||
-      addresses.some(
-        address => address.value.toLowerCase() === rawPrivateExecutionAddress.toLowerCase()
-      )
-    ) {
+    const value = network.privateExecutionAddress
+    if (!privateIdentityPolicy(chain)?.isAddress(value, addresses))
       throw new Error('Invalid Confidential address')
-    } else {
-      privateExecutionAddress = rawPrivateExecutionAddress
-    }
+    privateExecutionAddress = value
   }
   return Object.freeze({
     chain,

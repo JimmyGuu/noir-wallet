@@ -1,6 +1,5 @@
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
-import { supportsNearPrivateExecution } from '@/core/chains/near'
-import { parseChainId } from '@/core/chains/registry/caip2'
+import { privateIdentityPolicy, type ExecutionAccount } from '@/core/accounts/execution-identity'
+import { createInitialProductChainRegistry } from '@/core/chains/registry'
 import type { Network } from '@/types'
 
 export const DAPP_EXECUTION_MODES = Object.freeze(['main', 'private'] as const)
@@ -106,39 +105,21 @@ export function parseDAppExecutionModeScope(value: unknown): DAppExecutionModeSc
   return parseScope(value)
 }
 
-export interface IncognitoSetupAccount {
-  readonly accountIndex: number
-  readonly walletSource:
-    | Readonly<{ readonly kind: 'software' | 'hardware' }>
-    | Readonly<{
-        readonly kind: 'private-key'
-        readonly chainFamily: 'eip155' | 'bip122' | 'solana' | 'near'
-      }>
+export interface IncognitoSetupAccount extends ExecutionAccount {
   readonly networks: readonly Readonly<{ readonly chainId: string }>[]
 }
 
-/**
- * An account can complete the shared Incognito confirmation when any current
- * Incognito chain is available. Today that is EVM or NEAR. A new Incognito
- * chain joins by deriving its address, adding a clause here, and hiding that
- * address until `privateSetupCompleted`. All three read this one record.
- */
 export function accountCanCompleteIncognitoSetup(
-  account: IncognitoSetupAccount | null | undefined
+  account: IncognitoSetupAccount | null | undefined,
+  network: Network = 'mainnet',
+  chains = createInitialProductChainRegistry(network).list()
 ): boolean {
   if (!account) return false
-  const hasChain = (namespace: string) =>
-    account.networks.some(network => parseChainId(network.chainId).namespace === namespace)
-  if (supportsEvmPrivateExecution(account.walletSource) && hasChain('eip155')) return true
-  const nearSource =
-    account.walletSource.kind === 'private-key'
-      ? {
-          kind: 'private-key' as const,
-          chainFamily: account.walletSource.chainFamily,
-          accountIndex: account.accountIndex
-        }
-      : { kind: account.walletSource.kind }
-  return supportsNearPrivateExecution(nearSource) && hasChain('near')
+  return chains.some(
+    chain =>
+      account.networks.some(item => item.chainId === chain.id) &&
+      privateIdentityPolicy(chain)?.canSetup(account, network)
+  )
 }
 
 export function decodePersistedDAppExecutionModes(value: unknown): PersistedDAppExecutionModes {

@@ -25,6 +25,7 @@ import {
   reportExtensionPromptRoute
 } from './services/extension-prompt-surface'
 import { resolveLegacyShieldFundsPath } from './services/home-navigation'
+import { LedgerSigningHost } from './components/hardware/LedgerSigningHost'
 
 // Pages
 import { Home } from './pages/Home'
@@ -74,6 +75,7 @@ import { Swap } from './pages/swap/Swap'
 // Hardware Wallet Pages (full-tab flows)
 import { KeystoneConnect } from './pages/hardware/KeystoneConnect'
 import { HardwareConnect } from './pages/hardware/HardwareConnect'
+import { INCOGNITO_DEVICE_ROUTE } from '@/lib/hardware-incognito-device'
 import { KeystoneSign } from './pages/hardware/KeystoneSign'
 import { KeystoneTransferSign } from './pages/hardware/KeystoneTransferSign'
 
@@ -115,6 +117,7 @@ import {
   resolveSolanaFeatureRuntimePolicy
 } from '@/core/chains/feature-runtime-policy'
 
+const HardwareIncognito = lazy(() => import('./pages/hardware/HardwareIncognito'))
 const LedgerConnect = lazy(() =>
   import('./pages/hardware/LedgerConnect').then(module => ({
     default: module.LedgerConnect
@@ -257,6 +260,16 @@ function AppRoutes({ location }: { location: ReturnType<typeof useLocation> }) {
 
       {/* Hardware Wallet Routes (opened in a full browser tab) */}
       <Route path="/hardware/connect" element={<HardwareConnect />} />
+      <Route
+        path={INCOGNITO_DEVICE_ROUTE}
+        element={
+          <Suspense
+            fallback={<RouteLoadingSkeleton title={t('account.enableIncognito')} variant="form" />}
+          >
+            <HardwareIncognito />
+          </Suspense>
+        }
+      />
       <Route path="/hardware/keystone-connect" element={<KeystoneConnect />} />
       <Route
         path="/hardware/ledger-connect"
@@ -432,6 +445,7 @@ function App() {
             ) : (
               <>
                 <AppContent />
+                <LedgerSigningHost />
                 <ToastContainer />
               </>
             )}

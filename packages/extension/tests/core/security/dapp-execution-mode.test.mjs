@@ -91,7 +91,7 @@ test('new Add Account scopes require confirmation while legacy Incognito access 
     async () => pointer
   )
   context.mock.method(IndexedDbStorageV2Repository.prototype, 'getSnapshot', async () => ({
-    manifest: { status: 'verified', sourceFingerprint: pointer.sourceFingerprint },
+    manifest: { status: 'verified', ...pointer },
     keyDomains: [{ id: mainnetAccount.keyDomainId, source: { kind: 'software' } }],
     chainAccounts
   }))

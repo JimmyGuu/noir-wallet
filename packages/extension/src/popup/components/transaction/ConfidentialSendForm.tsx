@@ -52,6 +52,7 @@ import {
 } from '@/popup/components/transaction/TransactionNotice'
 import { ShieldHardwareTabNotice } from '@/popup/components/transaction/ShieldHardwareTabNotice'
 import { needsShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import { buildShieldActionPath } from '@/popup/services/shield-action-selection'
 import {
   getSwapQuoteNotice,
@@ -994,9 +995,11 @@ export function ConfidentialSendForm({
         return
       }
       confirmationAttempt.current = prepared.review.planId
-      const plan = await confidentialFundingClient.confirm(
-        prepared.review.planId,
-        prepared.review.payloadFingerprint
+      const plan = await runWalletConfirm(usesWalletSigning(activeAccount?.walletSource), () =>
+        confidentialFundingClient.confirm(
+          prepared.review.planId,
+          prepared.review.payloadFingerprint
+        )
       )
       if (canOpenShieldActivity(plan)) openActivity(plan.transactionId)
       else await inspectPlan(plan.planId)

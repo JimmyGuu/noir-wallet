@@ -14,7 +14,12 @@ import {
   formatBaseUnitDecimalAmount,
   parseDisplayUnitAmount
 } from '@/lib/number-format'
-import { openMultichainHardwareSignTab } from '@/lib/hardware-tab'
+import {
+  completeHardwareExternalSignature,
+  handoffWalletConfirm,
+  usesWalletSigning,
+  resumeHardwareExternalSignature
+} from '@/popup/services/wallet-signing'
 import { openModal } from '@/popup/provider/ModalManager'
 import { useNavigate } from '@/popup/provider/Router'
 import { RecipientSelector } from '@/popup/components/transaction/RecipientSelector'
@@ -1070,6 +1075,13 @@ export function useEvmSendTransfer({
     setApproving(true)
     setError(null)
     try {
+      const hostedSigning = usesWalletSigning(catalogAccount.walletSource)
+      if (await handoffWalletConfirm(hostedSigning)) {
+        pendingReview.current = null
+        setReview(null)
+        await evmWalletClient.rejectTransfer(review.value.graph.root.id).catch(() => {})
+        return
+      }
       const submission = await evmWalletClient.approveTransfer(
         review.value.graph.root.id,
         review.value.review.payloadFingerprint.digestHex
@@ -1078,7 +1090,16 @@ export function useEvmSendTransfer({
       setReview(null)
       if (submission.status === 'external-signature-required') {
         try {
-          await openMultichainHardwareSignTab(submission.transactionId, 'evm')
+          const outcome = await completeHardwareExternalSignature({
+            family: 'evm',
+            transactionId: submission.transactionId,
+            title: 'Send',
+            network: selection.chain.chain.displayName
+          })
+          if (outcome === 'signed') {
+            onSubmitted(await resumeHardwareExternalSignature('evm', submission.transactionId))
+            return
+          }
         } catch (handoffError) {
           await evmWalletClient.rejectTransfer(submission.transactionId).catch(() => {})
           throw handoffError

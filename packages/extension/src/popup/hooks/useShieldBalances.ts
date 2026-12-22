@@ -3,7 +3,9 @@ import { useLocation } from 'react-router-dom'
 import { useWalletStore } from '@/store/wallet-store'
 import type { Network } from '@/types/wallet'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { usesWalletSigning, runWalletConfirm } from '@/popup/services/wallet-signing'
 import { usePortfolioSnapshot } from './usePortfolioSnapshot'
+import { useActiveAccountNetworks } from './useActiveAccountNetworks'
 
 type BalanceScope = Readonly<{ network: Network; keyDomainId: string; accountId: string }>
 
@@ -24,6 +26,8 @@ export function useShieldBalances({
   const network = useWalletStore(state => state.currentNetwork)
   const connectPath = authorizationPath ?? `${pathname}${search}`
   const balanceEnabled = active && enabled && scope?.network === network
+  const { activeAccount } = useActiveAccountNetworks()
+  const hostedSigning = usesWalletSigning(activeAccount?.walletSource)
   const { model, settled, scopeKey, confidential, refreshShield } = usePortfolioSnapshot(
     scope?.keyDomainId ?? null,
     scope?.accountId ?? null,
@@ -77,6 +81,9 @@ export function useShieldBalances({
         return false
       }
       setHardwareTab(null)
+      if (authorize && hostedSigning) {
+        return runWalletConfirm(true, () => refreshShield({ authorize }))
+      }
       return refreshShield({ authorize })
     },
     [
@@ -84,6 +91,7 @@ export function useShieldBalances({
       confidential.failure?.code,
       connectPath,
       hardware,
+      hostedSigning,
       openingTab,
       refreshShield,
       scopeKey

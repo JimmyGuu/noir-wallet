@@ -1,3 +1,10 @@
+import { readHardwarePrincipal } from '@/core/keyring/domain/hardware-credential'
+import {
+  globalPeaReader,
+  createEvmPrivateAddressReader
+} from '@/infrastructure/chains/evm/evm-account-identity'
+import { EvmMultichainSigningClient } from '@/infrastructure/keyring/multichain/evm-signing-client'
+import { readHardwarePrivateAddress } from './hardware-private-account'
 import type { AccountId } from '@/core/accounts/domain'
 import {
   keySourceSupportsAddressFamily,
@@ -11,8 +18,9 @@ import {
   type AddressGatedChainRegistry
 } from '@/core/chains/registry'
 import { BITCOIN_ADDRESS_POLICY } from '@/core/chains/bitcoin'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
-import { supportsNearPrivateExecution } from '@/core/chains/near'
+import { privateIdentityPolicy } from '@/core/accounts/execution-identity'
+import { accountCanCompleteIncognitoSetup } from '@/core/dapp/dapp-execution-mode'
+import type { ChainAccount } from '@/core/accounts/domain'
 import type { KeyDomainId } from '@/core/keyring/domain'
 import type { HardwareCredentialMetadata } from '@/core/keyring/domain'
 import { DEFAULT_NETWORK } from '@/lib/runtime-network'
@@ -25,6 +33,14 @@ import type { StorageV2GenerationId, StorageV2ReadRepository } from '@/ports/rep
 import type { AccountNetworkFamily } from '@/core/wallet/account-network-selection'
 import { isStoredAccountNetworkEnabled } from '@/lib/wallet-metadata-storage'
 import { credentialSession } from './credential-session'
+
+export const accountIdentityReaders = Object.freeze({
+  readHardwarePrivateAddress,
+  resolvePrivateExecutionAddress: globalPeaReader(
+    new EvmMultichainSigningClient({ credentials: credentialSession }),
+    () => credentialSession.hasUnlockSession()
+  )
+})
 
 type AccountNetworksRepository = Pick<StorageV2ReadRepository, 'getActivePointer' | 'getSnapshot'>
 
@@ -87,6 +103,7 @@ export interface AccountNetworksCoordinatorOptions {
     readonly chainId: string
   }) => string | null
   readonly bitcoinDerivation?: BitcoinAddressDerivationPort
+  readonly readHardwarePrivateAddress?: typeof readHardwarePrivateAddress
   readonly evmPeaDerivation?: Readonly<{
     deriveGlobalPea(
       keyDomainId: KeyDomainId,
@@ -101,8 +118,42 @@ export interface AccountNetworksCoordinatorOptions {
   }>
 }
 
+export function privateAddressReaders(
+  options: Pick<AccountNetworksCoordinatorOptions, 'evmPeaDerivation' | 'nearPeaDerivation'>,
+  keyDomainId: KeyDomainId
+) {
+  const readers: Partial<
+    Record<
+      AccountNetworkFamily,
+      (index: number, entry?: ChainAccount) => Promise<string> | undefined
+    >
+  > = {
+    evm: (index, entry) =>
+      options.evmPeaDerivation
+        ?.deriveGlobalPea(
+          keyDomainId,
+          entry ? parseEvmAccountBinding(entry, entry.scope.chainId).addressIndex : index
+        )
+        .then(result => result.address),
+    near: index =>
+      options.nearPeaDerivation?.deriveNearPea(keyDomainId, index).then(result => result.address)
+  }
+  return readers
+}
+
 export class AccountNetworksCoordinator {
   constructor(private readonly options: AccountNetworksCoordinatorOptions) {}
+
+  canSetupIncognito(account: AccountNetworksSummary | null | undefined) {
+    return accountCanCompleteIncognitoSetup(account, DEFAULT_NETWORK, this.options.chains.list())
+  }
+
+  requiresDeviceBinding(account: AccountNetworksSummary) {
+    return account.networks.some(entry => {
+      const chain = this.options.chains.get(entry.chainId as ChainAccount['scope']['chainId'])
+      return chain && privateIdentityPolicy(chain)?.kind(account) === 'bound'
+    })
+  }
 
   async readActiveAccount(): Promise<WalletDAppActiveAccount | null> {
     const active = await loadActiveReceiveWalletSet({
@@ -166,8 +217,15 @@ export class AccountNetworksCoordinator {
       snapshot.accounts.map(async account => {
         const keyDomain = resolveKeyDomain(snapshot.keyDomains, account.keyDomainId)
         const seenChains = new Set<string>()
-        const privateExecutionAddresses = new Map<number, Promise<string>>()
-        const nearPrivateExecutionAddresses = new Map<number, Promise<string>>()
+        const identityAccount = {
+          walletSource: keyDomain.source,
+          accountIndex: account.accountIndex
+        }
+        const boundReader = createEvmPrivateAddressReader({
+          readHardwarePrivateAddress: this.options.readHardwarePrivateAddress
+        })
+        const privateAddresses = new Map<string, Promise<string>>()
+        const readers = privateAddressReaders(this.options, account.keyDomainId)
         const networks = (
           await Promise.all(
             snapshot.chainAccounts
@@ -278,68 +336,36 @@ export class AccountNetworksCoordinator {
                 }
 
                 let privateExecutionAddress: string | undefined
-                const evmPeaDerivation = this.options.evmPeaDerivation
-                if (
-                  chain.family === 'evm' &&
-                  supportsEvmPrivateExecution(keyDomain.source) &&
-                  evmPeaDerivation &&
-                  deriveMissingAddresses
-                ) {
-                  const binding = parseEvmAccountBinding(chainAccount, chain.id)
+                const policy = privateIdentityPolicy(chain)
+                if (deriveMissingAddresses && policy?.kind(identityAccount) === 'bound') {
+                  privateExecutionAddress = await boundReader({
+                    chainAccount,
+                    keyDomainSource: keyDomain.source,
+                    generationId: pointer.generationId
+                  })
+                } else if (deriveMissingAddresses && policy?.kind(identityAccount) === 'derived') {
+                  const key = JSON.stringify([
+                    chain.family,
+                    chainAccount.derivation.path,
+                    chainAccount.identity.value
+                  ])
                   try {
-                    let derived = privateExecutionAddresses.get(binding.addressIndex)
-                    if (!derived) {
-                      derived = evmPeaDerivation
-                        .deriveGlobalPea(account.keyDomainId, binding.addressIndex)
-                        .then(result => result.address)
-                      privateExecutionAddresses.set(binding.addressIndex, derived)
+                    const derived =
+                      privateAddresses.get(key) ??
+                      readers[chain.family]?.(account.accountIndex, chainAccount)
+                    if (derived) {
+                      privateAddresses.set(key, derived)
+                      privateExecutionAddress = await derived
+                      if (!policy.isAddress(privateExecutionAddress, addresses))
+                        throw new Error('Invalid Confidential address')
                     }
-                    privateExecutionAddress = await derived
                   } catch (error) {
                     if (
                       !(error instanceof Error) ||
                       (error.message !== 'Wallet is locked' &&
                         error.message !== 'Credential is not unlocked')
-                    ) {
+                    )
                       throw error
-                    }
-                    // Public account metadata stays readable while the credential session is locked.
-                  }
-                }
-                const nearPeaDerivation = this.options.nearPeaDerivation
-                const importedNearKey = keyDomain.source.kind === 'private-key'
-                if (
-                  chain.family === 'near' &&
-                  supportsNearPrivateExecution(
-                    keyDomain.source.kind === 'private-key'
-                      ? {
-                          kind: 'private-key',
-                          chainFamily: keyDomain.source.chainFamily,
-                          accountIndex: account.accountIndex
-                        }
-                      : keyDomain.source
-                  ) &&
-                  nearPeaDerivation &&
-                  deriveMissingAddresses &&
-                  !(importedNearKey && account.accountIndex !== 0)
-                ) {
-                  try {
-                    let derived = nearPrivateExecutionAddresses.get(account.accountIndex)
-                    if (!derived) {
-                      derived = nearPeaDerivation
-                        .deriveNearPea(account.keyDomainId, account.accountIndex)
-                        .then(result => result.address)
-                      nearPrivateExecutionAddresses.set(account.accountIndex, derived)
-                    }
-                    privateExecutionAddress = await derived
-                  } catch (error) {
-                    if (
-                      !(error instanceof Error) ||
-                      (error.message !== 'Wallet is locked' &&
-                        error.message !== 'Credential is not unlocked')
-                    ) {
-                      throw error
-                    }
                   }
                 }
 
@@ -388,9 +414,10 @@ export class AccountNetworksCoordinator {
                       firmwareProfile: keyDomain.source.firmwareProfile,
                       capabilities: keyDomain.source.capabilities
                     }),
-                    ...(keyDomain.source.vendor === 'ledger' &&
-                    (keyDomain.source.confidentialPrincipal === 'evm' ||
-                      keyDomain.source.confidentialPrincipal === 'near')
+                    ...(readHardwarePrincipal(
+                      keyDomain.source,
+                      keyDomain.source.confidentialPrincipal
+                    )
                       ? { confidentialPrincipal: keyDomain.source.confidentialPrincipal }
                       : {})
                   }),
@@ -425,6 +452,7 @@ export function createBackgroundAccountNetworksCoordinator(
     ),
     bitcoinDerivation,
     evmPeaDerivation,
+    readHardwarePrivateAddress,
     nearPeaDerivation: new NearMultichainSigningClient({ credentials: credentialSession }),
     getZcashShieldedReceiveAddress,
     isNetworkEnabled: (scope, family, chainId) =>

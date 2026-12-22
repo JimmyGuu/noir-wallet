@@ -22,13 +22,6 @@ export const NEAR_PRIVATE_SEND_TOGGLE_MESSAGE =
 export const NEAR_PRIVATE_SEND_SLIPPAGE_BPS = 50
 const PRIVATE_SEND_DEADLINE_MS = 60 * 60 * 1000
 
-export type NearReceiveMode = 'public' | 'incognito'
-
-export type NearReceiveSelection =
-  | Readonly<{ status: 'address'; mode: 'public'; address: string }>
-  | Readonly<{ status: 'address'; mode: 'incognito'; address: string }>
-  | Readonly<{ status: 'unavailable'; mode: NearReceiveMode }>
-
 export type NearSendPageDecision =
   | Readonly<{ action: 'public' }>
   | Readonly<{ action: 'private'; route: NearPrivateSendRoute }>
@@ -42,73 +35,6 @@ function canonicalAccountId(value: unknown): string | null {
   } catch {
     return null
   }
-}
-
-function persistedPea(value: unknown, mainAccountId: string | null): string | null {
-  const accountId = canonicalAccountId(value)
-  return accountId !== null && /^[0-9a-f]{64}$/.test(accountId) && accountId !== mainAccountId
-    ? accountId
-    : null
-}
-
-/**
- * Public receive is this account's Main account ID, named or implicit.
- * Incognito receive is only the persisted 64-hex PEA. Hardware accounts have none.
- * Address-book labels are not an input.
- */
-export function selectNearReceiveAddress(input: {
-  readonly mode: NearReceiveMode
-  readonly keySource: NearPrivateSendKeySource
-  readonly mainAccountId: unknown
-  readonly persistedPeaAccountId?: unknown
-}): NearReceiveSelection {
-  const mainAccountId = canonicalAccountId(input.mainAccountId)
-  if (input.mode === 'public') {
-    return mainAccountId === null
-      ? Object.freeze({ status: 'unavailable', mode: 'public' })
-      : Object.freeze({ status: 'address', mode: 'public', address: mainAccountId })
-  }
-  const pea = persistedPea(input.persistedPeaAccountId, mainAccountId)
-  if (input.keySource === 'hardware' || pea === null) {
-    return Object.freeze({ status: 'unavailable', mode: 'incognito' })
-  }
-  return Object.freeze({
-    status: 'address',
-    mode: 'incognito',
-    address: pea
-  })
-}
-
-export function nearIncognitoReceiveUnavailableMessage(
-  keySource: NearPrivateSendKeySource
-): string {
-  return keySource === 'hardware'
-    ? 'This hardware account has no Incognito NEAR address.'
-    : 'This account has no Incognito NEAR address.'
-}
-
-export type NearIncognitoAddressReveal =
-  | Readonly<{ status: 'address'; address: string }>
-  | Readonly<{ status: 'setup' }>
-  | Readonly<{ status: 'unavailable' }>
-
-/**
- * Incognito confirmation is one account-level record. It reveals NEAR together
- * with every other Incognito chain, including chains added after the record
- * was stored. Until that confirmation is complete, the address stays out of
- * this result. Do not add a NEAR-only setup flag.
- */
-export function revealNearIncognitoAddress(input: {
-  readonly selection: NearReceiveSelection | null
-  readonly setupCompleted: boolean
-}): NearIncognitoAddressReveal | null {
-  if (input.selection?.mode !== 'incognito') return null
-  if (input.selection.status !== 'address') return Object.freeze({ status: 'unavailable' })
-  if (!input.setupCompleted) return Object.freeze({ status: 'setup' })
-  return Object.freeze({
-    status: 'address',
-    address: input.selection.address
-  })
 }
 
 export function createNearPrivateSendDeadline(now: number): string | null {

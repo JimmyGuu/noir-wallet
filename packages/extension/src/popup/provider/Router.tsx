@@ -24,7 +24,10 @@ import {
 import type { ReactNode } from 'react'
 import type { NavigateOptions } from 'react-router-dom'
 import { SecureStorage } from '@/core/wallet/secure-storage'
-import { isShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import {
+  isPersistentHardwareWalletSurface,
+  isShieldHardwareTab
+} from '@/popup/services/shield-hardware-tab'
 
 export { useLocation }
 
@@ -172,9 +175,11 @@ interface RouterProviderProps {
 export function RouterProvider({ children, initialPath = '/' }: RouterProviderProps) {
   const initialEntries = isShieldHardwareTab(window.location.search)
     ? ['/?domain=shield', initialPath]
-    : initialPath === '/manage-tokens'
-      ? ['/?domain=public', initialPath]
-      : [initialPath]
+    : isPersistentHardwareWalletSurface(window.location.search)
+      ? [initialPath]
+      : initialPath === '/manage-tokens'
+        ? ['/?domain=public', initialPath]
+        : [initialPath]
   return (
     <MemoryRouter initialEntries={initialEntries}>
       <RouteHistory>

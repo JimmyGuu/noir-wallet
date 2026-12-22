@@ -242,6 +242,7 @@ test.describe('initial multichain product definitions', () => {
     expect(mainnet.resolve('near:mainnet').capabilities).toEqual({
       address: {
         status: 'available',
+        privateIdentity: 'near',
         addressSchemes: ['near'],
         derivationSchemes: ['slip10', 'imported'],
         supportsRotation: false,
@@ -257,6 +258,7 @@ test.describe('initial multichain product definitions', () => {
     expect(testnet.resolve('near:testnet').capabilities).toEqual({
       address: {
         status: 'available',
+        privateIdentity: 'near',
         addressSchemes: ['near'],
         derivationSchemes: ['slip10', 'imported'],
         supportsRotation: false,

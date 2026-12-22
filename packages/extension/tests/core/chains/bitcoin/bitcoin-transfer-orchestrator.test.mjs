@@ -366,7 +366,7 @@ async function prepare(testHarness) {
   })
 }
 
-async function prepareKeystone(testHarness) {
+async function prepareExternal(testHarness) {
   return testHarness.orchestrator.prepare({
     chainAccount: testHarness.context.chainAccount,
     transactionId,
@@ -376,7 +376,7 @@ async function prepareKeystone(testHarness) {
     changeReservation: testHarness.context.changeReservation,
     inputReservation: testHarness.context.inputReservation,
     requiredConfirmations: 6,
-    signingMode: 'keystone'
+    externalCommandId: parseSigningCommandId('signing-command:test-bitcoin:external')
   })
 }
 
@@ -503,9 +503,9 @@ test('accepts final BIP-44 and BIP-49 txids that differ from their unsigned PSBT
   }
 })
 
-test('hands a Keystone PSBT off externally and broadcasts only after strict signed-PSBT validation', async () => {
+test('hands a Bitcoin PSBT off externally and broadcasts only after strict signed-PSBT validation', async () => {
   const testHarness = harness()
-  const approval = await prepareKeystone(testHarness)
+  const approval = await prepareExternal(testHarness)
   expect(approval.signing).toMatchObject({
     execution: {
       kind: 'external',
@@ -529,6 +529,7 @@ test('hands a Keystone PSBT off externally and broadcasts only after strict sign
   await expect(
     testHarness.orchestrator.getExternalSigningRequest({ scope, transactionId })
   ).resolves.toMatchObject({
+    commandId: approval.signing.commandId,
     transactionId,
     scope,
     chainId,
@@ -554,54 +555,9 @@ test('hands a Keystone PSBT off externally and broadcasts only after strict sign
   expect(testHarness.inputReservationCalls.map(call => call[0])).toEqual(['commit'])
 })
 
-test('routes a Ledger Bitcoin PSBT through the same strict finalizer', async () => {
+test('fails a Bitcoin transfer on tampered, unsigned or mismatched external input', async () => {
   const testHarness = harness()
-  const approval = await testHarness.orchestrator.prepare({
-    chainAccount: testHarness.context.chainAccount,
-    transactionId,
-    segmentId,
-    prepared: testHarness.context.prepared,
-    signerAddress: testHarness.context.sender.address,
-    changeReservation: testHarness.context.changeReservation,
-    inputReservation: testHarness.context.inputReservation,
-    requiredConfirmations: 6,
-    signingMode: 'ledger'
-  })
-  await testHarness.orchestrator.approve({
-    scope,
-    transactionId,
-    payloadFingerprint: approval.signing.payloadFingerprint.digestHex
-  })
-  await expect(
-    testHarness.orchestrator.getExternalSigningRequest({ scope, transactionId })
-  ).resolves.toMatchObject({
-    vendor: 'ledger',
-    scope,
-    chainId,
-    summary: approval.signing.summary,
-    request: { value: testHarness.context.prepared.psbtBase64 }
-  })
-  await expect(
-    testHarness.orchestrator.getPendingApproval({ scope, transactionId })
-  ).resolves.toBeNull()
-  const signed = Psbt.fromBase64(testHarness.context.prepared.psbtBase64)
-  signed.signInput(0, {
-    publicKey: testHarness.context.sender.publicKey,
-    sign: hash => Buffer.from(secp256k1.sign(hash, testHarness.context.sender.privateKey))
-  })
-  await expect(
-    testHarness.orchestrator.submitExternalSignature({
-      scope,
-      transactionId,
-      payloadFingerprint: approval.signing.payloadFingerprint.digestHex,
-      signedPsbtBase64: signed.toBase64()
-    })
-  ).resolves.toMatchObject({ status: 'broadcast' })
-})
-
-test('fails a Keystone Bitcoin transfer on tampered, unsigned or mismatched external input', async () => {
-  const testHarness = harness()
-  const approval = await prepareKeystone(testHarness)
+  const approval = await prepareExternal(testHarness)
   await testHarness.orchestrator.approve({
     scope,
     transactionId,
@@ -789,7 +745,7 @@ test('cancels pending approvals for an Account scope and releases every reservat
 
 test('expires an external signing handoff and releases its reservations before the next send', async () => {
   const testHarness = harness()
-  const approval = await prepareKeystone(testHarness)
+  const approval = await prepareExternal(testHarness)
   await testHarness.orchestrator.approve({
     scope,
     transactionId,

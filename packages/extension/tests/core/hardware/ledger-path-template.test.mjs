@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
+import { ledgerCandidatePaths } from '../../../src/popup/services/ledger-account-discovery-model.ts'
 import {
+  ledgerPageStart,
   parseLedgerDerivationIndex,
   parseLedgerPageNumber
 } from '../../../src/core/wallet/ledger-account-page.ts'
@@ -9,7 +11,6 @@ import {
   ledgerDefaultDraft,
   ledgerPathEditorModel,
   ledgerPathFixed,
-  ledgerTemplatePagePaths,
   ledgerTemplatePath,
   stepLedgerPagedIndex
 } from '../../../src/core/wallet/ledger-path-template.ts'
@@ -44,14 +45,17 @@ it('builds the default Ledger paths and keeps the paged index out of the editor 
     fullPath: "m/44'/397'/2'/0'/9'"
   })
   assert.deepEqual(ledgerPathFixed(shifted), { templateId: 'near', account: index(2) })
-  const firstPage = ledgerTemplatePagePaths(ledgerPathFixed(shifted), page(1))
+  const firstPage = ledgerCandidatePaths(
+    'near',
+    'standard',
+    ledgerPageStart(page(1)),
+    'mainnet',
+    ledgerPathFixed(shifted)
+  )
   assert.equal(firstPage[0], "m/44'/397'/2'/0'/0'")
   assert.equal(firstPage[4], "m/44'/397'/2'/0'/4'")
 
-  const last = ledgerTemplatePagePaths(
-    ledgerPathFixed(ledgerDefaultDraft('near', index(0))),
-    page(429496730)
-  )
+  const last = ledgerCandidatePaths('near', 'standard', ledgerPageStart(page(429496730)), 'mainnet')
   assert.deepEqual(last, [
     "m/44'/397'/0'/0'/2147483645'",
     "m/44'/397'/0'/0'/2147483646'",

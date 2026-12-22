@@ -84,7 +84,10 @@ export interface AccountData {
   isHidden: boolean
 }
 
-export type KeySource = 'software' | 'private-key' | 'keystone' | 'ledger'
+export type KeySource =
+  | 'software'
+  | 'private-key'
+  | import('@/core/keyring/domain/hardware-capabilities').ZcashDeviceVendor
 
 /**
  * Hardware wallet credential payload, stored AES-GCM encrypted under `hw_<walletId>`.

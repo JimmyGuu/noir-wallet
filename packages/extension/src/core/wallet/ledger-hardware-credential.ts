@@ -4,6 +4,10 @@ import { HDKey } from '@scure/bip32'
 import { Buffer } from 'buffer'
 import { networks, payments } from 'bitcoinjs-lib'
 import { publicKeyToAddress } from 'viem/accounts'
+import {
+  parseHardwareIncognitoBindings,
+  type HardwareIncognitoBinding
+} from './hardware-incognito-binding'
 import { parseSolanaPublicKey } from '@/core/chains/solana/identifiers'
 import {
   nearImplicitAccountIdFromPublicKey,
@@ -125,6 +129,7 @@ export function ledgerAccountIdentity(account: LedgerPublicAccount): string {
   )
 }
 export interface LedgerMultichainHardwareCredential {
+  readonly incognitoBindings?: readonly HardwareIncognitoBinding[]
   readonly schemaVersion: typeof LEDGER_MULTICHAIN_HARDWARE_CREDENTIAL_SCHEMA_VERSION
   readonly vendor: 'ledger'
   readonly firmwareProfile: 'multi-app'
@@ -357,7 +362,7 @@ export function parseLedgerMultichainHardwareCredential(
       'deviceModel',
       'deviceName'
     ],
-    ['ledgerSigningTransport']
+    ['ledgerSigningTransport', 'incognitoBindings']
   )
   if (
     value.schemaVersion !== 3 ||
@@ -414,6 +419,14 @@ export function parseLedgerMultichainHardwareCredential(
     }),
     deviceModel: text(value.deviceModel, 'device model'),
     deviceName: text(value.deviceName, 'device name'),
+    ...(value.incognitoBindings === undefined
+      ? {}
+      : {
+          incognitoBindings: parseHardwareIncognitoBindings(
+            value.incognitoBindings,
+            accounts.filter(account => account.family === 'evm')
+          )
+        }),
     ...(value.ledgerSigningTransport === undefined
       ? {}
       : { ledgerSigningTransport: value.ledgerSigningTransport as 'usb' | 'bluetooth' })

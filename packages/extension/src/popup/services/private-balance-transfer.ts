@@ -1,14 +1,11 @@
 import { parseDisplayUnitAmount } from '@/lib/number-format'
 import { formatInsufficientBalance } from '@/lib/format'
-import { supportsEvmPrivateExecution } from '@/core/chains/evm'
-import { supportsNearPrivateExecution } from '@/core/chains/near/execution-capability'
 import { parseNearAccountId } from '@/core/chains/near/identifiers'
 import { parseAssetId } from '@/core/chains/registry'
 import { getPrivateCrossChainTransferAssetGroup } from '@/core/chains/cross-chain-asset-group'
 import {
   getNearMoveChainIds,
   nearDirectQuoteAsset,
-  nearIncognitoWalletSource,
   readNearMoveDomainRaw,
   selectBalanceTransferMethod
 } from '@/core/chains/near/near-incognito-move'
@@ -17,7 +14,7 @@ import {
   NEAR_MAINNET_NATIVE_ASSET_ID
 } from '@/core/chains/near/near-portfolio-assets'
 import type { PortfolioAssetView, PortfolioChainView } from '@/core/portfolio'
-import type { AccountNetworksView } from './account-networks-client'
+import { getIncognito, type AccountNetworksView } from './account-networks-client'
 import { getAssetDomainRaw, type AssetDomain } from './asset-domains'
 import { buildAddToPrivateEvmPath } from './evm-send-validation'
 
@@ -193,21 +190,6 @@ export function buildCrossChainPrivateWithdrawReviewPath(input: {
   return `/swap?${query}`
 }
 
-function canSignPrivateWithdrawSource(
-  account: AccountNetworksView,
-  family: 'evm' | 'near'
-): boolean {
-  if (family === 'evm') return supportsEvmPrivateExecution(account.walletSource)
-  return supportsNearPrivateExecution(
-    nearIncognitoWalletSource({
-      kind: account.walletSource.kind,
-      chainFamily:
-        account.walletSource.kind === 'private-key' ? account.walletSource.chainFamily : undefined,
-      accountIndex: account.accountIndex
-    })
-  )
-}
-
 function privateWithdrawRecipient(
   family: string,
   recipient: string | undefined,
@@ -250,7 +232,9 @@ export function resolveCrossChainPrivateWithdrawRoute(
   try {
     const source = parseAssetId(query.get('source') ?? '')
     const destination = parseAssetId(query.get('destination') ?? '')
-    const sourceNetwork = account.networks.find(network => network.chain.id === source.chainId)
+    const sourceNetwork = getIncognito(account, 'mainnet').transactionNetworks.find(
+      network => network.chain.id === source.chainId
+    )
     const destinationNetwork = account.networks.find(
       network => network.chain.id === destination.chainId
     )
@@ -276,7 +260,6 @@ export function resolveCrossChainPrivateWithdrawRoute(
     )
     if (
       (sourceFamily === 'near' && (!nearPea || !NEAR_IMPLICIT_ACCOUNT.test(nearPea))) ||
-      !canSignPrivateWithdrawSource(account, sourceFamily) ||
       !recipient ||
       !group ||
       group !== getPrivateCrossChainTransferAssetGroup(destination)
@@ -361,16 +344,8 @@ export function getPrivateTransferChainIds(
   account: AccountNetworksView | null,
   mainnet: boolean
 ): readonly string[] {
-  if (!mainnet || !supportsEvmPrivateExecution(account?.walletSource)) return []
-  return (
-    account?.networks.flatMap(network =>
-      network.chain.family === 'evm' &&
-      network.privateExecutionAddress &&
-      network.addresses.some(address => address.preferredForReceive)
-        ? [network.chain.id]
-        : []
-    ) ?? []
-  )
+  if (!mainnet) return []
+  return getIncognito(account, 'mainnet').transferNetworks.map(network => network.chain.id)
 }
 
 export function selectDefaultTransferAssetId(input: {
@@ -387,14 +362,11 @@ export function selectDefaultTransferAssetId(input: {
     const raw = getTransferDomainBalanceRaw(item.asset, input.from)
     return raw !== null && BigInt(raw) > 0n
   }
-  const nearChainIds = input.nearChainIds ?? []
-  const eligible = input.assets.filter(item => {
-    if (item.chain.chain.family === 'evm') {
-      return input.eligibleChainIds.includes(item.chain.chain.id)
-    }
-    if (item.chain.chain.family === 'near') return nearChainIds.includes(item.chain.chain.id)
-    return false
-  })
+  const eligible = input.assets.filter(
+    item =>
+      input.eligibleChainIds.includes(item.chain.chain.id) ||
+      input.nearChainIds?.includes(item.chain.chain.id)
+  )
   return (eligible.find(funded) ?? eligible[0])?.asset.asset.id ?? null
 }
 

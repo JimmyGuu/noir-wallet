@@ -150,7 +150,9 @@ function resolveSignedGraphChainId(graph: TransactionGraph): ChainId {
   const primaryAssetId = graph.root.intent?.primaryAmount?.assetId
   const feeAssetId = graph.root.intent?.feeLimit?.assetId
   const primaryAssetMatches =
-    (graph.root.kind === 'contract-call' || graph.root.kind === 'cancel') &&
+    (graph.root.kind === 'contract-call' ||
+      graph.root.kind === 'approve' ||
+      graph.root.kind === 'cancel') &&
     primaryAssetId === undefined
       ? true
       : primaryAssetId !== undefined && parseAssetId(primaryAssetId).chainId === chain.id

@@ -10,20 +10,21 @@ import {
 import { Icon } from '@iconify/react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import type { DAppExecutionModeScope } from '@/core/dapp/dapp-execution-mode'
-import { useIncognitoSetupStore } from '@/store/incognito-setup-store'
+import { completeIncognitoSetup } from '@/popup/services/incognito-setup'
 import { useWalletStore } from '@/store/wallet-store'
 import { useBonsaiAddress } from '@/popup/hooks/usePortfolioSnapshot'
 import { useSettingsStore } from '@/store/settings-store'
 import { useTranslation } from '@/i18n'
 import { getAccountDisplayName, formatSortAddress } from '@/lib/format'
-import type {
-  AccountNetworkView,
-  AccountNetworksCatalogView
+import {
+  getIncognito,
+  type AccountNetworksCatalogView,
+  type AccountNetworksView
 } from '@/popup/services/account-networks-client'
 import {
   accountNetworkIconChain,
   accountNetworkLabel,
-  evmExecutionAddresses,
+  incognitoPresentation,
   receivingAddresses,
   zcashAddressSource,
   zcashSettingsPath
@@ -33,12 +34,6 @@ import {
   type SwitcherAccount
 } from '@/popup/services/account-list-model'
 import type { AccountSwitchProps } from '@/popup/hooks/useAccountSwitch'
-import type { NearPrivateSendKeySource } from '@/popup/services/near-send-routing'
-import {
-  nearIncognitoReceiveUnavailableMessage,
-  revealNearIncognitoAddress,
-  selectNearReceiveAddress
-} from '@/popup/services/near-send-receive-page'
 import { useNavigate } from '@/popup/provider/Router'
 import { CopyFeedbackIcon, CopyToast, useCopyToClipboard } from '../common/CopyToast'
 import { ChainIcon } from '../common/ChainIcon'
@@ -139,110 +134,9 @@ function AccountAvatar({
   )
 }
 
-type OtherChainPreview =
-  | Readonly<{
-      kind: 'address'
-      network: AccountNetworkView
-      value: string
-      confidential: boolean
-    }>
-  | Readonly<{
-      kind: 'unavailable'
-      network: AccountNetworkView
-      message: string
-    }>
-  | Readonly<{
-      kind: 'setup'
-      network: AccountNetworkView
-    }>
-
-function nearPreviewKeySource(kind: SwitcherAccount['walletSourceKind']): NearPrivateSendKeySource {
-  if (kind === 'hardware') return 'hardware'
-  if (kind === 'private-key') return 'imported'
-  return 'software'
-}
-
-function nearPreviewSelection(
-  network: AccountNetworkView,
-  mode: 'public' | 'private',
-  keySource: NearPrivateSendKeySource
-) {
-  if (network.chain.family !== 'near') return null
-  return selectNearReceiveAddress({
-    mode: mode === 'private' ? 'incognito' : 'public',
-    keySource,
-    mainAccountId:
-      network.addresses.find(address => address.preferredForReceive)?.value ??
-      network.addresses[0]?.value,
-    persistedPeaAccountId: network.privateExecutionAddress
-  })
-}
-
-function hasNearIncognitoAddress(
-  networks: readonly AccountNetworkView[],
-  keySource: NearPrivateSendKeySource
-): boolean {
-  return networks.some(
-    network => nearPreviewSelection(network, 'private', keySource)?.status === 'address'
-  )
-}
-
-function otherChainPreviews(
-  networks: readonly AccountNetworkView[],
-  mode: 'public' | 'private',
-  keySource: NearPrivateSendKeySource,
-  incognitoSetupCompleted: boolean
-): readonly OtherChainPreview[] {
-  return networks.flatMap((network): readonly OtherChainPreview[] => {
-    if (network.chain.family === 'zcash' || network.chain.family === 'evm') return []
-    if (network.chain.family === 'near') {
-      const selection = nearPreviewSelection(network, mode, keySource)
-      if (mode !== 'private') {
-        return selection?.status === 'address'
-          ? [
-              {
-                kind: 'address' as const,
-                network,
-                value: selection.address,
-                confidential: false
-              }
-            ]
-          : []
-      }
-      const reveal = revealNearIncognitoAddress({
-        selection,
-        setupCompleted: incognitoSetupCompleted
-      })
-      if (reveal?.status === 'address') {
-        return [
-          {
-            kind: 'address' as const,
-            network,
-            value: reveal.address,
-            confidential: true
-          }
-        ]
-      }
-      if (reveal?.status === 'setup') return [{ kind: 'setup' as const, network }]
-      return [
-        {
-          kind: 'unavailable' as const,
-          network,
-          message: nearIncognitoReceiveUnavailableMessage(keySource)
-        }
-      ]
-    }
-    if (mode === 'private') return []
-    const address =
-      network.addresses.find(candidate => candidate.preferredForReceive) ?? network.addresses[0]
-    return address
-      ? [{ kind: 'address' as const, network, value: address.value, confidential: false }]
-      : []
-  })
-}
-
 function AccountAddressPopover({
   account,
+  catalogAccount,
   total,
   onViewDetails,
   defaultEvmMode,
@@ -257,6 +151,7 @@ function AccountAddressPopover({
   addressesStatus
 }: {
   readonly account: SwitcherAccount
+  readonly catalogAccount: AccountNetworksView | undefined
   readonly total: ReactNode
   readonly onViewDetails: () => void
   readonly defaultEvmMode: 'public' | 'private'
@@ -273,28 +168,31 @@ function AccountAddressPopover({
   const { t } = useTranslation()
   const [selectedAddressMode, setAddressMode] = useState<'public' | 'private' | null>(null)
   const keyPrefix = `${copyScope}-${account.walletId}-${account.accountId}`
-  const keySource = nearPreviewKeySource(account.walletSourceKind)
   const zcash = account.networks.find(network => network.chain.family === 'zcash')
-  const evm = account.networks.filter(network => network.chain.family === 'evm')
-  const evmAddresses = evmExecutionAddresses(evm)
-  const canToggleAddressMode =
-    Boolean(evmAddresses.privateAddress) || hasNearIncognitoAddress(account.networks, keySource)
   const network = useWalletStore(state => state.currentNetwork)
+  const incognito = getIncognito(catalogAccount, network)
   const incognitoSetup = useIncognitoSetup(
     network,
     account.walletId,
     account.accountId,
-    canToggleAddressMode
+    incognito.canSetup
   )
-  const incognitoReady = incognitoSetup.status === 'complete'
-  const showModeTabs = canToggleAddressMode && incognitoReady
+  const { showAddresses: showModeTabs, canStartSetup } = incognitoPresentation(
+    incognito,
+    incognitoSetup.status
+  )
   const addressMode = showModeTabs ? (selectedAddressMode ?? defaultEvmMode) : 'public'
-  const otherAddresses = otherChainPreviews(
-    account.networks,
-    addressMode,
-    keySource,
-    incognitoReady
-  )
+  const visibleNetworks = addressMode === 'private' ? incognito.networks : account.networks
+  const evm = visibleNetworks.find(entry => entry.chain.family === 'evm')
+  const otherAddresses = visibleNetworks.flatMap(network => {
+    if (network.chain.family === 'zcash' || network.chain.family === 'evm') return []
+    const value =
+      addressMode === 'private'
+        ? network.privateExecutionAddress
+        : (network.addresses.find(address => address.preferredForReceive) ?? network.addresses[0])
+            ?.value
+    return value ? [{ network, value, confidential: addressMode === 'private' }] : []
+  })
   const bonsai = useBonsaiAddress(account.walletId, account.accountId)
   const zcashFundingLabels = useZcashFundingLabels()
   const [legacyExpanded, setLegacyExpanded] = useState(false)
@@ -307,10 +205,11 @@ function AccountAddressPopover({
     (left, right) => Number(left.privacy === 'shielded') - Number(right.privacy === 'shielded')
   )
   const evmAddress =
-    addressMode === 'public' ? evmAddresses.mainAddress : evmAddresses.privateAddress
-  const showEvmRow =
-    evm.length > 0 && (addressMode === 'public' || Boolean(evmAddresses.privateAddress))
-  const showOtherChainsHeader = evm.length > 0 || canToggleAddressMode
+    addressMode === 'public'
+      ? (evm?.addresses.find(address => address.preferredForReceive)?.value ??
+        evm?.addresses[0]?.value)
+      : evm?.privateExecutionAddress
+  const showOtherChainsHeader = Boolean(evm) || incognito.canSetup || showModeTabs
 
   return (
     <div
@@ -427,9 +326,9 @@ function AccountAddressPopover({
                   Incognito
                 </button>
               </div>
-            ) : canToggleAddressMode && incognitoSetup.status !== 'unsupported' ? (
+            ) : incognito.canSetup ? (
               <div className="shrink-0">
-                {incognitoSetup.status === 'available' && (
+                {canStartSetup && (
                   <IncognitoSetupButton
                     complete={onRequestSetup ? undefined : incognitoSetup.complete}
                     onRequestSetup={onRequestSetup}
@@ -454,7 +353,7 @@ function AccountAddressPopover({
               </div>
             ) : null}
           </div>
-          {showEvmRow && (
+          {evm && (
             <div className="grid min-h-10 grid-cols-[26px_minmax(0,1fr)_auto_24px] items-center gap-x-2 gap-y-1 @max-[240px]:grid-cols-[26px_minmax(0,1fr)_24px]">
               <img
                 src={evmGroupIcon}
@@ -504,67 +403,47 @@ function AccountAddressPopover({
       {otherAddresses.map(row => (
         <div
           key={row.network.chain.id}
-          className={cn(
-            'min-h-10 border-t border-white/10 py-2',
-            row.kind === 'address'
-              ? 'grid grid-cols-[26px_minmax(0,1fr)_auto_24px] items-center gap-x-2 @max-[240px]:grid-cols-[26px_minmax(0,1fr)_24px]'
-              : 'flex items-center gap-2'
-          )}
+          className="grid min-h-10 grid-cols-[26px_minmax(0,1fr)_auto_24px] items-center gap-x-2 border-t border-white/10 py-2 @max-[240px]:grid-cols-[26px_minmax(0,1fr)_24px]"
         >
           <ChainIcon
             chain={accountNetworkIconChain(row.network)}
-            width={row.kind === 'address' ? 26 : 22}
-            height={row.kind === 'address' ? 26 : 22}
-            className={cn(
-              'shrink-0 rounded-[4px]',
-              row.kind === 'address' ? 'size-[26px]' : 'size-[22px]'
-            )}
+            width={26}
+            height={26}
+            className="size-[26px] shrink-0 rounded-[4px]"
           />
-          <span
-            className={cn(
-              'min-w-0 text-xs',
-              row.kind === 'address' ? 'truncate @max-[240px]:col-span-2' : 'flex-1'
-            )}
-          >
-            <span className="block truncate">{accountNetworkLabel(row.network)}</span>
-            {row.kind === 'unavailable' ? (
-              <span className="block text-xs leading-4 text-muted">{row.message}</span>
-            ) : null}
+          <span className="min-w-0 truncate text-xs @max-[240px]:col-span-2">
+            {accountNetworkLabel(row.network)}
           </span>
-          {row.kind === 'address' && (
-            <span className="whitespace-nowrap font-mono text-xs leading-[18px] text-muted @max-[240px]:col-start-2 @max-[240px]:row-start-2">
-              {formatSortAddress(row.value)}
-            </span>
-          )}
-          {row.kind === 'address' && (
-            <button
-              type="button"
-              aria-label={
-                row.confidential
-                  ? t('portfolio.copyTypedAddress', {
-                      network: accountNetworkLabel(row.network),
-                      type: 'Incognito'
-                    })
-                  : t('portfolio.copyNetworkAddress', { network: row.network.chain.displayName })
-              }
-              title={t('portfolio.copyAddress')}
-              onClick={() =>
-                (row.confidential ? onCopyPrivate : onCopy)(
-                  row.value,
-                  `${keyPrefix}-${row.network.chain.id}${row.confidential ? '-incognito' : ''}`
-                )
-              }
-              className="wallet-interactive flex size-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-white/8 hover:text-foreground active:bg-white/12 focus-visible:outline-2 focus-visible:outline-primary @max-[240px]:col-start-3 @max-[240px]:row-start-2"
-            >
-              <CopyFeedbackIcon
-                copied={isCopied(
-                  `${keyPrefix}-${row.network.chain.id}${row.confidential ? '-incognito' : ''}`
-                )}
-                width={14}
-                height={14}
-              />
-            </button>
-          )}
+          <span className="whitespace-nowrap font-mono text-xs leading-[18px] text-muted @max-[240px]:col-start-2 @max-[240px]:row-start-2">
+            {formatSortAddress(row.value)}
+          </span>
+          <button
+            type="button"
+            aria-label={
+              row.confidential
+                ? t('portfolio.copyTypedAddress', {
+                    network: accountNetworkLabel(row.network),
+                    type: 'Incognito'
+                  })
+                : t('portfolio.copyNetworkAddress', { network: row.network.chain.displayName })
+            }
+            title={t('portfolio.copyAddress')}
+            onClick={() =>
+              (row.confidential ? onCopyPrivate : onCopy)(
+                row.value,
+                `${keyPrefix}-${row.network.chain.id}${row.confidential ? '-incognito' : ''}`
+              )
+            }
+            className="wallet-interactive flex size-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-white/8 hover:text-foreground active:bg-white/12 focus-visible:outline-2 focus-visible:outline-primary @max-[240px]:col-start-3 @max-[240px]:row-start-2"
+          >
+            <CopyFeedbackIcon
+              copied={isCopied(
+                `${keyPrefix}-${row.network.chain.id}${row.confidential ? '-incognito' : ''}`
+              )}
+              width={14}
+              height={14}
+            />
+          </button>
         </div>
       ))}
       {account.networks.length === 0 &&
@@ -835,7 +714,7 @@ export function AccountSwitcher({
       />
       {activeSetupScope && (
         <IncognitoSetupDialog
-          complete={() => useIncognitoSetupStore.getState().complete(activeSetupScope)}
+          complete={() => completeIncognitoSetup(activeSetupScope)}
           onClose={() => setSetupScope(null)}
           returnFocus={() => addressTrigger.current?.focus()}
         />
@@ -988,6 +867,11 @@ export function AccountSwitcher({
                       previewAccount.accountId
                     ])}
                     account={previewAccount}
+                    catalogAccount={accountCatalog?.accounts.find(
+                      entry =>
+                        entry.walletId === previewAccount.walletId &&
+                        entry.accountId === previewAccount.accountId
+                    )}
                     total={renderAccountTotal(previewAccount)}
                     onViewDetails={() => openAccountPage('account-detail', previewAccount)}
                     defaultEvmMode={defaultEvmMode}
@@ -1070,6 +954,7 @@ export function AccountSwitcher({
                 activeAccount.accountId
               ])}
               account={activeAccount}
+              catalogAccount={catalogAccount}
               total={renderAccountTotal(activeAccount)}
               onViewDetails={() => openAccountPage('account-detail', activeAccount)}
               defaultEvmMode={defaultEvmMode}

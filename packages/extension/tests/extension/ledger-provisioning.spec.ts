@@ -153,6 +153,36 @@ ledgerTest(
     })
     const walletId = result.initial.result.keyDomainId
     const accountId = result.initial.result.accountIds[0]
+    const scope = { network: 'mainnet', keyDomainId: walletId, accountId }
+    let openedIncognitoTab = false
+    const onPage = (opened: { url: () => string }) => {
+      if (opened.url().includes('/hardware/incognito')) openedIncognitoTab = true
+    }
+    page.context().on('page', onPage)
+    const setup = await page.evaluate(
+      async scope =>
+        chrome.runtime.sendMessage({
+          type: 'COMPLETE_ACCOUNT_INCOGNITO_SETUP',
+          scope,
+          confirmPrivateSetup: true
+        }),
+      scope
+    )
+    page.context().off('page', onPage)
+    expect(setup).toMatchObject({ error: expect.any(String) })
+    expect(openedIncognitoTab).toBe(false)
+    expect(
+      page
+        .context()
+        .pages()
+        .some(opened => opened.url().includes('/hardware/incognito'))
+    ).toBe(false)
+    expect(
+      await page.evaluate(
+        async scope => chrome.runtime.sendMessage({ type: 'GET_ACCOUNT_INCOGNITO_SETUP', scope }),
+        scope
+      )
+    ).toMatchObject({ success: true, setupCompleted: false })
     expect(result.walletState.state).toMatchObject({
       currentWalletId: walletId,
       currentAccountId: accountId

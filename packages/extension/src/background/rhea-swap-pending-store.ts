@@ -1,3 +1,7 @@
+import { parseAccountId } from '@/core/accounts/domain'
+import { parseKeyDomainId } from '@/core/keyring/domain'
+import { parseRheaSwapTransactionBinding } from '@/core/transactions/domain'
+
 export interface RheaSwapPendingStore<Pending> {
   readonly get: (quoteHandle: string) => Promise<Pending | null>
   readonly list: () => Promise<readonly Pending[]>
@@ -18,6 +22,99 @@ export function readRheaSwapStoredString(value: unknown, label: string, maximum 
   return value
 }
 
+export function parseRheaReview(
+  value: unknown,
+  fields: readonly string[],
+  optional: readonly string[]
+) {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid stored swap review')
+  const record = value as Record<string, unknown>
+  const required = [
+    'schemaVersion',
+    'quoteHandle',
+    'executionId',
+    'chainId',
+    'sender',
+    'scope',
+    'payloadFingerprint',
+    'expiresAt',
+    'graphSuffix',
+    'graphCreatedAt',
+    'binding',
+    ...fields
+  ]
+  const scope = record.scope
+  if (
+    record.schemaVersion !== 1 ||
+    required.some(key => !Object.prototype.hasOwnProperty.call(record, key)) ||
+    Object.keys(record).some(key => !required.includes(key) && !optional.includes(key)) ||
+    !scope ||
+    typeof scope !== 'object' ||
+    Array.isArray(scope) ||
+    Object.keys(scope).length !== 2 ||
+    !Object.prototype.hasOwnProperty.call(scope, 'keyDomainId') ||
+    !Object.prototype.hasOwnProperty.call(scope, 'accountId') ||
+    !Number.isSafeInteger(record.expiresAt) ||
+    (record.expiresAt as number) <= 0 ||
+    !Number.isSafeInteger(record.graphCreatedAt) ||
+    (record.graphCreatedAt as number) < 0
+  ) {
+    throw new Error('Invalid stored swap review fields')
+  }
+  const account = scope as Record<string, unknown>
+  const payloadFingerprint = readRheaSwapStoredString(
+    record.payloadFingerprint,
+    'Swap fingerprint',
+    64
+  )
+  const quoteHandle = readRheaSwapStoredString(record.quoteHandle, 'Swap quote handle', 160)
+  const executionId = readRheaSwapStoredString(record.executionId, 'Swap execution', 160)
+  const chainId = readRheaSwapStoredString(record.chainId, 'Swap chain', 64)
+  const binding = parseRheaSwapTransactionBinding(record.binding)
+  if (
+    !/^[0-9a-f]{64}$/.test(payloadFingerprint) ||
+    binding.quoteHandle !== quoteHandle ||
+    binding.executionId !== executionId ||
+    binding.origin.chainId !== chainId
+  ) {
+    throw new Error('Stored swap review does not match its binding')
+  }
+  return {
+    record,
+    review: {
+      schemaVersion: 1 as const,
+      quoteHandle,
+      executionId,
+      chainId,
+      binding,
+      payloadFingerprint,
+      scope: Object.freeze({
+        keyDomainId: parseKeyDomainId(account.keyDomainId),
+        accountId: parseAccountId(account.accountId)
+      }),
+      expiresAt: record.expiresAt as number,
+      graphSuffix: readRheaSwapStoredString(record.graphSuffix, 'Swap graph suffix', 80),
+      graphCreatedAt: record.graphCreatedAt as number
+    }
+  }
+}
+
+export type StoredSwapReview = Readonly<ReturnType<typeof parseRheaReview>['review']>
+
+function readLegacyTransaction(value: unknown) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    !('ledgerTransaction' in value)
+  )
+    return value
+  const { ledgerTransaction, ...record } = value as Record<string, unknown>
+  if ('transaction' in record) throw new Error('Ambiguous stored Solana transaction')
+  return { ...record, transaction: ledgerTransaction }
+}
+
 const pendingPrefixes = {
   near: 'rhea_swap_near:',
   nearWrap: 'near_wrap_exchange:',
@@ -25,28 +122,86 @@ const pendingPrefixes = {
   evm: 'rhea_swap_signature:'
 } as const
 
+export async function pendingSwapQuoteHandles() {
+  const reviewed = new Set<string>()
+  const prefixes = Object.values(pendingPrefixes)
+  for (const [key, value] of Object.entries(await chrome.storage.session.get(null))) {
+    if (
+      !prefixes.some(prefix => key.startsWith(prefix)) ||
+      !value ||
+      typeof value !== 'object' ||
+      !('quoteHandle' in value) ||
+      typeof value.quoteHandle !== 'string'
+    )
+      continue
+    if (
+      ('signedTransactions' in value &&
+        Array.isArray(value.signedTransactions) &&
+        value.signedTransactions.length > 0) ||
+      ('signedTransaction' in value && typeof value.signedTransaction === 'string') ||
+      ('signature' in value && typeof value.signature === 'string')
+    )
+      reviewed.add(value.quoteHandle)
+  }
+  return reviewed
+}
+
+function readLegacyEvmOrder(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const { ledger, ...record } = value as Record<string, unknown>
+  if (ledger !== undefined) {
+    if (
+      !ledger ||
+      typeof ledger !== 'object' ||
+      Array.isArray(ledger) ||
+      record.generationId !== undefined ||
+      typeof record.commandId !== 'string' ||
+      !record.commandId.startsWith('ledger:') ||
+      (record.executionMode ?? 'main') !== 'main' ||
+      Object.keys(ledger).sort().join(',') !==
+        'chainAccountId,derivationPath,generationId,publicKey,typedDataJson'
+    ) {
+      throw new Error('Invalid legacy order binding')
+    }
+    const previous = ledger as Record<string, unknown>
+    record.generationId = readRheaSwapStoredString(previous.generationId, 'Swap generation', 160)
+  }
+  return record
+}
+
 export class ChromeSessionRheaSwapPendingStore<
   Pending extends { readonly quoteHandle: string }
 > implements RheaSwapPendingStore<Pending> {
   private readonly prefix: string
+  private readonly parse: (value: unknown) => Pending
 
-  constructor(
-    kind: keyof typeof pendingPrefixes,
-    private readonly parse: (value: unknown) => Pending
-  ) {
+  constructor(kind: keyof typeof pendingPrefixes, parse: (value: unknown) => Pending) {
     this.prefix = pendingPrefixes[kind]
+    const migrate =
+      kind === 'evm' ? readLegacyEvmOrder : kind === 'solana' ? readLegacyTransaction : null
+    this.parse = migrate ? value => parse(migrate(value)) : parse
   }
 
   async get(quoteHandle: string): Promise<Pending | null> {
     const key = this.key(quoteHandle)
     const value = (await chrome.storage.session.get(key))[key]
-    return value === undefined ? null : this.parse(value)
+    if (value === undefined) return null
+    const parsed = this.parse(value)
+    if (parsed.quoteHandle !== quoteHandle) throw new Error('Stored swap review handle changed')
+    return parsed
   }
 
   async list(): Promise<readonly Pending[]> {
     return Object.entries(await chrome.storage.session.get(null))
       .filter(([key]) => key.startsWith(this.prefix))
-      .map(([, value]) => this.parse(value))
+      .flatMap(([key, value]) => {
+        try {
+          const parsed = this.parse(value)
+          return this.key(parsed.quoteHandle) === key ? [parsed] : []
+        } catch {
+          return []
+        }
+      })
   }
 
   async put(value: Pending): Promise<void> {

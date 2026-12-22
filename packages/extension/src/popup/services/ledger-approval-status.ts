@@ -1,3 +1,5 @@
+import { isLedgerTransportUnavailable } from './ledger-sign-link'
+
 export type LedgerApprovalRead =
   | { readonly status: 'disconnected' }
   | { readonly status: 'needs-permission' }
@@ -37,17 +39,20 @@ type ConnectRead = Exclude<LedgerApprovalRead, { readonly status: 'ready' }>
 export type LedgerApprovalState =
   | { readonly phase: 'idle'; readonly read: ConnectRead; readonly sheet: null }
   | { readonly phase: 'connect'; readonly read: ConnectRead; readonly sheet: 'connect' }
-  | { readonly phase: 'post-plug'; readonly sheet: null }
   | { readonly phase: 'locked'; readonly sheet: 'locked' }
   | { readonly phase: 'blind-signing'; readonly sheet: 'blind-signing' }
-  | { readonly phase: 'blocked'; readonly sheet: 'blocked'; readonly block: LedgerApprovalBlock }
+  | {
+      readonly phase: 'blocked'
+      readonly sheet: 'blocked'
+      readonly block: LedgerApprovalBlock
+      readonly hold?: true
+    }
   | { readonly phase: 'ready'; readonly sheet: null }
   | { readonly phase: 'rechecking'; readonly sheet: null }
   | { readonly phase: 'signing'; readonly sheet: null }
 
 export type LedgerApprovalEvent =
   | { readonly type: 'press' }
-  | { readonly type: 'hid-connect' }
   | { readonly type: 'hid-disconnect' }
   | { readonly type: 'sign-again' }
   | { readonly type: 'approve-cancelled' }
@@ -55,14 +60,10 @@ export type LedgerApprovalEvent =
       readonly type: 'read'
       readonly cause: 'mount' | 'poll' | 'post-plug' | 'continue' | 'retry' | 'confirm'
       readonly read: LedgerApprovalRead
-      /** Ignored. Calldata on a signing summary does not select a sheet. */
-      readonly summary?: unknown
     }
   | {
       readonly type: 'sign'
       readonly outcome: LedgerSignOutcome
-      /** Ignored. Calldata on a signing summary does not select a sheet. */
-      readonly summary?: unknown
     }
 
 export type LedgerApprovalView = {
@@ -88,6 +89,7 @@ export function ledgerApprovalAppName(schema: string, network: 'mainnet' | 'test
   if (schema.startsWith('solana.')) return 'Solana'
   if (schema.startsWith('near.')) return 'NEAR'
   if (schema.startsWith('bitcoin.')) return network === 'testnet' ? 'Bitcoin Test' : 'Bitcoin'
+  if (schema.startsWith('zcash.')) return 'Zcash'
   return 'Ethereum'
 }
 
@@ -167,7 +169,6 @@ export function classifyLedgerSignFailure(input: {
   readonly accountMismatch?: boolean
   readonly expectedApp: string
   readonly message?: string
-  readonly summary?: unknown
 }): LedgerSignOutcome {
   const blindSigningOff =
     input.errorName === 'LedgerBlindSigningDisabledError' ||
@@ -247,7 +248,7 @@ function applySignOutcome(outcome: LedgerSignOutcome): LedgerApprovalState {
     case 'transport-lost':
       return { phase: 'connect', read: { status: 'disconnected' }, sheet: 'connect' }
     case 'busy':
-      return { phase: 'blocked', sheet: 'blocked', block: { kind: 'busy' } }
+      return { phase: 'blocked', sheet: 'blocked', block: { kind: 'busy' }, hold: true }
     case 'app-missing':
       return {
         phase: 'blocked',
@@ -277,8 +278,6 @@ function applySignOutcome(outcome: LedgerSignOutcome): LedgerApprovalState {
   }
 }
 
-// A sign can report busy, the wrong app, or a missing app. Those results are
-// device sheets, and the next USB read replaces them.
 const SIGN_OUTCOME_BLOCKS: ReadonlySet<LedgerApprovalBlock['kind']> = new Set([
   'account-mismatch',
   'invalid-data',
@@ -293,7 +292,10 @@ function usbReadReplaces(state: LedgerApprovalState): boolean {
   ) {
     return false
   }
-  if (state.phase === 'blocked') return !SIGN_OUTCOME_BLOCKS.has(state.block.kind)
+  if (state.phase === 'blocked') {
+    if (state.hold) return false
+    return !SIGN_OUTCOME_BLOCKS.has(state.block.kind)
+  }
   return true
 }
 
@@ -305,9 +307,6 @@ export function reduceLedgerApproval(
     case 'press':
       if (state.phase === 'ready') return { phase: 'rechecking', sheet: null }
       if (state.phase === 'idle') return openForRead(state.read)
-      return state
-    case 'hid-connect':
-      if (state.phase === 'connect') return { phase: 'post-plug', sheet: null }
       return state
     case 'hid-disconnect':
       if (
@@ -347,4 +346,98 @@ export function reduceLedgerApproval(
       return unreachable
     }
   }
+}
+
+const ACCOUNT_MISMATCH = [
+  'Connected Ledger does not match the approved EVM account',
+  'Connected Ledger does not match the approved Bitcoin account',
+  'Connected Ledger Bitcoin address does not match',
+  'Ledger Bitcoin public account mismatch',
+  'Ledger Solana public key does not match the registered account',
+  'Ledger NEAR public key does not match the registered account'
+]
+
+export function collectLedgerApprovalErrorFields(error: unknown): {
+  readonly text: string
+  readonly codes: Set<string>
+} {
+  const parts: string[] = []
+  const codes = new Set<string>()
+  const seen = new Set<object>()
+  const addCode = (code: string | number): void => {
+    const raw = String(code).toLowerCase()
+    codes.add(raw)
+    if (raw.startsWith('0x')) codes.add(raw.slice(2))
+  }
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      parts.push(value)
+      return
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      addCode(value)
+      return
+    }
+    if (!value || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    const record = value as Record<string, unknown>
+    for (const key of ['name', '_tag', 'message']) {
+      if (typeof record[key] === 'string') parts.push(record[key])
+    }
+    for (const key of ['errorCode', 'statusCode', 'code']) {
+      const code = record[key]
+      if (typeof code === 'string' || typeof code === 'number') addCode(code)
+    }
+    for (const key of ['cause', 'originalError', 'err']) visit(record[key])
+  }
+  visit(error)
+  return { text: parts.join('\n'), codes }
+}
+
+function nearMessageStatus(text: string, word: '6985' | '6901'): boolean {
+  return new RegExp(`0x${word}\\b`, 'i').test(text)
+}
+
+export function ledgerApprovalSignOutcome(
+  error: unknown,
+  input: { readonly reviewedPayload: boolean; readonly expectedApp: string }
+): LedgerSignOutcome {
+  const name = error instanceof Error ? error.name : undefined
+  if (name === 'LedgerBlindSigningDisabledError' || name === 'LedgerEthereumDataRejectedError') {
+    return classifyLedgerSignFailure({
+      errorName: name,
+      statusWord: 0x6a80,
+      reviewedPayload: false,
+      blindSigningBit: name === 'LedgerBlindSigningDisabledError' ? 0 : 'failed',
+      expectedApp: input.expectedApp
+    })
+  }
+  const { text, codes } = collectLedgerApprovalErrorFields(error)
+  const statusWord =
+    codes.has('6985') || nearMessageStatus(text, '6985')
+      ? 0x6985
+      : codes.has('5501')
+        ? 5501
+        : undefined
+  return classifyLedgerSignFailure({
+    statusWord,
+    reviewedPayload: input.reviewedPayload,
+    transportLost: isLedgerTransportUnavailable(error),
+    locked:
+      codes.has('5515') ||
+      codes.has('6982') ||
+      /SecurityStatusNotSatisfiedError|LockedDeviceError/i.test(text),
+    busy:
+      codes.has('6901') ||
+      nearMessageStatus(text, '6901') ||
+      /\bDeviceBusyError\b/.test(text) ||
+      /\bAlreadySendingApduError\b/.test(text),
+    appMissing: codes.has('6807') || /OpenAppCommandError|Unknown application name/i.test(text),
+    wrongApp:
+      /Unable to verify the Ledger .+ app/i.test(text) ||
+      /Open the .+ App on your Ledger/.test(text),
+    accountMismatch: ACCOUNT_MISMATCH.some(item => text.includes(item)),
+    expectedApp: input.expectedApp,
+    message: error instanceof Error ? error.message : 'Ledger signing failed'
+  })
 }

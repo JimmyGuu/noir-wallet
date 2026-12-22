@@ -631,6 +631,15 @@ async function verifySavedZcashSelection(site, kind, retainsSiteBinding) {
   const isCurrent = ref =>
     handler.isAuthorizedZcashAccountCurrent(site, ref.walletId, ref.accountId, revision)
   assert.equal(await isCurrent(account), true)
+  assert.equal(
+    await handler.isAuthorizedZcashAccountCurrent(
+      site,
+      account.walletId,
+      account.accountId,
+      revision + 1
+    ),
+    false
+  )
 
   state.currentAccountId = second.accountId
   await handler.notifyAccountsChanged({ transparent: 't-second', shielded: 'zs-second' })

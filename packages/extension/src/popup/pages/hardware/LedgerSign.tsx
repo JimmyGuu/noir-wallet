@@ -249,22 +249,6 @@ export function LedgerSign() {
       signing.current = false
     }
   }
-  const continueSwap = async () => {
-    if (!swapApprovalId) return
-    try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'CONTINUE_LEDGER_SWAP_IN_PANEL',
-        transactionId: swapApprovalId
-      })
-      if (response?.result === true) {
-        await closeHardwareSignSurface()
-        return
-      }
-    } catch {
-      // The side panel may have been closed while the Ledger tab was active.
-    }
-    navigate(`/swap?resumeApproval=${encodeURIComponent(swapApprovalId)}`)
-  }
   if (step === 'review' && view) {
     const network = resolveLedgerSigningNetworkPresentation(view.scope.chainId, {
       networkMode,
@@ -398,7 +382,10 @@ export function LedgerSign() {
       )}
       <div className="page-footer space-y-2">
         {step === 'success' && swapApprovalId && (
-          <Button className="w-full" onClick={() => void continueSwap()}>
+          <Button
+            className="w-full"
+            onClick={() => void swapApprovalContinuationClient.resume(swapApprovalId, navigate)}
+          >
             {t('activity.continueSwap')}
           </Button>
         )}

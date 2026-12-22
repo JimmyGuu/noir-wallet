@@ -183,7 +183,7 @@ it('keeps a newly selected source while the page still has an older wallet sourc
       portfolio: null,
       receiveTargets: null,
       zcashAvailable: '0',
-      evmExecutionMode: 'main'
+      executionMode: 'main'
     }).has(swapTokenBalanceKey(usdc)),
     false
   )
@@ -211,7 +211,7 @@ it('does not show a total balance as a private balance before the private breakd
     portfolio: { assets: [asset] },
     receiveTargets: null,
     zcashAvailable: '0',
-    evmExecutionMode: 'private'
+    executionMode: 'private'
   }
   assert.equal(buildWalletSwapSourceBalances(input).has(swapTokenBalanceKey(token)), false)
   assert.equal(
@@ -222,7 +222,7 @@ it('does not show a total balance as a private balance before the private breakd
     '1'
   )
   assert.equal(
-    buildWalletSwapSourceBalances({ ...input, evmExecutionMode: 'main' }).get(
+    buildWalletSwapSourceBalances({ ...input, executionMode: 'main' }).get(
       swapTokenBalanceKey(token)
     ),
     '9'
@@ -294,7 +294,7 @@ it('keeps native NEAR and wNEAR balances separate when they share a protocol ass
       targets: [{ chain: { id: chainId }, kind: 'near', address: 'alice.near' }]
     },
     zcashAvailable: '0',
-    evmExecutionMode: 'main'
+    executionMode: 'main'
   })
   assert.equal(balances.get(swapTokenBalanceKey(native)), '1')
   assert.equal(balances.get(swapTokenBalanceKey(wrapped)), '0')

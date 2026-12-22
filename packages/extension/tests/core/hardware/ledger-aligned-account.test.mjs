@@ -6,11 +6,8 @@ import { HDKey } from '@scure/bip32'
 import { publicKeyToAddress } from 'viem/accounts'
 import { parseLedgerDerivationIndex } from '../../../src/core/wallet/ledger-account-page.ts'
 import {
-  evmFollowerLockedField,
   evmFollowerSelection,
-  evmPathsForSelection,
-  evmSelectionPath,
-  evmSharedIndexForContinue
+  evmSelectionPath
 } from '../../../src/core/wallet/evm-ledger-selection.ts'
 import {
   ledgerChooserConstraint,
@@ -179,36 +176,17 @@ it('opens an EVM follower on the shared field and leaves the other field at 0', 
   assert.equal(follower.kind, 'evm-field-locked')
   if (follower.kind !== 'evm-field-locked') return
   assert.equal(follower.sharedIndex, 10)
-  assert.equal(evmFollowerLockedField('ledger-live'), 'account')
-  const opened = evmFollowerSelection('ledger-live', follower.sharedIndex)
-  assert.equal(evmSelectionPath(opened), "m/44'/60'/10'/0/0")
-  assert.deepEqual(evmPathsForSelection(opened, 'follower'), [
-    "m/44'/60'/10'/0/0",
-    "m/44'/60'/10'/0/1",
-    "m/44'/60'/10'/0/2",
-    "m/44'/60'/10'/0/3",
-    "m/44'/60'/10'/0/4"
-  ])
-  const standard = evmFollowerSelection('standard', follower.sharedIndex)
-  assert.equal(evmFollowerLockedField('standard'), 'address-index')
-  assert.equal(evmSelectionPath(standard), "m/44'/60'/0'/0/10")
-  assert.equal(evmPathsForSelection(standard, 'follower')[0], "m/44'/60'/0'/0/10")
-  assert.equal(evmPathsForSelection(standard, 'follower')[4], "m/44'/60'/4'/0/10")
-  const legacy = evmFollowerSelection('legacy', follower.sharedIndex)
-  assert.equal(evmSelectionPath(legacy), "m/44'/60'/0'/10")
-  assert.equal(evmPathsForSelection(legacy, 'follower')[0], "m/44'/60'/0'/10")
-  assert.equal(evmPathsForSelection(legacy, 'follower')[4], "m/44'/60'/4'/10")
   assert.equal(
-    evmSharedIndexForContinue({
-      paging: 'follower',
-      selection: {
-        mode: 'standard',
-        account: derivationIndex(4),
-        addressIndex: follower.sharedIndex
-      },
-      previousSharedIndex: follower.sharedIndex
-    }),
-    10
+    evmSelectionPath(evmFollowerSelection('ledger-live', follower.sharedIndex)),
+    "m/44'/60'/10'/0/0"
+  )
+  assert.equal(
+    evmSelectionPath(evmFollowerSelection('standard', follower.sharedIndex)),
+    "m/44'/60'/0'/0/10"
+  )
+  assert.equal(
+    evmSelectionPath(evmFollowerSelection('legacy', follower.sharedIndex)),
+    "m/44'/60'/0'/10"
   )
 })
 
@@ -447,10 +425,7 @@ it('uses a stored aligned index when the path would guess a different number', (
   assert.equal(result.sourceFamily, 'evm')
   assert.equal(result.sourcePath, "m/44'/60'/0'/0/4")
   assert.deepEqual(result.otherPaths, [])
-  assert.equal(
-    aligned(read([{ ...near("m/44'/397'/2'/0'/1'"), alignedIndex: 1 }])).sharedIndex,
-    1
-  )
+  assert.equal(aligned(read([{ ...near("m/44'/397'/2'/0'/1'"), alignedIndex: 1 }])).sharedIndex, 1)
   const solanaCredential = createLedgerMultichainHardwareCredential({
     ...device,
     accounts: [{ ...solana("m/44'/501'"), alignedIndex: 4 }]

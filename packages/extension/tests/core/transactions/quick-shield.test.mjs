@@ -3,6 +3,7 @@ import { expect } from '@playwright/test'
 
 import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
 import { getQuickShieldAssets } from '../../../src/popup/services/quick-shield.ts'
+import { hasNativeZecConfidentialSwapRoute } from '../../../src/popup/services/shield-swap-zec-sources.ts'
 
 const FLAGS = ['chain.evm', 'chain.near']
 const NEAR_ID = 'near:mainnet/slip44:397'
@@ -207,4 +208,20 @@ test('an ML-DSA-only NEAR principal cannot start quick Shield', () => {
       nearMessageKey: blockedNearKey
     })
   ).toEqual([])
+})
+
+test('native ZEC cannot switch the Shield principal to another enabled Ledger chain', () => {
+  const hardware = { ...nearLedger.hardware, capabilities: ['evm', 'near', 'zcash'] }
+  const chain = registry.list().find(item => item.family === 'zcash')
+  for (const [confidentialPrincipal, enabled, other] of [
+    ['evm', 'chain.evm', 'chain.near'],
+    ['near', 'chain.near', 'chain.evm'],
+    [undefined, 'chain.near', 'chain.evm']
+  ]) {
+    const walletSource = { kind: 'hardware', hardware, confidentialPrincipal }
+    const current = account({ walletSource })
+    current.networks.push({ chain, addresses: [] })
+    expect(hasNativeZecConfidentialSwapRoute(current, 'mainnet', [enabled])).toBe(true)
+    expect(hasNativeZecConfidentialSwapRoute(current, 'mainnet', [other])).toBe(false)
+  }
 })

@@ -58,6 +58,7 @@ import {
 } from '@/popup/services/confidential-funding-client'
 import { buildShieldActionPath } from '@/popup/services/shield-action-selection'
 import { needsShieldHardwareTab, openShieldHardwareTab } from '@/popup/services/shield-hardware-tab'
+import { runWalletConfirm, usesWalletSigning } from '@/popup/services/wallet-signing'
 
 export interface ShieldReceiveAddressProps {
   readonly provider: ShieldProvider
@@ -349,20 +350,25 @@ export function ShieldReceiveAddress({
     busyRef.current = true
     setBusy(true)
     try {
-      const created = await externalShieldDepositClient.create({
-        network,
-        keyDomainId: walletId,
-        accountId,
-        source: {
-          chainId: asset.chain.id,
-          chainName: asset.chain.displayName,
-          assetId: sourceAssetId,
-          protocolAssetId: asset.token.assetId
-        },
-        refundAddress: refundAddress.trim(),
-        slippageBps,
-        requestId
-      })
+      const createDeposit = () =>
+        externalShieldDepositClient.create({
+          network,
+          keyDomainId: walletId,
+          accountId,
+          source: {
+            chainId: asset.chain.id,
+            chainName: asset.chain.displayName,
+            assetId: sourceAssetId,
+            protocolAssetId: asset.token.assetId
+          },
+          refundAddress: refundAddress.trim(),
+          slippageBps,
+          requestId
+        })
+      const created = await runWalletConfirm(
+        hardwareShield && usesWalletSigning(account?.walletSource),
+        createDeposit
+      )
       const currentWallet = useWalletStore.getState()
       if (
         !mounted.current ||

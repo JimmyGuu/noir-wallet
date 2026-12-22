@@ -24,6 +24,7 @@ import {
 } from '@/popup/services/transfer-maximum'
 import { resolvePortfolioTransferAvailability } from '@/popup/services/transfer-availability'
 import { formatSendReviewAmounts, parseSendAmount } from '@/popup/services/send-transfer-model'
+import { isWalletPopupHandoff } from '@/popup/services/wallet-signing'
 import { useWalletStore } from '@/store/wallet-store'
 
 interface TransferReview {
@@ -347,6 +348,7 @@ export function useSendTransfer<R extends TransferReview, S extends TransferSubm
       setReview(null)
       config.onSubmitted(submission)
     } catch (approvalError) {
+      if (isWalletPopupHandoff(approvalError)) return
       const current = review
       pendingReview.current = null
       setReview(null)

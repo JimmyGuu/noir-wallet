@@ -1,8 +1,4 @@
 import type { PortfolioAssetView } from '@/core/portfolio'
-import {
-  supportsNearPrivateExecution,
-  type NearPrivateExecutionWalletSource
-} from '@/core/chains/near'
 
 const NEAR_IMPLICIT_ACCOUNT = /^[0-9a-f]{64}$/
 const RAW_AMOUNT = /^(?:0|[1-9][0-9]*)$/
@@ -127,17 +123,4 @@ export function selectNearQuoteAssetExecution<T extends NearQuoteAssetExecutionS
     networkFeeAsset,
     refundAddress: privateExecutionAddress
   })
-}
-
-export function nearPrivateSwapExecutionAvailable(input: {
-  readonly enabledFlags: readonly string[]
-  readonly walletSource?: NearPrivateExecutionWalletSource | null
-  readonly privateExecutionAddress?: string | null
-  readonly mainAddresses?: readonly string[]
-}): boolean {
-  if (!input.enabledFlags.includes('chain.near')) return false
-  if (!supportsNearPrivateExecution(input.walletSource)) return false
-  const pea = input.privateExecutionAddress
-  if (!pea || !NEAR_IMPLICIT_ACCOUNT.test(pea)) return false
-  return !(input.mainAddresses ?? []).includes(pea)
 }

@@ -697,10 +697,10 @@ export class NativeZecIntentsSwapCoordinator {
       }
       if (hardwareViewer) {
         if (refund?.scheme !== 'zcash-transparent-p2pkh') {
-          throw new Error('Ledger Confidential funding requires a transparent ZEC refund address')
+          throw new Error('Confidential funding requires a transparent ZEC refund address')
         }
         if (input.userAction === undefined && !confidentialZecDestination) {
-          throw new Error('Ledger Confidential funding requires a ZEC destination')
+          throw new Error('Confidential funding requires a ZEC destination')
         }
       }
       const viewer =
@@ -777,7 +777,7 @@ export class NativeZecIntentsSwapCoordinator {
         throw new Error('Native ZEC Confidential quote requires a transparent deposit address')
       }
       if (hardwareViewer && quote.depositMemo !== undefined) {
-        throw new Error('Ledger Confidential swap requires a deposit without a memo')
+        throw new Error('Confidential swap requires a deposit without a memo')
       }
       if ((await this.list()).some(record => record.depositAddress === quote.depositAddress)) {
         throw new Error('Native ZEC Intents deposit address was reused')

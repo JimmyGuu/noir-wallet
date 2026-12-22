@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { expect } from '@playwright/test'
 
-import { RheaSwapNearCoordinator } from '../../../src/background/rhea-swap-near.ts'
+import { createBatchExecution } from '../../../src/background/rhea-swap-batch.ts'
 import { normalizeNearConfidentialQuote } from '../../../src/background/confidential-near-quote.ts'
 import {
   createInitialProductChainRegistry,
@@ -19,7 +19,6 @@ import {
 import { resolveIntentsWalletAsset } from '../../../src/core/services/intents-wallet-assets.ts'
 import { nearPeaRequestJson } from '../../../src/infrastructure/keyring/multichain/raw-wallet-engine.ts'
 import {
-  nearPrivateSwapExecutionAvailable,
   projectNearPublicSendAsset,
   readNearSendSpendableRaw,
   readNearSwapBalanceRaw,
@@ -219,68 +218,24 @@ test('uses the wallet-owned NEAR leaf for Main and Incognito execution', () => {
     refundAddress: MAIN
   }
   expect(selectWalletOwnedQuoteAssetExecution(owned, 'main')?.asset.balance.availableRaw).toBe('40')
-  expect(selectWalletOwnedQuoteAssetExecution(owned, 'private', PEA)?.refundAddress).toBe(PEA)
+  const addresses = new Map([[chain.chain.id, PEA]])
+  expect(selectWalletOwnedQuoteAssetExecution(owned, 'private', addresses)?.refundAddress).toBe(PEA)
   expect(portfolio.assets[0].asset.id).toBe('near:mainnet/slip44:397')
   expect(targets.targets[0].address).toBe(MAIN)
   expect(token.assetId).toBe('nep141:wrap.near')
 })
 
-test('allows Incognito NEAR only for a distinct PEA, including imported keys at index 0', () => {
-  const pea = { privateExecutionAddress: PEA, mainAddresses: [MAIN] }
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'software' },
-      ...pea
-    })
-  ).toBe(true)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'private-key', chainFamily: 'near', accountIndex: 0 },
-      ...pea
-    })
-  ).toBe(true)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'private-key', chainFamily: 'near', accountIndex: 1 },
-      ...pea
-    })
-  ).toBe(false)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: [],
-      walletSource: { kind: 'software' },
-      ...pea
-    })
-  ).toBe(false)
-  expect(
-    nearPrivateSwapExecutionAvailable({
-      enabledFlags: ['chain.near'],
-      walletSource: { kind: 'hardware' },
-      ...pea
-    })
-  ).toBe(false)
-})
-
 test('accepts an Incognito NEAR destination at the persisted PEA', () => {
-  const chain = {
-    chain: {
-      id: 'near:mainnet',
-      family: 'near',
-      capabilities: { transaction: { status: 'available' } }
-    }
-  }
+  const chain = createInitialProductChainRegistry('mainnet').resolve('near:mainnet')
   const portfolio = {
     scope: { keyDomainId: 'wallet:test', accountId: 'account:test' },
-    chains: [chain],
+    chains: [{ chain }],
     assets: [balance({ availableRaw: '1', mainRaw: '1', privateOnchainRaw: '1' })]
   }
   const targets = {
     keyDomainId: 'wallet:test',
     accountId: 'account:test',
-    targets: [{ chain: { id: 'near:mainnet' }, kind: 'near', address: MAIN }]
+    targets: [{ chain, kind: 'near', address: MAIN }]
   }
   const token = {
     assetId: 'nep141:wrap.near',
@@ -558,7 +513,7 @@ function swapPlan(sender, native = false) {
 function createCoordinator(options) {
   const prepared = []
   const calls = []
-  const coordinator = new RheaSwapNearCoordinator({
+  const coordinator = createBatchExecution({
     service: {
       async readNearTransactionBatchPlan() {
         return options.plan
@@ -711,7 +666,7 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
       return { address: PEA }
     }
   })
-  await incognito.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA))
+  await incognito.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA), 'private')
   expect(incognito.prepared).toHaveLength(1)
   expect(Object.keys(incognito.prepared[0]).sort()).toEqual([
     'accountIndex',
@@ -730,7 +685,7 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
     deriveNearPea: async () => ({ address: OTHER_PEA })
   })
   await expect(
-    mismatched.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA))
+    mismatched.coordinator.prepare(swapBinding(PEA).quoteHandle, swapBinding(PEA), 'private')
   ).rejects.toThrow(NEAR_INCOGNITO_UNFUNDED_ERROR)
   expect(mismatched.prepared).toHaveLength(0)
   expect(mismatched.calls).not.toContain('near-transaction')
@@ -741,7 +696,11 @@ test('signs an Incognito NEAR swap with the PEA and refuses a public fallback', 
     wrappedBalance: '0',
     deriveNearPea: async () => ({ address: PEA })
   })
-  await unregistered.coordinator.prepare(swapBinding(PEA, true).quoteHandle, swapBinding(PEA, true))
+  await unregistered.coordinator.prepare(
+    swapBinding(PEA, true).quoteHandle,
+    swapBinding(PEA, true),
+    'private'
+  )
   expect(unregistered.prepared).toHaveLength(2)
   expect(unregistered.prepared.map(payload => payload.kind)).toEqual([
     'pea-near-transaction',
@@ -1032,9 +991,7 @@ test('swap catalog lists EVM and ZEC assets when the portfolio only has NEAR', (
     expect(withoutCatalog.map(item => item.managed.protocolAssetId).sort()).toEqual(
       ['nep141:wrap.near', 'nep141:zec.omft.near'].sort()
     )
-    expect(withoutCatalog.some(item => item.managed.protocolAssetId === usdcProtocolId)).toBe(
-      false
-    )
+    expect(withoutCatalog.some(item => item.managed.protocolAssetId === usdcProtocolId)).toBe(false)
     const withCatalog = listShieldFundingAssets(model, managed, tokens, 'mainnet', {
       swapCatalog: true
     })

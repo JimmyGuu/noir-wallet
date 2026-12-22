@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer'
 import { HDKey } from '@scure/bip32'
 import { networks, payments } from 'bitcoinjs-lib'
-import { retainLedgerConfidentialPrincipal } from '@/core/accounts/confidential-identity'
+import { retainLedgerConfidentialPrincipal } from '@/core/keyring/domain/hardware-credential'
 import {
   parseAccountId,
   parseAccountIndex,
@@ -9,13 +9,9 @@ import {
   parseChainAccountId
 } from '@/core/accounts/domain'
 import { getBitcoinChainId, getZcashChainId, parseChainId } from '@/core/chains/registry'
+import { buildChainAccountVerificationAnchorRef } from '@/core/keyring/application'
+import { assertDiscoverableEvmPath } from '@/core/wallet/hardware-incognito-path'
 import {
-  buildChainAccountVerificationAnchorRef,
-  commitCredentialBoundStorageV2Pointer
-} from '@/core/keyring/application'
-import {
-  CREDENTIAL_ENVELOPE_AAD_SCHEMA_VERSION,
-  CREDENTIAL_SET_SCHEMA_VERSION,
   parseCredentialGenerationId,
   parseCredentialRef,
   parseEngineCredentialRef,
@@ -31,7 +27,7 @@ import {
   type LedgerMultichainHardwareCredential,
   type LedgerPublicAccount
 } from '@/core/wallet/ledger-hardware-credential'
-import { SecureStorage } from '@/core/wallet/secure-storage'
+import { commitHardwareCredential } from './hardware-credential-provisioning'
 import {
   getEvmNetworkConfig,
   getNearNetworkConfig,
@@ -41,28 +37,18 @@ import type { Network } from '@/types'
 import type { AccountAddresses } from '@/types'
 import { bytesToHex } from '@/lib/bytes'
 import {
-  authenticateHardwareCredentialEnvelope,
-  unwrapHardwareCredentialEnvelope
-} from './credential-envelope-authentication'
-import { readActiveLedgerHardwareCredential } from './active-hardware-credential-inventory'
+  readActiveLedgerHardwareCredential,
+  recoverActiveIncognitoCommit
+} from './active-hardware-credential-inventory'
 import {
-  decodeV1EncryptedCredentialEnvelope,
-  encodeV1EncryptedCredentialEnvelope
-} from './migration/v1-credential-envelope'
-import { readHardwareCredentialEnvelope } from './migration/hardware-credential-password-change'
-import {
-  parseCredentialArtifactRef,
   parseCredentialTransactionId,
   parseStorageV2GenerationId,
   parseStorageV2Snapshot,
   parseStorageV2SourceFingerprint
 } from '@/infrastructure/persistence/schema'
 import {
-  CREDENTIAL_REPOSITORY_SCHEMA_VERSION,
   STORAGE_V2_SCHEMA_VERSION,
   type CredentialRepository,
-  type CredentialTransactionJournal,
-  type CredentialTransactionPhase,
   type StorageV2Repository,
   type StorageV2Snapshot
 } from '@/ports/repositories'
@@ -121,24 +107,6 @@ function publicInventory(credential: LedgerMultichainHardwareCredential): string
       ledgerPublicAccountIdentity(a).localeCompare(ledgerPublicAccountIdentity(b))
     )
   )
-}
-
-function nextJournal(
-  journal: CredentialTransactionJournal,
-  phase: CredentialTransactionPhase,
-  now: number
-): CredentialTransactionJournal {
-  return {
-    ...journal,
-    phase,
-    revision: journal.revision + 1,
-    updatedAt: Math.max(now, journal.updatedAt)
-  }
-}
-
-function advanced(status: string, label: string): void {
-  if (status !== 'advanced' && status !== 'already-applied')
-    throw new Error(`${label} failed: ${status}`)
 }
 
 function selectedAccounts(
@@ -470,7 +438,8 @@ export class LedgerHardwareProvisioningCoordinator {
   private async run(
     input: LedgerHardwareProvisioningInput
   ): Promise<LedgerHardwareProvisioningResult> {
-    const credential = parseLedgerMultichainHardwareCredential(input.credential)
+    let credential = parseLedgerMultichainHardwareCredential(input.credential)
+    if (credential.incognitoBindings) throw new Error('Cannot import Incognito bindings')
     if (
       typeof input.password !== 'string' ||
       !input.password ||
@@ -503,6 +472,9 @@ export class LedgerHardwareProvisioningCoordinator {
         source.manifest.sourceFingerprint !== activePointer.sourceFingerprint)
     ) {
       throw new Error('Active Storage V2 generation is invalid')
+    }
+    if (source) {
+      await recoverActiveIncognitoCommit(this.options.credentialRepository, source, input.password)
     }
     const anchor = credential.accountExport.accounts[0]
     if (!anchor) throw new Error('Ledger public account export is empty')
@@ -546,11 +518,28 @@ export class LedgerHardwareProvisioningCoordinator {
         input.password
       )
       verifyPriorAccounts(old, credential, input.anchorProof, source, keyDomainId)
+      if (old.schemaVersion === 3 && old.incognitoBindings) {
+        credential = parseLedgerMultichainHardwareCredential({
+          ...credential,
+          incognitoBindings: old.incognitoBindings
+        })
+      }
       if (old.schemaVersion === 3 && publicInventory(old) === publicInventory(credential)) {
         const set = await this.options.credentialRepository.getCredentialSet(existing.credentialRef)
         if (!set) throw new Error('Active Ledger CredentialSet is missing')
         return this.result('already-committed', source, keyDomainId, set.transactionId)
       }
+    }
+    for (const account of credential.accountExport.accounts) {
+      if (account.family !== 'evm') continue
+      const registered = source?.chainAccounts.some(
+        item =>
+          item.scope.keyDomainId === keyDomainId &&
+          item.scope.chainId.startsWith('eip155:') &&
+          item.derivation.path === account.derivationPath &&
+          item.identity.value.toLowerCase() === account.address.toLowerCase()
+      )
+      if (!registered) assertDiscoverableEvmPath(account.derivationPath)
     }
     const suffix = keyDomainId.startsWith('wallet:ledger-v3:')
       ? keyDomainId.slice('wallet:ledger-v3:'.length, 'wallet:ledger-v3:'.length + 32)
@@ -582,7 +571,7 @@ export class LedgerHardwareProvisioningCoordinator {
       await hash(`storage-v2:ledger-v3:${revisionHash}`)
     )
     const generationId = parseStorageV2GenerationId(`storage-v2:ledger-v3:${sourceFingerprint}`)
-    let journal = await this.options.credentialRepository.getJournal(transactionId)
+    const journal = await this.options.credentialRepository.getJournal(transactionId)
     if (journal?.phase === 'failed') throw new Error('Ledger provisioning transaction has failed')
     const createdAt = journal?.createdAt ?? this.now()
     let target = await this.options.storageRepository.getSnapshot(generationId)
@@ -602,217 +591,21 @@ export class LedgerHardwareProvisioningCoordinator {
     }
     const anchorChain = target.chainAccounts.find(item => item.scope.keyDomainId === keyDomainId)
     if (!anchorChain) throw new Error('Ledger chain account verification anchor is missing')
-    if (!journal) {
-      const encrypted = await SecureStorage.encrypt(JSON.stringify(credential), input.password)
-      const envelope = await authenticateHardwareCredentialEnvelope(
-        {
-          schemaVersion: CREDENTIAL_REPOSITORY_SCHEMA_VERSION,
-          transactionId,
-          aad: {
-            schemaVersion: CREDENTIAL_ENVELOPE_AAD_SCHEMA_VERSION,
-            engine: 'multichain',
-            keyDomainId,
-            credentialGenerationId: identity.credentialGenerationId,
-            credentialRef: identity.engineCredentialRef,
-            formatVersion: HARDWARE_FORMAT_VERSION
-          },
-          encryptedPayload: encodeV1EncryptedCredentialEnvelope(encrypted),
-          createdAt
-        },
-        input.password
-      )
-      const credentialSet = {
-        schemaVersion: CREDENTIAL_REPOSITORY_SCHEMA_VERSION,
-        transactionId,
-        credentialSetRef: identity.credentialSetRef,
-        manifest: {
-          schemaVersion: CREDENTIAL_SET_SCHEMA_VERSION,
-          credentialGenerationId: identity.credentialGenerationId,
-          keyDomainId,
-          source: 'hardware' as const,
-          hardware: metadata(credential),
-          engines: {
-            multichain: {
-              credentialRef: identity.engineCredentialRef,
-              formatVersion: HARDWARE_FORMAT_VERSION,
-              verificationAnchorRef: buildChainAccountVerificationAnchorRef(anchorChain.id)
-            }
-          },
-          createdAt,
-          verifiedAt: createdAt
-        }
-      }
-      const sourceSet = existing
-        ? await this.options.credentialRepository.getCredentialSet(existing.credentialRef)
-        : null
-      if (existing && !sourceSet) throw new Error('Active Ledger CredentialSet is missing')
-      journal = {
-        schemaVersion: CREDENTIAL_REPOSITORY_SCHEMA_VERSION,
-        transactionId,
-        operation: existing ? 'migrate' : 'create',
-        targetMetadataGenerationId: generationId,
-        transitions: [
-          existing && sourceSet
-            ? {
-                kind: 'replace' as const,
-                keyDomainId,
-                sourceCredentialGenerationId: sourceSet.manifest.credentialGenerationId,
-                targetCredentialGenerationId: identity.credentialGenerationId,
-                targetCredentialSetRef: identity.credentialSetRef,
-                stagedRefs: [parseCredentialArtifactRef(identity.engineCredentialRef)],
-                retiredRefs: [
-                  parseCredentialArtifactRef(existing.credentialRef),
-                  ...Object.values(sourceSet.manifest.engines)
-                    .filter(item => item !== undefined)
-                    .map(item => parseCredentialArtifactRef(item.credentialRef))
-                ]
-              }
-            : {
-                kind: 'provision' as const,
-                keyDomainId,
-                targetCredentialGenerationId: identity.credentialGenerationId,
-                targetCredentialSetRef: identity.credentialSetRef,
-                stagedRefs: [parseCredentialArtifactRef(identity.engineCredentialRef)]
-              }
-        ],
-        phase: 'staging',
-        revision: 0,
-        createdAt,
-        updatedAt: createdAt
-      }
-      const staged = await this.options.credentialRepository.stageTransaction(
-        journal,
-        [envelope],
-        [credentialSet]
-      )
-      if (staged !== 'staged' && staged !== 'already-staged')
-        throw new Error(`Ledger credential staging failed: ${staged}`)
-    }
-    if (!(await this.options.storageRepository.getSnapshot(generationId))) {
-      await this.options.storageRepository.stage(target)
-    }
-    await this.verifyCredential(identity, credential, input.password, transactionId)
-    if (journal.phase === 'staging') {
-      const next = nextJournal(journal, 'verified', this.now())
-      advanced(
-        await this.options.credentialRepository.advanceJournal(next, journal.revision),
-        'Ledger credential verification'
-      )
-      journal = next
-    }
-    if (journal.phase === 'verified') {
-      const next = nextJournal(journal, 'committing', this.now())
-      advanced(
-        await this.options.credentialRepository.advanceJournal(next, journal.revision),
-        'Ledger credential commit preparation'
-      )
-      journal = next
-    }
-    if (journal.phase === 'committing') {
-      const pointer = await this.options.storageRepository.getActivePointer()
-      if (pointer?.generationId !== generationId) {
-        if ((pointer?.generationId ?? null) !== (activePointer?.generationId ?? null)) {
-          throw new Error('Storage V2 generation changed during Ledger provisioning')
-        }
-        const status = await commitCredentialBoundStorageV2Pointer(
-          this.options.storageRepository,
-          this.options.credentialRepository,
-          {
-            schemaVersion: STORAGE_V2_SCHEMA_VERSION,
-            generationId,
-            sourceFingerprint,
-            committedAt: Math.max(target.manifest.verifiedAt ?? 0, this.now())
-          },
-          activePointer?.generationId ?? null,
-          transactionId
-        )
-        if (status !== 'committed') throw new Error(`Ledger provisioning commit failed: ${status}`)
-      }
-      const next = nextJournal(journal, 'committed-pending-cleanup', this.now())
-      advanced(
-        await this.options.credentialRepository.advanceJournal(next, journal.revision),
-        'Ledger commit finalization'
-      )
-      journal = next
-    }
-    if (journal.phase === 'committed-pending-cleanup') {
-      for (const transition of journal.transitions) {
-        if (transition.kind !== 'replace') continue
-        const sourceSet = await this.options.credentialRepository.getCredentialSetByGeneration(
-          transition.sourceCredentialGenerationId
-        )
-        if (!sourceSet) throw new Error('Retired Ledger CredentialSet is missing')
-        const retirement = await this.options.credentialRepository.retire({
-          schemaVersion: CREDENTIAL_REPOSITORY_SCHEMA_VERSION,
-          credentialSetRef: sourceSet.credentialSetRef,
-          credentialGenerationId: sourceSet.manifest.credentialGenerationId,
-          keyDomainId: sourceSet.manifest.keyDomainId,
-          reason: 'superseded',
-          replacementCredentialSetRef: transition.targetCredentialSetRef,
-          transactionId: journal.transactionId,
-          retiredAt: Math.max(journal.updatedAt, this.now())
-        })
-        if (retirement !== 'created' && retirement !== 'already-exists') {
-          throw new Error(`Ledger credential retirement failed: ${retirement}`)
-        }
-        const purged = await this.options.credentialRepository.purgeRetiredEnvelopes(
-          sourceSet.credentialSetRef,
-          journal.transactionId
-        )
-        if (purged !== 'purged' && purged !== 'already-purged') {
-          throw new Error(`Ledger credential cleanup failed: ${purged}`)
-        }
-      }
-      const next = nextJournal(journal, 'complete', this.now())
-      advanced(
-        await this.options.credentialRepository.advanceJournal(next, journal.revision),
-        'Ledger cleanup'
-      )
-    }
+    await commitHardwareCredential({
+      ...this.options,
+      now: this.now,
+      credential,
+      password: input.password,
+      metadata: metadata(credential),
+      identity,
+      transactionId,
+      activePointer,
+      existing,
+      target,
+      verificationAnchorRef: buildChainAccountVerificationAnchorRef(anchorChain.id),
+      formatVersion: HARDWARE_FORMAT_VERSION
+    })
     return this.result('committed', target, keyDomainId, transactionId)
-  }
-
-  private async verifyCredential(
-    identity: CredentialIdentity,
-    expected: LedgerMultichainHardwareCredential,
-    password: string,
-    transactionId: ReturnType<typeof parseCredentialTransactionId>
-  ): Promise<void> {
-    const set = await this.options.credentialRepository.getCredentialSet(identity.credentialSetRef)
-    if (
-      !set ||
-      set.transactionId !== transactionId ||
-      set.manifest.keyDomainId !== identity.keyDomainId ||
-      set.manifest.source !== 'hardware' ||
-      set.manifest.hardware?.vendor !== 'ledger' ||
-      set.manifest.hardware.firmwareProfile !== 'multi-app' ||
-      JSON.stringify(set.manifest.hardware.capabilities) !== JSON.stringify(expected.capabilities)
-    ) {
-      throw new Error('Staged Ledger CredentialSet does not match')
-    }
-    const envelope = await this.options.credentialRepository.getEnvelope(
-      identity.engineCredentialRef
-    )
-    if (
-      !envelope ||
-      envelope.transactionId !== transactionId ||
-      envelope.aad.keyDomainId !== identity.keyDomainId ||
-      envelope.aad.credentialGenerationId !== identity.credentialGenerationId ||
-      envelope.aad.credentialRef !== identity.engineCredentialRef
-    ) {
-      throw new Error('Staged Ledger credential envelope is missing')
-    }
-    const legacy = decodeV1EncryptedCredentialEnvelope(
-      await unwrapHardwareCredentialEnvelope(envelope, password)
-    )
-    const actual = await readHardwareCredentialEnvelope(legacy, password)
-    if (
-      actual.vendor !== 'ledger' ||
-      actual.schemaVersion !== 3 ||
-      publicInventory(actual) !== publicInventory(expected)
-    ) {
-      throw new Error('Staged Ledger public account inventory changed')
-    }
   }
 
   private result(
