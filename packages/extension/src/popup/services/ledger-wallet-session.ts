@@ -335,6 +335,19 @@ export function completeLedgerWalletWork(id: string, hash?: string): void {
   waiter?.resolve(hash)
 }
 
+export function completeRemoteLedgerWalletWork(id: string, hash?: string): void {
+  const work = workById.get(id)
+  const step = stepById(session, id)
+  if (!work || !step || step.status === 'confirmed' || step.status === 'failed') return
+  if (step.status === 'waiting') applyLedgerWalletSession({ type: 'signing', id })
+  applyLedgerWalletSession({
+    type: 'confirmed',
+    id,
+    ...(hash === undefined ? {} : { hash })
+  })
+  completeLedgerWalletWork(id, hash)
+}
+
 export function failLedgerWalletWork(id: string, error: Error): void {
   const waiter = waiters.get(id)
   waiters.delete(id)
@@ -391,9 +404,10 @@ export async function signZcashLedgerTransfer(input: {
   readonly network: string
 }): Promise<string | undefined> {
   const { storeHardwareSignRequest } = await import('@/lib/hardware-tab')
-  const requestId = await storeHardwareSignRequest(
-    input.request as Parameters<typeof storeHardwareSignRequest>[0]
-  )
+  const requestId = await storeHardwareSignRequest({
+    ...(input.request as Parameters<typeof storeHardwareSignRequest>[0]),
+    reportToOrigin: true
+  })
   armLedgerSession()
   try {
     await waitForLedgerWalletHost()

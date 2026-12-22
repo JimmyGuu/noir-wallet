@@ -5465,6 +5465,15 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
         ) {
           void chrome.alarms.create(EVM_TRANSACTION_MONITOR_ALARM, { when: Date.now() + 100 })
         }
+        if (message.type === 'SUBMIT_KEYSTONE_EVM_SIGNATURE') {
+          void chrome.runtime
+            .sendMessage({
+              type: 'LEDGER_DURABLE_SIGNING_COMPLETED',
+              family: 'evm',
+              transactionId: message.transactionId
+            })
+            .catch(() => {})
+        }
         sendResponse({ result })
       })
       .catch(error => {
@@ -5660,6 +5669,15 @@ const handleRuntimeMessage: Parameters<typeof chrome.runtime.onMessage.addListen
           ].includes(message.type)
         ) {
           void chrome.alarms.create(BITCOIN_TRANSACTION_MONITOR_ALARM, { when: Date.now() + 100 })
+        }
+        if (message.type === 'SUBMIT_KEYSTONE_BITCOIN_SIGNATURE') {
+          void chrome.runtime
+            .sendMessage({
+              type: 'LEDGER_DURABLE_SIGNING_COMPLETED',
+              family: 'bitcoin',
+              transactionId: message.transactionId
+            })
+            .catch(() => {})
         }
         sendResponse({ result })
       })

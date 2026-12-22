@@ -349,6 +349,9 @@ export async function submitLedgerSigningResponse(
   if (!active) throw new Error('Ledger signing was interrupted. Review this action again.')
   // Chain clients verify the returned signature against the exact approved payload.
   active.resolve(response as LedgerDeviceSigningResponse)
+  void chrome.runtime
+    .sendMessage({ type: 'LEDGER_SIGNING_COMPLETED', requestId: record.requestId })
+    .catch(() => {})
 }
 export function registerLedgerSigningTabLifecycle(): void {
   chrome.tabs.onRemoved.addListener(tabId => {

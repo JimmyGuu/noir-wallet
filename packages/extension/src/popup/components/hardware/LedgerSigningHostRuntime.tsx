@@ -5,6 +5,7 @@ import { ZEC_DECIMALS } from '@/config/wallet'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '@/i18n'
 import { TimeoutError, withTimeout } from '@/lib/async-utils'
+import { waitForHardwareSignResult } from '@/lib/hardware-sign-result'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { LedgerDeviceSheets } from '@/popup/components/hardware/ledger-approval/LedgerDeviceSheets'
 import { LedgerSignDrawer } from '@/popup/components/hardware/ledger-approval/LedgerSignDrawer'
@@ -24,6 +25,7 @@ import {
   applyLedgerWalletSession,
   cancelLedgerWalletSession,
   completeLedgerWalletWork,
+  completeRemoteLedgerWalletWork,
   enqueueCoordinatorLedgerWork,
   failLedgerWalletWork,
   getLedgerWalletSession,
@@ -69,6 +71,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
   const [error, setError] = useState<string | null>(null)
   const [host, setHost] = useState<LedgerHostBinding | null>(null)
   const [expectedApp, setExpectedApp] = useState<string | null>(null)
+  const [handoffActive, setHandoffActive] = useState(false)
   const approvalRef = useRef(approval)
   const deviceRef =
     useRef<Awaited<ReturnType<LedgerApprovalDevice['probeLedgerApprovalDevice']>>['device']>(
@@ -78,7 +81,10 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
   const signingFlight = useRef(false)
   const expectedAppRef = useRef<string | null>(null)
   const hostRef = useRef<LedgerHostBinding | null>(null)
+  const handoffRef = useRef<{ readonly workId: string; readonly tabId?: number } | null>(null)
   const approvalWaiters = useRef<Array<() => void>>([])
+  const settleRemoteHandoffRef = useRef<(hash?: string) => void>(() => {})
+  const failRemoteHandoffRef = useRef<(reason: string) => void>(() => {})
   approvalRef.current = approval
   hostRef.current = host
 
@@ -104,6 +110,33 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     setError(null)
     while (approvalWaiters.current.length > 0) approvalWaiters.current.pop()?.()
   }
+
+  function clearHandoff(): void {
+    handoffRef.current = null
+    setHandoffActive(false)
+  }
+
+  function settleRemoteHandoff(hash?: string): void {
+    const current = handoffRef.current
+    if (!current) return
+    completeRemoteLedgerWalletWork(current.workId, hash)
+    clearHandoff()
+    resetApproval()
+  }
+
+  function failRemoteHandoff(reason: string): void {
+    const current = handoffRef.current
+    if (!current) return
+    const workId = current.workId
+    clearHandoff()
+    try {
+      applyLedgerWalletSession({ type: 'failed', id: workId })
+    } catch {}
+    failLedgerWalletWork(workId, new Error(reason))
+    resetApproval()
+  }
+  settleRemoteHandoffRef.current = settleRemoteHandoff
+  failRemoteHandoffRef.current = failRemoteHandoff
 
   function waitForApprovalChange(): Promise<void> {
     return new Promise(resolve => {
@@ -438,6 +471,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
   }
 
   async function processWork(work: LedgerWalletWork, options?: { readonly nested?: boolean }) {
+    if (handoffRef.current?.workId === work.id) return
     if (!options?.nested && signingFlight.current) return
     const step = getLedgerWalletSession().steps.find(item => item.id === work.id)
     if (!step || (step.status !== 'waiting' && step.status !== 'signing')) return
@@ -461,6 +495,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       completeLedgerWalletWork(work.id, hash)
       dispatch({ type: 'approve-cancelled' })
     } catch (cause) {
+      if (handoffRef.current?.workId === work.id) return
       if (cause && typeof cause === 'object' && Reflect.get(cause, 'ledgerOutcome') === true) {
         const outcome = Reflect.get(cause, 'outcome')
         if (
@@ -499,7 +534,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       const step = getLedgerWalletSession().steps.find(item => item.id === work.id)
       return step?.status === 'waiting' || step?.status === 'signing'
     })
-    if (!pending) return
+    if (!pending || handoffRef.current?.workId === pending.id) return
     if (approval.phase === 'ready' || approval.phase === 'signing' || approval.phase === 'idle') {
       void processWork(pending)
     }
@@ -560,12 +595,56 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
         )
         return
       }
+      if (type === 'LEDGER_SIGNING_COMPLETED') {
+        const requestId = Reflect.get(message, 'requestId')
+        const handoff = handoffRef.current
+        if (!handoff || typeof requestId !== 'string') return
+        const work = readLedgerWalletWork(handoff.workId)
+        if (!work || work.kind !== 'coordinator' || work.requestId !== requestId) return
+        settleRemoteHandoffRef.current()
+        return
+      }
+      if (type === 'LEDGER_DURABLE_SIGNING_COMPLETED') {
+        const family = Reflect.get(message, 'family')
+        const transactionId = Reflect.get(message, 'transactionId')
+        const handoff = handoffRef.current
+        if (
+          !handoff ||
+          (family !== 'evm' && family !== 'bitcoin') ||
+          typeof transactionId !== 'string'
+        ) {
+          return
+        }
+        const work = readLedgerWalletWork(handoff.workId)
+        if (
+          !work ||
+          work.kind !== 'durable' ||
+          work.family !== family ||
+          work.transactionId !== transactionId
+        ) {
+          return
+        }
+        settleRemoteHandoffRef.current()
+        return
+      }
       if (type === 'LEDGER_SIGNING_CANCELLED') {
         cancelLedgerWalletSession()
+        handoffRef.current = null
+        setHandoffActive(false)
       }
     }
     chrome.runtime.onMessage.addListener(listener)
+    const onHandoffTabRemoved = (tabId: number) => {
+      const handoff = handoffRef.current
+      if (handoff?.tabId !== tabId) return
+      // Zcash waits on waitForHardwareSignResult, which already treats tab close as cancel
+      // after checking for a published success result.
+      if (readLedgerWalletWork(handoff.workId)?.kind === 'zcash') return
+      failRemoteHandoffRef.current('Ledger signing tab was closed')
+    }
+    chrome.tabs.onRemoved.addListener(onHandoffTabRemoved)
     const followUsbRead = (cause: 'mount' | 'poll' | 'post-plug') => {
+      if (handoffRef.current) return
       if (!expectedAppRef.current) return
       if (approvalRef.current.phase === 'signing' || approvalRef.current.phase === 'rechecking') {
         return
@@ -585,6 +664,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     const onDisconnect = () => {
       lifetime.current.abort()
       lifetime.current = new AbortController()
+      if (handoffRef.current) return
       if (approvalRef.current.phase === 'signing') {
         dispatch({ type: 'hid-disconnect' })
         return
@@ -596,6 +676,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
     return () => {
       window.clearInterval(poll)
       chrome.runtime.onMessage.removeListener(listener)
+      chrome.tabs.onRemoved.removeListener(onHandoffTabRemoved)
       hid?.removeEventListener('connect', onConnect)
       hid?.removeEventListener('disconnect', onDisconnect)
       lifetime.current.abort()
@@ -625,6 +706,7 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       await clearHardwareSignRequest(work.requestId).catch(() => {})
     }
     cancelLedgerWalletSession()
+    clearHandoff()
     resetApproval()
   }
 
@@ -633,37 +715,72 @@ export function LedgerSigningHostRuntime({ walletId }: { readonly walletId: stri
       step => step.status === 'waiting' || step.status === 'signing'
     )
     const work = active ? readLedgerWalletWork(active.id) : listLedgerWalletWork()[0]
-    if (!work) return
-    if (work.kind === 'coordinator') {
-      await chrome.runtime.sendMessage({
-        type: 'OPEN_LEDGER_SIGNING_TAB',
-        requestId: work.requestId
+    if (!work || handoffRef.current) return
+    handoffRef.current = { workId: work.id }
+    setHandoffActive(true)
+    lifetime.current.abort()
+    lifetime.current = new AbortController()
+    resetApproval()
+    try {
+      if (work.kind === 'coordinator') {
+        const response: unknown = await chrome.runtime.sendMessage({
+          type: 'OPEN_LEDGER_SIGNING_TAB',
+          requestId: work.requestId
+        })
+        const reported =
+          response && typeof response === 'object' ? Reflect.get(response, 'error') : undefined
+        if (typeof reported === 'string' && reported.trim()) throw new Error(reported)
+        return
+      }
+      if (work.kind === 'durable') {
+        const { openMultichainHardwareSignTab } = await import('@/lib/hardware-tab')
+        const { parseTransactionId } = await import('@/core/transactions/domain')
+        const tab = await openMultichainHardwareSignTab(
+          parseTransactionId(work.transactionId),
+          work.family
+        )
+        if (handoffRef.current?.workId === work.id) {
+          handoffRef.current = { workId: work.id, tabId: tab.id }
+        }
+        return
+      }
+      const tab = await chrome.tabs.create({
+        url: chrome.runtime.getURL(
+          `index.html#/hardware/sign?req=${encodeURIComponent(work.requestId)}`
+        )
       })
-      return
+      if (typeof tab.id !== 'number') throw new Error('Unable to open Ledger signing tab')
+      if (handoffRef.current?.workId === work.id) {
+        handoffRef.current = { workId: work.id, tabId: tab.id }
+      }
+      const result = await waitForHardwareSignResult({
+        requestId: work.requestId,
+        tabId: tab.id
+      })
+      if (handoffRef.current?.workId !== work.id) return
+      if (result.status === 'success') {
+        settleRemoteHandoff(result.txHash)
+        return
+      }
+      failRemoteHandoff(result.error)
+    } catch (cause) {
+      if (handoffRef.current?.workId !== work.id) return
+      clearHandoff()
+      setError(cause instanceof Error ? cause.message : 'Ledger signing could not start')
+      void processWork(work)
     }
-    if (work.kind === 'durable') {
-      const { openMultichainHardwareSignTab } = await import('@/lib/hardware-tab')
-      const { parseTransactionId } = await import('@/core/transactions/domain')
-      await openMultichainHardwareSignTab(parseTransactionId(work.transactionId), work.family)
-      return
-    }
-    await chrome.tabs.create({
-      url: chrome.runtime.getURL(
-        `index.html#/hardware/sign?req=${encodeURIComponent(work.requestId)}`
-      )
-    })
   }
 
   return (
     <>
       <LedgerSignDrawer
-        open={session.open && approval.sheet === null}
+        open={session.open && approval.sheet === null && !handoffActive}
         steps={session.steps}
         error={approval.sheet === null ? error : null}
         onClose={() => void cancelActive()}
       />
       <LedgerDeviceSheets
-        state={approval}
+        state={handoffActive ? initialLedgerApprovalState() : approval}
         expectedApp={expectedApp ?? ''}
         busy={sheetBusy}
         onContinue={() => {

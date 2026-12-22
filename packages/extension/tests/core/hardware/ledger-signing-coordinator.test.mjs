@@ -660,6 +660,30 @@ it('moves an approval request onto the Ledger sign tab and cancels only that tab
   await assert.rejects(session.promise, /tab was closed/)
 })
 
+it('notifies the wallet host when the Ledger sign tab submits after handoff', async () => {
+  const session = await begin({ hostTabId: 42 })
+  for (let attempt = 0; attempt < 50 && tabMessages.length === 0; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  await openLedgerSigningTab(session.record.requestId, 42)
+  const signTab = tabs.at(-1)
+  notifications.length = 0
+  await submitLedgerSigningResponse(
+    session.record.requestId,
+    { signatureHex: 'handed-off' },
+    signTab.id
+  )
+  assert.deepEqual(await session.promise, { signatureHex: 'handed-off' })
+  assert.deepEqual(
+    notifications.filter(entry => entry?.type === 'LEDGER_SIGNING_COMPLETED'),
+    [{ type: 'LEDGER_SIGNING_COMPLETED', requestId: session.record.requestId }]
+  )
+  assert.equal(
+    notifications.some(entry => entry?.type === 'LEDGER_SIGNING_CANCELLED'),
+    false
+  )
+})
+
 it('rejects a retarget from another tab without opening a sign tab', async () => {
   const session = await begin({ hostTabId: 42 })
   const opened = tabs.length

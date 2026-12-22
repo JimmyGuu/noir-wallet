@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import {
+  cancelLedgerWalletSession,
+  completeRemoteLedgerWalletWork,
+  enqueueCoordinatorLedgerWork,
   failLedgerWalletHostMount,
+  getLedgerWalletSession,
   initialLedgerWalletSession,
   markLedgerWalletHostMounted,
   reduceLedgerWalletSession,
   rememberLedgerInlineRequest,
   takeLedgerInlineRequests,
   unmarkLedgerWalletHostMounted,
-  waitForLedgerWalletHost
+  waitForLedgerWalletHost,
+  withLedgerWalletSession
 } from '../../../src/popup/services/ledger-wallet-session.ts'
 
 function append(session, id, title = 'Sign transfer', network = 'Ethereum') {
@@ -89,4 +94,25 @@ it('ignores a failed step after the session is already closed', () => {
   session = reduceLedgerWalletSession(session, { type: 'close' })
   session = reduceLedgerWalletSession(session, { type: 'failed', id: 'step-1' })
   assert.deepEqual(session, initialLedgerWalletSession())
+})
+
+it('lets wallet confirm finish after a remote Ledger signature settles a waiting step', async () => {
+  markLedgerWalletHostMounted()
+  try {
+    const result = await withLedgerWalletSession(async () => {
+      const pending = enqueueCoordinatorLedgerWork({
+        requestId: 'req-remote',
+        title: 'Authorize',
+        network: 'NEAR'
+      })
+      completeRemoteLedgerWalletWork('req-remote')
+      await pending
+      return 'confirm-returned'
+    })
+    assert.equal(result, 'confirm-returned')
+    assert.deepEqual(getLedgerWalletSession(), initialLedgerWalletSession())
+  } finally {
+    cancelLedgerWalletSession()
+    unmarkLedgerWalletHostMounted()
+  }
 })
