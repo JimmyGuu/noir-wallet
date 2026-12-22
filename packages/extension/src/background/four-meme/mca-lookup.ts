@@ -1,4 +1,5 @@
 import { ShieldProviderError } from '@/core/dapp/shield-provider'
+import { request } from '@/lib/fetch'
 import {
   FOUR_MEME_MCA_RPC_FALLBACKS,
   fourMemeMcaAccountManager,
@@ -20,7 +21,7 @@ function mcaRpcUrls(): readonly string[] {
 }
 
 async function mcaView(methodName: string, args: unknown): Promise<unknown> {
-  const body = JSON.stringify({
+  const body = {
     jsonrpc: '2.0',
     id: 'four-meme-mca',
     method: 'query',
@@ -31,20 +32,11 @@ async function mcaView(methodName: string, args: unknown): Promise<unknown> {
       method_name: methodName,
       args_base64: btoa(JSON.stringify(args))
     }
-  })
+  }
   let lastError: unknown
   for (const url of mcaRpcUrls()) {
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body
-      })
-      if (!response.ok) {
-        lastError = new Error(`HTTP ${response.status}`)
-        continue
-      }
-      const payload = asRecord(await response.json().catch(() => null))
+      const payload = asRecord(await request(url, { json: body, errorDetails: false }))
       const result = asRecord(payload?.result)
       const bytes = result?.result
       if (!Array.isArray(bytes)) {
