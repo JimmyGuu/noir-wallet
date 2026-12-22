@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "engine": "zcash",
   "packageVersion": "0.1.0",
-  "abiVersion": "zcash-wallet-c01da7a-v1",
-  "sourceCommit": "c01da7a0ea1ca01996931273a1912318c044cfb0",
+  "abiVersion": "zcash-wallet-4e45164-v1",
+  "sourceCommit": "4e451643c27428924d8b1c6c13b8d8987746fe2e",
   "artifacts": [
     {
       "path": "LICENSE.md",
@@ -32,26 +32,26 @@
     {
       "path": "zcash_wallet_wasm.d.ts",
       "role": "types",
-      "bytes": 63909,
-      "sha256": "eee6191e3959add2f9f2fb0099303b5f27877abc44c9002f531d577b5563ab24"
+      "bytes": 64116,
+      "sha256": "a75963faae0db1f92d83cb3423641110cb89c60afd11a91fcdfc8a8e4c736764"
     },
     {
       "path": "zcash_wallet_wasm.js",
       "role": "loader",
-      "bytes": 160387,
-      "sha256": "e105866729157fea11a0cc3e6ee05d125eabf866aad5fe7596b1bf3cb74568c6"
+      "bytes": 160898,
+      "sha256": "de3b03471eecd8a3e62f005b0623b1216d2bd8b3797009624aad86d2a398d14f"
     },
     {
       "path": "zcash_wallet_wasm_bg.wasm",
       "role": "binary",
-      "bytes": 72273222,
-      "sha256": "0bd70c9edcf185cb3b84a24a4def88f8000294c6093d049ed6e84d9c8f4ca744"
+      "bytes": 73956968,
+      "sha256": "924666c940326cc7c45032b4e915d36d90921ce81ddebcc871b9c03743ee4cb0"
     },
     {
       "path": "zcash_wallet_wasm_bg.wasm.d.ts",
       "role": "binary-types",
-      "bytes": 18191,
-      "sha256": "28cfe691d6e0473d6a3b05c942fb7c9194cf30cfb6f67f3e903713dde4d9b65b"
+      "bytes": 18278,
+      "sha256": "ffa68d8c25915f66be9368174413ceb24553e06dbf05d5bab3fc5d577abbd253"
     }
   ],
   "sourceRepository": "https://github.com/NoirWallet/zcash-wallet-wasm.git",
@@ -77,6 +77,7 @@
     "zcash.bonsai.testnet",
     "zcash.lightwalletd.failover",
     "zcash.mempool.scan",
+    "zcash.message.bonsai.sign",
     "zcash.message.transparent.sign",
     "zcash.pczt",
     "zcash.sync",
@@ -84,6 +85,7 @@
     "zcash.sync.rescan-range",
     "zcash.transaction.enhance",
     "zcash.transaction.orchard-zero-indexer-broadcast",
+    "zcash.transaction.parallel-broadcast",
     "zcash.transaction.sign",
     "zcash.voting.shielded"
   ]

@@ -26,9 +26,10 @@ import { StandardTransactionResult } from '../../components/transaction/Standard
 import { TransactionNotice } from '../../components/transaction/TransactionNotice'
 import { useFeeEstimate } from '../../hooks/useFeeEstimate'
 import { useSettingsStore } from '@/store/settings-store'
+import { isFundingSource } from '@/core/zcash/address'
 import { marginalFeeForTier } from '@/core/zcash/fee-policy'
 import type { FeeTier, QuotedFeeEstimate } from '@/config/fee'
-import type { AddressType } from '@/types/wallet'
+import type { AddressType, ZcashProviderAddresses } from '@/types/wallet'
 
 import { cn } from '@/lib/utils'
 import { classifyError, getResponseErrorMessage } from '@/lib/errors'
@@ -40,6 +41,7 @@ import { minimumShieldMessage } from '@/popup/services/zcash-send-validation'
 import { getOwnExtensionSenderContext } from '@/lib/runtime-message-security'
 import { ApprovalWindowLayout } from '@/popup/components/dapp/ApprovalWindowLayout'
 import { MultichainConnectionAccounts } from '@/popup/components/dapp/MultichainConnectionAccounts'
+import { ZcashConnectionAddresses } from '@/popup/components/dapp/ZcashConnectionAddresses'
 import {
   toggleMultichainConnectionAccount,
   type MultichainConnectionScope as MultichainScopeOption
@@ -59,6 +61,7 @@ import { Skeleton } from '@/popup/components/ui/skeleton'
 import {
   canRetryPendingApprovalLoad,
   parsePendingApprovalResponse,
+  readBonsaiApprovalFee,
   readShieldDepositFee,
   renewShieldDepositFee,
   type DAppApprovalRequest
@@ -101,7 +104,8 @@ import {
 interface BatchAccountOption {
   id: string
   label: string
-  addresses: { transparent: string; shielded: string }
+  required: boolean
+  addresses: ZcashProviderAddresses
 }
 
 interface ChainAccountOption {
@@ -394,9 +398,14 @@ export function Approval() {
             isNearMessage ? 'message' : 'transaction'
           )
         : null
-  const fundingSource: AddressType =
-    data.fundingSource === 'transparent' ? 'transparent' : 'shielded'
-  const hasEnoughShieldingBalance = !isShield || hasEnoughTransparentBalanceToShield(data.amount)
+  const fundingSource: AddressType = isFundingSource(data.fundingSource)
+    ? data.fundingSource
+    : 'shielded'
+  const isBonsai = (isSend || isShield) && fundingSource === 'bonsai'
+  const bonsaiFee = isBonsai ? readBonsaiApprovalFee(data.bonsaiFeeZats) : null
+  const usesFeeTiers = (isSend || isShield) && !isBonsai
+  const hasEnoughShieldingBalance =
+    !isShield || isBonsai || hasEnoughTransparentBalanceToShield(data.amount)
   const estimateApprovalFee = useCallback(
     async (tier: FeeTier): Promise<QuotedFeeEstimate> => {
       if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
@@ -428,13 +437,12 @@ export function Approval() {
     memo: data.memo,
     fundingSource,
     feeTier,
-    estimate: isSend || isShield ? estimateApprovalFee : undefined,
-    enabled: (isSend || isShield) && walletReady && hasEnoughShieldingBalance
+    estimate: usesFeeTiers ? estimateApprovalFee : undefined,
+    enabled: usesFeeTiers && walletReady && hasEnoughShieldingBalance
   })
-  const feeByTier = feeEstimate.feeByTier
-  const retryFee = (isSend || isShield) && feeEstimate.error
+  const retryFee = usesFeeTiers && feeEstimate.error
   const preparationError = retryFee && !feeEstimate.retryable ? feeEstimate.errorMessage : null
-  const feeReady =
+  const tieredFeeReady =
     !!feeEstimate.feeQuote &&
     feeEstimate.feeQuote.expiresAt > Date.now() &&
     feeEstimate.feeZats !== null &&
@@ -446,6 +454,30 @@ export function Approval() {
     feeTier
   })
   latestFee.current = { feeQuote: feeEstimate.feeQuote, feeZats: feeEstimate.feeZats, feeTier }
+
+  const recheckTieredFee = async () => {
+    const { feeQuote, feeZats } = feeEstimate
+    if (!tieredFeeReady || !feeQuote || feeZats === null) return null
+    const marginalFeeZats = marginalFeeForTier(feeTier, feeQuote.standardMarginalFeeZats)
+    const approvalFee = await chrome.runtime.sendMessage({
+      type: 'ESTIMATE_APPROVAL_FEE',
+      requestId,
+      marginalFeeZats,
+      feeQuoteId: feeQuote.id
+    })
+    if (
+      latestFee.current.feeQuote?.id !== feeQuote.id ||
+      latestFee.current.feeZats !== feeZats ||
+      latestFee.current.feeTier !== feeTier ||
+      approvalFee?.error ||
+      approvalFee?.marginalFeeZats !== String(marginalFeeZats) ||
+      approvalFee?.feeQuote?.id !== feeQuote.id ||
+      approvalFee?.fee !== String(feeZats)
+    ) {
+      return null
+    }
+    return { marginalFeeZats, feeQuoteId: feeQuote.id, feeTier, feeZats }
+  }
 
   const handleNetworkFeeTierChange = async (nextTier: NetworkFeeTier) => {
     if (!requestId) throw new Error(t('dapp.approvalUnavailable'))
@@ -717,6 +749,7 @@ export function Approval() {
     if (
       approved &&
       (isLoading ||
+        (isBonsai && (!walletReady || !bonsaiFee)) ||
         !!privacyUpdateError ||
         !privacyRevisionReady ||
         (sendPrivately && !privateTransferReady))
@@ -751,37 +784,28 @@ export function Approval() {
         if (response?.error || !response?.request) {
           throw new Error(getResponseErrorMessage(response) || 'Request not found or expired')
         }
+        if (
+          isBonsai &&
+          (response.request.action !== action ||
+            response.request.data?.fundingSource !== 'bonsai' ||
+            response.request.data.bonsaiFeeZats !== data.bonsaiFeeZats ||
+            response.request.data.sourceAddress !== data.sourceAddress ||
+            response.request.data.to !== data.to ||
+            response.request.data.amount !== data.amount)
+        ) {
+          throw new Error(t('dapp.invalidFeeReview'))
+        }
       }
 
-      if (action === 'sendTransaction' || action === 'shieldFunds') {
-        const refreshFee = () => {
+      if (isSend || isShield) {
+        const approvalFee = isBonsai
+          ? bonsaiFee && { feeZats: bonsaiFee.feeZats }
+          : await recheckTieredFee()
+        if (!approvalFee) {
           feeEstimate.retry()
           setIsLoading(false)
           decisionInFlight.current = false
-        }
-        if (!feeReady || !feeEstimate.feeQuote || feeEstimate.feeZats === null) {
-          return refreshFee()
-        }
-        const marginalFeeZats = marginalFeeForTier(
-          feeTier,
-          feeEstimate.feeQuote.standardMarginalFeeZats
-        )
-        const approvalFee = await chrome.runtime.sendMessage({
-          type: 'ESTIMATE_APPROVAL_FEE',
-          requestId,
-          marginalFeeZats,
-          feeQuoteId: feeEstimate.feeQuote.id
-        })
-        if (
-          latestFee.current.feeQuote?.id !== feeEstimate.feeQuote.id ||
-          latestFee.current.feeZats !== feeEstimate.feeZats ||
-          latestFee.current.feeTier !== feeTier ||
-          approvalFee?.error ||
-          approvalFee?.marginalFeeZats !== String(marginalFeeZats) ||
-          approvalFee?.feeQuote?.id !== feeEstimate.feeQuote.id ||
-          approvalFee?.fee !== String(feeEstimate.feeZats)
-        ) {
-          return refreshFee()
+          return
         }
         setResult(
           {
@@ -815,10 +839,7 @@ export function Approval() {
           type: 'DAPP_APPROVAL_RESULT',
           requestId,
           success: true,
-          marginalFeeZats,
-          feeQuoteId: feeEstimate.feeQuote.id,
-          feeTier,
-          feeZats: feeEstimate.feeZats
+          ...approvalFee
         })
         if (response?.success !== true)
           throw new Error(
@@ -1209,22 +1230,11 @@ export function Approval() {
 
       case 'connect': {
         const accounts: BatchAccountOption[] = data.accounts || []
+        const requiredIds = accounts.filter(item => item.required).map(item => item.id)
         const multi = accounts.length > 0
         const allSelected = accounts.length > 0 && selectedIds.length === accounts.length
         const selectedAccounts = accounts.filter(a => selectedIds.includes(a.id))
         const canEdit = accounts.length > 1
-        const renderAddresses = (addrs: { transparent: string; shielded: string }) => (
-          <div className="mt-1.5 space-y-1">
-            {(['shielded', 'transparent'] as const).map(type => (
-              <div key={type} className="flex items-center gap-2">
-                <ZcashFundingBadge address={addrs[type]} />
-                <span className="text-[11px] text-muted-foreground font-mono truncate flex-1">
-                  {formatSortAddress(addrs[type])}
-                </span>
-              </div>
-            ))}
-          </div>
-        )
         return (
           <div className="space-y-4">
             <DAppConnectionHeader {...site} />
@@ -1246,7 +1256,9 @@ export function Approval() {
                     </div>
                   </div>
                 </div>
-                {currentAccount && renderAddresses(currentAccount.addresses)}
+                {currentAccount && (
+                  <ZcashConnectionAddresses addresses={currentAccount.addresses} />
+                )}
               </div>
             ) : editingAccounts ? (
               <div className="space-y-3">
@@ -1262,9 +1274,11 @@ export function Approval() {
                   <button
                     type="button"
                     className="text-xs text-primary font-medium"
-                    onClick={() => setSelectedIds(allSelected ? [] : accounts.map(a => a.id))}
+                    onClick={() =>
+                      setSelectedIds(allSelected ? requiredIds : accounts.map(item => item.id))
+                    }
                   >
-                    {t(allSelected ? 'dapp.deselectAll' : 'dapp.selectAll')}
+                    {t(allSelected ? 'dapp.deselectOptional' : 'dapp.selectAll')}
                   </button>
                 </div>
                 <div className="space-y-2">
@@ -1274,8 +1288,9 @@ export function Approval() {
                       <button
                         key={acc.id}
                         type="button"
+                        disabled={acc.required}
                         data-dapp-account-option="true"
-                        data-dapp-account-required="false"
+                        data-dapp-account-required={acc.required ? 'true' : 'false'}
                         onClick={() => toggleAccount(acc.id)}
                         className={cn(
                           'w-full text-left rounded-xl p-3 border transition-colors',
@@ -1296,8 +1311,15 @@ export function Approval() {
                             )}
                           </div>
                           <div className="flex-1 overflow-hidden">
-                            <div className="font-medium text-sm truncate">{acc.label}</div>
-                            {renderAddresses(acc.addresses)}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium text-sm">{acc.label}</span>
+                              {acc.required && (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                  Current
+                                </span>
+                              )}
+                            </div>
+                            <ZcashConnectionAddresses addresses={acc.addresses} />
                           </div>
                         </div>
                       </button>
@@ -1334,7 +1356,7 @@ export function Approval() {
                         className="w-full rounded-xl p-3 border border-primary bg-primary/5 overflow-hidden"
                       >
                         <div className="font-medium text-sm truncate">{acc.label}</div>
-                        {renderAddresses(acc.addresses)}
+                        <ZcashConnectionAddresses addresses={acc.addresses} />
                       </div>
                     ))
                   )}
@@ -1357,6 +1379,7 @@ export function Approval() {
       }
 
       case 'sendTransaction':
+      case 'shieldFunds':
         return (
           <div className="space-y-5">
             <DAppRequestHeader {...site} action={t('dapp.reviewTransaction')} />
@@ -1369,45 +1392,69 @@ export function Approval() {
                   </span>
                 </div>
                 <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">{t('send.recipient')}</span>
-                  <span className="break-all text-right font-mono text-xs text-foreground/90">
-                    {data.to}
+                  <span className="text-xs text-muted">
+                    {t(isShield ? 'dapp.destination' : 'send.recipient')}
                   </span>
+                  {isShield ? (
+                    <span className="text-right text-xs text-foreground/90">
+                      {t('dapp.shieldedPool')}
+                    </span>
+                  ) : (
+                    <span className="break-all text-right font-mono text-xs text-foreground/90">
+                      {data.to}
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">{t('dapp.fundingSource')}</span>
-                  <span className="flex items-center justify-end gap-2 text-xs text-foreground/90">
-                    <ZcashFundingBadge source={fundingSource} />
-                  </span>
-                </div>
+                {(isSend || isBonsai) && (
+                  <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
+                    <span className="text-xs text-muted">{t('dapp.fundingSource')}</span>
+                    <span className="flex flex-wrap items-center justify-end gap-2 text-xs text-foreground/90">
+                      <ZcashFundingBadge source={fundingSource} />
+                      {isBonsai && data.sourceAddress && (
+                        <span className="font-mono">{formatSortAddress(data.sourceAddress)}</span>
+                      )}
+                    </span>
+                  </div>
+                )}
               </div>
             </ApprovalDetailCard>
-            {data.memo && (
+            {isSend && data.memo && (
               <ApprovalDetailCard title={t('activity.memo')}>
                 <p className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground/90">
                   {data.memo}
                 </p>
               </ApprovalDetailCard>
             )}
-            {fundingSource === 'transparent' && (
+            {isBonsai && <WarningBox>{t('portfolio.publicAddressWarning')}</WarningBox>}
+            {isSend && fundingSource === 'transparent' && (
               <WarningBox>{t('dapp.transparentRisk')}</WarningBox>
             )}
             <DAppNetworkCard
               chain="Zcash"
               network={NETWORKS[currentNetwork].name}
               fee={
-                <NetworkFeeTierPicker
-                  chainFamily="zcash"
-                  tier={feeTier}
-                  onTierChange={setFeeTier}
-                  feeByTier={feeByTier}
-                  loadingByTier={feeEstimate.loadingByTier}
-                  loading={feeEstimate.loading}
-                  hideLabel
-                />
+                isBonsai ? (
+                  bonsaiFee && (
+                    <span className="font-sans text-sm tabular-nums">{bonsaiFee.feeZec} ZEC</span>
+                  )
+                ) : (
+                  <NetworkFeeTierPicker
+                    chainFamily="zcash"
+                    tier={feeTier}
+                    onTierChange={setFeeTier}
+                    feeByTier={feeEstimate.feeByTier}
+                    loadingByTier={feeEstimate.loadingByTier}
+                    loading={feeEstimate.loading}
+                    hideLabel
+                  />
+                )
               }
             />
+            {isBonsai && !bonsaiFee && <InlineError message={t('dapp.invalidFeeReview')} />}
             {preparationError && <InlineError message={preparationError} />}
+            {!hasEnoughShieldingBalance && (
+              <p className="text-xs text-destructive text-center">{minimumShieldMessage(t)}</p>
+            )}
           </div>
         )
 
@@ -1432,6 +1479,19 @@ export function Approval() {
           <div className="space-y-5">
             <DAppRequestHeader {...site} action={t('dapp.signMessage')} />
             <CopyToast show={showCopyToast} />
+            {data.signingMode === 'bonsai' && (
+              <ApprovalContextCard
+                rows={[
+                  { label: 'Account', value: data.accountName },
+                  {
+                    label: 'Network',
+                    value: NETWORKS[data.network === 'testnet' ? 'testnet' : 'mainnet'].name
+                  },
+                  { label: 'Signing', value: 'Quantum-Safe' },
+                  { label: 'Address', value: data.address, code: true }
+                ]}
+              />
+            )}
             <ApprovalDetailCard ariaLabel={t('dapp.message')}>
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-sm text-foreground/80">{t('dapp.message')}</h2>
@@ -1449,49 +1509,8 @@ export function Approval() {
                 {data.message}
               </p>
             </ApprovalDetailCard>
-            <DAppNetworkCard chain="Zcash" network={NETWORKS[currentNetwork].name} />
-          </div>
-        )
-
-      case 'shieldFunds':
-        return (
-          <div className="space-y-5">
-            <DAppRequestHeader {...site} action={t('dapp.reviewTransaction')} />
-            <ApprovalDetailCard title={t('dapp.transaction')}>
-              <div className="space-y-3">
-                <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">{t('send.amount')}</span>
-                  <span className="text-right font-sans text-xs tabular-nums text-foreground/90">
-                    <AmountDisplay value={data.amount} symbol="ZEC" />
-                  </span>
-                </div>
-                <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3">
-                  <span className="text-xs text-muted">{t('dapp.destination')}</span>
-                  <span className="text-right text-xs text-foreground/90">
-                    {t('dapp.shieldedPool')}
-                  </span>
-                </div>
-              </div>
-            </ApprovalDetailCard>
-            <DAppNetworkCard
-              chain="Zcash"
-              network={NETWORKS[currentNetwork].name}
-              fee={
-                <NetworkFeeTierPicker
-                  chainFamily="zcash"
-                  tier={feeTier}
-                  onTierChange={setFeeTier}
-                  feeByTier={feeByTier}
-                  loadingByTier={feeEstimate.loadingByTier}
-                  loading={feeEstimate.loading}
-                  hideLabel
-                />
-              }
-            />
-            {preparationError && <InlineError message={preparationError} />}
-
-            {!hasEnoughShieldingBalance && (
-              <p className="text-xs text-destructive text-center">{minimumShieldMessage(t)}</p>
+            {data.signingMode !== 'bonsai' && (
+              <DAppNetworkCard chain="Zcash" network={NETWORKS[currentNetwork].name} />
             )}
           </div>
         )
@@ -2008,7 +2027,8 @@ export function Approval() {
               disabled={
                 isLoading ||
                 !hasEnoughShieldingBalance ||
-                ((isSend || isShield) && !feeReady && !retryFee) ||
+                (isBonsai && (!walletReady || !bonsaiFee)) ||
+                (usesFeeTiers && !tieredFeeReady && !retryFee) ||
                 (isEvmTransaction && evmTransactionSummary === null) ||
                 (isEvmNetwork && data.action === 'add' && evmAddNetwork === null) ||
                 (isEvmMessage && evmMessageSummary === null) ||

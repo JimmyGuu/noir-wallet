@@ -32,6 +32,10 @@ export interface CompactBlockCdnOptions {
   maxConcurrentChunkRequests?: number
 }
 
+export interface BroadcastPolicy {
+  maxEndpoints: number
+}
+
 /** Runtime Orchard broadcast and transaction lookup endpoints; supply again when restoring wallet bytes. */
 export interface ZeroIndexerOptions {
   /** Ordered endpoints for Orchard transaction broadcast and status lookup. */
@@ -1071,6 +1075,7 @@ export class WebWallet {
     bonsai_defaults?: Map<any, any> | null
   ): Promise<MempoolReceive[]>
   send_authorized_transactions(txids: Uint8Array): Promise<TransferResult>
+  set_broadcast_policy(policy: BroadcastPolicy | null): void
   set_zero_indexer_options(options: ZeroIndexerOptions | null): void
   sync(): Promise<void>
   /**
@@ -1888,6 +1893,7 @@ export interface InitOutput {
   readonly webwallet_scan_journal_entry: (a: number, b: number, c: number) => number
   readonly webwallet_scan_mempool_transactions: (a: number, b: number, c: number) => number
   readonly webwallet_send_authorized_transactions: (a: number, b: number, c: number) => number
+  readonly webwallet_set_broadcast_policy: (a: number, b: number, c: number) => void
   readonly webwallet_set_zero_indexer_options: (a: number, b: number, c: number) => void
   readonly webwallet_sync: (a: number) => number
   readonly webwallet_sync_next_batch: (a: number, b: number) => number
@@ -1927,11 +1933,11 @@ export interface InitOutput {
   readonly rustsecp256k1_v0_14_default_illegal_callback_fn: (a: number, b: number) => void
   readonly rustsecp256k1_v0_14_context_create: (a: number) => number
   readonly rustsecp256k1_v0_14_context_destroy: (a: number) => void
-  readonly __wasm_bindgen_func_elem_22090: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_22107: (a: number, b: number, c: number, d: number) => void
-  readonly __wasm_bindgen_func_elem_14125: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_22092: (a: number, b: number, c: number) => void
-  readonly __wasm_bindgen_func_elem_14049: (a: number, b: number) => void
+  readonly __wasm_bindgen_func_elem_22233: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_22250: (a: number, b: number, c: number, d: number) => void
+  readonly __wasm_bindgen_func_elem_14264: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_22235: (a: number, b: number, c: number) => void
+  readonly __wasm_bindgen_func_elem_14188: (a: number, b: number) => void
   readonly memory: WebAssembly.Memory
   readonly __wbindgen_export: (a: number, b: number) => number
   readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number

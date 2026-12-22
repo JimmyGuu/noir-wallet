@@ -3052,7 +3052,14 @@ export class BackgroundZcashWalletRuntime {
         throw new Error('The authorized Zcash account could not be restored')
       }
     }
-    await this.ensureWalletCoreAccount(walletId, accountId)
+    try {
+      await this.ensureWalletCoreAccount(walletId, accountId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/^Account with given id not found: \d+$/.test(message)) throw error
+      await this.ensureAllAccountsRegistered(walletId)
+      await this.ensureWalletCoreAccount(walletId, accountId)
+    }
   }
 
   getCurrentAccount(): AccountData | null {
@@ -3120,6 +3127,11 @@ export class BackgroundZcashWalletRuntime {
     if (!send || !review || txType !== record.type) throw new Error('Invalid NU8 payment request.')
     const { fundingSource, to, memo } = send
     if (!fundingSource || memo) throw new Error('Invalid NU8 payment.')
+    if (txType === 'shield') {
+      const account = this.store.getAccount(walletId, accountId)
+      const addresses = account?.networkAddresses?.[this.network] ?? account?.addresses
+      if (!to || to !== addresses?.shielded) throw new Error('Invalid shielding destination.')
+    }
     const binding = {
       network: this.network,
       walletId,
