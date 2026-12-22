@@ -1,3 +1,4 @@
+import '../buffer-polyfill'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import { HDKey, publicKeyToAddress } from 'viem/accounts'
 import { keccak256, toHex } from 'viem'

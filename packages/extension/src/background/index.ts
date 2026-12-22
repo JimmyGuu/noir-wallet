@@ -1,9 +1,9 @@
+import '@/lib/buffer-polyfill'
 import {
   cancelIncognitoDeviceRequests,
   registerIncognitoDeviceTabLifecycle,
   isBoundPrivateMove
 } from './hardware-private-account'
-import '@/lib/buffer-polyfill'
 import { lookupTokenContractIcon } from './token-contract-icon'
 import {
   handleWalletSurfaceReadyMessage,
