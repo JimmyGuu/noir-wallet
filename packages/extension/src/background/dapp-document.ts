@@ -14,6 +14,7 @@ export interface DappDocument {
 }
 
 export interface DAppTabInfo {
+  readonly signal?: AbortSignal
   readonly access?: DappAccess
   readonly sourceDocument?: DappDocument
   readonly windowId?: number

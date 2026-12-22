@@ -1,6 +1,6 @@
 import { classifyError } from '@/lib/errors'
 import { waitForDelayOrAbort, withTimeout } from '@/lib/async-utils'
-import { parseDisplayUnitAmount } from '@/lib/number-format'
+import { formatBaseUnitDecimalAmount, parseDisplayUnitAmount } from '@/lib/number-format'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import type { Network } from '@/types'
 import { presentDAppSite } from './dapp-site'
@@ -76,6 +76,13 @@ export type PendingApprovalResponse =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function readBonsaiApprovalFee(value: unknown) {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,15}$/.test(value)) return null
+  const feeZats = Number(value)
+  if (!Number.isSafeInteger(feeZats)) return null
+  return { feeZats, feeZec: formatBaseUnitDecimalAmount(value, ZEC_DECIMALS) }
 }
 
 export function readShieldDepositFee(value: unknown) {
