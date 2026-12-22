@@ -504,7 +504,7 @@ export class LedgerHardwareProvisioningCoordinator {
         input.password
       )
       if (old.schemaVersion !== 3 || publicInventory(old) !== publicInventory(credential)) {
-        throw new Error('Ledger Wallet already exists; select it to add accounts')
+        throw new Error('Ledger Wallet already exists')
       }
       const set = await this.options.credentialRepository.getCredentialSet(existing.credentialRef)
       if (!set) throw new Error('Active Ledger CredentialSet is missing')
