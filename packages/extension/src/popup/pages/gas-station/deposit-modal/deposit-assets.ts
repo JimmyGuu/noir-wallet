@@ -93,12 +93,56 @@ export function listDepositAssets(
   })
 }
 
+const USD_AMOUNT_INPUT = /^(?:0|[1-9]\d*)(?:\.\d{0,2})?$/
+
+export function isDepositUsdAmountInput(value: string): boolean {
+  return value === '' || USD_AMOUNT_INPUT.test(value)
+}
+
+export function isDepositTokenAmountInput(value: string, decimals: number): boolean {
+  if (value === '') return true
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return false
+  if (decimals === 0) return /^(?:0|[1-9]\d*)$/.test(value)
+  return new RegExp(`^(?:0|[1-9]\\d*)(?:\\.\\d{0,${decimals}})?$`).test(value)
+}
+
+function normalizeAmountInput(value: string): string {
+  const withLeadingZero = value.startsWith('.') ? `0${value}` : value
+  return withLeadingZero.endsWith('.') ? withLeadingZero.slice(0, -1) : withLeadingZero
+}
+
 export function usdToToken(usd: string, price: string | null, decimals = 8): string | null {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{0,2})?$/.test(usd) || !price) return null
+  if (!USD_AMOUNT_INPUT.test(usd) || !price) return null
   try {
     const unitPrice = new Big(price)
     if (unitPrice.lte(0)) return null
     return new Big(usd).div(unitPrice).round(Math.min(decimals, 12), Big.roundDown).toFixed()
+  } catch {
+    return null
+  }
+}
+
+/** Convert a token quantity to a two-decimal USD input value. */
+export function tokenToUsd(token: string, price: string | null): string | null {
+  const amount = normalizeAmountInput(token)
+  if (!amount || !price) return null
+  try {
+    const unitPrice = new Big(price)
+    const quantity = new Big(amount)
+    if (unitPrice.lte(0) || quantity.lt(0)) return null
+    return quantity.times(unitPrice).round(2, Big.roundHalfUp).toFixed(2)
+  } catch {
+    return null
+  }
+}
+
+/** Keep the typed token quantity for quoting, including Max fills of the exact balance. */
+export function resolveDepositTokenAmount(amount: string, decimals: number): string | null {
+  const normalized = normalizeAmountInput(amount)
+  if (!normalized) return '0'
+  if (!isDepositTokenAmountInput(normalized, decimals)) return null
+  try {
+    return new Big(normalized).round(decimals, Big.roundDown).toFixed()
   } catch {
     return null
   }

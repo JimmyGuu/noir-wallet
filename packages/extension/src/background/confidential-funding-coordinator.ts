@@ -337,7 +337,7 @@ function clusterDepositBinding(input: ClusterFundingInput, identity: Confidentia
     amountRaw: input.source.amountRaw,
     signerId: identity.address,
     refundTo:
-      input.sourceDomain === 'private'
+      input.sourceDomain === 'private' && input.destinationDomain !== 'public'
         ? requireConfidentialPea(identity).toLowerCase()
         : identity.address,
     recipient: identity.address,
@@ -350,9 +350,13 @@ function clusterDepositBinding(input: ClusterFundingInput, identity: Confidentia
 
 function clusterWithdrawRefundTo(
   sourceDomain: string | undefined,
-  refundAddress: string
+  destinationDomain: string | undefined,
+  recipient: string
 ): string | undefined {
-  return sourceDomain === 'private' ? refundAddress.toLowerCase() : undefined
+  // Private-to-public Cluster withdraws refund to the same public recipient.
+  return sourceDomain === 'private' && destinationDomain === 'public'
+    ? recipient.toLowerCase()
+    : undefined
 }
 
 export interface ConfidentialFundingCoordinatorOptions {
@@ -1871,10 +1875,6 @@ export class ConfidentialFundingCoordinator {
     destinationIdentity: ConfidentialSigningIdentity,
     sourceSigningChain: ChainId
   ): Promise<ConfidentialFundingPreview> {
-    const sourceAddress =
-      input.sourceDomain === 'private'
-        ? requireConfidentialPea(sourceIdentity).toLowerCase()
-        : sourceIdentity.address
     const destinationAddress =
       input.destinationDomain === 'private'
         ? requireConfidentialPea(destinationIdentity)
@@ -1891,7 +1891,11 @@ export class ConfidentialFundingCoordinator {
       recipient: destinationAddress,
       slippageBps: input.slippageBps,
       settlement: 'cluster',
-      refundTo: clusterWithdrawRefundTo(input.sourceDomain, sourceAddress)
+      refundTo: clusterWithdrawRefundTo(
+        input.sourceDomain,
+        input.destinationDomain,
+        destinationAddress
+      )
     })
     const currentIdentity = await this.options.signer.resolveIdentity(sourceSigningChain)
     this.assertSameAccount(sourceIdentity, currentIdentity)
@@ -2751,7 +2755,11 @@ export class ConfidentialFundingCoordinator {
       recipient: destinationAddress,
       slippageBps: input.slippageBps,
       settlement: 'cluster',
-      refundTo: clusterWithdrawRefundTo(input.sourceDomain, sourceAddress)
+      refundTo: clusterWithdrawRefundTo(
+        input.sourceDomain,
+        input.destinationDomain,
+        destinationAddress
+      )
     })
     const prepared = depositQuote
       ? await buildEvmTransfer({
@@ -4577,7 +4585,11 @@ export class ConfidentialFundingCoordinator {
   }
 
   private async quoteClusterWithdraws(plan: ConfidentialFundingPlan, slippageBps: number) {
-    const refundTo = clusterWithdrawRefundTo(plan.sourceDomain, plan.source.address)
+    const refundTo = clusterWithdrawRefundTo(
+      plan.sourceDomain,
+      plan.destinationDomain,
+      plan.destination.address
+    )
     const quotes = await Promise.all(
       plan.splitSourceAmounts.map(sourceAmountRaw =>
         this.options.api.quote({

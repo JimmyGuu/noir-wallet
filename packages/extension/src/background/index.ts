@@ -1009,8 +1009,9 @@ async function requireCurrentPrivateSwapQuote(
     if (
       build.executionId !== binding.executionId ||
       viewer?.chainFamily !== 'evm' ||
-      viewer.signingMode !== 'private' ||
-      viewer.walletAddress.toLowerCase() !== quote.request.sender.toLowerCase()
+      viewer.signingMode !== 'public' ||
+      !quote.request.recipient ||
+      viewer.walletAddress.toLowerCase() !== quote.request.recipient.toLowerCase()
     ) {
       throw new Error('Withdraw refund account changed. Get a new quote.')
     }

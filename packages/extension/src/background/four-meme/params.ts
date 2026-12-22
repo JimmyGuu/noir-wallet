@@ -111,9 +111,7 @@ export function readFourMemeExecution(
   amount: string
   params: FourMemeParams
   requestId: string
-  quoteId: string
-  build: unknown
-  review: unknown
+  quoteId?: string
 } {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
     throw new ShieldProviderError(-32602, 'Shield request params must be an object.')
@@ -122,13 +120,16 @@ export function readFourMemeExecution(
   const scopeKey = direction === 'unshield' ? 'unshield' : 'fourMeme'
   const forbidden = direction === 'unshield' ? 'fourMeme' : 'unshield'
   const keys = Object.keys(record)
-  const allowed = ['layer', 'amount', scopeKey, 'quoteId', 'build', 'review', 'requestId']
+  const required = ['layer', 'amount', scopeKey, 'requestId']
+  const allowed = [...required, 'quoteId']
   if (
     record.layer !== 'near-confidential' ||
     Object.prototype.hasOwnProperty.call(record, forbidden) ||
     Object.prototype.hasOwnProperty.call(record, 'source') ||
     Object.prototype.hasOwnProperty.call(record, 'destination') ||
-    keys.length !== allowed.length ||
+    Object.prototype.hasOwnProperty.call(record, 'build') ||
+    Object.prototype.hasOwnProperty.call(record, 'review') ||
+    required.some(key => !keys.includes(key)) ||
     keys.some(key => !allowed.includes(key))
   ) {
     throw new ShieldProviderError(
@@ -136,20 +137,124 @@ export function readFourMemeExecution(
       direction === 'unshield' ? 'Shield transfer is invalid.' : 'Shield receive is invalid.'
     )
   }
-  if (
-    typeof record.quoteId !== 'string' ||
-    record.quoteId.length === 0 ||
-    record.quoteId.length > 128
-  ) {
-    throw new ShieldProviderError(-32602, 'Shield quote ID is invalid.')
+  let quoteId: string | undefined
+  if (Object.prototype.hasOwnProperty.call(record, 'quoteId')) {
+    if (
+      typeof record.quoteId !== 'string' ||
+      record.quoteId.length === 0 ||
+      record.quoteId.length > 128
+    ) {
+      throw new ShieldProviderError(-32602, 'Shield quote ID is invalid.')
+    }
+    quoteId = record.quoteId
   }
   return {
     amount: readAmount(record.amount),
     params: parseFourMemeParams(record[scopeKey]),
     requestId: parseRequestId(record.requestId),
-    quoteId: record.quoteId,
-    build: record.build,
-    review: record.review
+    ...(quoteId ? { quoteId } : {})
+  }
+}
+
+export function readFourMemeQuote(params: unknown): {
+  amount: string
+  direction: FourMemeDirection
+  params: FourMemeParams
+} {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    throw new ShieldProviderError(-32602, 'Shield four.meme quote parameters are invalid.')
+  }
+  const record = params as Record<string, unknown>
+  const hasFourMeme = Object.prototype.hasOwnProperty.call(record, 'fourMeme')
+  const hasUnshield = Object.prototype.hasOwnProperty.call(record, 'unshield')
+  if (hasFourMeme === hasUnshield) {
+    throw new ShieldProviderError(-32602, 'Shield four.meme quote parameters are invalid.')
+  }
+  const scopeKey = hasUnshield ? 'unshield' : 'fourMeme'
+  const keys = Object.keys(record)
+  const allowed = ['layer', 'amount', scopeKey, 'swapType']
+  if (
+    record.layer !== 'omni-trade' ||
+    keys.some(key => !allowed.includes(key)) ||
+    !['layer', 'amount', scopeKey].every(key => keys.includes(key))
+  ) {
+    throw new ShieldProviderError(-32602, 'Shield four.meme quote parameters are invalid.')
+  }
+  if (Object.prototype.hasOwnProperty.call(record, 'swapType')) {
+    const swapType = record.swapType
+    if (swapType !== 'EXACT_INPUT' && swapType !== 'EXACT_OUTPUT' && swapType !== 'FLEX_INPUT') {
+      throw new ShieldProviderError(-32602, 'Shield swap type is invalid.')
+    }
+  }
+  return {
+    amount: readAmount(record.amount),
+    direction: hasUnshield ? 'unshield' : 'shield',
+    params: parseFourMemeParams(record[scopeKey])
+  }
+}
+
+export function readFourMemeMcaSetupQuote(params: unknown): {
+  amount: string
+  direction: FourMemeDirection
+  params: FourMemeParams
+  dry: boolean
+  paymentAmount: string
+  refundTo: string
+  customRecipientMsg: string
+} {
+  const scoped = readFourMemeScopeParams(params)
+  const scopeKey = scoped.direction === 'unshield' ? 'unshield' : 'fourMeme'
+  requireExactKeys(scoped.record, [
+    'layer',
+    'amount',
+    scopeKey,
+    'dry',
+    'paymentAmount',
+    'refundTo',
+    'customRecipientMsg'
+  ])
+  if (scoped.record.layer !== 'near-confidential' || typeof scoped.record.dry !== 'boolean') {
+    throw new ShieldProviderError(-32602, 'MCA setup quote is invalid.')
+  }
+  if (
+    typeof scoped.record.paymentAmount !== 'string' ||
+    !/^[1-9][0-9]*$/.test(scoped.record.paymentAmount)
+  ) {
+    throw new ShieldProviderError(-32602, 'MCA setup quote is invalid.')
+  }
+  if (
+    typeof scoped.record.customRecipientMsg !== 'string' ||
+    scoped.record.customRecipientMsg.length === 0 ||
+    scoped.record.customRecipientMsg.length > 16_384
+  ) {
+    throw new ShieldProviderError(-32602, 'MCA setup quote is invalid.')
+  }
+  return {
+    amount: readAmount(scoped.record.amount),
+    direction: scoped.direction,
+    params: scoped.params,
+    dry: scoped.record.dry,
+    paymentAmount: scoped.record.paymentAmount,
+    refundTo: readEvmAddress(scoped.record.refundTo, 'MCA setup payer address is invalid.'),
+    customRecipientMsg: scoped.record.customRecipientMsg
+  }
+}
+
+export function readFourMemeMcaSetupStatus(params: unknown): {
+  direction: FourMemeDirection
+  params: FourMemeParams
+  depositAddress: string
+} {
+  const scoped = readFourMemeScopeParams(params)
+  const scopeKey = scoped.direction === 'unshield' ? 'unshield' : 'fourMeme'
+  requireExactKeys(scoped.record, [scopeKey, 'depositAddress'])
+  return {
+    direction: scoped.direction,
+    params: scoped.params,
+    depositAddress: readEvmAddress(
+      scoped.record.depositAddress,
+      'MCA setup deposit address is invalid.'
+    )
   }
 }
 
@@ -168,7 +273,25 @@ export function isFourMemeMcaMethod(method: string): boolean {
     method === 'shield_approveFourMeme' ||
     method === 'shield_signFourMemeMessage' ||
     method === 'shield_executeFourMemeMcaFunding' ||
-    method === 'shield_setFourMemeStatus'
+    method === 'shield_setFourMemeStatus' ||
+    method === 'shield_quoteFourMemeMcaSetup' ||
+    method === 'shield_getFourMemeMcaSetupStatus'
+  )
+}
+
+export function hasFourMemeQuoteScope(method: string, params: unknown): boolean {
+  if (
+    method !== 'shield_getQuote' ||
+    typeof params !== 'object' ||
+    params === null ||
+    Array.isArray(params)
+  ) {
+    return false
+  }
+  const record = params as Record<string, unknown>
+  return (
+    Object.prototype.hasOwnProperty.call(record, 'fourMeme') ||
+    Object.prototype.hasOwnProperty.call(record, 'unshield')
   )
 }
 

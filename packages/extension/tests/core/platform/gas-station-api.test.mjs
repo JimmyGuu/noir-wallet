@@ -20,11 +20,13 @@ import {
   gasStationWithdrawAmountRaw,
   resolveGasStationWithdrawPair
 } from '../../../src/popup/pages/gas-station/withdraw-modal/quote.ts'
-import {
-  gasStationWithdrawDestinationError,
-  normalizeGasStationWithdrawDestination
-} from '../../../src/popup/pages/gas-station/withdraw-modal/destination-address.ts'
 import { isCurrentGasStationDepositIntent } from '../../../src/popup/pages/gas-station/deposit-modal/intent.ts'
+import {
+  isDepositTokenAmountInput,
+  resolveDepositTokenAmount,
+  tokenToUsd,
+  usdToToken
+} from '../../../src/popup/pages/gas-station/deposit-modal/deposit-assets.ts'
 
 const origin = 'https://apinoir.refburrow.top'
 const balance = { balance: '1.5', frozen: '0.5', available: '1', debt: '0' }
@@ -320,36 +322,6 @@ test('Gas Station withdrawal quote matches NEAR USDC to the selected destination
     fetchGasStationWithdrawQuote({ ...input, amount: '0', recipient: input.recipient }),
     /unavailable/
   )
-})
-
-test('Gas Station withdrawal destination rejects invalid addresses for the selected family', () => {
-  const evm = '0x' + 'ab'.repeat(20)
-  const solana = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-  assert.equal(gasStationWithdrawDestinationError('evm', ''), null)
-  assert.equal(gasStationWithdrawDestinationError('evm', evm), null)
-  assert.equal(gasStationWithdrawDestinationError('evm', evm.toUpperCase()), null)
-  assert.equal(
-    gasStationWithdrawDestinationError('evm', '0x' + '00'.repeat(20)),
-    'Enter a valid EVM address'
-  )
-  assert.equal(
-    gasStationWithdrawDestinationError('evm', 'not-an-address'),
-    'Enter a valid EVM address'
-  )
-  assert.equal(gasStationWithdrawDestinationError('solana', solana), null)
-  assert.equal(
-    gasStationWithdrawDestinationError('solana', '0x' + 'ab'.repeat(20)),
-    'Enter a valid Solana address'
-  )
-  assert.equal(gasStationWithdrawDestinationError('near', recipient), null)
-  assert.equal(gasStationWithdrawDestinationError('near', 'Alice.near'), null)
-  assert.equal(
-    gasStationWithdrawDestinationError('near', 'invalid..near'),
-    'Enter a valid NEAR account ID'
-  )
-  assert.equal(normalizeGasStationWithdrawDestination('evm', `  ${evm.toUpperCase()}  `), evm)
-  assert.equal(normalizeGasStationWithdrawDestination('near', ' Alice.near '), 'alice.near')
-  assert.equal(normalizeGasStationWithdrawDestination('solana', ` ${solana} `), solana)
 })
 
 test('Gas Station send refuses changed scope, unsupported memo and stale quotes before preparing', async () => {
@@ -671,6 +643,14 @@ test('Gas Station history poll prepends new items and updates loaded statuses', 
   )
   assert.equal(merged.page_number, 2)
   assert.equal(merged.has_next_page, true)
+})
+
+test('Gas Station deposit amount conversion keeps Max fills exact and USD input to cents', () => {
+  assert.equal(usdToToken('10.00', '1250', 18), '0.008')
+  assert.equal(tokenToUsd('0.008', '1250'), '10.00')
+  assert.equal(resolveDepositTokenAmount('0.009123456789123456', 18), '0.009123456789123456')
+  assert.equal(isDepositTokenAmountInput('0.0091234567891234567', 18), false)
+  assert.equal(isDepositTokenAmountInput('0.00', 18), true)
 })
 
 test('Gas Station deposit intent stays current until amount, asset, account, wallet, or network changes', () => {

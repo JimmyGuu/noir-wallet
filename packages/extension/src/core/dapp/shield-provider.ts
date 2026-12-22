@@ -16,7 +16,9 @@ export const SHIELD_DAPP_RUNTIME_METHODS = Object.freeze([
   'shield_approveFourMeme',
   'shield_signFourMemeMessage',
   'shield_executeFourMemeMcaFunding',
-  'shield_setFourMemeStatus'
+  'shield_setFourMemeStatus',
+  'shield_quoteFourMemeMcaSetup',
+  'shield_getFourMemeMcaSetupStatus'
 ] as const)
 
 export type ShieldDAppRuntimeMethod = (typeof SHIELD_DAPP_RUNTIME_METHODS)[number]

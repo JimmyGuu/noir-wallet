@@ -7,7 +7,11 @@ import {
   readFourMemeQuery,
   readFourMemeSignMessage,
   readFourMemeExecution,
-  readFourMemeStatusUpdate
+  readFourMemeMcaSetupQuote,
+  readFourMemeMcaSetupStatus,
+  readFourMemeQuote,
+  readFourMemeStatusUpdate,
+  hasFourMemeQuoteScope
 } from '../../../src/background/four-meme/params.ts'
 import {
   fourMemeApprovalSessionKey,
@@ -101,14 +105,13 @@ test('Shield execution requires a request id', () => {
       amount: '0.10',
       fourMeme,
       requestId: 'shield-2',
-      quoteId: 'quote-1',
-      build: {},
-      review: {}
+      quoteId: 'quote-1'
     },
     'shield'
   )
   assert.equal(execution.requestId, 'shield-2')
   assert.equal(execution.params.referenceId, 'order-1')
+  assert.equal(execution.quoteId, 'quote-1')
   assert.throws(
     () =>
       readFourMemeExecution(
@@ -116,6 +119,20 @@ test('Shield execution requires a request id', () => {
           layer: 'near-confidential',
           amount: '0.10',
           fourMeme,
+          quoteId: 'quote-1'
+        },
+        'shield'
+      ),
+    error => error instanceof ShieldProviderError
+  )
+  assert.throws(
+    () =>
+      readFourMemeExecution(
+        {
+          layer: 'near-confidential',
+          amount: '0.10',
+          fourMeme,
+          requestId: 'shield-2',
           quoteId: 'quote-1',
           build: {},
           review: {}
@@ -124,6 +141,49 @@ test('Shield execution requires a request id', () => {
       ),
     error => error instanceof ShieldProviderError
   )
+})
+
+test('four.meme quotes use the omni-trade layer', () => {
+  assert.equal(
+    hasFourMemeQuoteScope('shield_getQuote', { layer: 'omni-trade', amount: '0.10', fourMeme }),
+    true
+  )
+  const quote = readFourMemeQuote({
+    layer: 'omni-trade',
+    amount: '0.10',
+    unshield: fourMeme
+  })
+  assert.equal(quote.direction, 'unshield')
+  assert.equal(quote.amount, '0.10')
+  assert.throws(
+    () =>
+      readFourMemeQuote({
+        layer: 'near-confidential',
+        amount: '0.10',
+        fourMeme
+      }),
+    error => error instanceof ShieldProviderError
+  )
+})
+
+test('MCA 1Click setup methods accept four.meme scope', () => {
+  const quote = readFourMemeMcaSetupQuote({
+    layer: 'near-confidential',
+    amount: '0.10',
+    fourMeme,
+    dry: true,
+    paymentAmount: '63000',
+    refundTo: '0x2222222222222222222222222222222222222222',
+    customRecipientMsg: '{"w":[]}'
+  })
+  assert.equal(quote.dry, true)
+  assert.equal(quote.paymentAmount, '63000')
+  const status = readFourMemeMcaSetupStatus({
+    unshield: fourMeme,
+    depositAddress: '0x3333333333333333333333333333333333333333'
+  })
+  assert.equal(status.direction, 'unshield')
+  assert.equal(status.depositAddress, '0x3333333333333333333333333333333333333333')
 })
 
 test('Gas Station funds only the estimated native shortfall', () => {

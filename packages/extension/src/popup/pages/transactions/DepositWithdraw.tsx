@@ -179,6 +179,7 @@ import {
   getTransferDomainBalanceRaw,
   resolvePrivateBalanceTransferAmount,
   resolvePrivateBalanceTransferSource,
+  resolveGasStationFundingAddress,
   resolveBalanceTransferIntent,
   selectDefaultTransferAssetId,
   type PrivateBalanceTransferDirection,
@@ -1577,6 +1578,14 @@ function DepositWithdrawForm({
           privateAddress
         })
       : null
+  const gasStationFundingAddress = source
+    ? resolveGasStationFundingAddress({
+        from,
+        to,
+        sender: source.sender,
+        publicAddress: mainAddress
+      })
+    : ''
   const supportedPair = isClusterTransferRoute(from, to)
   const shieldPair =
     !externalReceive &&
@@ -2255,7 +2264,12 @@ function DepositWithdrawForm({
               amount: currentAmount,
               maximum: maxSelected
             }),
-      { state: { activityDomain } }
+      {
+        state:
+          direction === 'private-to-main'
+            ? { activityDomain, feeSelection: evmMoveFee, gasPayer: gas.payer }
+            : { activityDomain }
+      }
     )
   }
   const symbol = formatSymbol(selected?.asset.metadata.symbol)
@@ -2676,7 +2690,7 @@ function DepositWithdrawForm({
       }
       const opened = gas.openReview({
         intentKey: key,
-        sourceAddress: source.sender,
+        sourceAddress: gasStationFundingAddress,
         nativeBalance: nativeFeeRaw,
         nativePrincipal: selected.asset.asset.kind === 'native' ? shieldAmountState.amountRaw : '0',
         maximumNetworkFee: fee.raw,
@@ -2686,7 +2700,7 @@ function DepositWithdrawForm({
           effective.walletId,
           effective.accountId,
           selected.chain.chain.id,
-          source.sender
+          gasStationFundingAddress
         ]),
         chainId: selected.chain.chain.id,
         feeKey: `${key}:${fee.raw}`
@@ -2751,7 +2765,7 @@ function DepositWithdrawForm({
           feeKey,
           draft: {
             intentKey: activeStationShieldDraft.key,
-            sourceAddress: source.sender,
+            sourceAddress: gasStationFundingAddress,
             nativeBalance: nativeFeeRaw,
             nativePrincipal:
               selected?.asset.asset.kind === 'native'
@@ -2764,7 +2778,7 @@ function DepositWithdrawForm({
               effective?.walletId,
               effective?.accountId,
               selected?.chain.chain.id,
-              source.sender
+              gasStationFundingAddress
             ]),
             chainId: selected?.chain.chain.id ?? '',
             feeKey
@@ -3094,51 +3108,58 @@ function DepositWithdrawForm({
               ? [
                   {
                     label: t('send.networkFee'),
-                    content: activeShieldReview?.sourceEvmFee ? (
-                      <NetworkFeeTierPicker
-                        chainFamily="evm"
-                        tier={evmMoveFee.kind === 'tier' ? evmMoveFee.tier : 'standard'}
-                        selection={evmMoveFee}
-                        feeModel={
-                          activeShieldReview.sourceEvmFee.transactionType === 'legacy'
-                            ? 'legacy'
-                            : 'eip1559'
-                        }
-                        customDefaults={{
-                          gasLimit: activeShieldReview.sourceEvmFee.gasLimit,
-                          maxFeePerGasWei: activeShieldReview.sourceEvmFee.maxFeePerGasWei ?? '0',
-                          maxPriorityFeePerGasWei:
-                            activeShieldReview.sourceEvmFee.maxPriorityFeePerGasWei ?? '0',
-                          gasPriceWei: activeShieldReview.sourceEvmFee.gasPriceWei
-                        }}
-                        amount={formatBaseUnitAmount(networkFee.raw, networkFee.decimals)}
-                        symbol={formatSymbol(networkFee.symbol)}
-                        loadTierPreviews={() =>
-                          scopeStillCurrent()
-                            ? previewReviewedConfidentialDepositFeeTiers(
-                                activeShieldReview,
-                                selected.asset.asset.id,
-                                evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined,
-                                gas.payer === 'station'
-                              )
-                            : Promise.resolve({})
-                        }
-                        onTierChange={tier => changeShieldFee({ kind: 'tier', tier })}
-                        onSelectionChange={changeShieldFee}
-                        disabled={
-                          cancellingShield ||
-                          confirmingShield ||
-                          confirmUncertain ||
-                          preparingShield
-                        }
-                      />
-                    ) : (
-                      <AmountDisplay
-                        value={formatBaseUnitAmount(networkFee.raw, networkFee.decimals)}
-                        symbol={formatSymbol(networkFee.symbol)}
-                        profile="fee"
-                      />
-                    )
+                    content:
+                      from === 'private' && to === 'public' ? (
+                        <AmountDisplay
+                          value={formatBaseUnitAmount(networkFee.raw, networkFee.decimals)}
+                          symbol={formatSymbol(networkFee.symbol)}
+                          profile="fee"
+                        />
+                      ) : activeShieldReview?.sourceEvmFee ? (
+                        <NetworkFeeTierPicker
+                          chainFamily="evm"
+                          tier={evmMoveFee.kind === 'tier' ? evmMoveFee.tier : 'standard'}
+                          selection={evmMoveFee}
+                          feeModel={
+                            activeShieldReview.sourceEvmFee.transactionType === 'legacy'
+                              ? 'legacy'
+                              : 'eip1559'
+                          }
+                          customDefaults={{
+                            gasLimit: activeShieldReview.sourceEvmFee.gasLimit,
+                            maxFeePerGasWei: activeShieldReview.sourceEvmFee.maxFeePerGasWei ?? '0',
+                            maxPriorityFeePerGasWei:
+                              activeShieldReview.sourceEvmFee.maxPriorityFeePerGasWei ?? '0',
+                            gasPriceWei: activeShieldReview.sourceEvmFee.gasPriceWei
+                          }}
+                          amount={formatBaseUnitAmount(networkFee.raw, networkFee.decimals)}
+                          symbol={formatSymbol(networkFee.symbol)}
+                          loadTierPreviews={() =>
+                            scopeStillCurrent()
+                              ? previewReviewedConfidentialDepositFeeTiers(
+                                  activeShieldReview,
+                                  selected.asset.asset.id,
+                                  evmMoveFee.kind === 'tier' ? evmMoveFee.tier : undefined,
+                                  gas.payer === 'station'
+                                )
+                              : Promise.resolve({})
+                          }
+                          onTierChange={tier => changeShieldFee({ kind: 'tier', tier })}
+                          onSelectionChange={changeShieldFee}
+                          disabled={
+                            cancellingShield ||
+                            confirmingShield ||
+                            confirmUncertain ||
+                            preparingShield
+                          }
+                        />
+                      ) : (
+                        <AmountDisplay
+                          value={formatBaseUnitAmount(networkFee.raw, networkFee.decimals)}
+                          symbol={formatSymbol(networkFee.symbol)}
+                          profile="fee"
+                        />
+                      )
                   }
                 ]
               : [])

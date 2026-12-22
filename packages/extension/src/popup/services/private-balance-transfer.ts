@@ -221,6 +221,18 @@ export function resolvePrivateBalanceTransferSource(input: {
       }
 }
 
+/** Gas Station can only bind the public Main EVM account, so Incognito withdrawals fund that address. */
+export function resolveGasStationFundingAddress(input: {
+  readonly from: TransferDomain
+  readonly to: TransferDomain
+  readonly sender: string
+  readonly publicAddress: string
+}): string {
+  return input.from === 'private' && input.to === 'public' && input.publicAddress
+    ? input.publicAddress
+    : input.sender
+}
+
 export interface PrivateBalanceTransferAmountState {
   readonly amountRaw: string | null
   readonly error: string | null

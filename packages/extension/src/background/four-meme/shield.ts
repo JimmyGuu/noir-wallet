@@ -43,13 +43,17 @@ const TERMINAL_STATUSES = new Set<FourMemeStatusName>(['completed'])
 export type { FourMemeParams, FourMemeScope }
 export {
   hasFourMemeExecutionScope,
+  hasFourMemeQuoteScope,
   isFourMemeMcaMethod,
   isFourMemeQueryMethod,
   parseFourMemeParams,
   readFourMemeApprove,
   readFourMemeExecution,
   readFourMemeMcaFunding,
+  readFourMemeMcaSetupQuote,
+  readFourMemeMcaSetupStatus,
   readFourMemeQuery,
+  readFourMemeQuote,
   readFourMemeSignMessage,
   readFourMemeStatusUpdate
 } from './params'
@@ -450,6 +454,64 @@ export function parseReview(value: unknown): Record<string, string> {
   return review
 }
 
+const REUSABLE_FOUR_MEME_STATUSES = new Set([
+  'funding-gas',
+  'setting-up-account',
+  'bridging',
+  'confidential-processing',
+  'confirming',
+  'completed'
+])
+
+function reusableFourMemeReport(
+  direction: FourMemeDirection,
+  referenceId: string,
+  requestId: string,
+  stored: Awaited<ReturnType<typeof readFourMemeStatus>>
+) {
+  if (!stored) return null
+  if (
+    stored.status !== 'completed' &&
+    !stored.transactionHash &&
+    !REUSABLE_FOUR_MEME_STATUSES.has(stored.status)
+  ) {
+    return null
+  }
+  return Object.freeze({
+    id: `${direction}:${referenceId}:${requestId}`,
+    status: stored.status,
+    referenceId,
+    requestId,
+    ...(stored.transactionHash ? { transactionHash: stored.transactionHash } : {})
+  })
+}
+
+/** Return a stored in-progress or completed request without quoting again. */
+export async function readReusableFourMemeExecution(input: {
+  readonly origin: string
+  readonly scope: FourMemeScope
+  readonly direction: FourMemeDirection
+  readonly params: FourMemeParams
+  readonly requestId: string
+}) {
+  requireMainnet()
+  requireOrigin(input.origin)
+  await requireSoftwareAccount(input.scope)
+  return reusableFourMemeReport(
+    input.direction,
+    input.params.referenceId,
+    input.requestId,
+    await readFourMemeStatus(
+      input.scope.network,
+      input.scope.keyDomainId,
+      input.scope.accountId,
+      input.direction,
+      input.params.referenceId,
+      input.requestId
+    )
+  )
+}
+
 export async function executeFourMemeShield(input: {
   readonly origin: string
   readonly scope: FourMemeScope
@@ -457,7 +519,7 @@ export async function executeFourMemeShield(input: {
   readonly amount: string
   readonly params: FourMemeParams
   readonly requestId: string
-  readonly quoteId: string
+  readonly quoteId?: string
   readonly build: unknown
   readonly review: unknown
   readonly requestApproval?: (
@@ -469,6 +531,20 @@ export async function executeFourMemeShield(input: {
   requireMainnet()
   requireOrigin(input.origin)
   const accountIndex = await requireSoftwareAccount(input.scope)
+  const reusable = reusableFourMemeReport(
+    input.direction,
+    input.params.referenceId,
+    input.requestId,
+    await readFourMemeStatus(
+      input.scope.network,
+      input.scope.keyDomainId,
+      input.scope.accountId,
+      input.direction,
+      input.params.referenceId,
+      input.requestId
+    )
+  )
+  if (reusable) return reusable
   const receiving = await getFourMemeReceivingAddress({
     origin: input.origin,
     scope: input.scope,
@@ -482,7 +558,7 @@ export async function executeFourMemeShield(input: {
     throw new ShieldProviderError(-32602, 'Shield build is invalid.')
   }
   if (
-    build.quoteId !== input.quoteId ||
+    (input.quoteId !== undefined && build.quoteId !== input.quoteId) ||
     build.direction !== input.direction ||
     build.referenceId !== input.params.referenceId ||
     build.amount !== input.amount

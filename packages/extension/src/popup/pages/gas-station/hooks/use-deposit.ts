@@ -27,7 +27,15 @@ import {
   rejectGasStationDepositSend,
   type PreparedDepositSend
 } from '../deposit-modal/send'
-import { listDepositAssets, usdToToken, type DepositAsset } from '../deposit-modal/deposit-assets'
+import {
+  isDepositTokenAmountInput,
+  isDepositUsdAmountInput,
+  listDepositAssets,
+  resolveDepositTokenAmount,
+  tokenToUsd,
+  usdToToken,
+  type DepositAsset
+} from '../deposit-modal/deposit-assets'
 import {
   gasStationDepositIntentKey,
   isCurrentGasStationDepositIntent,
@@ -48,6 +56,7 @@ interface UseDepositOptions {
 
 export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) {
   const [amount, setAmount] = useState('')
+  const [amountUnit, setAmountUnit] = useState<'usd' | 'token'>('usd')
   const [selectedAmount, setSelectedAmount] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [selectedAsset, setSelectedAsset] = useState<{
@@ -127,7 +136,13 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
           })
       ) ?? null)
   const price = asset ? (findAssetPrice(prices, asset.assetId)?.priceUsd ?? null) : null
-  const tokenAmount = asset ? usdToToken(amount || '0', price, asset.decimals) : null
+  const tokenAmount = asset
+    ? amountUnit === 'token'
+      ? resolveDepositTokenAmount(amount, asset.decimals)
+      : usdToToken(amount || '0', price, asset.decimals)
+    : null
+  const usdAmount =
+    amountUnit === 'usd' ? amount : tokenAmount === null ? null : tokenToUsd(tokenAmount, price)
   const selectedWalletId = selectedInContext ? selectedAsset!.walletId : walletId
   const selectedAccountId = selectedInContext ? selectedAsset!.accountId : accountId
   const scope =
@@ -478,6 +493,7 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
   useEffect(() => {
     if (!open) {
       setAmount('')
+      setAmountUnit('usd')
       setSelectedAmount(null)
       setPickerOpen(false)
       setSelectedAsset(null)
@@ -486,12 +502,44 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
 
   function changeAmount(value: string) {
     const normalized = value.startsWith('.') ? `0${value}` : value
-    if (normalized !== '' && !/^(?:0|[1-9]\d*)(?:\.\d{0,2})?$/.test(normalized)) return
+    const valid =
+      amountUnit === 'usd'
+        ? isDepositUsdAmountInput(normalized)
+        : isDepositTokenAmountInput(normalized, asset?.decimals ?? 18)
+    if (!valid) return
     setAmount(normalized)
     setSelectedAmount(null)
   }
 
+  function toggleAmountUnit() {
+    if (!asset) return
+    if (!amount) {
+      setAmountUnit(current => (current === 'usd' ? 'token' : 'usd'))
+      return
+    }
+    if (amountUnit === 'usd') {
+      const next = usdToToken(amount, price, asset.decimals)
+      if (next === null) return
+      setAmount(next)
+      setAmountUnit('token')
+    } else {
+      const next = tokenAmount === null ? null : tokenToUsd(tokenAmount, price)
+      if (next === null) return
+      setAmount(next)
+      setAmountUnit('usd')
+    }
+    setSelectedAmount(null)
+  }
+
+  function selectMax() {
+    if (!asset) return
+    setAmountUnit('token')
+    setAmount(asset.available)
+    setSelectedAmount(null)
+  }
+
   function selectPreset(value: string) {
+    setAmountUnit('usd')
     setSelectedAmount(value)
     setAmount(Number(value).toFixed(2))
   }
@@ -508,6 +556,13 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
       context: `${network}:${walletId}:${accountId}`
     })
     setSelectedAmount(null)
+    if (
+      amountUnit === 'token' &&
+      amount &&
+      !isDepositTokenAmountInput(amount, item.asset.decimals)
+    ) {
+      setAmount('')
+    }
   }
 
   function cancelReview() {
@@ -520,12 +575,14 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
 
   return {
     amount,
+    amountUnit,
     selectedAmount,
     pickerOpen,
     setPickerOpen,
     asset,
     selectedAsset,
     tokenAmount,
+    usdAmount,
     price,
     quoteLoading,
     shownQuote,
@@ -540,6 +597,8 @@ export function useDeposit({ open, onOpenChange, onUpdate }: UseDepositOptions) 
     sendError,
     canClose: !busyRef.current,
     changeAmount,
+    toggleAmountUnit,
+    selectMax,
     selectPreset,
     presetTokenAmount,
     selectAsset,

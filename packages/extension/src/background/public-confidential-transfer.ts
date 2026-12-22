@@ -15,6 +15,7 @@ import { isEvmNativeQuoteAddress, resolveRheaSwapCanonicalAssetId } from '@/core
 import type { PublicConfidentialBuildScope } from './rhea-swap-catalog-client'
 import {
   getRheaSwapTokenRouteAddress,
+  isPrivateWithdrawPurpose,
   publicConfidentialRefundViewer,
   rheaFeePurpose,
   RHEA_SWAP_CHAIN_CATALOG
@@ -131,9 +132,16 @@ export class PublicConfidentialTransfer {
       throw new Error('Confidential transfer assets changed. Get a new quote.')
     }
     const bonsaiRefund = quote.fromChain === 'zcash' && scope?.zcashFundingSource === 'bonsai'
+    const privateWithdraw = isPrivateWithdrawPurpose(scope?.purpose)
     const directViewer = bonsaiRefund
       ? undefined
-      : publicConfidentialRefundViewer(quote.fromChain, request.sender, scope?.purpose)
+      : privateWithdraw && request.recipient
+        ? {
+            chainFamily: 'evm' as const,
+            walletAddress: request.recipient.toLowerCase(),
+            signingMode: 'public' as const
+          }
+        : publicConfidentialRefundViewer(quote.fromChain, request.sender, scope?.purpose)
     const refundScheme =
       quote.fromChain === 'zcash' && !bonsaiRefund
         ? parseZcashAddress(request.sender, 'mainnet').scheme
@@ -268,6 +276,7 @@ export class PublicConfidentialTransfer {
         signerId: request.fromChain === 'zcash' ? request.sender : request.sender.toLowerCase(),
         refundType: 'ORIGIN_CHAIN',
         ...ownership,
+        ...(isPrivateWithdrawPurpose(scope?.purpose) ? { refundTo: binding.recipient } : {}),
         ...(referral === NOIR_SWAP_REFERRAL ? { settlement: 'onchain-transfer' as const } : {})
       },
       signal

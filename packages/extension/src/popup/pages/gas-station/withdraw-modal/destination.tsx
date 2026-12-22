@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatSortAddress } from '@/lib/format'
 import { ChainSelector } from '@/popup/components/common/ChainSelector'
 import { NetworkSelectorTrigger } from '@/popup/components/common/NetworkSelectorTrigger'
 import type { GasStationChain } from '../api/endpoints'
@@ -8,8 +9,6 @@ interface GasStationWithdrawDestinationProps {
   chain: GasStationChain | undefined
   onChainChange: (chain: string) => void
   destination: string
-  destinationError: string | null
-  onDestinationChange: (destination: string) => void
 }
 
 const chainLabels: Record<string, string> = {
@@ -34,12 +33,9 @@ export function GasStationWithdrawDestination({
   chains,
   chain,
   onChainChange,
-  destination,
-  destinationError,
-  onDestinationChange
+  destination
 }: GasStationWithdrawDestinationProps) {
   const [networkOpen, setNetworkOpen] = useState(false)
-  const errorId = 'gas-station-withdraw-destination-error'
   return (
     <section className="mt-[32px]">
       <div className="flex items-center justify-between gap-2 text-sm leading-[18px]">
@@ -52,26 +48,14 @@ export function GasStationWithdrawDestination({
           ariaLabel="Select withdrawal network"
         />
       </div>
-      <input
-        type="text"
-        value={destination}
-        disabled={!chain}
-        spellCheck={false}
-        autoComplete="off"
-        autoCapitalize="off"
-        autoCorrect="off"
-        placeholder="Enter withdrawal address"
-        aria-label="Withdrawal destination address"
-        aria-invalid={destinationError ? true : undefined}
-        aria-describedby={destinationError ? errorId : undefined}
-        onChange={event => onDestinationChange(event.target.value)}
-        className="wallet-interactive mt-[9px] h-[54px] w-full rounded-[10px] border border-white/10 bg-white/5 px-[14px] font-mono text-sm font-medium text-white outline-none placeholder:font-sans placeholder:text-white/30 hover:border-white/35 focus-visible:border-white/35 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-[#FFB5B5]"
-      />
-      {destinationError && (
-        <p id={errorId} role="alert" className="mt-2 text-sm text-[#FFB5B5]">
-          {destinationError}
-        </p>
-      )}
+      <div
+        className="mt-[9px] flex h-[54px] w-full items-center rounded-[10px] border border-white/10 bg-white/5 px-[14px] text-left text-base font-medium text-white"
+        title={destination || undefined}
+      >
+        <span className="min-w-0 truncate font-mono text-sm">
+          {destination ? formatSortAddress(destination) : '—'}
+        </span>
+      </div>
       <ChainSelector
         open={networkOpen}
         onOpenChange={setNetworkOpen}

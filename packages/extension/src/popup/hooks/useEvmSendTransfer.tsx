@@ -441,7 +441,7 @@ export function useEvmSendTransfer({
   const amount =
     gas.review || gas.frozen
       ? maxSelected && route === 'onchain' && isNative
-        ? (selectedAmount ?? '')
+        ? (selectedAmount ?? inputAmount)
         : inputAmount
       : followedAmount
   const amountRaw = useMemo(() => {
@@ -816,7 +816,9 @@ export function useEvmSendTransfer({
       validRecipient &&
       (tokenFeeBalanceError === null || gas.payer === 'station') &&
       !maximum.loading &&
-      review === null,
+      review === null &&
+      !gas.review &&
+      !gas.frozen,
     requestKey: `${intentKey}:${JSON.stringify(feeSelection)}:${gas.payer}`,
     estimate: estimateFee
   })

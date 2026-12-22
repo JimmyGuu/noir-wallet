@@ -99,6 +99,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
   let feeChangedInBuild = false
   let expectedToken = 'send-jwt'
   let wrongBuildRefund = false
+  let expectedRefundTo = request.sender
   globalThis.fetch = async (url, init) => {
     expect(url).toBe('https://api.rhea.finance/proxy/1click/quote')
     expect(new Headers(init.headers).get('Authentication')).toBe(`Bearer ${expectedToken}`)
@@ -108,7 +109,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       originAsset: usdc.assetId,
       destinationAsset: destination.assetId,
       amount: request.amountIn,
-      refundTo: request.sender,
+      refundTo: expectedRefundTo,
       refundType: 'ORIGIN_CHAIN',
       recipient: destination === sol ? solRecipient : request.recipient,
       recipientType: 'DESTINATION_CHAIN',
@@ -119,7 +120,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       expect(body.userChainFamily).toBeUndefined()
     } else {
       expect(body).toMatchObject({
-        user: request.sender,
+        user: expectedRefundTo,
         userChainFamily: 'evm'
       })
     }
@@ -225,6 +226,7 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       })
     }
     referral = 'noir_swap'
+    expectedRefundTo = request.recipient
     for (const crossChain of [false, true]) {
       destination = crossChain ? arbitrumUsdc : usdc
       const quote = await service.quote(
@@ -247,8 +249,8 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       const prepared = await service.readPreparedBuild(quote.quoteHandle)
       expect(prepared.deposit?.viewer).toEqual({
         chainFamily: 'evm',
-        walletAddress: request.sender,
-        signingMode: 'private'
+        walletAddress: request.recipient,
+        signingMode: 'public'
       })
       await expect(service.readEvmTransactionPlan(quote.quoteHandle)).resolves.toMatchObject({
         transaction: { from: request.sender }
@@ -262,11 +264,12 @@ test('uses the 1Click route and refund owner for all basic confidential quotes a
       })
       expect(reads.at(-1).order.viewer).toEqual({
         chainFamily: 'evm',
-        walletAddress: request.sender,
-        signingMode: 'private'
+        walletAddress: request.recipient,
+        signingMode: 'public'
       })
     }
 
+    expectedRefundTo = request.sender
     destination = sol
     const crossChainQuote = await service.quote(
       {

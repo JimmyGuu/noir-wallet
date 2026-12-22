@@ -170,7 +170,8 @@ import {
 } from '@/popup/components/transaction/TransactionModeDropdown'
 import {
   balanceTransferLabel,
-  resolveCrossChainPrivateWithdrawRoute
+  resolveCrossChainPrivateWithdrawRoute,
+  resolveGasStationFundingAddress
 } from '@/popup/services/private-balance-transfer'
 import { getShieldTransferChainIds } from '@/popup/services/shield-transfer'
 import { supportsEvmPrivateExecution } from '@/core/chains/evm'
@@ -301,7 +302,7 @@ import type { SwapApprovalContinuation } from '@/background/swap-approval-contin
 import { TransactionReviewView } from '@/popup/components/transaction/TransactionReviewView'
 import { TransactionReviewParty } from '@/popup/components/transaction/TransactionReviewParty'
 import { NetworkFeeTierPicker } from '@/popup/components/transaction/NetworkFeeTierPicker'
-import type { EvmFeeSelection } from '@/infrastructure/chains/evm'
+import { parseEvmFeeSelection, type EvmFeeSelection } from '@/infrastructure/chains/evm'
 import {
   createPrivateBalanceTransferReview,
   type PrivateBalanceTransferReview
@@ -717,8 +718,34 @@ function SwapWorkflow({
     : sourceMode === 'private'
       ? 'private'
       : 'public'
-  const requestedActivityDomain = (location.state as { activityDomain?: unknown } | null)
-    ?.activityDomain
+  const withdrawConfirmState = location.state as {
+    activityDomain?: unknown
+    feeSelection?: unknown
+    gasPayer?: unknown
+  } | null
+  const requestedActivityDomain = withdrawConfirmState?.activityDomain
+  const lockedWithdrawFeeSelection = (() => {
+    if (
+      !privateBalanceTransferRequested ||
+      !privateTransferRequested ||
+      publicPrivacySendRequested ||
+      withdrawConfirmState?.feeSelection === undefined
+    ) {
+      return null
+    }
+    try {
+      return parseEvmFeeSelection(withdrawConfirmState.feeSelection)
+    } catch {
+      return null
+    }
+  })()
+  const lockedWithdrawGasPayer =
+    privateBalanceTransferRequested &&
+    privateTransferRequested &&
+    !publicPrivacySendRequested &&
+    (withdrawConfirmState?.gasPayer === 'token' || withdrawConfirmState?.gasPayer === 'station')
+      ? withdrawConfirmState.gasPayer
+      : null
   const transferActivityDomain =
     privateBalanceTransferRequested &&
     (requestedActivityDomain === 'public' || requestedActivityDomain === 'private')
@@ -1608,6 +1635,20 @@ function SwapWorkflow({
       : executionSourceMode === 'private'
         ? privateWalletOwnedSource
         : mainWalletOwnedSource
+  const gasStationSourceAddress =
+    walletOwnedSource?.family === 'evm'
+      ? resolveGasStationFundingAddress({
+          from:
+            privateTransferRequested &&
+            !publicPrivacySendRequested &&
+            executionSourceMode === 'private'
+              ? 'private'
+              : 'public',
+          to: 'public',
+          sender: walletOwnedSource.refundAddress,
+          publicAddress: mainWalletOwnedSource?.refundAddress ?? ''
+        })
+      : ''
   const gasStationChainId =
     walletOwnedSource?.family === 'evm' ? walletOwnedSource.chain.chain.id : ''
   const gasStationSupported = useGasStationSupport({
@@ -1619,7 +1660,9 @@ function SwapWorkflow({
       viewStep === 'review' ||
       (ordinarySwapRequested && !confidentialShieldSwapActive && viewStep === 'input'),
     intentKey: quoteResult?.quoteHandle ?? liveQuoteKey ?? '',
-    chainId: gasStationChainId
+    chainId: gasStationChainId,
+    preferStation: lockedWithdrawGasPayer === 'station',
+    requestedPayer: lockedWithdrawGasPayer
   })
   const maximumPriceUsd = swap.isZecSource
     ? walletZecPrice
@@ -3405,7 +3448,7 @@ function SwapWorkflow({
     executionMode: executionSourceMode,
     feeTier: networkFeeTier,
     customFee: scopedCustomFee,
-    stationPaysGas: gas.payer === 'station' && gasStationSupported,
+    stationPaysGas: (lockedWithdrawGasPayer ?? gas.payer) === 'station' && gasStationSupported,
     isHardwareWallet,
     isLedgerWallet,
     confidentiality: liveQuoteRequest?.request.confidentiality,
@@ -3810,16 +3853,22 @@ function SwapWorkflow({
               isHardwareWallet,
               isLedgerWallet,
               allowCombinedApproval: ordinarySwapRequested || crossChainSendRequested,
-              feeTier: feeTierOverride ?? networkFeeTier,
+              feeTier:
+                lockedWithdrawFeeSelection?.kind === 'tier'
+                  ? lockedWithdrawFeeSelection.tier
+                  : (feeTierOverride ?? networkFeeTier),
               feeEdit: evmFeeEdit,
-              customFee: scopedCustomFee,
+              customFee:
+                lockedWithdrawFeeSelection && lockedWithdrawFeeSelection.kind !== 'tier'
+                  ? { approval: reviewingApproval, selection: lockedWithdrawFeeSelection }
+                  : scopedCustomFee,
               debugRequestId: requestId,
               isCurrent: () => requestSequence === quoteRequestSequence.current,
               measure,
               measureRead
             }
             const stationPath =
-              gas.payer === 'station' &&
+              (lockedWithdrawGasPayer ?? gas.payer) === 'station' &&
               supportsGasStation(
                 {
                   chainId: walletOwnedSource.chain.chain.id,
@@ -4121,7 +4170,9 @@ function SwapWorkflow({
       lockedAssetFlowRequested,
       zcashFundingBalance.available,
       gas.payer,
-      formNetworkFee.review
+      formNetworkFee.review,
+      lockedWithdrawFeeSelection,
+      lockedWithdrawGasPayer
     ]
   )
 
@@ -4141,7 +4192,8 @@ function SwapWorkflow({
       !publicPrivacySendRouteReady ||
       !publicPrivacySendRecipientReady ||
       !publicPrivacySendFundingReady ||
-      hasInsufficientFunds
+      hasInsufficientFunds ||
+      (lockedWithdrawGasPayer !== null && gas.payer !== lockedWithdrawGasPayer)
     ) {
       return
     }
@@ -4193,7 +4245,9 @@ function SwapWorkflow({
     swap.tokenOut?.assetId,
     viewStep,
     walletDestinationTarget,
-    walletSourcesScope
+    walletSourcesScope,
+    gas.payer,
+    lockedWithdrawGasPayer
   ])
 
   useResumeRheaSwapReview({
@@ -4928,13 +4982,15 @@ function SwapWorkflow({
       let pendingApproval = pendingRheaEvmAfterApproval
       if (!preparedTransfer && stationEstimateReady && stationEvmEstimate && walletOwnedSource) {
         const feeKey = `${quoteResult.quoteHandle}:${JSON.stringify(stationEvmEstimate.feeSelection)}:${stationEvmEstimate.maximumNetworkFee}`
-        setSendPhase(gas.payer === 'station' ? 'funding' : 'checking-fee')
+        setSendPhase(
+          (lockedWithdrawGasPayer ?? gas.payer) === 'station' ? 'funding' : 'checking-fee'
+        )
         setTransferPreparationError(null)
         const funded = await gas.confirm({
           feeKey,
           draft: {
             intentKey: quoteResult.quoteHandle,
-            sourceAddress: walletOwnedSource.refundAddress,
+            sourceAddress: gasStationSourceAddress,
             nativeBalance: walletOwnedSource.networkFeeAsset.balance.availableRaw,
             nativePrincipal:
               walletOwnedSource.asset.asset.kind === 'native' ? (rheaReview?.amountIn ?? '0') : '0',
@@ -4945,7 +5001,7 @@ function SwapWorkflow({
               effectiveWalletId,
               effectiveAccountId,
               walletOwnedSource.chain.chain.id,
-              walletOwnedSource.refundAddress
+              gasStationSourceAddress
             ]),
             chainId: walletOwnedSource.chain.chain.id,
             feeKey
@@ -6698,13 +6754,22 @@ function SwapWorkflow({
             ? [
                 {
                   label: t('send.networkFee'),
-                  content: sourceFeeControl ?? (
-                    <AmountDisplay
-                      value={sourceNetworkFee.amount}
-                      symbol={sourceNetworkFee.symbol}
-                      profile="fee"
-                    />
-                  )
+                  content:
+                    privateTransferRequested && !publicPrivacySendRequested ? (
+                      <AmountDisplay
+                        value={sourceNetworkFee.amount}
+                        symbol={sourceNetworkFee.symbol}
+                        profile="fee"
+                      />
+                    ) : (
+                      (sourceFeeControl ?? (
+                        <AmountDisplay
+                          value={sourceNetworkFee.amount}
+                          symbol={sourceNetworkFee.symbol}
+                          profile="fee"
+                        />
+                      ))
+                    )
                 }
               ]
             : []),

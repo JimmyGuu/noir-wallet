@@ -66,8 +66,9 @@ export function useGasFundingPreview(operation: GasStationQuoteTarget | null) {
       ? lastQuote.current.quote
       : null
   if (request === null) {
-    return operation?.feeLoading && cachedQuote
-      ? { key, quote: cachedQuote, error: null, loading: false }
+    // Keep the last same-chain quote while the next request is still forming.
+    return cachedQuote
+      ? { key, quote: cachedQuote, error: null, loading: Boolean(operation?.feeLoading) }
       : { key, quote: null, error: null, loading: false }
   }
   if (state.key === key) return state

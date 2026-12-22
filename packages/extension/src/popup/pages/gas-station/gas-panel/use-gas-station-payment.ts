@@ -31,8 +31,9 @@ export function useGasStationPayment(input: {
   readonly intentKey: string
   readonly chainId: string
   readonly preferStation?: boolean
+  readonly requestedPayer?: 'token' | 'station' | null
 }) {
-  const [payer, setPayerState] = useState<'token' | 'station'>('token')
+  const [payer, setPayerState] = useState<'token' | 'station'>(input.requestedPayer ?? 'token')
   const [review, setReview] = useState<GasStationReview | null>(null)
   const [fundingPhase, setFundingPhase] = useState<'funding' | 'submitting' | null>(null)
   const [fundingStatus, setFundingStatus] = useState<string | null>(null)
@@ -58,13 +59,9 @@ export function useGasStationPayment(input: {
   const frozen = fundingPhase !== null
 
   const dismiss = () => {
-    if (fundingTask.current) {
-      setReview(null)
-      setFundingPhase(null)
-      setFundingStatus(null)
-      return
-    }
     setReview(null)
+    setFundingPhase(null)
+    setFundingStatus(null)
   }
   const setPayer = (next: 'token' | 'station') => {
     userPayer.current = next
@@ -82,16 +79,18 @@ export function useGasStationPayment(input: {
   }, [])
   useEffect(() => {
     if (input.active) return
-    userPayer.current = null
+    if (!input.requestedPayer) userPayer.current = null
     if (!fundingTask.current) dismiss()
-  }, [input.active])
+  }, [input.active, input.requestedPayer])
   useEffect(() => {
-    if (frozen || !review || review.intentKey === input.intentKey) return
-    dismiss()
-  }, [frozen, input.intentKey, review])
-  useEffect(() => {
+    if (review || frozen) return
     if (!supported) {
       setPayerState('token')
+      return
+    }
+    if (input.requestedPayer) {
+      userPayer.current = input.requestedPayer
+      setPayerState(input.requestedPayer)
       return
     }
     if (userPayer.current) {
@@ -108,7 +107,16 @@ export function useGasStationPayment(input: {
         supported: true
       })
     )
-  }, [priorityUse, settingsHydrated, supported, input.active, input.preferStation])
+  }, [
+    priorityUse,
+    settingsHydrated,
+    supported,
+    input.active,
+    input.preferStation,
+    input.requestedPayer,
+    review,
+    frozen
+  ])
 
   const openReview = (draft: Parameters<typeof openEvmGasStationReview>[0]) => {
     const catalog = chains ?? currentGasStationChains()
@@ -140,11 +148,12 @@ export function useGasStationPayment(input: {
       })
       if (finished.status === 'failed') {
         fundingTask.current = null
+        setFundingPhase(null)
+        setFundingStatus(null)
         return { error: finished.error ?? 'The gas request was not completed.' }
       }
       await request.continue(finished)
       fundingTask.current = null
-      setReview(null)
       return { error: null, task: finished }
     }
     if (!frozen && request.review.intentKey !== intentKey.current) return
@@ -153,6 +162,7 @@ export function useGasStationPayment(input: {
     }
     setFundingPhase('funding')
     setFundingStatus('PENDING')
+    let succeeded = false
     try {
       const started = await startGasStationFunding({
         chainId: request.review.chainId,
@@ -177,7 +187,7 @@ export function useGasStationPayment(input: {
       }
       await request.continue(finished)
       fundingTask.current = null
-      setReview(null)
+      succeeded = true
       return { error: null, task: finished }
     } catch (cause) {
       fundingTask.current = null
@@ -185,8 +195,11 @@ export function useGasStationPayment(input: {
         error: request.describeError(cause)
       }
     } finally {
-      setFundingPhase(null)
-      setFundingStatus(null)
+      // Success keeps the waiting shell until the parent hands off to the result page.
+      if (!succeeded) {
+        setFundingPhase(null)
+        setFundingStatus(null)
+      }
     }
   }
   const confirm = (request: {

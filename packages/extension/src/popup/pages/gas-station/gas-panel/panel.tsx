@@ -59,16 +59,16 @@ export function GasStationPanel({
   if (!operation.feeLoading && operation.amount) {
     feeSnapshot.current = { amount: operation.amount, tierAmounts, gasLimit, selectedFeePerGasWei }
   }
-  const stableAmount =
-    operation.amount ?? (operation.feeLoading ? feeSnapshot.current.amount : null)
+  const feePending = !operation.amount || operation.feeLoading
+  const stableAmount = operation.amount ?? feeSnapshot.current.amount
   const stableTiers = Object.keys(tierAmounts).length
     ? tierAmounts
-    : operation.feeLoading
+    : feePending
       ? feeSnapshot.current.tierAmounts
       : tierAmounts
-  const stableGasLimit = gasLimit ?? (operation.feeLoading ? feeSnapshot.current.gasLimit : null)
+  const stableGasLimit = gasLimit ?? (feePending ? feeSnapshot.current.gasLimit : null)
   const stableFeePerGas =
-    selectedFeePerGasWei ?? (operation.feeLoading ? feeSnapshot.current.selectedFeePerGasWei : null)
+    selectedFeePerGasWei ?? (feePending ? feeSnapshot.current.selectedFeePerGasWei : null)
   const { balance } = useBalance(gasStationApi, balanceScope)
   const { chains } = useChains(gasStationApi)
   const resolvedOperation = {
@@ -98,7 +98,7 @@ export function GasStationPanel({
     ...tierRates,
     ...(selectedSpeed === 'custom' && selectedFeePerGasWei
       ? { custom: { feeWei: selectedFeePerGasWei, gasLimit: '1' } }
-      : selectedSpeed === 'custom' && operation.feeLoading && stableFeePerGas
+      : selectedSpeed === 'custom' && feePending && stableFeePerGas
         ? { custom: { feeWei: stableFeePerGas, gasLimit: '1' } }
         : {})
   }
@@ -133,6 +133,7 @@ export function GasStationPanel({
           : null
       : null
   const available = balance?.available ?? null
+  const noStationBalance = available === '0'
   const insufficient = Object.fromEntries(
     [...tiers, 'custom' as const].flatMap(speed => {
       const cost = speed === 'custom' ? customCost : tierCosts[speed]
@@ -142,11 +143,19 @@ export function GasStationPanel({
     })
   )
   const tiersReady = tiers.every(tier => tierCosts[tier])
-  const noneAffordable =
+  const noneAffordableRef = useRef(false)
+  const computedNoneAffordable =
     payer === 'station' &&
     available != null &&
     tiersReady &&
     tiers.every(tier => insufficient[tier])
+  if (tiersReady && available != null) {
+    noneAffordableRef.current = computedNoneAffordable
+  }
+  // Hold the last empty/rates decision until quotes are ready again.
+  const noneAffordable =
+    payer === 'station' &&
+    (tiersReady && available != null ? computedNoneAffordable : noneAffordableRef.current)
 
   return (
     <div
@@ -166,19 +175,21 @@ export function GasStationPanel({
                     : 'Insufficient Gas Station balance'
                 }
               />
-              <GasStationPanelRates
-                selected={selectedSpeed}
-                loading={loading}
-                onSelect={onSelectSpeed}
-                onEditCustom={onEditCustom}
-                canEditCustom={canEditCustom}
-                source="station"
-                stationCosts={{ ...tierCosts, ...(customCost ? { custom: customCost } : {}) }}
-                tierRates={rateByTier}
-                customFee={customFee}
-                insufficient={insufficient}
-                speeds={['custom']}
-              />
+              {!noStationBalance && (
+                <GasStationPanelRates
+                  selected={selectedSpeed}
+                  loading={loading}
+                  onSelect={onSelectSpeed}
+                  onEditCustom={onEditCustom}
+                  canEditCustom={canEditCustom}
+                  source="station"
+                  stationCosts={{ ...tierCosts, ...(customCost ? { custom: customCost } : {}) }}
+                  tierRates={rateByTier}
+                  customFee={customFee}
+                  insufficient={insufficient}
+                  speeds={['custom']}
+                />
+              )}
             </>
           ) : (
             <GasStationPanelRates
@@ -192,6 +203,7 @@ export function GasStationPanel({
               tierRates={rateByTier}
               customFee={customFee}
               insufficient={insufficient}
+              speeds={noStationBalance ? tiers : undefined}
             />
           )}
           {error && <p className="px-2 text-xs text-[#BCBCC8]">{error}</p>}

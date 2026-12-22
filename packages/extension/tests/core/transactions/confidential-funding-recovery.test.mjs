@@ -1621,9 +1621,11 @@ test.describe('confidential funding persisted recovery', () => {
       timeEstimateSeconds: 25
     })
     expect(h.state.quoteCalls.length).toBeGreaterThan(0)
-    expect(h.state.quoteCalls.every(quote => quote.refundTo?.toLowerCase() === peaAddress)).toBe(
-      true
-    )
+    expect(
+      h.state.quoteCalls.every(
+        quote => quote.refundTo?.toLowerCase() === quote.recipient?.toLowerCase()
+      )
+    ).toBe(true)
 
     h.coordinator.rpcByChain.set('eip155:1', rpc)
     const changedAmount = {
@@ -1635,9 +1637,11 @@ test.describe('confidential funding persisted recovery', () => {
     expect(changedReview.sourceAmountRaw).toBe('63')
     expect(h.state.formalQuotes).toBe(5)
     expect(h.state.quoteCalls.length).toBeGreaterThan(0)
-    expect(h.state.quoteCalls.every(quote => quote.refundTo?.toLowerCase() === peaAddress)).toBe(
-      true
-    )
+    expect(
+      h.state.quoteCalls.every(
+        quote => quote.refundTo?.toLowerCase() === quote.recipient?.toLowerCase()
+      )
+    ).toBe(true)
     const review = await h.coordinator.prepare({ ...privateCluster, dedupKey: 'review-cluster' })
     expect(review.sourceNetworkFee).toEqual({
       raw: fees[0].raw,

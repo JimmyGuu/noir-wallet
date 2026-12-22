@@ -1171,6 +1171,80 @@ test('Shield balance refresh returns the connected account balances', async () =
   assert.deepEqual(result, { layer: 'near-confidential', balances })
 })
 
+test('four.meme quote and MCA 1Click methods require a connected site', async () => {
+  const fourMeme = {
+    chain: 56,
+    token: {
+      chainId: 56,
+      assetId: 'eip155:56/erc20:0x1ba42e5193dfa8b03d15dd1b86a3113bbbef8eeb'
+    },
+    referenceId: 'order-1'
+  }
+  const requests = [
+    ['shield_getQuote', { layer: 'omni-trade', amount: '0.10', fourMeme }],
+    [
+      'shield_quoteFourMemeMcaSetup',
+      {
+        layer: 'near-confidential',
+        amount: '0.10',
+        fourMeme,
+        dry: true,
+        paymentAmount: '63000',
+        refundTo: '0x2222222222222222222222222222222222222222',
+        customRecipientMsg: '{"w":[]}'
+      }
+    ],
+    [
+      'shield_getFourMemeMcaSetupStatus',
+      {
+        fourMeme,
+        depositAddress: '0x3333333333333333333333333333333333333333'
+      }
+    ]
+  ]
+  for (const [method, params] of requests) {
+    await assert.rejects(
+      handleShieldDAppRequest(
+        grantedSite({
+          method,
+          params,
+          coordinator: null,
+          walletConnected: async () => false
+        })
+      ),
+      error => error instanceof ShieldProviderError && error.code === 4100
+    )
+  }
+})
+
+test('four.meme execution rejects dApp build and review payloads', async () => {
+  await assert.rejects(
+    handleShieldDAppRequest(
+      grantedSite({
+        method: 'shield_receive',
+        coordinator: null,
+        params: {
+          layer: 'near-confidential',
+          amount: '0.10',
+          fourMeme: {
+            chain: 56,
+            token: {
+              chainId: 56,
+              assetId: 'eip155:56/erc20:0x1ba42e5193dfa8b03d15dd1b86a3113bbbef8eeb'
+            },
+            referenceId: 'order-1'
+          },
+          requestId: 'shield-1',
+          quoteId: 'quote-1',
+          build: {},
+          review: {}
+        }
+      })
+    ),
+    error => error instanceof ShieldProviderError && /receive is invalid/i.test(error.message)
+  )
+})
+
 test('Shield scope prefers the Storage V2 account over a stale retained pointer', () => {
   assert.deepEqual(
     resolveShieldDappScope({

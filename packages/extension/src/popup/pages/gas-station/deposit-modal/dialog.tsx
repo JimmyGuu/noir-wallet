@@ -1,3 +1,4 @@
+import { formatFiatAmount } from '@/lib/number-format'
 import { useDeposit } from '../hooks/use-deposit'
 import { HistoryLoadingIcon } from '../icons/history-loading'
 import { GasStationDepositReview } from './review'
@@ -20,12 +21,14 @@ export function GasStationDepositDialog({
   const deposit = useDeposit({ open, onOpenChange, onUpdate })
   const {
     amount,
+    amountUnit,
     selectedAmount,
     pickerOpen,
     setPickerOpen,
     asset,
     selectedAsset,
     tokenAmount,
+    usdAmount,
     quoteLoading,
     shownQuote,
     quoteError,
@@ -83,12 +86,17 @@ export function GasStationDepositDialog({
               <>
                 <GasStationDepositAmount
                   amount={amount}
+                  amountUnit={amountUnit}
                   asset={asset}
                   tokenAmount={tokenAmount}
+                  usdAmount={usdAmount}
                   onSelectAsset={() => setPickerOpen(true)}
                   onAmountChange={deposit.changeAmount}
+                  onToggleAmountUnit={deposit.toggleAmountUnit}
+                  onMax={deposit.selectMax}
                 />
                 <GasStationDepositPresets
+                  amountUnit={amountUnit}
                   selectedAmount={selectedAmount}
                   toTokenAmount={deposit.presetTokenAmount}
                   onSelect={deposit.selectPreset}
@@ -110,7 +118,9 @@ export function GasStationDepositDialog({
                       <HistoryLoadingIcon />
                     </span>
                   ) : shownQuote ? (
-                    `${shownQuote.amountOutFormatted} USDC`
+                    formatFiatAmount(shownQuote.amountOutUsd ?? shownQuote.amountOutFormatted, {
+                      showSign: true
+                    })
                   ) : (
                     '—'
                   )}

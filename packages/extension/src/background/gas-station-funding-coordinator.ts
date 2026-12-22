@@ -270,7 +270,7 @@ export class GasStationFundingCoordinator {
           ...(detail.tx_hash ? { gasTxHash: detail.tx_hash } : {}),
           updatedAt: this.now()
         })
-        if (status === 'REJECTED' && detail.error) {
+        if ((status === 'REJECTED' || status === 'FAILED') && detail.error) {
           throw new GasRequestStopped(detail.error)
         }
       } catch (cause) {

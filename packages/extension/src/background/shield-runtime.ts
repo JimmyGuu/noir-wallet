@@ -204,7 +204,9 @@ export async function handleShieldDappChainRequest(input: {
           input.method === 'shield_executeFourMemeMcaFunding' ||
           input.method === 'shield_setFourMemeStatus' ||
           input.method === 'shield_getFourMemePayer' ||
-          input.method === 'shield_getFourMemeMcaFunding'
+          input.method === 'shield_getFourMemeMcaFunding' ||
+          input.method === 'shield_quoteFourMemeMcaSetup' ||
+          input.method === 'shield_getFourMemeMcaSetupStatus'
             ? await dappManager.getAuthorizationRevision(origin)
             : undefined
         if (authorizationRevision !== undefined && authorizationRevision !== revision) return false

@@ -415,7 +415,7 @@ test('Gas request polling continues only after SETTLED and reuses the supplied k
 })
 
 test('Gas request terminal failures do not continue the transaction', async () => {
-  for (const status of ['RELEASED', 'REJECTED']) {
+  for (const status of ['RELEASED', 'REJECTED', 'FAILED']) {
     let continued = 0
     await assert.rejects(
       requestGasThenContinue({
@@ -423,7 +423,7 @@ test('Gas request terminal failures do not continue the transaction', async () =
           createGasRequest: async () => ({ id: '9', status: 'PENDING' }),
           gasRequest: async () => ({
             status,
-            error: status === 'REJECTED' ? 'Recipient is not bound' : null
+            error: status === 'REJECTED' || status === 'FAILED' ? 'Recipient is not bound' : null
           })
         },
         request: { chain: 'eth', recipient: '0xabc', amount: '20' },
@@ -435,7 +435,7 @@ test('Gas request terminal failures do not continue the transaction', async () =
           continued += 1
         }
       }),
-      status === 'REJECTED' ? /not bound/ : /released/
+      status === 'RELEASED' ? /released/ : /not bound/
     )
     assert.equal(continued, 0)
   }

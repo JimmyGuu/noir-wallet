@@ -13,6 +13,7 @@ import { parseDappSiteKey } from '@/core/dapp/site-scope'
 import type { ShieldDappOperationReport } from '@/core/services/confidential-funding/shield-dapp-projection'
 import {
   hasFourMemeExecutionScope,
+  hasFourMemeQuoteScope,
   isFourMemeMcaMethod,
   isFourMemeQueryMethod
 } from './four-meme/params'
@@ -32,10 +33,22 @@ import {
   readFourMemeApprove,
   readFourMemeExecution,
   readFourMemeMcaFunding,
+  readFourMemeMcaSetupQuote,
+  readFourMemeMcaSetupStatus,
   readFourMemeQuery,
+  readFourMemeQuote,
   readFourMemeSignMessage,
-  readFourMemeStatusUpdate
+  readFourMemeStatusUpdate,
+  readReusableFourMemeExecution,
+  requireMainnet,
+  requireOrigin,
+  requireSoftwareAccount
 } from './four-meme/shield'
+import { quoteFourMeme, buildFourMemeExecution } from './four-meme/quote'
+import {
+  quoteFourMemeMcaSetupPayment,
+  readFourMemeMcaSetupPaymentStatus
+} from './four-meme/one-click'
 
 const NEAR_CONFIDENTIAL_LAYER = 'near-confidential'
 const CATALOG_KEYS = new Set([
@@ -384,9 +397,23 @@ export async function handleShieldDAppRequest(input: {
   const fourMemeRequest =
     isFourMemeQueryMethod(input.method) ||
     isFourMemeMcaMethod(input.method) ||
-    hasFourMemeExecutionScope(input.method, input.params)
+    hasFourMemeExecutionScope(input.method, input.params) ||
+    hasFourMemeQuoteScope(input.method, input.params)
   if (fourMemeRequest) {
     const { origin, scope } = await requireConnectedShieldSite(site)
+    if (hasFourMemeQuoteScope(input.method, input.params)) {
+      const quote = readFourMemeQuote(input.params)
+      requireMainnet()
+      requireOrigin(origin)
+      await requireSoftwareAccount(scope)
+      return quoteFourMeme({
+        origin,
+        scope,
+        direction: quote.direction,
+        amount: quote.amount,
+        params: quote.params
+      })
+    }
     if (isFourMemeQueryMethod(input.method)) {
       const query = readFourMemeQuery(input.method, input.params)
       if (input.method === 'shield_getReceivingAddress') {
@@ -461,20 +488,54 @@ export async function handleShieldDAppRequest(input: {
         params: update.params
       })
     }
-    const execution = readFourMemeExecution(
-      input.params,
-      input.method === 'shield_transfer' ? 'unshield' : 'shield'
-    )
+    if (input.method === 'shield_quoteFourMemeMcaSetup') {
+      const setup = readFourMemeMcaSetupQuote(input.params)
+      requireMainnet()
+      requireOrigin(origin)
+      await requireSoftwareAccount(scope)
+      return quoteFourMemeMcaSetupPayment({
+        dry: setup.dry,
+        amount: setup.paymentAmount,
+        refundTo: setup.refundTo,
+        customRecipientMsg: setup.customRecipientMsg
+      })
+    }
+    if (input.method === 'shield_getFourMemeMcaSetupStatus') {
+      const setup = readFourMemeMcaSetupStatus(input.params)
+      requireMainnet()
+      requireOrigin(origin)
+      await requireSoftwareAccount(scope)
+      return Object.freeze({
+        status: await readFourMemeMcaSetupPaymentStatus(setup.depositAddress)
+      })
+    }
+    const direction = input.method === 'shield_transfer' ? 'unshield' : 'shield'
+    const execution = readFourMemeExecution(input.params, direction)
+    const reusable = await readReusableFourMemeExecution({
+      origin,
+      scope,
+      direction,
+      params: execution.params,
+      requestId: execution.requestId
+    })
+    if (reusable) return reusable
+    const prepared = await buildFourMemeExecution({
+      origin,
+      scope,
+      direction,
+      amount: execution.amount,
+      params: execution.params
+    })
     return executeFourMemeShield({
       origin,
       scope,
-      direction: input.method === 'shield_transfer' ? 'unshield' : 'shield',
+      direction,
       amount: execution.amount,
       params: execution.params,
       requestId: execution.requestId,
-      quoteId: execution.quoteId,
-      build: execution.build,
-      review: execution.review,
+      quoteId: prepared.quote.quoteId,
+      build: prepared.build,
+      review: prepared.review,
       requestApproval: input.requestApproval,
       verifySite: async () => {
         await requireConnectedShieldSite(site)

@@ -2,7 +2,7 @@ import { NoirApiError } from '@/services/noir-api-client'
 import type { GasStationApi } from '../api/endpoints'
 import { GasStationBindingError } from '../ensure-binding'
 
-export const GAS_REQUEST_TERMINAL = new Set(['SETTLED', 'RELEASED', 'REJECTED'])
+export const GAS_REQUEST_TERMINAL = new Set(['SETTLED', 'RELEASED', 'REJECTED', 'FAILED'])
 
 export function gasRequestPollDelay(startedAt: number, now = Date.now()): number {
   return now - startedAt > 180_000 ? 15_000 : 2_500
@@ -60,7 +60,7 @@ export async function requestGasThenContinue<T>(input: {
   }
   if (status !== 'SETTLED') {
     throw new GasRequestStopped(
-      status === 'REJECTED' && failure
+      (status === 'REJECTED' || status === 'FAILED') && failure
         ? failure
         : status === 'RELEASED'
           ? 'The gas request was not completed and the reserved balance was released.'

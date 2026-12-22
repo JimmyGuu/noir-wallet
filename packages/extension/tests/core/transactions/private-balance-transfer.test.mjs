@@ -14,7 +14,9 @@ import {
   buildPrivateDepositReviewPath,
   normalizePrivateBalanceTransferInput,
   resolveCrossChainPrivateWithdrawRoute,
+  resolveGasStationFundingAddress,
   resolvePrivateBalanceTransferAmount,
+  resolvePrivateBalanceTransferSource,
   selectDefaultTransferAssetId
 } from '../../../src/popup/services/private-balance-transfer.ts'
 import { createInitialProductChainRegistry } from '../../../src/core/chains/registry/index.ts'
@@ -149,6 +151,42 @@ test('defaults Shield transfers and keeps preferences scoped to a supported acco
       to: 'public'
     })
   ).toBeNull()
+})
+
+test('funds Incognito withdrawals through Gas Station at the public Main address', () => {
+  const mainAddress = '0x1111111111111111111111111111111111111111'
+  const privateAddress = '0x2222222222222222222222222222222222222222'
+  const withdraw = resolvePrivateBalanceTransferSource({
+    direction: 'private-to-main',
+    mainBalanceRaw: '0',
+    privateBalanceRaw: '100',
+    mainAddress,
+    privateAddress
+  })
+  expect(
+    resolveGasStationFundingAddress({
+      from: 'private',
+      to: 'public',
+      sender: withdraw.sender,
+      publicAddress: withdraw.recipient
+    })
+  ).toBe(mainAddress)
+  expect(
+    resolveGasStationFundingAddress({
+      from: 'private',
+      to: 'shield',
+      sender: privateAddress,
+      publicAddress: mainAddress
+    })
+  ).toBe(privateAddress)
+  expect(
+    resolveGasStationFundingAddress({
+      from: 'public',
+      to: 'private',
+      sender: mainAddress,
+      publicAddress: mainAddress
+    })
+  ).toBe(mainAddress)
 })
 
 test('validates a bidirectional transfer amount against the selected source balance', () => {
